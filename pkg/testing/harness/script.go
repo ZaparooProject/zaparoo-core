@@ -121,7 +121,7 @@ func ScriptSetup(env *testscript.Env) error {
 //	write-complete [-reader R] [UID]
 //	                           present a tag to the pending write
 //	write-fail [-reader R] MODE
-//	                           make the next write fail (error, removed, no-tag, unsupported)
+//	                           make the next write fail (error, removed, no-tag, unsupported, too-large)
 //	sounds                     print the sounds played since the last sounds, one per line
 //	status                     print the sim control status as JSON
 //

@@ -83,6 +83,9 @@ func (p *Parser) Parse(raw map[string]string, dest any, ctx *ParseContext) error
 		TagName:          "advarg",
 		WeaklyTypedInput: true,
 		ErrorUnused:      true, // Fail on unknown args (catches typos like "lancher" instead of "launcher")
+		// Every args struct embeds the global args, such as when and credits,
+		// which are read from the same flat set of keys.
+		Squash: true,
 		DecodeHook: mapstructure.ComposeDecodeHookFunc(
 			stringToTagFiltersHook(),
 		),

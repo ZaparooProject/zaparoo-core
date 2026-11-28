@@ -59,7 +59,7 @@ Readers:
   scan-error [--reader R] [--message M]    report a failed scan
   unplug | plug [--reader R]               disconnect or reconnect a reader
   write-complete [--reader R] [--uid U]    present a card for a pending write
-  write-fail [--reader R] [--mode error|removed|no-tag|unsupported]
+  write-fail [--reader R] [--mode error|removed|no-tag|unsupported|too-large]
                                            make the next write fail
 
 Journal:

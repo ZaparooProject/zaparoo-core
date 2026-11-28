@@ -1,0 +1,63 @@
+# A coin card marked ?credits pays one credit per tap. The credit is written
+# back to the card before the coin goes in, and the card's script is kept as
+# it was written. A card out of credits fails without inserting a coin.
+
+sim-start
+
+tap -uid 04aa11 '**input.coinp1?credits||$credits=2 $owner="Callan B"'
+event keyboard
+status
+stdout '"text": "\*\*input.coinp1\?credits\|\|\$credits=1 \$owner=\\"Callan B\\""'
+sounds -wait success
+stdout '^success$'
+! notification run.failed
+
+# The card is still on the reader after the write, and is not run again.
+! event keyboard
+remove
+
+tap -uid 04aa11 '**input.coinp1?credits||$credits=1 $owner="Callan B"'
+event keyboard
+status
+stdout '"text": "\*\*input.coinp1\?credits\|\|\$credits=0 \$owner=\\"Callan B\\""'
+sounds -wait success
+remove
+
+tap -uid 04aa11 '**input.coinp1?credits||$credits=0 $owner="Callan B"'
+notification run.failed category=blocked 'message=no credits left'
+sounds -wait fail
+stdout '^fail$'
+! stdout success
+! event keyboard
+status
+stdout '"text": "\*\*input.coinp1\?credits\|\|\$credits=0 \$owner=\\"Callan B\\""'
+remove
+
+# A failed write inserts no coin and leaves the card as it was.
+write-fail removed
+tap -uid 04aa12 '**input.coinp1?credits||$credits=5'
+notification run.failed category=execution_failed 'message=could not write card memory'
+sounds -wait fail
+! stdout success
+! event keyboard
+
+write-fail error
+tap -uid 04aa13 '**input.coinp1?credits||$credits=5'
+notification run.failed category=execution_failed 'message=could not write card memory'
+! event keyboard
+status
+stdout '"text": "\*\*input.coinp1\?credits\|\|\$credits=5"'
+remove
+
+# A card too small for its memory says so.
+write-fail too-large
+tap -uid 04aa14 '**input.coinp1?credits||$credits=5'
+notification run.failed category=execution_failed 'message=card memory does not fit on the card'
+! event keyboard
+remove
+
+# A card with no memory has no credits.
+tap -uid 04aa15 '**input.coinp1?credits'
+notification run.failed category=blocked 'message=no credits left'
+! event keyboard
+remove

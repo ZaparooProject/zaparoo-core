@@ -282,8 +282,20 @@ func output(path string, data []byte, check bool) error {
 	return nil
 }
 
+// auditedContainers are the environment containers reviewed by hand, keyed by
+// path, with the one type each may have. Card memory is a map of the values
+// go-zapscript parses from a card: integers, floats, bools, strings and lists
+// of them. Commands store only values parsed the same way, so none of them can
+// carry a host method set.
+var auditedContainers = map[string]string{
+	"zapscript.ArgExprEnv.Memory": "map[string]interface {}",
+}
+
 func environmentSchema(t reflect.Type, path string, schema *[]string) error {
 	*schema = append(*schema, path+":"+t.String())
+	if audited, ok := auditedContainers[path]; ok && audited == t.String() {
+		return nil
+	}
 	switch t.Kind() {
 	case reflect.Invalid, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,

@@ -397,7 +397,8 @@ func TestCommandPolicyIsDefaultDeny(t *testing.T) {
 		gozapscript.ZapScriptCmdMisterScript, gozapscript.ZapScriptCmdMisterMGL,
 		gozapscript.ZapScriptCmdMisterWallpaper, gozapscript.ZapScriptCmdINI,
 		gozapscript.ZapScriptCmdWrite, gozapscript.ZapScriptCmdScreenshot,
-		gozapscript.ZapScriptCmdProfileClear, gozapscript.ZapScriptCmdAdd, gozapscript.ZapScriptCmdRemove,
+		gozapscript.ZapScriptCmdProfileClear,
+		gozapscript.ZapScriptCmdCollectionAdd, gozapscript.ZapScriptCmdCollectionRemove,
 		"a.command.added.later",
 	} {
 		assert.False(t, policy.Allows(name), name)

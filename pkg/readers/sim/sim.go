@@ -42,6 +42,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
 )
@@ -73,6 +74,8 @@ const (
 	WriteFailNoTag WriteFailure = "no-tag"
 	// WriteFailUnsupported makes the write fail with an unsupported tag type.
 	WriteFailUnsupported WriteFailure = "unsupported"
+	// WriteFailTooLarge makes the write fail as if the text does not fit.
+	WriteFailTooLarge WriteFailure = "too-large"
 )
 
 // Tag is a virtual tag presented to a sim reader.
@@ -728,6 +731,8 @@ func (r *Reader) WriteTarget(ctx context.Context, text string, opts readers.Writ
 		return nil, d.record(text, tag.UID, readers.ErrTagRemoved)
 	case WriteFailUnsupported:
 		return nil, d.record(text, tag.UID, readers.ErrUnsupportedTagType)
+	case WriteFailTooLarge:
+		return nil, d.record(text, tag.UID, nfctag.ErrTooLarge)
 	case WriteFailNone, WriteFailNoTag:
 	}
 

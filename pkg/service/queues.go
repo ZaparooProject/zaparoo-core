@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/autoadvance"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/profiles"
@@ -165,6 +166,9 @@ func executeTokenZapScript(
 
 	originToken := token
 	cmds := token.Commands
+	// The memory of the card the run was scanned from. A run given its
+	// commands directly has no card text to hold memory in, so it has none.
+	var mem *cardmemory.Memory
 	if len(cmds) == 0 {
 		mappedValue, hasMapping := getMapping(svc.Config, svc.DB, svc.Platform, token)
 		if hasMapping {
@@ -185,6 +189,8 @@ func executeTokenZapScript(
 			return fmt.Errorf("failed to parse script: %w: %w", zapscript.ErrInvalidScript, err)
 		}
 		cmds = script.Cmds
+		mem = cardmemory.New(token.Text, script.Memory,
+			cardMemoryLock(svc, &token, hasMapping, inHookContext))
 		// script.Traits is deliberately dropped here. Traits are resolved once,
 		// where the token entered the system, so running a script cannot change
 		// the traits of the token running it. Tokens that reach here without
@@ -224,11 +230,46 @@ func executeTokenZapScript(
 	// script that expands into itself stops instead of running forever.
 	expansions := &zapscript.ExpansionBudget{}
 
+	// The last hold owner this run published, so a later write of card
+	// memory can publish the card again with the text it now holds.
+	var published *softwareTokenUpdate
+	writeMemory := func() error {
+		text, writeErr := writeCardMemory(runCtx, svc, mem, originToken.ReaderID, originToken.UID)
+		if writeErr != nil {
+			return writeErr
+		}
+		originToken.Text = text
+		token.Text = text
+		if published != nil {
+			owner := originToken
+			update := softwareTokenUpdate{token: &owner, launchSeq: published.launchSeq}
+			select {
+			case svc.LaunchSoftwareQueue <- update:
+				published = &update
+			case <-runCtx.Done():
+				return runCtx.Err()
+			case <-svc.State.GetContext().Done():
+				return errors.New("service shutting down")
+			}
+		}
+		heldScanSoundFrom(runCtx).Play()
+		return nil
+	}
+
 	for i := 0; i < len(cmds); i++ {
 		if err := runCtx.Err(); err != nil {
 			return err
 		}
 		cmd := cmds[i]
+
+		// Memory changed by earlier commands is on the card before anything
+		// with an effect runs, so no effect happens that the card has not
+		// paid for.
+		if mem.Pending() && !zapscript.IsMemoryCommand(cmd.Name) {
+			if writeErr := writeMemory(); writeErr != nil {
+				return &runfailure.CommandError{Name: cmd.Name, Err: writeErr}
+			}
+		}
 
 		// A locked kiosk defers too. Whether a launch is allowed is only
 		// known once its target is resolved, and the before_media_start hook
@@ -300,6 +341,9 @@ func executeTokenZapScript(
 			cmdEnv = *exprEnv
 		} else {
 			cmdEnv = zapscript.GetExprEnv(svc.Platform, svc.Config, svc.State, nil, nil)
+		}
+		if mem != nil {
+			cmdEnv.Memory = mem.Map()
 		}
 
 		if shouldApplyLaunchOverride(&token, inHookContext, cmd.Name) {
@@ -473,6 +517,8 @@ func executeTokenZapScript(
 				PlaylistMemory:   playlistMemoryFor(svc),
 				ScanCtx:          scanContextFrom(runCtx),
 				Expansions:       expansions,
+				CardMemory:       mem,
+				WriteCardMemory:  writeMemory,
 			},
 			&cmdEnv,
 		)
@@ -541,6 +587,11 @@ func executeTokenZapScript(
 				}
 				select {
 				case svc.LaunchSoftwareQueue <- update:
+					if holdToken == &originToken && update.token != nil {
+						published = &update
+					} else {
+						published = nil
+					}
 				case <-runCtx.Done():
 					select {
 					case <-svc.State.GetContext().Done():
@@ -604,8 +655,17 @@ func executeTokenZapScript(
 			log.Info().Msgf("injecting %d new commands", len(result.NewCommands))
 			cmds = injectCommands(cmds, i, result.NewCommands)
 		}
+
+		if result.EndRun {
+			break
+		}
 	}
 
+	if mem.Pending() {
+		if writeErr := writeMemory(); writeErr != nil {
+			return writeErr
+		}
+	}
 	return nil
 }
 
@@ -1543,10 +1603,21 @@ func handleQueuedToken(
 	// run fails quickly. A run request has no tag to acknowledge and its
 	// caller is waiting on the result, so its success sound is held until the
 	// script has actually succeeded.
+	//
+	// A script that changes the card's memory is not done with the tag until
+	// the memory is written back, so its sound waits for that write.
 	successSound := parseErr != nil || shouldPlayScanSuccessSound(&policy)
+	var heldSound *heldScanSound
 	if successSound && t.Source != tokens.SourceAPI {
-		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
-		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
+		playSuccess := func() {
+			path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
+			helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
+		}
+		if parseErr == nil && scriptUsesCardMemory(&policy) {
+			heldSound = &heldScanSound{play: playSuccess}
+		} else {
+			playSuccess()
+		}
 	}
 
 	if parseErr == nil {
@@ -1559,6 +1630,7 @@ func handleQueuedToken(
 			// Arming the next action is this token's whole job, so it has
 			// succeeded and a run request gets the sound it was held for.
 			t.Completion.Complete(nil)
+			heldSound.Play()
 			if successSound && t.Source == tokens.SourceAPI {
 				path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 				helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
@@ -1636,7 +1708,7 @@ func handleQueuedToken(
 	if svc.BackgroundWG != nil {
 		svc.BackgroundWG.Add(1)
 	}
-	go launchQueuedToken(withScanContext(runCtx, scanCtx), svc, t, &he, player,
+	go launchQueuedToken(withHeldScanSound(withScanContext(runCtx, scanCtx), heldSound), svc, t, &he, player,
 		successSound && t.Source == tokens.SourceAPI)
 }
 
@@ -1697,6 +1769,14 @@ func launchQueuedToken(
 	// the reply, so the caller never waits on audio or the history write.
 	t.Completion.Complete(err)
 	recordTokenHistory(svc, he)
+
+	if held := heldScanSoundFrom(runCtx); held != nil {
+		if failed {
+			held.Cancel()
+		} else {
+			held.Play()
+		}
+	}
 
 	switch {
 	case failed:

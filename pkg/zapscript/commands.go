@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -44,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
@@ -86,6 +88,12 @@ type RunCommandOptions struct {
 	// Expansions is the budget the whole run shares for includes and
 	// ZapLinks. Nil gives this one command a budget of its own.
 	Expansions *ExpansionBudget
+	// CardMemory is the memory of the card the run was scanned from. Nil
+	// when the run has none.
+	CardMemory *cardmemory.Memory
+	// WriteCardMemory writes pending card memory to the card. A command
+	// marked ?credits calls it once the credit is taken, before it runs.
+	WriteCardMemory func() error
 }
 
 var (
@@ -188,6 +196,14 @@ var expectedRunErrors = []error{
 	state.ErrLaunchRequiresProfile,
 	state.ErrRunZapScriptDisabled,
 	playtime.ErrLimitReached,
+	// A card out of credits, lifted mid-write or full is the card, not a bug.
+	cardmemory.ErrNoCredits,
+	cardmemory.ErrNotWritable,
+	cardmemory.ErrUntrusted,
+	cardmemory.ErrWrite,
+	cardmemory.ErrTooLarge,
+	cardmemory.ErrMissingKey,
+	cardmemory.ErrNotNumber,
 }
 
 // GetLauncherIDs extracts launcher IDs from the platform for validation context.
@@ -253,10 +269,15 @@ func lookupCmd(name string) (cmdFunc, bool) {
 
 			zapscript.ZapScriptCmdPlaytimeExtend: cmdPlaytimeExtend,
 
-			zapscript.ZapScriptCmdAdd:    cmdAdd,
-			zapscript.ZapScriptCmdRemove: cmdRemove,
+			zapscript.ZapScriptCmdCollectionAdd:    cmdCollectionAdd,
+			zapscript.ZapScriptCmdCollectionRemove: cmdCollectionRemove,
 
 			zapscript.ZapScriptCmdWrite: cmdWrite,
+
+			zapscript.ZapScriptCmdMemorySet:   cmdMemorySet,
+			zapscript.ZapScriptCmdMemoryAdd:   cmdMemoryAdd,
+			zapscript.ZapScriptCmdMemoryClear: cmdMemoryClear,
+			zapscript.ZapScriptCmdWhen:        cmdWhen,
 
 			zapscript.ZapScriptCmdMisterINI:       forwardCmd,
 			zapscript.ZapScriptCmdMisterCore:      forwardCmd,
@@ -676,6 +697,9 @@ func GetExprEnv(
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),
 		ActiveMedia:  zapscript.ExprEnvActiveMedia{},
+		// A run without a card reads every memory key as missing.
+		Memory: map[string]any{},
+		Now:    time.Now().Unix(),
 	}
 
 	if activeMedia != nil {
@@ -797,6 +821,10 @@ func RunCommand(
 		}, nil
 	}
 
+	if creditErr := takeCredit(&cmd, unsafe, opts); creditErr != nil {
+		return platforms.CmdResult{}, creditErr
+	}
+
 	env := platforms.CmdEnv{
 		Cmd:                cmd,
 		Cfg:                cfg,
@@ -817,6 +845,7 @@ func RunCommand(
 		ActiveMedia:        opts.ActiveMedia,
 		Library:            opts.Library,
 		PlaylistMemory:     opts.PlaylistMemory,
+		CardMemory:         opts.CardMemory,
 		PlaybackManager:    opts.PlaybackManager,
 		LauncherCache:      helpers.GlobalLauncherCache,
 		Launchers:          &platforms.LauncherSnapshot{},

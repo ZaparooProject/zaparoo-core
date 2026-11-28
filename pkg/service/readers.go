@@ -1028,11 +1028,22 @@ preprocessing:
 			continue preprocessing
 		}
 
+		// A card whose memory its own run wrote back can be the hold owner,
+		// and lifting it has to stop its media like any other removal.
+		var writtenOwner *tokens.Token
 		if writtenTagRemoved {
-			log.Info().Str("readerID", scanReaderID).Msg("written tag removed, allowing next scan to launch")
+			written := svc.State.GetWroteToken(scanReaderID)
 			svc.State.MarkWrittenTagRemoved(scanReaderID)
-			proc.Forget(scanReaderID)
-			continue preprocessing
+			owner := svc.State.GetSoftwareToken()
+			if owner == nil || written == nil || written.UID == "" ||
+				!helpers.TokensEqual(written, owner) || proc.PrevToken(scanReaderID) == nil {
+				log.Info().Str("readerID", scanReaderID).Msg("written tag removed, allowing next scan to launch")
+				proc.Forget(scanReaderID)
+				continue preprocessing
+			}
+			log.Info().Str("readerID", scanReaderID).Msg("written hold owner removed")
+			ownerCopy := *owner
+			writtenOwner = &ownerCopy
 		}
 
 		// A reader may report the tag while its write operation is reading or
@@ -1130,6 +1141,10 @@ preprocessing:
 			if previous := proc.PrevToken(scanReaderID); previous != nil {
 				previousCopy := *previous
 				removedToken = &previousCopy
+			}
+			// The reader last reported the card as it was before the write.
+			if writtenOwner != nil {
+				removedToken = writtenOwner
 			}
 		}
 
