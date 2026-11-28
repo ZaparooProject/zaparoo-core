@@ -20,7 +20,9 @@
 package service
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
@@ -28,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,4 +108,34 @@ func TestHeldScanSoundPlaysOnce(t *testing.T) {
 	var none *heldScanSound
 	none.Play()
 	none.Cancel()
+}
+
+// A PN532 over UART needs about 11s to write and verify a full NTAG216, so a
+// card memory write must be given longer than that before it is cut off.
+func TestCardMemoryWriteAllowsASlowFullCard(t *testing.T) {
+	t.Parallel()
+
+	pl := mocks.NewMockPlatform()
+	st, _ := state.NewState(pl, "test-boot-uuid")
+	r := cardMemoryReader("pn532", readers.CapabilityWrite)
+	r.On("Connected").Return(true)
+	var left time.Duration
+	r.On("WriteTarget", mock.Anything, mock.Anything, readers.WriteOptions{TargetUID: "04aa11"}).
+		Run(func(args mock.Arguments) {
+			ctx, ok := args.Get(0).(context.Context)
+			require.True(t, ok)
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			left = time.Until(deadline)
+		}).
+		Return(&tokens.Token{UID: "04aa11"}, nil)
+	st.SetReader(r)
+	svc := &ServiceContext{Platform: pl, State: st}
+
+	mem := cardmemory.New("**echo:x||$credits=2", nil, nil)
+	require.NoError(t, mem.Set("credits", int64(1), false))
+	text, err := writeCardMemory(context.Background(), svc, mem, "pn532", "04aa11")
+	require.NoError(t, err)
+	assert.Equal(t, "**echo:x||$credits=1", text)
+	assert.Greater(t, left, 30*time.Second)
 }

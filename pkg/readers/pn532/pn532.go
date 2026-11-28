@@ -42,6 +42,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/serialport"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -65,12 +66,19 @@ const (
 // swap) the identity changes, letting us detect that the physical device
 // changed even if the path (e.g. /dev/ttyUSB0) is reused.
 type failedProbeEntry struct {
-	nodeID string
+	retryAt time.Time
+	nodeID  string
 }
 
+// failedProbeRetry is how long a port whose probe failed is skipped before it
+// is probed again. A PN532 can miss a probe, for example while it is still
+// busy with a command from before Core started, and is found on a later one.
+const failedProbeRetry = 30 * time.Second
+
 // Package-level state for tracking serial ports that failed PN532 probing.
-// Entries persist until the device file changes (identity differs) or
-// disappears, indicating a physical device change at that path.
+// Entries last until failedProbeRetry passes or the device file changes
+// (identity differs) or disappears, indicating a physical device change at
+// that path.
 // TODO: consider moving this state into AutoDetector or Reader instances
 // to follow the project's dependency-injection patterns.
 var (
@@ -100,24 +108,26 @@ var (
 	guardProbes    = serialport.GuardProbes
 )
 
-// refreshFailedProbes removes entries where the device file has changed
-// (identity differs) or disappeared. This detects device swaps even when
-// the same /dev/ttyUSB* path is reused by a different physical device.
+// refreshFailedProbes removes entries that are due a retry or where the
+// device file has changed (identity differs) or disappeared. This detects
+// device swaps even when the same /dev/ttyUSB* path is reused by a different
+// physical device.
 // Must be called with probeStateMu held for writing.
 func refreshFailedProbes() {
+	now := probeClock.Now()
 	for path, entry := range failedProbePaths {
 		nodeID, err := probeNodeID(probeStatPath(path))
-		if err != nil || nodeID != entry.nodeID {
+		if err != nil || nodeID != entry.nodeID || !now.Before(entry.retryAt) {
 			delete(failedProbePaths, path)
 		}
 	}
 }
 
 // recordFailedProbes marks ports whose probe got no PN532 answer, so later
-// ticks skip them until the device file changes. A port detection reported
-// anyway or one already connected is left alone. The device file's identity is
-// stored so a device swap at the same path (the file is recreated on replug)
-// is noticed.
+// ticks skip them for failedProbeRetry or until the device file changes. A
+// port detection reported anyway or one already connected is left alone. The
+// device file's identity is stored so a device swap at the same path (the
+// file is recreated on replug) is noticed.
 func recordFailedProbes(
 	probes []detection.ProbeResult,
 	devices []detection.DeviceInfo,
@@ -141,7 +151,10 @@ func recordFailedProbes(
 		if err != nil {
 			continue
 		}
-		failedProbePaths[probe.Path] = failedProbeEntry{nodeID: nodeID}
+		failedProbePaths[probe.Path] = failedProbeEntry{
+			nodeID:  nodeID,
+			retryAt: probeClock.Now().Add(failedProbeRetry),
+		}
 		log.Debug().Str("path", probe.Path).Msg("PN532: marking port as failed probe")
 	}
 }
@@ -428,12 +441,16 @@ type Reader struct {
 	cancel                    context.CancelFunc
 	realDevice                *pn532.Device
 	tagOps                    tagReader
+	scans                     *scanForwarder
+	readFailUID               string
+	readFailError             string
 	transportFactory          TransportFactory
 	deviceFactory             DeviceFactory
 	sessionFactory            SessionFactory
 	deviceInfo                config.ReadersConnect
 	name                      string
 	identity                  readers.USBReaderID
+	readFailures              int
 	wg                        sync.WaitGroup
 	mutex                     syncutil.RWMutex
 	writeMutex                syncutil.Mutex
@@ -581,17 +598,23 @@ func (r *Reader) Open(
 		return errors.New("failed to create polling session: session factory returned nil")
 	}
 
+	// The callbacks run inside the go-pn532 polling cycle, which a write waits
+	// for, so they hand scans to the forwarder instead of blocking on iq.
+	scans := newScanForwarder(iq)
+	r.scans = scans
+	send := scans.send
+
 	// Set up callbacks
 	r.session.SetOnCardDetected(func(ctx context.Context, detectedTag *pn532.DetectedTag) error {
-		return r.handleTagDetected(ctx, detectedTag, iq)
+		return r.handleTagDetected(ctx, detectedTag, send)
 	})
 
 	r.session.SetOnCardRemoved(func() {
-		r.handleTagRemoved(iq)
+		r.handleTagRemoved(send)
 	})
 
 	r.session.SetOnCardChanged(func(ctx context.Context, detectedTag *pn532.DetectedTag) error {
-		return r.handleTagDetected(ctx, detectedTag, iq)
+		return r.handleTagDetected(ctx, detectedTag, send)
 	})
 
 	if feliCa {
@@ -611,6 +634,7 @@ func (r *Reader) Open(
 	r.connected = true
 	r.wg.Add(1)
 	devicePath := device.Path
+	sessionCtx := r.ctx
 	go func() {
 		defer r.wg.Done()
 		defer func() {
@@ -618,7 +642,7 @@ func (r *Reader) Open(
 			r.connected = false
 			r.mutex.Unlock()
 		}()
-		if err := r.session.Start(r.ctx); err != nil {
+		if err := r.session.Start(sessionCtx); err != nil {
 			if !errors.Is(err, context.Canceled) {
 				// The connect loop reopens the reader every tick and a reader
 				// in this state fails the same way each time, so only the
@@ -630,14 +654,16 @@ func (r *Reader) Open(
 				}
 
 				readerID := r.ReaderID()
-				r.mutex.Lock()
 				log.Warn().Msg("reader session error, sending error signal")
-				iq <- readers.Scan{
+				// The reader reads as connected until the service has the
+				// error, so it is not pruned with the scan still queued.
+				scans.sendWait(sessionCtx, readers.Scan{
 					Source:      tokens.SourceReader,
 					ReaderID:    readerID,
 					Token:       nil,
 					ReaderError: true,
-				}
+				})
+				r.mutex.Lock()
 				r.lastToken = nil
 				r.mutex.Unlock()
 			}
@@ -654,18 +680,17 @@ func (r *Reader) suppressingTagScans() bool {
 	return r.writeCtx != nil || r.suppressScansUntilRemoval
 }
 
-func (r *Reader) handleTagDetected(ctx context.Context, detectedTag *pn532.DetectedTag, iq chan<- readers.Scan) error {
+func (r *Reader) handleTagDetected(ctx context.Context, detectedTag *pn532.DetectedTag, send func(readers.Scan)) error {
 	log.Info().Msgf("new tag detected: %s (%s)", detectedTag.Type, detectedTag.UID)
 	clearSessionFailure(r.Path())
 	if r.suppressingTagScans() {
 		log.Info().Msg("suppressing PN532 scan during or immediately after tag write")
 		return nil
 	}
-	r.processNewTag(ctx, detectedTag, iq)
-	return nil
+	return r.processNewTag(ctx, detectedTag, send)
 }
 
-func (r *Reader) handleTagRemoved(iq chan<- readers.Scan) {
+func (r *Reader) handleTagRemoved(send func(readers.Scan)) {
 	log.Info().Msg("tag removed")
 	r.writeMutex.Lock()
 	writtenTagRemoved := r.suppressScansUntilRemoval
@@ -674,26 +699,58 @@ func (r *Reader) handleTagRemoved(iq chan<- readers.Scan) {
 	}
 	r.suppressScansUntilRemoval = false
 	r.writeMutex.Unlock()
-	iq <- readers.Scan{
+	send(readers.Scan{
 		Source:            tokens.SourceReader,
 		ReaderID:          r.ReaderID(),
 		Token:             nil,
 		WrittenTagRemoved: writtenTagRemoved,
-	}
+	})
 
 	r.mutex.Lock()
 	r.lastToken = nil
+	r.resetTagReadFailures()
 	r.mutex.Unlock()
 }
 
-func (r *Reader) processNewTag(ctx context.Context, detectedTag *pn532.DetectedTag, iq chan<- readers.Scan) {
-	tokenType, ndefText, rawData := r.readTag(ctx, detectedTag)
+// maxTagReadAttempts is how many times in a row a tag has to fail the same way
+// before it is reported with what could be read.
+const maxTagReadAttempts = 3
+
+// processNewTag reads a detected tag and sends its token.
+//
+// A tag that could not be read, usually one flicked across the reader or held
+// at the edge of its range, gives no token: the error goes back to go-pn532,
+// which reads the tag again if it is still there. A tag that fails the same
+// way maxTagReadAttempts times in a row is reported with what could be read,
+// so a tag go-pn532 cannot read still works by its UID. A tag that is not
+// answering is never reported that way.
+func (r *Reader) processNewTag(ctx context.Context, detectedTag *pn532.DetectedTag, send func(readers.Scan)) error {
+	read := r.readTag(ctx, detectedTag)
+
+	if read.err != nil && r.retryTagRead(detectedTag.UID, read.err) {
+		log.Info().Err(read.err).Str("uid", detectedTag.UID).Msg("tag read failed, reading it again")
+		r.mutex.Lock()
+		previous := r.lastToken
+		r.lastToken = nil
+		r.mutex.Unlock()
+		if previous != nil {
+			// go-pn532 reports a change of card here, and does not report a
+			// removal for a card whose read failed. The card the service
+			// knows about is gone either way.
+			send(readers.Scan{
+				Source:   tokens.SourceReader,
+				ReaderID: r.ReaderID(),
+				Token:    nil,
+			})
+		}
+		return fmt.Errorf("read tag %s: %w", detectedTag.UID, read.err)
+	}
 
 	token := &tokens.Token{
-		Type:     tokenType,
+		Type:     read.tokenType,
 		UID:      detectedTag.UID,
-		Text:     ndefText,
-		Data:     hex.EncodeToString(rawData),
+		Text:     read.text,
+		Data:     hex.EncodeToString(read.data),
 		ScanTime: time.Now(),
 		Source:   tokens.SourceReader,
 		ReaderID: r.ReaderID(),
@@ -706,15 +763,57 @@ func (r *Reader) processNewTag(ctx context.Context, detectedTag *pn532.DetectedT
 		}
 	}
 
-	iq <- readers.Scan{
+	send(readers.Scan{
 		Source:   tokens.SourceReader,
 		ReaderID: r.ReaderID(),
 		Token:    token,
-	}
+	})
 
 	r.mutex.Lock()
 	r.lastToken = token
+	r.resetTagReadFailures()
 	r.mutex.Unlock()
+	return nil
+}
+
+// retryTagRead records a failed read of the tag with uid and reports whether
+// it should be read again. Only the same error from the same tag counts
+// towards the limit, and once the count runs out it resets for the tag's next
+// scan.
+func (r *Reader) retryTagRead(uid string, err error) bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	if isTagNotAnswering(err) {
+		r.resetTagReadFailures()
+		return true
+	}
+	if r.readFailUID != uid || r.readFailError != err.Error() {
+		r.readFailUID = uid
+		r.readFailError = err.Error()
+		r.readFailures = 0
+	}
+	r.readFailures++
+	if r.readFailures < maxTagReadAttempts {
+		return true
+	}
+	r.resetTagReadFailures()
+	return false
+}
+
+// resetTagReadFailures forgets the failed reads. r.mutex must be held.
+func (r *Reader) resetTagReadFailures() {
+	r.readFailUID = ""
+	r.readFailError = ""
+	r.readFailures = 0
+}
+
+// isTagNotAnswering reports whether a read failed because nothing answered in
+// time, which says nothing about whether the tag can be read.
+func isTagNotAnswering(err error) bool {
+	return pn532.IsPN532TimeoutError(err) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, pn532.ErrTransportTimeout) ||
+		errors.Is(err, pn532.ErrNoACK)
 }
 
 func (r *Reader) Close() error {
@@ -726,6 +825,13 @@ func (r *Reader) Close() error {
 	r.mutex.Lock()
 
 	r.connected = false
+	scans := r.scans
+	r.scans = nil
+	if scans != nil {
+		// Runs after the session goroutine has exited, so nothing sends to
+		// the forwarder once it stops.
+		defer scans.close()
+	}
 
 	if r.cancel != nil {
 		r.cancel()
@@ -913,8 +1019,10 @@ var (
 	probeUSBSerial = probeUSBSerialPort
 )
 
-// usbSerialProbeTimeout bounds the PN532 probe of one usbserial adapter.
-const usbSerialProbeTimeout = 500 * time.Millisecond
+// usbSerialProbeTimeout bounds the PN532 probe of one usbserial adapter. It
+// matches go-pn532's serial port probe, which leaves room for a PN532 that
+// first has to drop a command left over from before Core started.
+const usbSerialProbeTimeout = 1500 * time.Millisecond
 
 // detectUSBSerial probes the CH34x and PL2303 adapters that have no kernel
 // driver, which go-pn532's detection cannot see because they have no serial
@@ -1329,6 +1437,8 @@ const writeWaitTimeout = "timeout waiting for tag"
 // presented, and a tag that cannot be written.
 func classifyWriteError(err error) error {
 	switch {
+	case errors.Is(err, pn532.ErrDataTooLarge):
+		return fmt.Errorf("%w: %w", nfctag.ErrTooLarge, err)
 	case errors.Is(err, pn532.ErrInvalidTag):
 		return fmt.Errorf("%w: %w", readers.ErrUnsupportedTagType, err)
 	case strings.Contains(err.Error(), writeWaitTimeout), errors.Is(err, context.DeadlineExceeded):

@@ -35,10 +35,12 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// cardMemoryWriteTimeout bounds one write of card memory. The card was just
-// read on the reader, so a write that cannot start promptly is a card that
-// has been lifted, not one still on its way.
-const cardMemoryWriteTimeout = 5 * time.Second
+// cardMemoryWriteTimeout bounds one write of card memory, from asking the
+// reader for the card to the end of its verify. A PN532 over UART writes and
+// verifies about 0.11s per page: 13s for a nearly full NTAG215 and about 25s
+// for a full NTAG216. A card lifted before the write starts fails when this
+// runs out.
+const cardMemoryWriteTimeout = 40 * time.Second
 
 // cardMemoryLock returns why a run cannot change the memory of the card it
 // was scanned from, or nil when it can. Memory belongs to the text stored on

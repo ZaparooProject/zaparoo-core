@@ -47,7 +47,8 @@ func TestReadTag_NoTagOps(t *testing.T) {
 		TargetData: []byte{0x01, 0x02, 0x03},
 	}
 
-	tokenType, text, data := reader.readTag(context.Background(), detectedTag)
+	got := reader.readTag(context.Background(), detectedTag)
+	tokenType, text, data := got.tokenType, got.text, got.data
 
 	assert.Equal(t, tokens.TypeNTAG, tokenType)
 	assert.Empty(t, text)
@@ -205,6 +206,11 @@ func TestClassifyWriteError(t *testing.T) {
 	require.ErrorIs(t, unsupported, readers.ErrUnsupportedTagType)
 	require.ErrorIs(t, unsupported, pn532.ErrInvalidTag)
 
+	tooLarge := classifyWriteError(fmt.Errorf("failed to write NDEF to tag: %w",
+		fmt.Errorf("%w: NDEF message too large", pn532.ErrDataTooLarge)))
+	require.ErrorIs(t, tooLarge, nfctag.ErrTooLarge, "a text too big for the card is not a write fault")
+	require.ErrorIs(t, tooLarge, pn532.ErrDataTooLarge)
+
 	other := classifyWriteError(errFault)
 	require.ErrorIs(t, other, errFault)
 	require.NotErrorIs(t, other, readers.ErrTagNotDetected)
@@ -300,7 +306,8 @@ func TestReadTag_NTAG(t *testing.T) {
 	}
 	reader := &Reader{tagOps: ops}
 
-	tokenType, text, data := reader.readTag(context.Background(), ntagDetected(sim))
+	got := reader.readTag(context.Background(), ntagDetected(sim))
+	tokenType, text, data := got.tokenType, got.text, got.data
 
 	assert.Equal(t, tokens.TypeNTAG, tokenType)
 	assert.Equal(t, "@NES/Lode Runner", text)
@@ -320,7 +327,8 @@ func TestReadTag_LegoDimensionsTextIsNotReturned(t *testing.T) {
 	sim.SetUser(user)
 	reader := &Reader{tagOps: &fakeTagOps{blockReader: &pagedTag{sim: sim}, msg: textMessage("ABCDEFGHIJKL")}}
 
-	tokenType, text, data := reader.readTag(context.Background(), ntagDetected(sim))
+	got := reader.readTag(context.Background(), ntagDetected(sim))
+	tokenType, text, data := got.tokenType, got.text, got.data
 
 	assert.Equal(t, tokens.TypeLegoDimensions, tokenType)
 	assert.Empty(t, text)
@@ -335,7 +343,8 @@ func TestReadTag_Amiibo(t *testing.T) {
 	// go-pn532 finds no NDEF on an Amiibo.
 	reader := &Reader{tagOps: &fakeTagOps{blockReader: &pagedTag{sim: sim}, msg: &pn532.NDEFMessage{}}}
 
-	tokenType, text, data := reader.readTag(context.Background(), ntagDetected(sim))
+	got := reader.readTag(context.Background(), ntagDetected(sim))
+	tokenType, text, data := got.tokenType, got.text, got.data
 
 	assert.Equal(t, tokens.TypeAmiibo, tokenType)
 	assert.Empty(t, text)
@@ -359,7 +368,8 @@ func TestReadTag_Classic(t *testing.T) {
 			}
 			reader := &Reader{tagOps: ops}
 
-			tokenType, text, data := reader.readTag(context.Background(), classicDetected(sim))
+			got := reader.readTag(context.Background(), classicDetected(sim))
+			tokenType, text, data := got.tokenType, got.text, got.data
 
 			assert.Equal(t, tokens.TypeMifare, tokenType)
 			assert.Equal(t, "test4", text)
@@ -375,7 +385,8 @@ func TestReadTag_Classic(t *testing.T) {
 		ops := &fakeTagOps{blockReader: &classicTag{sim: sim}, msg: &pn532.NDEFMessage{}}
 		reader := &Reader{tagOps: ops}
 
-		tokenType, text, data := reader.readTag(context.Background(), classicDetected(sim))
+		got := reader.readTag(context.Background(), classicDetected(sim))
+		tokenType, text, data := got.tokenType, got.text, got.data
 
 		assert.Equal(t, tokens.TypeMifare, tokenType)
 		assert.Empty(t, text)
@@ -396,7 +407,8 @@ func TestReadTag_Classic(t *testing.T) {
 		}
 		reader := &Reader{tagOps: ops}
 
-		tokenType, text, data := reader.readTag(context.Background(), classicDetected(sim))
+		got := reader.readTag(context.Background(), classicDetected(sim))
+		tokenType, text, data := got.tokenType, got.text, got.data
 
 		assert.Equal(t, tokens.TypeMifare, tokenType)
 		assert.Empty(t, text)
@@ -413,7 +425,8 @@ func TestReadTag_Classic(t *testing.T) {
 		}
 		reader := &Reader{tagOps: ops}
 
-		_, text, data := reader.readTag(context.Background(), classicDetected(sim))
+		got := reader.readTag(context.Background(), classicDetected(sim))
+		text, data := got.text, got.data
 
 		assert.Equal(t, "test4", text)
 		assert.NotEmpty(t, data)
@@ -431,8 +444,10 @@ func TestReadTag_Failures(t *testing.T) {
 		ops := &fakeTagOps{blockReader: &pagedTag{sim: sim}, initErr: errors.New("tag left the field")}
 		reader := &Reader{tagOps: ops}
 
-		tokenType, text, _ := reader.readTag(ctx, ntagDetected(sim))
+		got := reader.readTag(ctx, ntagDetected(sim))
+		tokenType, text, err := got.tokenType, got.text, got.err
 
+		require.Error(t, err, "the failed read is reported so the tag can be read again")
 		assert.Equal(t, tokens.TypeNTAG, tokenType, "the tag is still reported")
 		assert.Empty(t, text)
 	})
@@ -443,7 +458,10 @@ func TestReadTag_Failures(t *testing.T) {
 		ops := &fakeTagOps{blockReader: &pagedTag{sim: sim}, ndefErr: errors.New("read failed")}
 		reader := &Reader{tagOps: ops}
 
-		tokenType, text, _ := reader.readTag(ctx, ntagDetected(sim))
+		got := reader.readTag(ctx, ntagDetected(sim))
+		tokenType, text, err := got.tokenType, got.text, got.err
+
+		require.Error(t, err)
 
 		assert.Equal(t, tokens.TypeNTAG, tokenType)
 		assert.Empty(t, text)
@@ -455,8 +473,10 @@ func TestReadTag_Failures(t *testing.T) {
 		ops := &fakeTagOps{msg: textMessage("hello")}
 		reader := &Reader{tagOps: ops}
 
-		tokenType, text, data := reader.readTag(ctx, ntagDetected(sim))
+		got := reader.readTag(ctx, ntagDetected(sim))
+		tokenType, text, data, err := got.tokenType, got.text, got.data, got.err
 
+		require.NoError(t, err, "the text is enough to go on")
 		assert.Equal(t, tokens.TypeNTAG, tokenType)
 		assert.Equal(t, "hello", text, "the text go-pn532 read is kept")
 		assert.Empty(t, data)
@@ -470,7 +490,8 @@ func TestReadTag_Failures(t *testing.T) {
 		}}
 		reader := &Reader{tagOps: &fakeTagOps{blockReader: &pagedTag{sim: sim}, msg: msg}}
 
-		_, text, _ := reader.readTag(ctx, ntagDetected(sim))
+		got := reader.readTag(ctx, ntagDetected(sim))
+		text := got.text
 
 		assert.Empty(t, text, "an empty text record is not turned into a description of its bytes")
 	})
@@ -481,7 +502,8 @@ func TestReadTag_Failures(t *testing.T) {
 		reader := &Reader{tagOps: ops}
 
 		for _, tagType := range []pn532.TagType{pn532.TagTypeFeliCa, pn532.TagTypeUnknown, pn532.TagTypeAny, "other"} {
-			_, text, data := reader.readTag(ctx, &pn532.DetectedTag{UID: "0102", Type: tagType})
+			got := reader.readTag(ctx, &pn532.DetectedTag{UID: "0102", Type: tagType})
+			text, data := got.text, got.data
 			assert.Empty(t, text)
 			assert.Empty(t, data)
 		}
@@ -524,7 +546,8 @@ func TestReadTag_UnsupportedTagIsNotAnError(t *testing.T) {
 	reader := &Reader{tagOps: &fakeTagOps{initErr: initErr}}
 	sim := tagsim.NewType2(tagsim.PagesNTAG215)
 
-	tokenType, _, _ := reader.readTag(context.Background(), ntagDetected(sim))
+	got := reader.readTag(context.Background(), ntagDetected(sim))
+	tokenType := got.tokenType
 
 	assert.Equal(t, tokens.TypeNTAG, tokenType, "the tag is still reported")
 	output := buf.String()
@@ -555,9 +578,10 @@ func TestReadTag_FeliCaIsUIDOnly(t *testing.T) {
 	reader := &Reader{tagOps: ops}
 	idm := []byte{0x01, 0x2E, 0x4C, 0xD3, 0x8A, 0x1B, 0x66, 0x07}
 
-	tokenType, text, data := reader.readTag(context.Background(), &pn532.DetectedTag{
+	got := reader.readTag(context.Background(), &pn532.DetectedTag{
 		UID: hex.EncodeToString(idm), UIDBytes: idm, Type: pn532.TagTypeFeliCa,
 	})
+	tokenType, text, data := got.tokenType, got.text, got.data
 
 	assert.Equal(t, tokens.TypeFeliCa, tokenType)
 	assert.Empty(t, text)
