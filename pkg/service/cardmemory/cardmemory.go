@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
 
 	"github.com/ZaparooProject/go-zapscript"
 )
@@ -56,7 +57,7 @@ var (
 // Memory is one run's view of a card's memory.
 //
 // A run's commands execute one at a time on the run's goroutine, so it needs
-// no lock.
+// no lock. Supersede is the exception: a newer run calls it.
 type Memory struct {
 	// locked is why the memory cannot be changed, nil when it can.
 	locked error
@@ -64,12 +65,26 @@ type Memory struct {
 	text    string
 	values  zapscript.Memory
 	pending bool
+	// superseded is set once a newer run has scanned the same card.
+	superseded atomic.Bool
 }
 
 // New returns the memory of a card whose ZapScript is text, holding values.
 // A non-nil locked makes every change fail with it.
 func New(text string, values zapscript.Memory, locked error) *Memory {
 	return &Memory{text: text, values: values.Clone(), locked: locked}
+}
+
+// Supersede records that a newer run has scanned the same card. This run read
+// the card before that one, so writing its copy would undo what the newer run
+// pays for.
+func (m *Memory) Supersede() {
+	m.superseded.Store(true)
+}
+
+// Superseded reports whether a newer run has scanned the same card.
+func (m *Memory) Superseded() bool {
+	return m.superseded.Load()
 }
 
 // Map returns the values for expressions. It is nil-safe, and a copy, so an

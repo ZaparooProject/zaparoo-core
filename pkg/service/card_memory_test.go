@@ -139,3 +139,35 @@ func TestCardMemoryWriteAllowsASlowFullCard(t *testing.T) {
 	assert.Equal(t, "**echo:x||$credits=1", text)
 	assert.Greater(t, left, 30*time.Second)
 }
+
+// Each run works from the text the card had when it was scanned, so only the
+// newest run of a card may write it.
+func TestCardRuns_OnlyNewestRunOfACardStaysCurrent(t *testing.T) {
+	t.Parallel()
+	var cards cardRuns
+	first := cardmemory.New("", nil, nil)
+	other := cardmemory.New("", nil, nil)
+	second := cardmemory.New("", nil, nil)
+	third := cardmemory.New("", nil, nil)
+
+	releaseFirst := cards.claim("04aa", first)
+	cards.claim("04bb", other)
+	cards.claim("04aa", second)
+	assert.True(t, first.Superseded())
+	assert.False(t, second.Superseded())
+	assert.False(t, other.Superseded(), "another card is not affected")
+
+	// The older run ending does not forget the newer one.
+	releaseFirst()
+	cards.claim("04aa", third)
+	assert.True(t, second.Superseded())
+}
+
+func TestWriteCardMemory_SupersededRunDoesNotWrite(t *testing.T) {
+	t.Parallel()
+	mem := cardmemory.New("**echo:hi||$credits=1", nil, nil)
+	mem.Supersede()
+
+	_, err := writeCardMemory(context.Background(), &ServiceContext{}, mem, "reader", "04aa")
+	require.ErrorIs(t, err, cardmemory.ErrWrite)
+}

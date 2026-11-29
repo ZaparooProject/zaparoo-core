@@ -27,6 +27,7 @@ import (
 	"time"
 
 	gozapscript "github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
@@ -81,6 +82,35 @@ func cardMemoryLock(
 	return fmt.Errorf("%w: %s", cardmemory.ErrNotWritable, reason)
 }
 
+// cardRuns holds the newest run of each card, by UID. Each run works from the
+// card's text as it was scanned, so only the newest one may write the card;
+// otherwise two taps could both be paid for with the same credit.
+type cardRuns struct {
+	runs map[string]*cardmemory.Memory
+	mu   syncutil.Mutex
+}
+
+// claim makes mem the card's newest run, superseding the one before it. The
+// returned function forgets mem once its run has ended.
+func (c *cardRuns) claim(uid string, mem *cardmemory.Memory) (release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if previous := c.runs[uid]; previous != nil {
+		previous.Supersede()
+	}
+	if c.runs == nil {
+		c.runs = make(map[string]*cardmemory.Memory)
+	}
+	c.runs[uid] = mem
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.runs[uid] == mem {
+			delete(c.runs, uid)
+		}
+	}
+}
+
 // writeCardMemory writes the run's pending memory back to the card on the
 // reader it was scanned from, and returns the text now on the card. The
 // written token is recorded so the reader's next sight of the card is not
@@ -92,6 +122,9 @@ func writeCardMemory(
 	readerID string,
 	uid string,
 ) (string, error) {
+	if mem.Superseded() {
+		return "", fmt.Errorf("%w: the card was scanned again", cardmemory.ErrWrite)
+	}
 	text, err := mem.Text()
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)

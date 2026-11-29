@@ -61,3 +61,16 @@ tap -uid 04aa15 '**input.coinp1?credits'
 notification run.failed category=blocked 'message=no credits left'
 ! event keyboard
 remove
+
+# A card tapped again before its first run has taken the credit is paid for
+# once: only the newest run may write the card and insert its coin. The second
+# tap waits longer so the two runs never write at the same moment.
+tap -uid 04aa16 '**delay:2000||**input.coinp1?credits||$credits=2'
+remove
+tap -uid 04aa16 '**delay:4000||**input.coinp1?credits||$credits=2'
+notification run.failed category=execution_failed 'message=could not write card memory'
+event keyboard
+status
+stdout '"text": "\*\*delay:4000\|\|\*\*input.coinp1\?credits\|\|\$credits=1"'
+! event keyboard
+remove

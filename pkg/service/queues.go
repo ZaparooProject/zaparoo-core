@@ -189,8 +189,12 @@ func executeTokenZapScript(
 			return fmt.Errorf("failed to parse script: %w: %w", zapscript.ErrInvalidScript, err)
 		}
 		cmds = script.Cmds
-		mem = cardmemory.New(token.Text, script.Memory,
-			cardMemoryLock(svc, &token, hasMapping, inHookContext))
+		locked := cardMemoryLock(svc, &token, hasMapping, inHookContext)
+		mem = cardmemory.New(token.Text, script.Memory, locked)
+		if locked == nil {
+			release := svc.cards.claim(token.UID, mem)
+			defer release()
+		}
 		// script.Traits is deliberately dropped here. Traits are resolved once,
 		// where the token entered the system, so running a script cannot change
 		// the traits of the token running it. Tokens that reach here without

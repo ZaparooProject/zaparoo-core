@@ -88,6 +88,8 @@ type ServiceContext struct {
 	// scans is the generation of the scripts queued tokens started, so a
 	// newer scan can cut short the delays an earlier one left pending.
 	scans scanGeneration
+	// cards tracks the newest run of each scanned card that can write it.
+	cards cardRuns
 	// launchSeq numbers media launches in the order they took the launch
 	// gate. See softwareTokenUpdate.
 	launchSeq atomic.Uint64
