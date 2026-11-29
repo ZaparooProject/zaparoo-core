@@ -20,6 +20,7 @@
 package zapscript
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -28,7 +29,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -202,6 +205,29 @@ func TestTakeCreditWritesBeforeTheCommand(t *testing.T) {
 	require.NoError(t, takeCredit(&plain, false, &RunCommandOptions{
 		WriteCardMemory: func() error { return errors.New("must not write") },
 	}))
+}
+
+func TestRunCommand_RefusedCommandKeepsItsCredit(t *testing.T) {
+	t.Parallel()
+	text := "**stop?credits||$credits=1"
+	script, err := zapscript.NewParser(text).ParseScript()
+	require.NoError(t, err)
+	mem := cardmemory.New(text, script.Memory, nil)
+	cfg := &config.Instance{}
+	require.NoError(t, cfg.LoadTOML("[zapscript]\nblock_commands = [\"stop\"]"))
+
+	_, err = RunCommand(
+		context.Background(), mocks.NewMockPlatform(), cfg, playlists.PlaylistController{},
+		tokens.Token{}, script.Cmds[0], 1, 0, nil,
+		&RunCommandOptions{
+			CardMemory:    mem,
+			BeforeCommand: func() error { return errors.New("must not be prepared") },
+		},
+		&zapscript.ArgExprEnv{},
+	)
+
+	require.ErrorIs(t, err, ErrCommandBlocked)
+	assert.Equal(t, int64(1), memoryValue(t, mem, "credits"))
 }
 
 func TestGetExprEnvNow(t *testing.T) {

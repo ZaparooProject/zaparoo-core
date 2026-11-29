@@ -94,6 +94,9 @@ type RunCommandOptions struct {
 	// WriteCardMemory writes pending card memory to the card. A command
 	// marked ?credits calls it once the credit is taken, before it runs.
 	WriteCardMemory func() error
+	// BeforeCommand is called once the command is admitted and its credit
+	// taken, before it runs. An error from it is returned as it is.
+	BeforeCommand func() error
 }
 
 var (
@@ -821,8 +824,50 @@ func RunCommand(
 		}, nil
 	}
 
+	cmdFn, ok := lookupCmd(cmd.Name)
+	if !ok {
+		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrUnknownCommand, cmd.Name)
+	}
+
+	if cfg.IsCommandBlocked(cmd.Name) {
+		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandBlocked, cmd.Name)
+	}
+
+	// The token's own bound, checked after ZapLink resolution so it governs
+	// what a link actually returned rather than what was asked for. Playlist
+	// items and deck items inherit the bound with the token, so this one check
+	// covers every level an indirection can reach.
+	//
+	// The bound is over command names only. A launch value that is a URL is
+	// left alone: a card that delivers its own media is a URL and nothing
+	// else, whether it arrives as a link body or as one item of a deck, and
+	// the installer is what keeps that download inside the media directory.
+	if !token.AllowedCommands.Allows(cmd.Name) {
+		// A link that resolved to the wrong verb is the common way to see
+		// this, and the command alone does not say why it was refused.
+		log.Warn().Str("command", cmd.Name).Strs("permitted", token.AllowedCommands.Names()).
+			Msg("command is outside the bound this token carries")
+		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
+	}
+
+	// A guarded token also answers to what the device enforces right now,
+	// not only to the bound it was given on the way in. A device that
+	// locked while this script was running, or waiting to run, stops it at
+	// the next command the lock does not allow.
+	if token.AllowedCommands.Guarded() && opts.GuardPermits != nil && !opts.GuardPermits(cmd.Name) {
+		log.Warn().Str("command", cmd.Name).Msg("command is not permitted while the device is locked")
+		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
+	}
+
+	// The credit is taken only for a command that may run, and before
+	// anything the command does.
 	if creditErr := takeCredit(&cmd, unsafe, opts); creditErr != nil {
 		return platforms.CmdResult{}, creditErr
+	}
+	if opts.BeforeCommand != nil {
+		if beforeErr := opts.BeforeCommand(); beforeErr != nil {
+			return platforms.CmdResult{}, beforeErr
+		}
 	}
 
 	env := platforms.CmdEnv{
@@ -871,41 +916,6 @@ func RunCommand(
 		if token.Source == tokens.SourcePlaylist {
 			env.LaunchInProgress = opts.LauncherManager.LockHeld
 		}
-	}
-
-	cmdFn, ok := lookupCmd(cmd.Name)
-	if !ok {
-		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrUnknownCommand, cmd.Name)
-	}
-
-	if cfg.IsCommandBlocked(cmd.Name) {
-		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandBlocked, cmd.Name)
-	}
-
-	// The token's own bound, checked after ZapLink resolution so it governs
-	// what a link actually returned rather than what was asked for. Playlist
-	// items and deck items inherit the bound with the token, so this one check
-	// covers every level an indirection can reach.
-	//
-	// The bound is over command names only. A launch value that is a URL is
-	// left alone: a card that delivers its own media is a URL and nothing
-	// else, whether it arrives as a link body or as one item of a deck, and
-	// the installer is what keeps that download inside the media directory.
-	if !token.AllowedCommands.Allows(cmd.Name) {
-		// A link that resolved to the wrong verb is the common way to see
-		// this, and the command alone does not say why it was refused.
-		log.Warn().Str("command", cmd.Name).Strs("permitted", token.AllowedCommands.Names()).
-			Msg("command is outside the bound this token carries")
-		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
-	}
-
-	// A guarded token also answers to what the device enforces right now,
-	// not only to the bound it was given on the way in. A device that
-	// locked while this script was running, or waiting to run, stops it at
-	// the next command the lock does not allow.
-	if token.AllowedCommands.Guarded() && opts.GuardPermits != nil && !opts.GuardPermits(cmd.Name) {
-		log.Warn().Str("command", cmd.Name).Msg("command is not permitted while the device is locked")
-		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
 	}
 
 	// A ZapLink may replace a deferred launch with a different command kind.

@@ -54,6 +54,9 @@ import (
 
 const maxLoggedPlaylistItems = 10
 
+// errSkipCommand drops a command its before_exit hook made pointless.
+var errSkipCommand = errors.New("command skipped")
+
 type playlistLogEntry struct {
 	ID            string                   `json:"id"`
 	Name          string                   `json:"name"`
@@ -306,8 +309,47 @@ func executeTokenZapScript(
 			}
 			return nil
 		}
-		if !deferLaunch {
-			if hookErr := beforeMediaStart(); hookErr != nil {
+		mediaReadyGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
+		awaitMedia := !hadMedia && launchedEarlier(cmds[:i])
+
+		// The outgoing media's before_exit hook for commands that stop media
+		// outright. After before_media_start so a hook that blocks the launch
+		// also suppresses the exit, and before any lock on the launch path is
+		// taken so the script is free to run its own ZapScript. Launch commands
+		// run it from the launch path instead, once the launch is known to be
+		// going ahead. Failures never abort the launch or stop.
+		runHooks := func() error {
+			if !deferLaunch {
+				if hookErr := beforeMediaStart(); hookErr != nil {
+					return hookErr
+				}
+			}
+			if shouldRunBeforeExitHook(inHookContext, cmd) {
+				outgoingGen, hadOutgoing := svc.State.ActiveMediaReadyGeneration()
+				svc.State.RunBeforeExitHook()
+				// A before_exit script can launch media of its own. Running
+				// the stop now would kill what the hook just started instead
+				// of what the token asked to stop, so skip the command
+				// entirely.
+				if commandStopsPrimaryMedia(cmd) &&
+					svc.State.ActiveMediaReplacedSince(outgoingGen, hadOutgoing) {
+					log.Info().Str("command", cmd.Name).
+						Msg("before_exit replaced the outgoing media, skipping stop")
+					return errSkipCommand
+				}
+			}
+			mediaReadyGen, hadMedia = svc.State.ActiveMediaReadyGeneration()
+			awaitMedia = !hadMedia && launchedEarlier(cmds[:i])
+			return nil
+		}
+		// A command marked ?credits does none of this until the card has
+		// paid, so its hooks and stops wait for RunCommand to take the credit.
+		paysFirst := zapscript.HasCredits(&cmd)
+		if !paysFirst {
+			if hookErr := runHooks(); hookErr != nil {
+				if errors.Is(hookErr, errSkipCommand) {
+					continue
+				}
 				if errors.Is(hookErr, zapscript.ErrDelaySuperseded) && !inHookContext {
 					log.Info().Int("command", i+1).Int("of", len(cmds)).
 						Msg("a newer scan cut the hook's delay short, the rest of the script is skipped")
@@ -316,29 +358,6 @@ func executeTokenZapScript(
 				return hookErr
 			}
 		}
-
-		// The outgoing media's before_exit hook for commands that stop media
-		// outright. After before_media_start so a hook that blocks the launch
-		// also suppresses the exit, and before any lock on the launch path is
-		// taken so the script is free to run its own ZapScript. Launch commands
-		// run it from the launch path instead, once the launch is known to be
-		// going ahead. Failures never abort the launch or stop.
-		if shouldRunBeforeExitHook(inHookContext, cmd) {
-			outgoingGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
-			svc.State.RunBeforeExitHook()
-			// A before_exit script can launch media of its own. Running the
-			// stop now would kill what the hook just started instead of what
-			// the token asked to stop, so skip the command entirely.
-			if commandStopsPrimaryMedia(cmd) &&
-				svc.State.ActiveMediaReplacedSince(outgoingGen, hadMedia) {
-				log.Info().Str("command", cmd.Name).
-					Msg("before_exit replaced the outgoing media, skipping stop")
-				continue
-			}
-		}
-
-		mediaReadyGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
-		awaitMedia := !hadMedia && launchedEarlier(cmds[:i])
 
 		var cmdEnv gozapscript.ArgExprEnv
 		if exprEnv != nil {
@@ -396,8 +415,10 @@ func executeTokenZapScript(
 				}
 				return true, preparePlayback()
 			}
-		} else if prepareErr := preparePlayback(); prepareErr != nil {
-			return prepareErr
+		} else if !paysFirst {
+			if prepareErr := preparePlayback(); prepareErr != nil {
+				return prepareErr
+			}
 		}
 
 		if current := plsc.Current; token.Source == tokens.SourcePlaylist && current != nil &&
@@ -456,7 +477,10 @@ func executeTokenZapScript(
 			return access, err
 		}
 		releaseStopGate := func() {}
-		if !inHookContext && commandStopsPrimaryNow(cmd) {
+		takeStopGate := func() error {
+			if inHookContext || !commandStopsPrimaryNow(cmd) {
+				return nil
+			}
 			// A stop waits for a launch in flight, the way the stop API does,
 			// so it ends the media that launch publishes. Hook scripts run
 			// from inside launches and stops, and never take the gate. Like
@@ -464,9 +488,7 @@ func executeTokenZapScript(
 			svc.State.LauncherManager().NewContext()
 			release, gateErr := svc.State.AcquireMediaStop(runCtx)
 			if gateErr != nil {
-				return &runfailure.CommandError{
-					Name: cmd.Name, Err: fmt.Errorf("wait for in-flight media launch: %w", gateErr),
-				}
+				return fmt.Errorf("wait for in-flight media launch: %w", gateErr)
 			}
 			released := false
 			releaseStopGate = func() {
@@ -476,6 +498,26 @@ func executeTokenZapScript(
 				}
 			}
 			heldStopGate = releaseStopGate
+			return nil
+		}
+
+		var beforeCommand func() error
+		// Set when a hook or a playback stop fails inside RunCommand, which
+		// fails the run as it does outside it, not as the command's failure.
+		var beforeErr error
+		if paysFirst {
+			beforeCommand = func() error {
+				beforeErr = runHooks()
+				if beforeErr == nil && !deferLaunch {
+					beforeErr = preparePlayback()
+				}
+				if beforeErr != nil {
+					return beforeErr
+				}
+				return takeStopGate()
+			}
+		} else if gateErr := takeStopGate(); gateErr != nil {
+			return &runfailure.CommandError{Name: cmd.Name, Err: gateErr}
 		}
 
 		result, err := zapscript.RunCommand(
@@ -523,16 +565,23 @@ func executeTokenZapScript(
 				Expansions:       expansions,
 				CardMemory:       mem,
 				WriteCardMemory:  writeMemory,
+				BeforeCommand:    beforeCommand,
 			},
 			&cmdEnv,
 		)
 		releaseStopGate()
+		if errors.Is(beforeErr, errSkipCommand) {
+			continue
+		}
 		// A hook's own delay cut short ends the run the hook belongs to, so
 		// it is passed up rather than swallowed here.
 		if errors.Is(err, zapscript.ErrDelaySuperseded) && !inHookContext {
 			log.Info().Int("command", i+1).Int("of", len(cmds)).
 				Msg("a newer scan cut the delay short, the rest of the script is skipped")
 			return nil
+		}
+		if beforeErr != nil {
+			return beforeErr
 		}
 		if err != nil {
 			return &runfailure.CommandError{Name: cmd.Name, Err: err}

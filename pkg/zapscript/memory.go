@@ -51,10 +51,11 @@ func UsesCardMemory(cmd *zapscript.Command) bool {
 	case zapscript.ZapScriptCmdMemorySet, zapscript.ZapScriptCmdMemoryAdd, zapscript.ZapScriptCmdMemoryClear:
 		return true
 	}
-	return hasCredits(cmd)
+	return HasCredits(cmd)
 }
 
-func hasCredits(cmd *zapscript.Command) bool {
+// HasCredits reports whether a command is marked ?credits.
+func HasCredits(cmd *zapscript.Command) bool {
 	_, ok := cmd.AdvArgs.Raw()[string(zapscript.KeyCredits)]
 	return ok
 }
@@ -63,7 +64,7 @@ func hasCredits(cmd *zapscript.Command) bool {
 // card's memory and is written to the card before the command runs, so an
 // effect never happens that the card has not paid for.
 func takeCredit(cmd *zapscript.Command, untrusted bool, opts *RunCommandOptions) error {
-	if !hasCredits(cmd) {
+	if !HasCredits(cmd) {
 		return nil
 	}
 	if err := opts.CardMemory.TakeCredit(untrusted); err != nil {
