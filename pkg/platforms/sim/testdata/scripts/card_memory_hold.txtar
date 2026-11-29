@@ -35,3 +35,12 @@ stdout '\|\|\$plays=1"'
 remove
 event stop intent=menu
 notification media.stopped systemId=SNES
+
+# Lifted after the write but before its launch: the media still stops once it
+# has launched.
+tap -uid 0e '**memory.add:plays,1||**input.coinp1||**delay:3000||**launch.random:snes||$plays=0'
+# The key is pressed once the card has been written.
+event keyboard
+remove
+event launch launcher=SimSNES
+event stop intent=menu

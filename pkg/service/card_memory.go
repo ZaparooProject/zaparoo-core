@@ -87,7 +87,26 @@ func cardMemoryLock(
 // otherwise two taps could both be paid for with the same credit.
 type cardRuns struct {
 	runs map[string]*cardmemory.Memory
-	mu   syncutil.Mutex
+	// texts is what card memory last wrote to each card.
+	texts map[string]string
+	mu    syncutil.Mutex
+}
+
+func (c *cardRuns) recordWrite(uid, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.texts == nil {
+		c.texts = make(map[string]string)
+	}
+	c.texts[uid] = text
+}
+
+// wrote reports whether text is what card memory last wrote to the card.
+func (c *cardRuns) wrote(uid, text string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, ok := c.texts[uid]
+	return ok && last == text
 }
 
 // claim makes mem the card's newest run, superseding the one before it. The
@@ -152,6 +171,7 @@ func writeCardMemory(
 	}
 	if written != nil {
 		written.ReaderID = readerID
+		svc.cards.recordWrite(written.UID, written.Text)
 		svc.State.SetWroteToken(written)
 	}
 	mem.Written(text)
