@@ -27,6 +27,7 @@ import (
 	"time"
 
 	pn532 "github.com/ZaparooProject/go-pn532"
+	"github.com/ZaparooProject/go-pn532/tagops"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag/tagsim"
@@ -183,6 +184,21 @@ func TestProcessNewTag_NotAnsweringTagIsNeverReported(t *testing.T) {
 				require.Error(t, reader.processNewTag(context.Background(), ntagDetected(sim), send))
 			}
 		})
+	}
+}
+
+// A tag that does not answer while go-pn532 initializes it is reported as
+// unsupported with the read error underneath, which still counts as not
+// answering.
+func TestProcessNewTag_TagNotAnsweringInitIsNeverReported(t *testing.T) {
+	t.Parallel()
+	sim := tagsim.NewType2(tagsim.PagesNTAG215)
+	initErr := fmt.Errorf("%w: %w", tagops.ErrUnsupportedTag, pn532.ErrTransportTimeout)
+	reader := &Reader{tagOps: &fakeTagOps{blockReader: &pagedTag{sim: sim}, initErr: initErr}}
+	send := func(readers.Scan) { assert.Fail(t, "no scan is expected") }
+
+	for range maxTagReadAttempts * 3 {
+		require.Error(t, reader.processNewTag(context.Background(), ntagDetected(sim), send))
 	}
 }
 
