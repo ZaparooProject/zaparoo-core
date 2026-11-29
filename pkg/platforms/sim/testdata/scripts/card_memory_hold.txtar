@@ -1,0 +1,46 @@
+# In hold mode, a card that pays for its launch with a credit is still the
+# hold owner after the credit is written back, so taking it off stops the
+# media, and putting it back with its new text keeps the media running.
+
+sim-start -scan-mode hold -exit-delay 1
+rom snes/Alpha.sfc
+index
+
+tap -uid 0c '**launch.random:snes?credits||$credits=2'
+event launch launcher=SimSNES
+event tracked launcher=SimSNES
+notification media.started systemId=SNES
+status
+stdout '"text": "\*\*launch.random:snes\?credits\|\|\$credits=1"'
+
+# Lifted and put back before the exit delay: the media keeps running and no
+# credit is taken.
+remove
+tap -uid 0c '**launch.random:snes?credits||$credits=1'
+! event stop
+status
+stdout '"text": "\*\*launch.random:snes\?credits\|\|\$credits=1"'
+
+# Lifted for good: the media stops.
+remove
+event stop intent=menu
+notification media.stopped systemId=SNES
+
+# A launch card written after its launch also stays the hold owner.
+tap -uid 0d '**launch.random:snes||**memory.add:plays,1||$plays=0'
+event launch launcher=SimSNES
+notification media.started systemId=SNES
+status
+stdout '\|\|\$plays=1"'
+remove
+event stop intent=menu
+notification media.stopped systemId=SNES
+
+# Lifted after the write but before its launch: the media still stops once it
+# has launched.
+tap -uid 0e '**memory.add:plays,1||**input.coinp1||**delay:3000||**launch.random:snes||$plays=0'
+# The key is pressed once the card has been written.
+event keyboard
+remove
+event launch launcher=SimSNES
+event stop intent=menu

@@ -35,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/updatepayload"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -350,6 +351,9 @@ type CmdEnv struct {
 	// PlaylistMemory opens a loaded playlist where it was left last time.
 	// Nil remembers nothing.
 	PlaylistMemory PlaylistMemory
+	// CardMemory is the memory of the card the run was scanned from, shared
+	// by every command of the run. Nil when the run has no card memory.
+	CardMemory *cardmemory.Memory
 	// AllowedCommands is the bound the running token carries. It is forwarded
 	// so a playlist opened by this command keeps the same bound, the way
 	// Unsafe does.
@@ -441,6 +445,9 @@ type CmdResult struct {
 	// and can no longer be considered safe. This flag will flow on to any
 	// remaining commands.
 	Unsafe bool
+	// EndRun ends the run after this command without running the rest of
+	// it. The run still succeeds.
+	EndRun bool
 }
 
 type MediaSourceKind string

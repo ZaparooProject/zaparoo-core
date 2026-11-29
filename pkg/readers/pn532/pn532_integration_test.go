@@ -858,14 +858,14 @@ func TestWriteWithContext_Success(t *testing.T) {
 	// must suppress it until removal so old or partially rewritten NDEF never runs.
 	scanQueue := make(chan readers.Scan, 1)
 	detected := &pn532.DetectedTag{Type: pn532.TagTypeNTAG, UID: mockNTAGTag.uid}
-	require.NoError(t, reader.handleTagDetected(ctx, detected, scanQueue))
+	require.NoError(t, reader.handleTagDetected(ctx, detected, sendTo(scanQueue)))
 	select {
 	case scan := <-scanQueue:
 		t.Fatalf("unexpected scan during post-write suppression: %+v", scan)
 	default:
 	}
 
-	reader.handleTagRemoved(scanQueue)
+	reader.handleTagRemoved(sendTo(scanQueue))
 	removal := <-scanQueue
 	assert.Nil(t, removal.Token)
 	assert.Equal(t, reader.ReaderID(), removal.ReaderID)
@@ -900,7 +900,7 @@ func TestWriteWithContext_RemovalBeforeCompletionDoesNotSuppressNextTag(t *testi
 
 	removalDone := make(chan struct{})
 	go func() {
-		reader.handleTagRemoved(scanQueue)
+		reader.handleTagRemoved(sendTo(scanQueue))
 		close(removalDone)
 	}()
 	var removal readers.Scan
@@ -937,7 +937,7 @@ func TestWriteWithContext_RemovalBeforeCompletionDoesNotSuppressNextTag(t *testi
 	nextTag := &pn532.DetectedTag{
 		Type: pn532.TagTypeNTAG, UID: "next-tag", TargetData: []byte("next"),
 	}
-	require.NoError(t, reader.handleTagDetected(t.Context(), nextTag, scanQueue))
+	require.NoError(t, reader.handleTagDetected(t.Context(), nextTag, sendTo(scanQueue)))
 	select {
 	case scan := <-scanQueue:
 		require.NotNil(t, scan.Token)
@@ -977,7 +977,7 @@ func TestWriteWithContext_RemovalWhileWaitingForTargetPreservesSuppression(t *te
 
 	removalDone := make(chan struct{})
 	go func() {
-		reader.handleTagRemoved(scanQueue)
+		reader.handleTagRemoved(sendTo(scanQueue))
 		close(removalDone)
 	}()
 	removalBeforeCompletion := false
@@ -1008,14 +1008,14 @@ func TestWriteWithContext_RemovalWhileWaitingForTargetPreservesSuppression(t *te
 	assert.True(t, reader.suppressingTagScans())
 
 	detected := &pn532.DetectedTag{Type: pn532.TagTypeNTAG, UID: tag.uid}
-	require.NoError(t, reader.handleTagDetected(t.Context(), detected, scanQueue))
+	require.NoError(t, reader.handleTagDetected(t.Context(), detected, sendTo(scanQueue)))
 	select {
 	case scan := <-scanQueue:
 		t.Fatalf("unexpected scan after successful write: %+v", scan)
 	case <-time.After(writeConcurrencyTestDeadline):
 	}
 
-	reader.handleTagRemoved(scanQueue)
+	reader.handleTagRemoved(sendTo(scanQueue))
 	assert.True(t, (<-scanQueue).WrittenTagRemoved)
 }
 
@@ -1450,4 +1450,10 @@ func TestOpen_FeliCaFeature(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sendTo hands scans straight to queue, standing in for the forwarder Open
+// creates.
+func sendTo(queue chan<- readers.Scan) func(readers.Scan) {
+	return func(scan readers.Scan) { queue <- scan }
 }

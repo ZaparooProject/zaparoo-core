@@ -1,6 +1,6 @@
 {
   "GoVersion": "go1.27.4",
-  "GoZapScriptVersion": "v0.25.0",
+  "GoZapScriptVersion": "v0.26.0",
   "ExprSourceSHA256": "dc6a0920f3f9bababa98fdbbf867168982c5602d917b1b8d7cc252d2f3ca2a87",
   "BuiltinNames": [
     "abs",
@@ -122,6 +122,10 @@
     "zapscript.ArgExprEnv.MediaPlaying:expr:\"media_playing\" json:\"media_playing\"",
     "zapscript.ArgExprEnv.MediaReady:bool",
     "zapscript.ArgExprEnv.MediaReady:expr:\"media_ready\" json:\"media_ready\"",
+    "zapscript.ArgExprEnv.Memory:expr:\"memory\" json:\"memory,omitempty\"",
+    "zapscript.ArgExprEnv.Memory:map[string]interface {}",
+    "zapscript.ArgExprEnv.Now:expr:\"now\" json:\"now\"",
+    "zapscript.ArgExprEnv.Now:int64",
     "zapscript.ArgExprEnv.Platform:expr:\"platform\" json:\"platform\"",
     "zapscript.ArgExprEnv.Platform:string",
     "zapscript.ArgExprEnv.ScanMode:expr:\"scan_mode\" json:\"scan_mode\"",

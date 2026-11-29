@@ -96,7 +96,7 @@ The default reader for `--reader` is the only reader when there is one, else `si
 | `scan-error` | `--reader`, `--message M` (default `sim scan error`) | Report a failed scan. |
 | `unplug`, `plug` | `--reader` | Disconnect or reconnect the device. |
 | `write-complete` | `--reader`, `--uid` | Present a tag to a pending write. The tag stays on the reader. |
-| `write-fail` | `--reader`, `--mode error\|removed\|no-tag\|unsupported` (default `error`) | Make the next write fail. |
+| `write-fail` | `--reader`, `--mode error\|removed\|no-tag\|unsupported\|too-large` (default `error`) | Make the next write fail. |
 
 ### Journal
 
@@ -344,6 +344,7 @@ Writes follow PN532 rules:
 | `removed` | Tag removed during the write |
 | `no-tag` | No tag detected, immediately |
 | `unsupported` | Unsupported tag type |
+| `too-large` | Text too large for the tag |
 
 Error messages: no such sim reader, already exists, not connected to Core, no tag, not removable, no write waiting.
 

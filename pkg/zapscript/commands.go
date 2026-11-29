@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -44,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
@@ -86,6 +88,15 @@ type RunCommandOptions struct {
 	// Expansions is the budget the whole run shares for includes and
 	// ZapLinks. Nil gives this one command a budget of its own.
 	Expansions *ExpansionBudget
+	// CardMemory is the memory of the card the run was scanned from. Nil
+	// when the run has none.
+	CardMemory *cardmemory.Memory
+	// WriteCardMemory writes pending card memory to the card. A command
+	// marked ?credits calls it once the credit is taken, before it runs.
+	WriteCardMemory func() error
+	// BeforeCommand is called once the command is admitted and its credit
+	// taken, before it runs. An error from it is returned as it is.
+	BeforeCommand func() error
 }
 
 var (
@@ -188,6 +199,14 @@ var expectedRunErrors = []error{
 	state.ErrLaunchRequiresProfile,
 	state.ErrRunZapScriptDisabled,
 	playtime.ErrLimitReached,
+	// A card out of credits, lifted mid-write or full is the card, not a bug.
+	cardmemory.ErrNoCredits,
+	cardmemory.ErrNotWritable,
+	cardmemory.ErrUntrusted,
+	cardmemory.ErrWrite,
+	cardmemory.ErrTooLarge,
+	cardmemory.ErrMissingKey,
+	cardmemory.ErrNotNumber,
 }
 
 // GetLauncherIDs extracts launcher IDs from the platform for validation context.
@@ -253,10 +272,15 @@ func lookupCmd(name string) (cmdFunc, bool) {
 
 			zapscript.ZapScriptCmdPlaytimeExtend: cmdPlaytimeExtend,
 
-			zapscript.ZapScriptCmdAdd:    cmdAdd,
-			zapscript.ZapScriptCmdRemove: cmdRemove,
+			zapscript.ZapScriptCmdCollectionAdd:    cmdCollectionAdd,
+			zapscript.ZapScriptCmdCollectionRemove: cmdCollectionRemove,
 
 			zapscript.ZapScriptCmdWrite: cmdWrite,
+
+			zapscript.ZapScriptCmdMemorySet:   cmdMemorySet,
+			zapscript.ZapScriptCmdMemoryAdd:   cmdMemoryAdd,
+			zapscript.ZapScriptCmdMemoryClear: cmdMemoryClear,
+			zapscript.ZapScriptCmdWhen:        cmdWhen,
 
 			zapscript.ZapScriptCmdMisterINI:       forwardCmd,
 			zapscript.ZapScriptCmdMisterCore:      forwardCmd,
@@ -676,6 +700,9 @@ func GetExprEnv(
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),
 		ActiveMedia:  zapscript.ExprEnvActiveMedia{},
+		// A run without a card reads every memory key as missing.
+		Memory: map[string]any{},
+		Now:    time.Now().Unix(),
 	}
 
 	if activeMedia != nil {
@@ -797,53 +824,6 @@ func RunCommand(
 		}, nil
 	}
 
-	env := platforms.CmdEnv{
-		Cmd:                cmd,
-		Cfg:                cfg,
-		ServiceCtx:         serviceCtx,
-		ScanCtx:            opts.ScanCtx,
-		WaitForMediaReady:  opts.WaitForMediaReady,
-		AcquireMediaLaunch: opts.AcquireMediaLaunch,
-		RecordMediaStop:    opts.RecordMediaStop,
-		StopSeq:            opts.StopSeq,
-		SkipMediaLaunch:    opts.SkipMediaLaunch,
-		AdmitLaunch:        opts.AdmitLaunch,
-		AdmitMediaInstall:  opts.AdmitMediaInstall,
-		SystemPermitted:    opts.SystemPermitted,
-		PrepareMediaLaunch: opts.PrepareMediaLaunch,
-		BeforeExit:         opts.BeforeExit,
-		RefreshOwnedDeck:   opts.RefreshOwnedDeck,
-		BackgroundMedia:    opts.BackgroundMedia,
-		ActiveMedia:        opts.ActiveMedia,
-		Library:            opts.Library,
-		PlaylistMemory:     opts.PlaylistMemory,
-		PlaybackManager:    opts.PlaybackManager,
-		LauncherCache:      helpers.GlobalLauncherCache,
-		Launchers:          &platforms.LauncherSnapshot{},
-		UI:                 opts.UI,
-		Playlist:           plsc,
-		Source:             token.Source,
-		PathRoot:           token.PathRoot,
-		// A ZapLink resolves one card command into a whole script, so the
-		// count on the card understates what this token runs. Commands that
-		// insist on running alone have to see the expanded total.
-		TotalCommands:   totalCmds + len(newCmds),
-		CurrentIndex:    currentIndex,
-		Unsafe:          unsafe,
-		AllowedCommands: token.AllowedCommands,
-		Database:        db,
-		ExprEnv:         exprEnv,
-		SpendExpansion:  expansions.Spend,
-	}
-
-	if opts.LauncherManager != nil {
-		env.LauncherCtx = opts.LauncherManager.GetContext()
-		env.LaunchInProgress = opts.LauncherManager.Launching
-		if token.Source == tokens.SourcePlaylist {
-			env.LaunchInProgress = opts.LauncherManager.LockHeld
-		}
-	}
-
 	cmdFn, ok := lookupCmd(cmd.Name)
 	if !ok {
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrUnknownCommand, cmd.Name)
@@ -877,6 +857,65 @@ func RunCommand(
 	if token.AllowedCommands.Guarded() && opts.GuardPermits != nil && !opts.GuardPermits(cmd.Name) {
 		log.Warn().Str("command", cmd.Name).Msg("command is not permitted while the device is locked")
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
+	}
+
+	// The credit is taken only for a command that may run, and before
+	// anything the command does.
+	if creditErr := takeCredit(&cmd, unsafe, opts); creditErr != nil {
+		return platforms.CmdResult{}, creditErr
+	}
+	if opts.BeforeCommand != nil {
+		if beforeErr := opts.BeforeCommand(); beforeErr != nil {
+			return platforms.CmdResult{}, beforeErr
+		}
+	}
+
+	env := platforms.CmdEnv{
+		Cmd:                cmd,
+		Cfg:                cfg,
+		ServiceCtx:         serviceCtx,
+		ScanCtx:            opts.ScanCtx,
+		WaitForMediaReady:  opts.WaitForMediaReady,
+		AcquireMediaLaunch: opts.AcquireMediaLaunch,
+		RecordMediaStop:    opts.RecordMediaStop,
+		StopSeq:            opts.StopSeq,
+		SkipMediaLaunch:    opts.SkipMediaLaunch,
+		AdmitLaunch:        opts.AdmitLaunch,
+		AdmitMediaInstall:  opts.AdmitMediaInstall,
+		SystemPermitted:    opts.SystemPermitted,
+		PrepareMediaLaunch: opts.PrepareMediaLaunch,
+		BeforeExit:         opts.BeforeExit,
+		RefreshOwnedDeck:   opts.RefreshOwnedDeck,
+		BackgroundMedia:    opts.BackgroundMedia,
+		ActiveMedia:        opts.ActiveMedia,
+		Library:            opts.Library,
+		PlaylistMemory:     opts.PlaylistMemory,
+		CardMemory:         opts.CardMemory,
+		PlaybackManager:    opts.PlaybackManager,
+		LauncherCache:      helpers.GlobalLauncherCache,
+		Launchers:          &platforms.LauncherSnapshot{},
+		UI:                 opts.UI,
+		Playlist:           plsc,
+		Source:             token.Source,
+		PathRoot:           token.PathRoot,
+		// A ZapLink resolves one card command into a whole script, so the
+		// count on the card understates what this token runs. Commands that
+		// insist on running alone have to see the expanded total.
+		TotalCommands:   totalCmds + len(newCmds),
+		CurrentIndex:    currentIndex,
+		Unsafe:          unsafe,
+		AllowedCommands: token.AllowedCommands,
+		Database:        db,
+		ExprEnv:         exprEnv,
+		SpendExpansion:  expansions.Spend,
+	}
+
+	if opts.LauncherManager != nil {
+		env.LauncherCtx = opts.LauncherManager.GetContext()
+		env.LaunchInProgress = opts.LauncherManager.Launching
+		if token.Source == tokens.SourcePlaylist {
+			env.LaunchInProgress = opts.LauncherManager.LockHeld
+		}
 	}
 
 	// A ZapLink may replace a deferred launch with a different command kind.

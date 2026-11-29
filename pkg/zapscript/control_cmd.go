@@ -181,14 +181,14 @@ func controlLauncherID(env *platforms.CmdEnv, slot string) (string, error) {
 }
 
 // controlArgs builds the control params from the advanced args. The global
-// "when" key is dropped, and a slot argument that routed the command is
+// "when" and "credits" keys are dropped, and a slot argument that routed the command is
 // passed on only to native audio, which plays both slots and needs to know
 // which one to act on.
 func controlArgs(env *platforms.CmdEnv, launcherID, slot string, routed bool) map[string]string {
 	raw := env.Cmd.AdvArgs.Raw()
 	args := make(map[string]string, len(raw))
 	for k, v := range raw {
-		if k == string(zapscript.KeyWhen) {
+		if k == string(zapscript.KeyWhen) || k == string(zapscript.KeyCredits) {
 			continue
 		}
 		if routed && k == string(zapscript.KeySlot) {

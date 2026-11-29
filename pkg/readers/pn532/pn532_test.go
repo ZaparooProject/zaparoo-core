@@ -25,6 +25,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	pn533 "github.com/ZaparooProject/go-pn532"
 	"github.com/ZaparooProject/go-pn532/detection"
@@ -32,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
@@ -461,15 +463,32 @@ func TestRefreshFailedProbes(t *testing.T) {
 
 	t.Run("device unchanged", func(t *testing.T) {
 		stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "node-a"})
+		clock := stubProbeClock(t)
 
 		probeStateMu.Lock()
 		defer probeStateMu.Unlock()
 		failedProbePaths = map[string]failedProbeEntry{
-			"/dev/ttyUSB0": {nodeID: "node-a"},
+			"/dev/ttyUSB0": {nodeID: "node-a", retryAt: clock.Now().Add(failedProbeRetry)},
 		}
+		clock.Advance(failedProbeRetry - time.Second)
 		refreshFailedProbes()
 		assert.Contains(t, failedProbePaths, "/dev/ttyUSB0",
 			"entry should persist while the device file is the same one")
+	})
+
+	t.Run("retry due", func(t *testing.T) {
+		stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "node-a"})
+		clock := stubProbeClock(t)
+
+		probeStateMu.Lock()
+		defer probeStateMu.Unlock()
+		failedProbePaths = map[string]failedProbeEntry{
+			"/dev/ttyUSB0": {nodeID: "node-a", retryAt: clock.Now().Add(failedProbeRetry)},
+		}
+		clock.Advance(failedProbeRetry)
+		refreshFailedProbes()
+		assert.Empty(t, failedProbePaths,
+			"a PN532 that missed one probe is probed again once the retry is due")
 	})
 
 	t.Run("device changed", func(t *testing.T) {
@@ -484,6 +503,16 @@ func TestRefreshFailedProbes(t *testing.T) {
 		assert.Empty(t, failedProbePaths,
 			"entry should be removed when the device file was recreated (device was swapped)")
 	})
+}
+
+// stubProbeClock replaces the probe clock with a fake one.
+func stubProbeClock(t *testing.T) *clockwork.FakeClock {
+	t.Helper()
+	orig := probeClock
+	t.Cleanup(func() { probeClock = orig })
+	clock := clockwork.NewFakeClock()
+	probeClock = clock
+	return clock
 }
 
 // stubProbeNodeID replaces the device file identity lookup with a fixed

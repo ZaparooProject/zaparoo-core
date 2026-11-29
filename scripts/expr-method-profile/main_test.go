@@ -109,6 +109,19 @@ func TestEnvironmentGateRejectsUnboundedValues(t *testing.T) {
 	}
 }
 
+func TestEnvironmentGateAcceptsOnlyAuditedContainers(t *testing.T) {
+	t.Parallel()
+	memory := reflect.TypeFor[map[string]any]()
+	var schema []string
+	require.NoError(t, environmentSchema(memory, "zapscript.ArgExprEnv.Memory", &schema))
+	require.Equal(t, []string{"zapscript.ArgExprEnv.Memory:map[string]interface {}"}, schema)
+
+	require.Error(t, environmentSchema(memory, "zapscript.ArgExprEnv.Other", &schema),
+		"the audit covers one path, not every map of its type")
+	require.Error(t, environmentSchema(reflect.TypeFor[map[string]string](), "zapscript.ArgExprEnv.Memory", &schema),
+		"the audit covers one type at its path")
+}
+
 func TestCheckRejectsDriftWithoutRewriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile.json")
 	if err := output(path, []byte("reviewed"), false); err != nil {

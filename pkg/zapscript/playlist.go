@@ -811,11 +811,13 @@ func applyRotation(pl platforms.Platform, pls *playlists.Playlist, r *rotationAr
 }
 
 // rotationOnlyArgs are the advanced arguments that turn launch.random into a
-// playlist.
+// playlist. Credits go with them: the scan that starts the rotation pays, and
+// the items it rolls later have no card to take a credit from.
 var rotationOnlyArgs = map[string]struct{}{
 	string(zapscript.KeyAdvance):   {},
 	string(zapscript.KeyIdle):      {},
 	string(zapscript.KeyCountdown): {},
+	string(zapscript.KeyCredits):   {},
 }
 
 // isRandomRotation reports whether cmd is a launch.random that makes a

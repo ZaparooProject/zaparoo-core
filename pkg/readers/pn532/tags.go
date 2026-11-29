@@ -46,28 +46,38 @@ func (*Reader) convertTagType(tagType pn532.TagType) string {
 	}
 }
 
+// tagRead is what readTag got from a tag. err is set when the tag could not
+// be read, usually because it left the field partway through; the other
+// fields are still what could be read. A blank tag is not a failure.
+type tagRead struct {
+	err       error
+	tokenType string
+	text      string
+	data      []byte
+}
+
 // readTag returns what a newly detected tag holds, as a token carries it.
 //
 // go-pn532 reads the NDEF message. The shared tag layer then decides what
 // kind of token the tag is and supplies its memory, so a tag gives the same
 // token here as on any other reader.
-func (r *Reader) readTag(ctx context.Context, detectedTag *pn532.DetectedTag) (tokenType, text string, data []byte) {
-	tokenType = r.convertTagType(detectedTag.Type)
+func (r *Reader) readTag(ctx context.Context, detectedTag *pn532.DetectedTag) tagRead {
+	tokenType := r.convertTagType(detectedTag.Type)
 	if detectedTag.Type == pn532.TagTypeFeliCa {
 		// FeliCa cards, such as arcade access cards, are mapped by their IDm.
 		// go-pn532 cannot read NDEF from them.
-		return tokenType, "", nil
+		return tagRead{tokenType: tokenType}
 	}
 	if r.tagOps == nil {
 		log.Debug().Str("uid", detectedTag.UID).Msg("tagOps not available, reporting tag by UID")
-		return tokenType, "", nil
+		return tagRead{tokenType: tokenType}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, ndefReadTimeout)
 	defer cancel()
 
-	msg := r.readNDEFMessage(ctx, detectedTag)
-	text = nfctag.TextFromMessage(msg)
+	msg, readErr := r.readNDEFMessage(ctx, detectedTag)
+	text := nfctag.TextFromMessage(msg)
 	if msg != nil && len(msg.Records) > 0 && text == "" {
 		log.Warn().
 			Str("uid", detectedTag.UID).
@@ -78,17 +88,22 @@ func (r *Reader) readTag(ctx context.Context, detectedTag *pn532.DetectedTag) (t
 
 	kind := r.memoryKind(detectedTag.Type, msg)
 	if kind == nfctag.KindUnknown {
-		return tokenType, text, nil
+		return tagRead{tokenType: tokenType, text: text, err: readErr}
 	}
 	res, err := readMemory(ctx, r.tagOps, kind, detectedTag.UIDBytes)
 	if err != nil {
 		log.Debug().Err(err).Str("uid", detectedTag.UID).Msg("could not read tag memory")
+		// Memory is what tells a toy from a plain tag, so it only counts as
+		// a failed read when there is no text to go on either.
+		if readErr == nil && text == "" {
+			readErr = fmt.Errorf("read tag memory: %w", err)
+		}
 	}
 	if res.Type == tokens.TypeAmiibo || res.Type == tokens.TypeLegoDimensions {
 		// A toy's contents are not ZapScript. They stay available in Data.
-		return res.Type, "", res.Data
+		return tagRead{tokenType: res.Type, data: res.Data, err: readErr}
 	}
-	return tokenType, text, res.Data
+	return tagRead{tokenType: tokenType, text: text, data: res.Data, err: readErr}
 }
 
 // memoryKind returns the tag kind to read memory as, or KindUnknown to skip.
@@ -115,9 +130,9 @@ func (r *Reader) memoryKind(tagType pn532.TagType, msg *pn532.NDEFMessage) nfcta
 	}
 }
 
-// readNDEFMessage reads the tag's NDEF message through go-pn532, or returns
-// nil when the tag has none or could not be read.
-func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.DetectedTag) *pn532.NDEFMessage {
+// readNDEFMessage reads the tag's NDEF message through go-pn532. A tag with
+// no message gives an empty one or nil, with no error.
+func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.DetectedTag) (*pn532.NDEFMessage, error) {
 	// Initialize tagops from the already-detected tag.
 	// We use InitFromDetectedTag instead of DetectTag because the polling loop
 	// already detected the tag via InListPassiveTarget. Calling DetectTag would
@@ -133,7 +148,7 @@ func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.Detecte
 			Str("uid", detectedTag.UID).
 			Str("tagType", string(detectedTag.Type)).
 			Msg("failed to initialize tag for NDEF reading")
-		return nil
+		return nil, fmt.Errorf("init tag: %w", err)
 	}
 
 	r.logTagInfo(detectedTag)
@@ -144,7 +159,7 @@ func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.Detecte
 			Str("uid", detectedTag.UID).
 			Str("tagType", string(detectedTag.Type)).
 			Msg("failed to read NDEF data from tag")
-		return nil
+		return nil, fmt.Errorf("read NDEF: %w", err)
 	}
 
 	if ndefMessage == nil || len(ndefMessage.Records) == 0 {
@@ -154,7 +169,7 @@ func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.Detecte
 			Bool("messageNil", ndefMessage == nil).
 			Msg("tag has no NDEF records - may be blank or incompatible format")
 	}
-	return ndefMessage
+	return ndefMessage, nil
 }
 
 const classic1KSectors = 16

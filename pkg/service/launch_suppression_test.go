@@ -20,6 +20,7 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
@@ -31,10 +32,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -466,4 +469,38 @@ func TestLaunchMatchesActive(t *testing.T) {
 		models.NewActiveMedia("Audio", "Audio", path, "Track", "audio"),
 		platforms.ResolvedLaunch{Path: path},
 	), "audio repeat workflows are unaffected")
+}
+
+type writableCardReader struct{ *mocks.MockReader }
+
+func (writableCardReader) Capabilities() []readers.Capability {
+	return []readers.Capability{readers.CapabilityRemovable, readers.CapabilityWrite}
+}
+
+func (writableCardReader) WriteTarget(
+	_ context.Context, _ string, _ readers.WriteOptions,
+) (*tokens.Token, error) {
+	return nil, nil //nolint:nilnil // no token to report back
+}
+
+// A launch marked ?credits does nothing, not even its before_media_start
+// hook, until the card has paid.
+func TestCredits_HookRunsOnlyOnceTheCardHasPaid(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, "hold", 0)
+	r, ok := env.st.GetReader(testReaderID)
+	require.True(t, ok)
+	mockReader, ok := r.(*mocks.MockReader)
+	require.True(t, ok)
+	env.st.SetReader(writableCardReader{mockReader})
+	path := env.gamePath("game.rom")
+	require.NoError(t, env.cfg.LoadTOML("[launchers]\nbefore_media_start = \"**input.keyboard:x\""))
+
+	err := waitCompletion(t, env.scanWithCompletion(t, "card", path+"?credits||$credits=0"))
+	require.ErrorIs(t, err, cardmemory.ErrNoCredits)
+	assert.Empty(t, env.keyboardCh, "no credit, so the hook must not run")
+
+	require.NoError(t, waitCompletion(t, env.scanWithCompletion(t, "card2", path+"?credits||$credits=1")))
+	assert.Equal(t, path, env.waitForLaunch(t))
+	assert.Len(t, env.keyboardCh, 1)
 }
