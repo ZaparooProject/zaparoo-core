@@ -23,6 +23,7 @@ import (
 	"crypto/aes"
 	"crypto/sha1" //nolint:gosec // test mirrors the figures' key derivation
 	"encoding/binary"
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,6 +97,23 @@ func TestDecodeSkylander(t *testing.T) {
 		assert.Equal(t, int64(0x7777), got[TraitVariant])
 	})
 
+	t.Run("unlisted variant of a figure with no 0000 row", func(t *testing.T) {
+		t.Parallel()
+		got := DecodeSkylander(block(112, 0x7777))
+		assert.Equal(t, map[string]any{
+			TraitToy: ToySkylanders, TraitSkylanderID: int64(112), TraitVariant: int64(0x7777),
+			TraitName: "Tree Rex", TraitCharacter: "Tree Rex", TraitGame: "Giants",
+			TraitElement: "Life", TraitType: "Giant",
+		}, got)
+	})
+
+	t.Run("character drops every variant label", func(t *testing.T) {
+		t.Parallel()
+		got := DecodeSkylander(block(1001, 0x2403))
+		assert.Equal(t, "Free Ranger (Legendary) (Bottom)", got[TraitName])
+		assert.Equal(t, "Free Ranger", got[TraitCharacter])
+	})
+
 	t.Run("items have no character", func(t *testing.T) {
 		t.Parallel()
 		got := DecodeSkylander(block(3500, 0x4000))
@@ -157,6 +175,14 @@ func TestDecodeDimensions(t *testing.T) {
 		}, DecodeDimensions(uid, pages))
 	})
 
+	t.Run("variant figure names its character", func(t *testing.T) {
+		t.Parallel()
+		plain := []byte{69, 0, 0, 0, 69, 0, 0, 0}
+		got := DecodeDimensions(uid, dimensionsEncrypt(plain, dimensionsFigureKey(uid)))
+		assert.Equal(t, "Excalibur Batman", got[TraitName])
+		assert.Equal(t, "Batman", got[TraitCharacter])
+	})
+
 	t.Run("vehicle ID is plain", func(t *testing.T) {
 		t.Parallel()
 		pages := []byte{0xE8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
@@ -178,10 +204,17 @@ func TestDecodeDimensions(t *testing.T) {
 	assert.Nil(t, DecodeDimensions(uid, make([]byte, 4)))
 }
 
-// infinityBlock builds block 1 of a figure the way the game writes it.
+// dolphinInfinityConstant is SHA1_CONSTANT from Dolphin's Infinity.cpp, less
+// its trailing zero. Dolphin hashes it, then the UID, for the AES key.
+var dolphinInfinityConstant = []byte{
+	0xAF, 0x62, 0xD2, 0xEC, 0x04, 0x91, 0x96, 0x8C, 0xC5, 0x2A, 0x1A, 0x71, 0x65, 0xF8, 0x65, 0xFE,
+	0x28, 0x63, 0x29, 0x20, 0x44, 0x69, 0x73, 0x6E, 0x65, 0x79, 0x20, 0x32, 0x30, 0x31, 0x33,
+}
+
+// infinityBlock builds block 1 of a figure the way Dolphin writes it.
 func infinityBlock(t *testing.T, uid []byte, number uint32) []byte {
 	t.Helper()
-	input := append(append(append([]byte{}, infinityDataPrefix...), uid...), infinityHashSuffix...)
+	input := append(append([]byte{}, dolphinInfinityConstant...), uid...)
 	h := sha1.Sum(input) //nolint:gosec // see import
 	var key [16]byte
 	for i := range 4 {
@@ -216,6 +249,14 @@ func TestDecodeInfinity(t *testing.T) {
 			},
 		},
 		{
+			name: "variant figure drops its label from the character", number: 0x0F425E,
+			want: map[string]any{
+				TraitToy: ToyDisneyInfinity, TraitInfinityID: int64(0x0F425E), TraitType: "Figure",
+				TraitSeries: "The Incredibles", TraitName: "Mr. Incredible (Crystal)",
+				TraitCharacter: "Mr. Incredible",
+			},
+		},
+		{
 			name: "play set spanning franchises", number: 0x1E8481,
 			want: map[string]any{
 				TraitToy: ToyDisneyInfinity, TraitInfinityID: int64(0x1E8481), TraitType: "Play Set",
@@ -242,6 +283,12 @@ func TestDecodeInfinity(t *testing.T) {
 			assert.Equal(t, tt.want, DecodeInfinity(uid, infinityBlock(t, uid, tt.number)))
 		})
 	}
+
+	// Computed outside this package from Dolphin's layout, so a key built in
+	// the wrong order cannot also build the fixture.
+	block, err := hex.DecodeString("0ab8ecb38b805e3a68a4349e10e6b6c1")
+	require.NoError(t, err)
+	assert.Equal(t, "Mr. Incredible", DecodeInfinity(uid, block)[TraitName])
 
 	assert.Nil(t, DecodeInfinity(uid[:4], make([]byte, 16)))
 }

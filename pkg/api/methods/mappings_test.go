@@ -313,3 +313,30 @@ func TestHandleUpdateMapping_RejectsInvalidTraits(t *testing.T) {
 	require.Error(t, err, "the fixture's pattern is not traits")
 	mockUserDB.AssertNotCalled(t, "UpdateMapping", mock.Anything, mock.Anything)
 }
+
+// A traits mapping's pattern is ZapScript, so setting only its match to regex
+// keeps the stored pattern rather than asking for a regex one.
+func TestHandleUpdateMapping_RegexMatchOnStoredTraits(t *testing.T) {
+	t.Parallel()
+
+	stored := dbMappingFixture()
+	stored.Type = userdb.MappingTypeTraits
+	stored.Pattern = "#name=[Mario,Luigi]"
+	mockUserDB := helpers.NewMockUserDBI()
+	mockUserDB.On("GetMapping", int64(7)).Return(stored, nil)
+	mockUserDB.On("UpdateMapping", int64(7), mock.Anything).Return(nil)
+
+	match := userdb.MatchTypeRegex
+	params, err := json.Marshal(models.UpdateMappingParams{ID: 7, Match: &match})
+	require.NoError(t, err)
+
+	env := requests.RequestEnv{
+		Context:  context.Background(),
+		Database: &database.Database{UserDB: mockUserDB},
+		Params:   params,
+	}
+
+	_, err = HandleUpdateMapping(env)
+	require.NoError(t, err)
+	mockUserDB.AssertCalled(t, "UpdateMapping", int64(7), mock.Anything)
+}

@@ -118,6 +118,9 @@ func traitMatches(key string, want, have any) bool {
 // compares as text without case. Any other text compares by its slug, so
 // "Super Smash Bros." matches "super smash bros".
 func traitValueMatches(key string, want, have any) bool {
+	if _, isID := toys.IDTraits[key]; isID {
+		return idTraitMatches(want, have)
+	}
 	wantNum, wantIsNum := traitNumber(want)
 	haveNum, haveIsNum := traitNumber(have)
 	if wantIsNum && haveIsNum {
@@ -125,9 +128,6 @@ func traitValueMatches(key string, want, have any) bool {
 	}
 
 	wantStr, haveStr := traitString(want), traitString(have)
-	if _, isID := toys.IDTraits[key]; isID {
-		return strings.EqualFold(wantStr, haveStr)
-	}
 	if _, wantIsBool := want.(bool); wantIsBool {
 		return strings.EqualFold(wantStr, haveStr)
 	}
@@ -137,6 +137,38 @@ func traitValueMatches(key string, want, have any) bool {
 		return strings.EqualFold(strings.TrimSpace(wantStr), strings.TrimSpace(haveStr))
 	}
 	return wantSlug == haveSlug
+}
+
+// idTraitMatches compares identifiers exactly: text against text ignoring
+// case, otherwise as whole numbers. "2.0" is not ID 2.
+func idTraitMatches(want, have any) bool {
+	wantStr, wantIsStr := want.(string)
+	haveStr, haveIsStr := have.(string)
+	if wantIsStr && haveIsStr {
+		return strings.EqualFold(strings.TrimSpace(wantStr), strings.TrimSpace(haveStr))
+	}
+	wantInt, wantIsInt := traitInteger(want)
+	haveInt, haveIsInt := traitInteger(have)
+	return wantIsInt && haveIsInt && wantInt == haveInt
+}
+
+func traitInteger(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case string:
+		n = strings.TrimSpace(n)
+		digits := strings.TrimPrefix(n, "-")
+		if digits == "" || strings.Trim(digits, "0123456789") != "" {
+			return 0, false
+		}
+		i, err := strconv.ParseInt(n, 10, 64)
+		return i, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func traitNumber(v any) (float64, bool) {

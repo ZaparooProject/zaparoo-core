@@ -33,7 +33,8 @@ const InfinityBlock = 1
 // infinityUIDLen is the length of the UID the figure's keys derive from.
 const infinityUIDLen = 7
 
-// infinityHashSuffix ends the hashed input for both keys: "(c) Disney 2013".
+// infinityHashSuffix is "(c) Disney 2013". The sector key hashes it after the
+// UID; the AES key hashes it before.
 var infinityHashSuffix = []byte{
 	0x28, 0x63, 0x29, 0x20, 0x44, 0x69, 0x73, 0x6E,
 	0x65, 0x79, 0x20, 0x32, 0x30, 0x31, 0x33,
@@ -52,11 +53,23 @@ var infinityDataPrefix = []byte{
 	0xC5, 0x2A, 0x1A, 0x71, 0x65, 0xF8, 0x65, 0xFE,
 }
 
-func infinityHash(prefix, uid []byte) [sha1.Size]byte {
-	input := make([]byte, 0, len(prefix)+len(uid)+len(infinityHashSuffix))
-	input = append(input, prefix...)
+// infinitySectorHash hashes the prefix, the UID, then the suffix, as
+// Proxmark3 derives the sector key.
+func infinitySectorHash(uid []byte) [sha1.Size]byte {
+	input := make([]byte, 0, len(infinitySectorPrefix)+len(uid)+len(infinityHashSuffix))
+	input = append(input, infinitySectorPrefix...)
 	input = append(input, uid...)
 	input = append(input, infinityHashSuffix...)
+	return sha1.Sum(input) //nolint:gosec // see import
+}
+
+// infinityDataHash hashes the prefix, the suffix, then the UID, as Dolphin
+// derives the AES key for the data blocks.
+func infinityDataHash(uid []byte) [sha1.Size]byte {
+	input := make([]byte, 0, len(infinityDataPrefix)+len(infinityHashSuffix)+len(uid))
+	input = append(input, infinityDataPrefix...)
+	input = append(input, infinityHashSuffix...)
+	input = append(input, uid...)
 	return sha1.Sum(input) //nolint:gosec // see import
 }
 
@@ -67,7 +80,7 @@ func InfinityKey(uid []byte) (key [6]byte, ok bool) {
 	if len(uid) != infinityUIDLen {
 		return key, false
 	}
-	h := infinityHash(infinitySectorPrefix, uid)
+	h := infinitySectorHash(uid)
 	return [6]byte{h[3], h[2], h[1], h[0], h[7], h[6]}, true
 }
 
@@ -78,7 +91,7 @@ func DecodeInfinity(uid, block []byte) map[string]any {
 	if len(uid) != infinityUIDLen || len(block) < aes.BlockSize {
 		return nil
 	}
-	h := infinityHash(infinityDataPrefix, uid)
+	h := infinityDataHash(uid)
 	// The key is the hash's first 16 bytes with each 4-byte word reversed.
 	var key [aes.BlockSize]byte
 	for i := range key {
@@ -107,7 +120,7 @@ func DecodeInfinity(uid, block []byte) map[string]any {
 	setName(traits, TraitSeries, series)
 	setName(traits, TraitName, name)
 	if traits[TraitType] == infinityFigure {
-		setName(traits, TraitCharacter, name)
+		setName(traits, TraitCharacter, baseName(name))
 	}
 	return traits
 }

@@ -126,24 +126,25 @@ func readClassic(ctx context.Context, tag *Tag) (Result, error) {
 	// A Skylander keeps its sectors under keys of its own, so the NDEF read
 	// finds nothing. The figure is only looked for then, which keeps the
 	// probe off every tag Zaparoo wrote.
-	if toy, found := probeSkylander(ctx, tag, auth); found {
-		return toy, nil
+	if toy, found, probeErr := probeSkylander(ctx, tag, auth); found {
+		return toy, probeErr
 	}
 	return res, err
 }
 
 // probeSkylander reads block 1 of a Skylanders figure. found is false when
 // sector 0 does not open with the Skylanders key, which leaves the tag usable
-// under the Authenticator contract.
-func probeSkylander(ctx context.Context, tag *Tag, auth Authenticator) (res Result, found bool) {
+// under the Authenticator contract. A figure whose block 1 then fails to read
+// is still found, with the read error.
+func probeSkylander(ctx context.Context, tag *Tag, auth Authenticator) (res Result, found bool, err error) {
 	if !opens(ctx, auth, toys.SkylandersBlock, toys.SkylandersKeyA) {
-		return Result{}, false
+		return Result{}, false, nil
 	}
 	block, err := readBlock(ctx, tag.IO, toys.SkylandersBlock)
 	if err != nil {
-		return Result{}, false
+		return Result{Type: tokens.TypeSkylanders}, true, err
 	}
-	return Result{Type: tokens.TypeSkylanders, Data: block, Traits: toys.DecodeSkylander(block)}, true
+	return Result{Type: tokens.TypeSkylanders, Data: block, Traits: toys.DecodeSkylander(block)}, true, nil
 }
 
 // opens reports whether key A opens the sector holding block. A figure that

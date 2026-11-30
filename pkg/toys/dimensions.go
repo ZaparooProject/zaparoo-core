@@ -39,6 +39,13 @@ const dimensionsUIDLen = 7
 // page 36 means the page holds a vehicle or gadget ID in plain text.
 const dimensionsMaxCharacter = 1000
 
+// dimensionsVariants names the character of the figures the table names as a
+// variant of one.
+var dimensionsVariants = map[uint32]string{
+	69:  "Batman",    // Excalibur Batman
+	769: "Supergirl", // Supergirl Red Lantern
+}
+
 // dimensionsKeyConstant is mixed with the UID to derive a character's key.
 var dimensionsKeyConstant = [17]byte{
 	0xB7, 0xD5, 0xD7, 0xE6, 0xE7, 0xBA, 0x3C, 0xA8,
@@ -62,7 +69,11 @@ func DecodeDimensions(uid, pages []byte) map[string]any {
 		traits[TraitType] = "Character"
 		if fields, ok := lookup("dimensions", strconv.FormatUint(uint64(id), 10)); ok {
 			setName(traits, TraitName, field(fields, 0))
-			setName(traits, TraitCharacter, field(fields, 0))
+			character := field(fields, 0)
+			if base, ok := dimensionsVariants[id]; ok {
+				character = base
+			}
+			setName(traits, TraitCharacter, character)
 		}
 		return traits
 	}

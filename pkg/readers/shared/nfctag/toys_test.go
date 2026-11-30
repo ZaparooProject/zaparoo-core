@@ -24,6 +24,7 @@ package nfctag_test
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
@@ -114,6 +115,31 @@ func TestReadClassic_Skylander(t *testing.T) {
 	assert.Equal(t, sim.Blocks[1], res.Data)
 	assert.Equal(t, "Whirlwind (Polar)", res.Traits[toys.TraitName])
 	assert.Equal(t, int64(0), res.Traits[toys.TraitSkylanderID])
+}
+
+// failingRead is a tag whose block reads fail after authentication succeeds.
+type failingRead struct {
+	*tagsim.Classic
+}
+
+var errReadFailed = errors.New("read failed")
+
+func (failingRead) ReadBlock(context.Context, int) ([]byte, error) {
+	return nil, errReadFailed
+}
+
+func TestReadClassic_SkylanderReadFails(t *testing.T) {
+	t.Parallel()
+	sim := skylanderTag(0, 0x1C02)
+	tag := &nfctag.Tag{IO: failingRead{sim}, UID: sim.UID(), Kind: nfctag.KindClassic1K}
+
+	res, err := nfctag.Read(context.Background(), tag)
+	require.ErrorIs(t, err, errReadFailed)
+	assert.Equal(t, nfctag.Result{Type: tokens.TypeSkylanders}, res)
+
+	res, err = nfctag.ReadToy(context.Background(), tag)
+	require.ErrorIs(t, err, errReadFailed)
+	assert.Equal(t, nfctag.Result{Type: tokens.TypeSkylanders}, res)
 }
 
 func TestReadClassic_NDEFTagIsNotProbed(t *testing.T) {

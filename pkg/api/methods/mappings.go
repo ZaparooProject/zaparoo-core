@@ -214,18 +214,6 @@ func HandleUpdateMapping(env requests.RequestEnv) (any, error) {
 		}
 	}
 
-	// validate regex pattern compiles if match type is regex. A traits
-	// pattern is checked once the mapping is put together below.
-	toTraits := params.Type != nil && *params.Type == userdb.MappingTypeTraits
-	if !toTraits && params.Match != nil && *params.Match == userdb.MatchTypeRegex {
-		if params.Pattern == nil {
-			return nil, models.ClientErrf("pattern is required for regex match")
-		}
-		if err := validation.ValidateRegexPattern(*params.Pattern); err != nil {
-			return nil, models.ClientErrf("invalid pattern: %w", err)
-		}
-	}
-
 	oldMapping, err := env.Database.UserDB.GetMapping(int64(params.ID))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get mapping: %w", err)
@@ -260,9 +248,20 @@ func HandleUpdateMapping(env requests.RequestEnv) (any, error) {
 		newMapping.Override = *params.Override
 	}
 
-	if newMapping.Type == userdb.MappingTypeTraits {
+	// The mapping's type decides how its pattern is checked, and it may come
+	// from the stored mapping. A traits pattern is ZapScript and is never a
+	// regex; any other pattern must compile when the match is set to regex.
+	switch {
+	case newMapping.Type == userdb.MappingTypeTraits:
 		if _, traitsErr := userdb.ParseTraitsPattern(newMapping.Pattern); traitsErr != nil {
 			return nil, models.ClientErrf("invalid pattern: %w", traitsErr)
+		}
+	case params.Match != nil && *params.Match == userdb.MatchTypeRegex:
+		if params.Pattern == nil {
+			return nil, models.ClientErrf("pattern is required for regex match")
+		}
+		if regexErr := validation.ValidateRegexPattern(*params.Pattern); regexErr != nil {
+			return nil, models.ClientErrf("invalid pattern: %w", regexErr)
 		}
 	}
 

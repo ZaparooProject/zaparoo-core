@@ -409,3 +409,24 @@ func TestTapCarriesTraits(t *testing.T) {
 	traits["name"] = "Luigi"
 	assert.Equal(t, "Mario", s.Token.ReaderTraits["name"], "the token keeps its own copy")
 }
+
+func TestTapCopiesNestedTraits(t *testing.T) {
+	t.Parallel()
+	hub := NewHub()
+	d, err := hub.Add("r", DeviceOptions{})
+	require.NoError(t, err)
+	_, iq := newTestReader(t, hub, "r")
+
+	tags := []any{"red", "plumber"}
+	extra := map[string]any{"colour": "red"}
+	_, err = d.Tap(&Tag{Type: "Amiibo", Traits: map[string]any{"tags": tags, "extra": extra}}, 0)
+	require.NoError(t, err)
+
+	s := nextScan(t, iq)
+	require.NotNil(t, s.Token)
+
+	tags[0] = "green"
+	extra["colour"] = "green"
+	assert.Equal(t, []any{"red", "plumber"}, s.Token.ReaderTraits["tags"])
+	assert.Equal(t, map[string]any{"colour": "red"}, s.Token.ReaderTraits["extra"])
+}

@@ -33,7 +33,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -790,7 +789,35 @@ func (r *Reader) token(t *Tag) *tokens.Token {
 		ScanTime:     time.Now(),
 		Source:       tokens.SourceReader,
 		ReaderID:     r.ReaderID(),
-		ReaderTraits: maps.Clone(t.Traits),
+		ReaderTraits: cloneTraits(t.Traits),
+	}
+}
+
+// cloneTraits copies traits down through nested slices and maps, so a test
+// that changes its Tag after a tap cannot change the token.
+func cloneTraits(traits map[string]any) map[string]any {
+	if traits == nil {
+		return nil
+	}
+	out := make(map[string]any, len(traits))
+	for key, value := range traits {
+		out[key] = cloneTraitValue(value)
+	}
+	return out
+}
+
+func cloneTraitValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		return cloneTraits(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = cloneTraitValue(item)
+		}
+		return out
+	default:
+		return v
 	}
 }
 

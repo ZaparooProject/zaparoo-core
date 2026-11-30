@@ -75,6 +75,22 @@ func TestMatchesTraits(t *testing.T) {
 			traits: map[string]any{"amiibo_id": "00000000000001e5"}, want: false,
 		},
 		{
+			name: "ID text is not a decimal number", pattern: `#amiibo_id="2.0"`,
+			traits: mario, want: false,
+		},
+		{
+			name: "ID is not a fraction", pattern: "#skylander_id=112.0",
+			traits: map[string]any{"skylander_id": int64(112)}, want: false,
+		},
+		{
+			name: "numeric ID matches", pattern: "#skylander_id=112",
+			traits: map[string]any{"skylander_id": int64(112)}, want: true,
+		},
+		{
+			name: "numeric ID matches quoted digits", pattern: `#skylander_id="112"`,
+			traits: map[string]any{"skylander_id": int64(112)}, want: true,
+		},
+		{
 			name: "ID is exact, not a slug", pattern: `#amiibo_id="0000-0000-0000-0002"`,
 			traits: mario, want: false,
 		},

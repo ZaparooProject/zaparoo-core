@@ -159,8 +159,8 @@ func ReadToy(ctx context.Context, tag *Tag) (Result, error) {
 		if !ok {
 			return Result{Type: tokens.TypeMifare}, errNoAuthenticator
 		}
-		if res, found := probeSkylander(ctx, tag, auth); found {
-			return res, nil
+		if res, found, err := probeSkylander(ctx, tag, auth); found {
+			return res, err
 		}
 		return Result{Type: tokens.TypeMifare}, nil
 	case KindType2, KindClassicMini, KindUnknown:

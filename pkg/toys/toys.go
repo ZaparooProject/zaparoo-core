@@ -115,6 +115,9 @@ func load() {
 	if err := scanner.Err(); err != nil {
 		log.Error().Err(err).Msg("toy names table truncated")
 	}
+	if table, ok := tables["skylander"]; ok {
+		addSkylanderBases(table)
+	}
 }
 
 // lookup returns a table row's fields after the key. The first call loads

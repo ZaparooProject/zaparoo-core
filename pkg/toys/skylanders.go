@@ -22,6 +22,7 @@ package toys
 import (
 	"encoding/binary"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -61,8 +62,8 @@ func DecodeSkylander(block []byte) map[string]any {
 	fields, ok := lookup("skylander", fmt.Sprintf("%d:%04x", id, variant))
 	if !ok {
 		// A variant the table lacks is still the same figure line, so the
-		// base figure names it.
-		fields, ok = lookup("skylander", fmt.Sprintf("%d:%04x", id, 0))
+		// figure's base row names it.
+		fields, ok = lookup("skylander", fmt.Sprintf("%d:%s", id, skylanderBaseKey))
 	}
 	if !ok {
 		return traits
@@ -79,11 +80,54 @@ func DecodeSkylander(block []byte) map[string]any {
 	return traits
 }
 
-// baseName drops a trailing parenthesised variant: "Whirlwind (Polar)" is
-// "Whirlwind".
+// baseName drops trailing parenthesised variants: "Whirlwind (Polar)" is
+// "Whirlwind", and "Free Ranger (Legendary) (Bottom)" is "Free Ranger".
 func baseName(name string) string {
-	if i := strings.LastIndex(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
-		return name[:i]
+	for strings.HasSuffix(name, ")") {
+		i := strings.LastIndex(name, " (")
+		if i <= 0 {
+			break
+		}
+		name = name[:i]
 	}
 	return name
+}
+
+// skylanderBaseKey replaces the variant in the key of a figure's base row.
+const skylanderBaseKey = "base"
+
+// addSkylanderBases gives every figure ID a base row for variants the table
+// lacks. Not every ID has a variant 0000 row, so the base is that row when
+// there is one, else the lowest variant without a variant label, else the
+// lowest variant with its labels dropped.
+func addSkylanderBases(table map[string][]string) {
+	type row struct {
+		fields  []string
+		variant uint64
+	}
+	bases := make(map[string]row)
+	for key, fields := range table {
+		id, v, ok := strings.Cut(key, ":")
+		if !ok || v == skylanderBaseKey {
+			continue
+		}
+		variant, err := strconv.ParseUint(v, 16, 16)
+		if err != nil || len(fields) == 0 {
+			continue
+		}
+		plain := baseName(fields[0]) == fields[0]
+		current, seen := bases[id]
+		currentPlain := seen && baseName(current.fields[0]) == current.fields[0]
+		switch {
+		case !seen,
+			variant == 0,
+			current.variant != 0 && plain && !currentPlain,
+			current.variant != 0 && plain == currentPlain && variant < current.variant:
+			bases[id] = row{fields: fields, variant: variant}
+		}
+	}
+	for id, base := range bases {
+		fields := append([]string{baseName(base.fields[0])}, base.fields[1:]...)
+		table[id+":"+skylanderBaseKey] = fields
+	}
 }
