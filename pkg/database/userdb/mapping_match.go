@@ -47,32 +47,71 @@ type EnabledMappingsReader interface {
 	GetEnabledMappings() ([]database.Mapping, error)
 }
 
-// FindMapping returns the first mapping the token matches: enabled database
-// mappings first, then the mappings folder. Platform mappings are the
+// FindMapping returns the most specific mapping the token matches, from the
+// enabled database mappings and the mappings folder. Platform mappings are the
 // platform's own and are not checked here.
+//
+// The mapping type decides first: an ID mapping wins over a data mapping,
+// then a value mapping, then a traits mapping. Among traits mappings, the one
+// naming more traits wins. A tie goes to the first: database mappings before
+// the mappings folder, each in its own order.
 func FindMapping(udb EnabledMappingsReader, cfg *config.Instance, t *tokens.Token) (MappingMatch, bool) {
-	var ms []database.Mapping
+	var best MappingMatch
+	bestRank, bestKeys := -1, 0
+	consider := func(source string, m *database.Mapping) {
+		rank := mappingTypeRank(m.Type)
+		if rank < 0 || (bestRank >= 0 && rank > bestRank) {
+			return
+		}
+		keys := 0
+		if m.Type == MappingTypeTraits {
+			n, ok := traitsMatchKeys(m, t)
+			if !ok {
+				return
+			}
+			keys = n
+		} else if !MappingMatches(m, t) {
+			return
+		}
+		if bestRank < 0 || rank < bestRank || keys > bestKeys {
+			best = MappingMatch{Source: source, Mapping: *m}
+			bestRank, bestKeys = rank, keys
+		}
+	}
+
 	if udb != nil {
 		dbMappings, err := udb.GetEnabledMappings()
 		if err != nil {
 			log.Error().Err(err).Msgf("error getting db mappings")
 		}
-		ms = dbMappings
-	}
-	for i := range ms {
-		if MappingMatches(&ms[i], t) {
-			return MappingMatch{Source: MappingSourceDatabase, Mapping: ms[i]}, true
+		for i := range dbMappings {
+			consider(MappingSourceDatabase, &dbMappings[i])
 		}
 	}
 	if cfg != nil {
 		fileMappings := MappingsFromConfig(cfg)
 		for i := range fileMappings {
-			if MappingMatches(&fileMappings[i], t) {
-				return MappingMatch{Source: MappingSourceFile, Mapping: fileMappings[i]}, true
-			}
+			consider(MappingSourceFile, &fileMappings[i])
 		}
 	}
-	return MappingMatch{}, false
+	return best, bestRank >= 0
+}
+
+// mappingTypeRank orders mapping types from the most specific, or returns -1
+// for an unknown type.
+func mappingTypeRank(mappingType string) int {
+	switch mappingType {
+	case MappingTypeID:
+		return 0
+	case MappingTypeData:
+		return 1
+	case MappingTypeValue:
+		return 2
+	case MappingTypeTraits:
+		return 3
+	default:
+		return -1
+	}
 }
 
 // MappingMatches reports whether a mapping's pattern matches the part of the
@@ -85,6 +124,8 @@ func MappingMatches(m *database.Mapping, t *tokens.Token) bool {
 		return MatchesValue(m, t)
 	case MappingTypeData:
 		return MatchesData(m, t)
+	case MappingTypeTraits:
+		return MatchesTraits(m, t)
 	}
 	return false
 }

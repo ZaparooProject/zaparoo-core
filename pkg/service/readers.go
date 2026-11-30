@@ -722,6 +722,7 @@ func readerManager(
 		}
 		notifications.TokensStaged(svc.State.Notifications, models.TokenResponse{
 			Type: scan.Type, UID: scan.UID, Text: scan.Text, Data: scan.Data, ScanTime: scan.ScanTime,
+			Traits: scan.ReaderTraits,
 		})
 		path, enabled := svc.Config.PendingSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.PendingSound, "pending")
@@ -1022,6 +1023,7 @@ preprocessing:
 				Text:     stagedToken.Text,
 				Data:     stagedToken.Data,
 				ScanTime: stagedToken.ScanTime,
+				Traits:   stagedToken.ReaderTraits,
 			})
 			path, enabled := svc.Config.ReadySoundPath(helpers.DataDir(svc.Platform))
 			helpers.PlayConfiguredSound(player, path, enabled, assets.ReadySound, "ready")
@@ -1225,9 +1227,10 @@ preprocessing:
 			// Run on_scan hook before SetActiveCard so last_scanned refers to previous token
 			if onScanScript := svc.Config.ReadersScan().OnScan; onScanScript != "" {
 				scanned := &gozapscript.ExprEnvScanned{
-					ID:    scan.UID,
-					Value: scan.Text,
-					Data:  scan.Data,
+					ID:     scan.UID,
+					Value:  scan.Text,
+					Data:   scan.Data,
+					Traits: scan.ReaderTraits,
 				}
 				if err := runHook(svc, "on_scan", onScanScript, scanned, nil); hookErrorBlocks(err) {
 					log.Warn().Err(err).Msg("on_scan hook blocked token processing")
@@ -1306,7 +1309,7 @@ preprocessing:
 				if parseErr == nil && len(script.Cmds) == 1 && svc.ResolvedLaunchGuard != nil &&
 					canDeferGuardCommand(script.Cmds[0]) {
 					policyToken := *scan
-					policyToken.Traits = tokens.ResolveTraits(script.Traits)
+					policyToken.Traits = tokens.ResolveTokenTraits(scan.ReaderTraits, script.Traits)
 					deferGuard = suppressTapRelaunch(svc, &policyToken, false)
 				}
 				var expanded *gozapscript.Script

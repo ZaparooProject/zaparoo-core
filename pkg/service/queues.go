@@ -1645,7 +1645,7 @@ func handleQueuedToken(
 	// rather than deriving its own, so a token's traits cannot change once it
 	// starts running.
 	if parseErr == nil {
-		t.Traits = tokens.ResolveTraits(script.Traits)
+		t.Traits = tokens.ResolveTokenTraits(t.ReaderTraits, script.Traits)
 		if !t.Traits.IsEmpty() {
 			log.Info().Strs("traits", t.Traits.Names()).Msg("token declares traits")
 		}

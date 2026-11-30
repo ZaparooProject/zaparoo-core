@@ -27,6 +27,7 @@ import (
 	"fmt"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/toys"
 )
 
 const (
@@ -43,7 +44,6 @@ const (
 	ccSizeNTAG216 = 0x6D
 
 	amiiboIDPage = 21
-	amiiboIDLen  = 8
 )
 
 // amiiboMatcher is bytes 9 to 15 of an Amiibo: an internal byte, the static
@@ -111,7 +111,8 @@ func readType2(ctx context.Context, tag *Tag) (Result, error) {
 		if idErr != nil {
 			return res, idErr
 		}
-		res.Data = id[:amiiboIDLen]
+		res.Data = id[:toys.AmiiboIDLen]
+		res.Traits = toys.DecodeAmiibo(res.Data)
 		return res, nil
 	}
 
@@ -124,6 +125,11 @@ func readType2(ctx context.Context, tag *Tag) (Result, error) {
 	isLego := bytes.HasPrefix(mem, legoDimensionsMatcher)
 	if isLego {
 		res.Type = tokens.TypeLegoDimensions
+		id, idErr := readBlock(ctx, tag.IO, toys.DimensionsIDPage)
+		if idErr != nil {
+			return res, fmt.Errorf("read LEGO Dimensions ID: %w", idErr)
+		}
+		res.Traits = toys.DecodeDimensions(tag.UID, id)
 	}
 
 	cc := header[type2CCPage*type2PageSize:]

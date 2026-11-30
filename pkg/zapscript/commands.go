@@ -693,9 +693,10 @@ func GetExprEnv(
 			Arch:     runtime.GOARCH,
 		},
 		LastScanned: zapscript.ExprEnvLastScanned{
-			ID:    lastScanned.UID,
-			Value: lastScanned.Text,
-			Data:  lastScanned.Data,
+			ID:     lastScanned.UID,
+			Value:  lastScanned.Text,
+			Data:   lastScanned.Data,
+			Traits: lastScanned.ReaderTraits,
 		},
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),

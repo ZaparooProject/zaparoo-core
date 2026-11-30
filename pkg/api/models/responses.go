@@ -395,12 +395,15 @@ type MappingResponse struct {
 }
 
 type TokenResponse struct {
-	ScanTime time.Time `json:"scanTime"`
-	Type     string    `json:"type"`
-	UID      string    `json:"uid"`
-	Text     string    `json:"text"`
-	Data     string    `json:"data"`
-	ReaderID string    `json:"readerId,omitempty"`
+	// Traits describe a recognised toy-to-life figure, as the reader read
+	// them off it. Absent for every other token.
+	Traits   map[string]any `json:"traits,omitempty"`
+	ScanTime time.Time      `json:"scanTime"`
+	Type     string         `json:"type"`
+	UID      string         `json:"uid"`
+	Text     string         `json:"text"`
+	Data     string         `json:"data"`
+	ReaderID string         `json:"readerId,omitempty"`
 }
 
 type PlaytimeLimitReachedParams struct {

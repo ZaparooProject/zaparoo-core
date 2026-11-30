@@ -747,13 +747,14 @@ func (r *Reader) processNewTag(ctx context.Context, detectedTag *pn532.DetectedT
 	}
 
 	token := &tokens.Token{
-		Type:     read.tokenType,
-		UID:      detectedTag.UID,
-		Text:     read.text,
-		Data:     hex.EncodeToString(read.data),
-		ScanTime: time.Now(),
-		Source:   tokens.SourceReader,
-		ReaderID: r.ReaderID(),
+		Type:         read.tokenType,
+		UID:          detectedTag.UID,
+		Text:         read.text,
+		Data:         hex.EncodeToString(read.data),
+		ScanTime:     time.Now(),
+		Source:       tokens.SourceReader,
+		ReaderID:     r.ReaderID(),
+		ReaderTraits: read.traits,
 	}
 
 	log.Info().Msgf("detected %s tag: %s", token.Type, token.UID)

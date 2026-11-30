@@ -286,9 +286,12 @@ func output(path string, data []byte, check bool) error {
 // path, with the one type each may have. Card memory is a map of the values
 // go-zapscript parses from a card: integers, floats, bools, strings and lists
 // of them. Commands store only values parsed the same way, so none of them can
-// carry a host method set.
+// carry a host method set. Traits hold only values a ZapScript parser or a
+// reader driver produced, of those same types, maps included.
 var auditedContainers = map[string]string{
-	"zapscript.ArgExprEnv.Memory": "map[string]interface {}",
+	"zapscript.ArgExprEnv.LastScanned.Traits": "map[string]interface {}",
+	"zapscript.ArgExprEnv.Memory":             "map[string]interface {}",
+	"zapscript.ArgExprEnv.Scanned.Traits":     "map[string]interface {}",
 }
 
 func environmentSchema(t reflect.Type, path string, schema *[]string) error {

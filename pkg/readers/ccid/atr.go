@@ -33,6 +33,7 @@ const (
 	cardNameClassic4K   = 0x0002
 	cardNameUltralight  = 0x0003
 	cardNameUltralightC = 0x003A
+	cardNameMini        = 0x0026
 
 	// standardISO14443A3 is the Part 3 "SS" byte for a Type A tag that is not
 	// an ISO 14443-4 card.
@@ -70,6 +71,8 @@ func tagKind(atr []byte) nfctag.Kind {
 		return nfctag.KindClassic1K
 	case cardNameClassic4K:
 		return nfctag.KindClassic4K
+	case cardNameMini:
+		return nfctag.KindClassicMini
 	case cardNameUltralight, cardNameUltralightC:
 		return nfctag.KindType2
 	default:

@@ -44,6 +44,7 @@ A token was detected by a connected reader.
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
 | readerId | string | No       | ID of the reader that scanned the token.       |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.staged
 
@@ -58,6 +59,7 @@ A token was staged by the launch guard and is waiting for confirmation. Sent whe
 | text     | string | No       | Text data associated with the token.           |
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.staged.ready
 
@@ -72,6 +74,7 @@ A staged token's delay period has expired and is now ready for confirmation. Sen
 | text     | string | No       | Text data associated with the token.           |
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.removed
 

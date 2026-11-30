@@ -21,6 +21,7 @@ package pn532
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag/tagsim"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/toys"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,6 +97,27 @@ func (c *classicTag) ReadBlocks(ctx context.Context, start, end byte) ([]byte, e
 	return out, nil
 }
 
+// ReadMIFAREBlockWithKey is go-pn532's read of one block under a given key.
+// go-pn532 numbers the key types 0 and 1.
+func (c *classicTag) ReadMIFAREBlockWithKey(ctx context.Context, block, keyType byte, key []byte) ([]byte, error) {
+	simKeyType := nfctag.KeyA
+	switch keyType {
+	case pn532.MIFAREKeyA:
+	case pn532.MIFAREKeyB:
+		simKeyType = nfctag.KeyB
+	default:
+		return nil, fmt.Errorf("key type %d is not go-pn532's", keyType)
+	}
+	if err := c.sim.Authenticate(ctx, int(block), simKeyType, nfctag.Key(key)); err != nil {
+		return nil, fmt.Errorf("authenticate block %d: %w", block, err)
+	}
+	data, err := c.sim.ReadBlock(ctx, int(block))
+	if err != nil {
+		return nil, fmt.Errorf("read block %d: %w", block, err)
+	}
+	return data, nil
+}
+
 // textTLV is the NDEF data a tag holds for a short text record.
 //
 //nolint:gosec // test text is far shorter than 255 bytes
@@ -115,7 +138,7 @@ func TestReadMemory_SameDataAsOtherDrivers(t *testing.T) {
 		sim := tagsim.NewType2(tagsim.PagesNTAG215)
 		sim.SetUser(textTLV("@NES/Lode Runner"))
 
-		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID())
+		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID(), false)
 
 		require.NoError(t, err)
 		assert.Equal(t, tokens.TypeNTAG, res.Type)
@@ -130,7 +153,7 @@ func TestReadMemory_SameDataAsOtherDrivers(t *testing.T) {
 		sim.Format()
 		sim.SetData(textTLV("test4"))
 
-		res, err := readMemory(ctx, &classicTag{sim: sim}, nfctag.KindClassic1K, sim.UID())
+		res, err := readMemory(ctx, &classicTag{sim: sim}, nfctag.KindClassic1K, sim.UID(), false)
 
 		require.NoError(t, err)
 		assert.Equal(t, tokens.TypeMifare, res.Type)
@@ -143,7 +166,7 @@ func TestReadMemory_SameDataAsOtherDrivers(t *testing.T) {
 		copy(sim.Mem[9:16], []byte{0x48, 0x0F, 0xE0, 0xF1, 0x10, 0xFF, 0xEE})
 		copy(sim.Mem[21*4:], []byte{1, 2, 3, 4, 5, 6, 7, 8})
 
-		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID())
+		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID(), false)
 
 		require.NoError(t, err)
 		assert.Equal(t, tokens.TypeAmiibo, res.Type)
@@ -158,7 +181,7 @@ func TestReadMemory_SameDataAsOtherDrivers(t *testing.T) {
 		_, err := nfctag.Write(ctx, &nfctag.Tag{IO: sim, UID: sim.UID(), Kind: nfctag.KindType2}, text)
 		require.NoError(t, err)
 
-		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID())
+		res, err := readMemory(ctx, &pagedTag{sim: sim}, nfctag.KindType2, sim.UID(), false)
 
 		require.NoError(t, err)
 		assert.Equal(t, text, res.Text)
@@ -169,7 +192,7 @@ func TestReadMemory_SameDataAsOtherDrivers(t *testing.T) {
 		sim := tagsim.NewClassic(16)
 		sim.SetKeys(1, nfctag.Key{1, 2, 3, 4, 5, 6})
 
-		res, err := readMemory(ctx, &classicTag{sim: sim}, nfctag.KindClassic1K, sim.UID())
+		res, err := readMemory(ctx, &classicTag{sim: sim}, nfctag.KindClassic1K, sim.UID(), false)
 
 		require.Error(t, err)
 		assert.Equal(t, tokens.TypeMifare, res.Type)
@@ -251,6 +274,7 @@ type fakeTagOps struct {
 	msg        *pn532.NDEFMessage
 	info       *tagops.TagInfo
 	blockReads int
+	keyedReads int
 }
 
 func (f *fakeTagOps) InitFromDetectedTag(context.Context, *pn532.DetectedTag) error {
@@ -279,6 +303,19 @@ func (f *fakeTagOps) ReadBlocks(ctx context.Context, start, end byte) ([]byte, e
 	data, err := f.blockReader.ReadBlocks(ctx, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("read blocks: %w", err)
+	}
+	return data, nil
+}
+
+func (f *fakeTagOps) ReadMIFAREBlockWithKey(ctx context.Context, block, keyType byte, key []byte) ([]byte, error) {
+	f.keyedReads++
+	keyed, ok := f.blockReader.(keyedBlockReader)
+	if !ok {
+		return nil, errors.New("no keyed reads")
+	}
+	data, err := keyed.ReadMIFAREBlockWithKey(ctx, block, keyType, key)
+	if err != nil {
+		return nil, fmt.Errorf("read block with key: %w", err)
 	}
 	return data, nil
 }
@@ -588,4 +625,166 @@ func TestReadTag_FeliCaIsUIDOnly(t *testing.T) {
 	assert.Empty(t, data)
 	assert.Zero(t, ops.inits)
 	assert.Zero(t, ops.blockReads)
+}
+
+func TestReadTag_ToyToLife(t *testing.T) {
+	t.Parallel()
+	uid := []byte{0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}
+
+	t.Run("Skylander", func(t *testing.T) {
+		t.Parallel()
+		sim := tagsim.NewClassic(16)
+		sim.SetAllKeys(nfctag.Key{0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
+		sim.SetKeys(0, nfctag.Key(toys.SkylandersKeyA))
+		binary.LittleEndian.PutUint16(sim.Blocks[1][12:], 0x1C02)
+		ops := &fakeTagOps{blockReader: &classicTag{sim: sim}, msg: &pn532.NDEFMessage{}}
+		reader := &Reader{tagOps: ops}
+		detected := classicDetected(sim)
+		detected.ATQ = []byte{0x0F, 0x01}
+		detected.SAK = 0x01
+
+		got := reader.readTag(context.Background(), detected)
+		tokenType, text, data, traits := got.tokenType, got.text, got.data, got.traits
+
+		assert.Equal(t, tokens.TypeSkylanders, tokenType)
+		assert.Empty(t, text)
+		assert.Equal(t, sim.Blocks[1], data)
+		assert.Equal(t, "Whirlwind (Polar)", traits[toys.TraitName])
+		assert.Zero(t, ops.blockReads)
+	})
+
+	t.Run("Disney Infinity", func(t *testing.T) {
+		t.Parallel()
+		key, ok := toys.InfinityKey(uid)
+		require.True(t, ok)
+		sim := tagsim.NewClassic(5)
+		sim.SetUID(uid)
+		sim.SetAllKeys(key)
+		ops := &fakeTagOps{blockReader: &classicTag{sim: sim}, msg: &pn532.NDEFMessage{}}
+		reader := &Reader{tagOps: ops}
+		detected := classicDetected(sim)
+		detected.ATQ = []byte{0x00, 0x44}
+		detected.SAK = 0x09
+
+		got := reader.readTag(context.Background(), detected)
+		tokenType, text, traits := got.tokenType, got.text, got.traits
+
+		assert.Equal(t, tokens.TypeDisneyInfinity, tokenType)
+		assert.Empty(t, text)
+		assert.Equal(t, toys.ToyDisneyInfinity, traits[toys.TraitToy])
+	})
+
+	// A card that does not answer like a figure gets no extra
+	// authentication attempts.
+	t.Run("other Classic card is not probed", func(t *testing.T) {
+		t.Parallel()
+		sim := tagsim.NewClassic(16)
+		sim.SetAllKeys(nfctag.Key{0x57, 0x43, 0x43, 0x46, 0x76, 0x32})
+		ops := &fakeTagOps{blockReader: &classicTag{sim: sim}, msg: &pn532.NDEFMessage{}}
+		reader := &Reader{tagOps: ops}
+		detected := classicDetected(sim)
+		detected.ATQ = []byte{0x00, 0x04}
+		detected.SAK = 0x08
+
+		got := reader.readTag(context.Background(), detected)
+		tokenType, data, traits := got.tokenType, got.data, got.traits
+
+		assert.Equal(t, tokens.TypeMifare, tokenType)
+		assert.Empty(t, data)
+		assert.Nil(t, traits)
+		assert.Zero(t, ops.keyedReads)
+	})
+
+	t.Run("figure-like card that is not a Skylander", func(t *testing.T) {
+		t.Parallel()
+		sim := tagsim.NewClassic(16)
+		sim.SetAllKeys(nfctag.Key{0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
+		ops := &fakeTagOps{blockReader: &classicTag{sim: sim}, msg: &pn532.NDEFMessage{}}
+		reader := &Reader{tagOps: ops}
+		detected := classicDetected(sim)
+		detected.ATQ = []byte{0x0F, 0x01}
+		detected.SAK = 0x01
+
+		got := reader.readTag(context.Background(), detected)
+		tokenType, data, traits := got.tokenType, got.data, got.traits
+
+		assert.Equal(t, tokens.TypeMifare, tokenType)
+		assert.Empty(t, data)
+		assert.Nil(t, traits)
+	})
+}
+
+func TestBlockIO_AuthenticateWithOtherKey(t *testing.T) {
+	t.Parallel()
+	sim := tagsim.NewClassic(16)
+	key := nfctag.Key{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
+	sim.SetKeys(0, key)
+	sim.Blocks[1][0] = 0xAB
+
+	io := &blockIO{ops: &classicTag{sim: sim}}
+	ctx := context.Background()
+
+	require.Error(t, io.Authenticate(ctx, 1, nfctag.KeyA, nfctag.KeyFactory))
+	require.NoError(t, io.Authenticate(ctx, 1, nfctag.KeyA, key))
+	block, err := io.ReadBlock(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, byte(0xAB), block[0])
+
+	// The NDEF key goes back to go-pn532's own authentication.
+	require.NoError(t, io.Authenticate(ctx, 4, nfctag.KeyA, nfctag.KeyNDEF))
+	assert.Nil(t, io.key)
+
+	noKeys := &blockIO{ops: &pagedTag{sim: tagsim.NewType2(tagsim.PagesNTAG213)}}
+	require.ErrorIs(t, noKeys.Authenticate(ctx, 1, nfctag.KeyA, key), errNoKeyedRead)
+}
+
+// lostIDPage fails the read that starts at the LEGO Dimensions ID page, as a
+// figure lifted partway through a read does.
+type lostIDPage struct{ blockReader }
+
+func (l lostIDPage) ReadBlocks(ctx context.Context, start, end byte) ([]byte, error) {
+	if int(start) == toys.DimensionsIDPage {
+		return nil, errors.New("tag left the field")
+	}
+	return l.blockReader.ReadBlocks(ctx, start, end) //nolint:wrapcheck // Pass-through
+}
+
+// A figure locked under its own keys fails go-pn532's NDEF read. Once it is
+// identified there is nothing to read again.
+func TestReadTag_IdentifiedFigureIsNotReadAgain(t *testing.T) {
+	t.Parallel()
+	sim := tagsim.NewClassic(16)
+	sim.SetAllKeys(nfctag.Key{0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
+	sim.SetKeys(0, nfctag.Key(toys.SkylandersKeyA))
+	reader := &Reader{tagOps: &fakeTagOps{blockReader: &classicTag{sim: sim}, ndefErr: errors.New("auth failed")}}
+	detected := classicDetected(sim)
+	detected.ATQ = []byte{0x0F, 0x01}
+	detected.SAK = 0x01
+
+	got := reader.readTag(context.Background(), detected)
+
+	require.NoError(t, got.err)
+	assert.Equal(t, tokens.TypeSkylanders, got.tokenType)
+}
+
+// A toy whose figure could not be read is read again, even though the tag also
+// holds text.
+func TestReadTag_UnidentifiedFigureIsReadAgain(t *testing.T) {
+	t.Parallel()
+	sim := tagsim.NewType2(tagsim.PagesNTAG213)
+	user := make([]byte, 0, 27)
+	user = append(user, 0x01, 0x03, 0xA0, 0x0C, 0x34, 0x03, 0x13, 0xD1, 0x01, 0x0F, 0x54, 0x02, 0x65, 0x6E)
+	user = append(user, "ABCDEFGHIJKL"...)
+	user = append(user, 0xFE)
+	sim.SetUser(user)
+	reader := &Reader{tagOps: &fakeTagOps{
+		blockReader: lostIDPage{&pagedTag{sim: sim}},
+		msg:         textMessage("ABCDEFGHIJKL"),
+	}}
+
+	got := reader.readTag(context.Background(), ntagDetected(sim))
+
+	require.Error(t, got.err)
+	assert.Equal(t, tokens.TypeLegoDimensions, got.tokenType)
+	assert.Nil(t, got.traits)
 }

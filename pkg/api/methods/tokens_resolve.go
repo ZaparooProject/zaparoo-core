@@ -76,6 +76,7 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 			Data:     data,
 			ScanTime: last.ScanTime,
 			ReaderID: last.ReaderID,
+			Traits:   last.ReaderTraits,
 		},
 		Redacted: text != last.Text || data != last.Data,
 	}

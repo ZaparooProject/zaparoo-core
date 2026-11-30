@@ -20,6 +20,7 @@
 package pn532
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -50,7 +51,9 @@ func (*Reader) convertTagType(tagType pn532.TagType) string {
 // be read, usually because it left the field partway through; the other
 // fields are still what could be read. A blank tag is not a failure.
 type tagRead struct {
-	err       error
+	err error
+	// traits describe a toy-to-life figure and are nil for every other tag.
+	traits    map[string]any
 	tokenType string
 	text      string
 	data      []byte
@@ -86,48 +89,81 @@ func (r *Reader) readTag(ctx context.Context, detectedTag *pn532.DetectedTag) ta
 			Msg("NDEF records found but no text/URI could be extracted - unsupported format")
 	}
 
-	kind := r.memoryKind(detectedTag.Type, msg)
+	kind, toyOnly := r.memoryKind(detectedTag, msg)
 	if kind == nfctag.KindUnknown {
 		return tagRead{tokenType: tokenType, text: text, err: readErr}
 	}
-	res, err := readMemory(ctx, r.tagOps, kind, detectedTag.UIDBytes)
+	res, err := readMemory(ctx, r.tagOps, kind, detectedTag.UIDBytes, toyOnly)
 	if err != nil {
 		log.Debug().Err(err).Str("uid", detectedTag.UID).Msg("could not read tag memory")
 		// Memory is what tells a toy from a plain tag, so it only counts as
-		// a failed read when there is no text to go on either.
-		if readErr == nil && text == "" {
+		// a failed read when there is no text to go on either, or the tag is
+		// a toy whose figure is still to be identified.
+		if readErr == nil && (text == "" || isToyType(res.Type)) {
 			readErr = fmt.Errorf("read tag memory: %w", err)
 		}
 	}
-	if res.Type == tokens.TypeAmiibo || res.Type == tokens.TypeLegoDimensions {
+	if len(res.Traits) > 0 {
+		// The figure was identified, so nothing is left to read again. A
+		// figure locked under its own keys always fails the NDEF read.
+		readErr = nil
+	}
+	if isToyType(res.Type) {
 		// A toy's contents are not ZapScript. They stay available in Data.
-		return tagRead{tokenType: res.Type, data: res.Data, err: readErr}
+		return tagRead{tokenType: res.Type, data: res.Data, traits: res.Traits, err: readErr}
 	}
 	return tagRead{tokenType: tokenType, text: text, data: res.Data, err: readErr}
 }
 
+func isToyType(tokenType string) bool {
+	switch tokenType {
+	case tokens.TypeAmiibo, tokens.TypeLegoDimensions, tokens.TypeSkylanders, tokens.TypeDisneyInfinity:
+		return true
+	default:
+		return false
+	}
+}
+
 // memoryKind returns the tag kind to read memory as, or KindUnknown to skip.
+// toyOnly means the tag is only read to identify a toy-to-life figure.
 //
-// A MIFARE Classic tag is only read when it holds an NDEF message. go-pn532
-// opens a blank tag with its factory key, and other readers report a blank
-// tag with no data at all.
-func (r *Reader) memoryKind(tagType pn532.TagType, msg *pn532.NDEFMessage) nfctag.Kind {
-	switch tagType {
+// A MIFARE Classic tag is read for NDEF data only when it holds an NDEF
+// message. go-pn532 opens a blank tag with its factory key, and other readers
+// report a blank tag with no data at all. Without a message, only a tag that
+// answers like a Skylanders or Disney Infinity figure is read, so every other
+// card stays a UID-only token without extra authentication attempts.
+func (r *Reader) memoryKind(tag *pn532.DetectedTag, msg *pn532.NDEFMessage) (kind nfctag.Kind, toyOnly bool) {
+	switch tag.Type {
 	case pn532.TagTypeNTAG:
-		return nfctag.KindType2
+		return nfctag.KindType2, false
 	case pn532.TagTypeMIFARE:
-		if msg == nil || len(msg.Records) == 0 {
-			return nfctag.KindUnknown
+		hasNDEF := msg != nil && len(msg.Records) > 0
+		switch {
+		case tag.SAK == sakMIFAREMini:
+			return nfctag.KindClassicMini, true
+		case !hasNDEF && !isSkylanderTarget(tag):
+			return nfctag.KindUnknown, false
 		}
 		if info, err := r.tagOps.GetTagInfo(); err == nil && info.Sectors > classic1KSectors {
-			return nfctag.KindClassic4K
+			return nfctag.KindClassic4K, !hasNDEF
 		}
-		return nfctag.KindClassic1K
+		return nfctag.KindClassic1K, !hasNDEF
 	case pn532.TagTypeFeliCa, pn532.TagTypeUnknown, pn532.TagTypeAny:
-		return nfctag.KindUnknown
+		return nfctag.KindUnknown, false
 	default:
-		return nfctag.KindUnknown
+		return nfctag.KindUnknown, false
 	}
+}
+
+// sakMIFAREMini and atqSkylander identify the chips toy-to-life figures use:
+// Disney Infinity figures are MIFARE Minis, and Skylanders figures answer
+// with an ATQA of their own.
+const sakMIFAREMini = 0x09
+
+var atqSkylander = []byte{0x0F, 0x01}
+
+func isSkylanderTarget(tag *pn532.DetectedTag) bool {
+	return bytes.Equal(tag.ATQ, atqSkylander)
 }
 
 // readNDEFMessage reads the tag's NDEF message through go-pn532. A tag with
@@ -174,6 +210,12 @@ func (r *Reader) readNDEFMessage(ctx context.Context, detectedTag *pn532.Detecte
 
 const classic1KSectors = 16
 
+// keyedBlockReader is go-pn532's read of one MIFARE Classic block under a
+// given key.
+type keyedBlockReader interface {
+	ReadMIFAREBlockWithKey(ctx context.Context, block, keyType byte, key []byte) ([]byte, error)
+}
+
 // blockReader is go-pn532's block read. On a MIFARE Classic tag it
 // authenticates each sector itself.
 type blockReader interface {
@@ -184,6 +226,7 @@ type blockReader interface {
 // through.
 type tagReader interface {
 	blockReader
+	keyedBlockReader
 	InitFromDetectedTag(ctx context.Context, tag *pn532.DetectedTag) error
 	ReadNDEF(ctx context.Context) (*pn532.NDEFMessage, error)
 	GetTagInfo() (*tagops.TagInfo, error)
@@ -194,8 +237,16 @@ var _ tagReader = (*tagops.TagOperations)(nil)
 // blockIO gives the shared tag layer read access to a tag through go-pn532.
 // Writes stay with go-pn532, so it does not offer them.
 type blockIO struct {
-	ops   blockReader
+	ops blockReader
+	// key is set while a sector is open under a key other than the NDEF one,
+	// which go-pn532's own reads do not try.
+	key   *sectorKey
 	type2 bool
+}
+
+type sectorKey struct {
+	key     nfctag.Key
+	keyType nfctag.KeyType
 }
 
 var (
@@ -203,9 +254,15 @@ var (
 	_ nfctag.Authenticator = (*blockIO)(nil)
 )
 
-var errReadOnly = errors.New("tag writes go through go-pn532")
+var (
+	errReadOnly    = errors.New("tag writes go through go-pn532")
+	errNoKeyedRead = errors.New("tag reads under other keys are not supported")
+)
 
 func (b *blockIO) ReadBlock(ctx context.Context, addr int) ([]byte, error) {
+	if b.key != nil {
+		return b.readWithKey(ctx, addr, b.key)
+	}
 	end := addr
 	if b.type2 {
 		// One native read returns four pages.
@@ -234,17 +291,57 @@ func (*blockIO) WriteBlock(context.Context, int, []byte) error {
 	return errReadOnly
 }
 
-// Authenticate has nothing to do: go-pn532 authenticates inside its reads.
-func (*blockIO) Authenticate(context.Context, int, nfctag.KeyType, nfctag.Key) error {
+// Authenticate has nothing to do for the NDEF key: go-pn532 authenticates
+// inside its reads. Any other key is checked by reading the block under it,
+// and later reads use it until the NDEF key is asked for again.
+func (b *blockIO) Authenticate(ctx context.Context, block int, keyType nfctag.KeyType, key nfctag.Key) error {
+	if key == nfctag.KeyNDEF {
+		b.key = nil
+		return nil
+	}
+	sk := &sectorKey{key: key, keyType: keyType}
+	if _, err := b.readWithKey(ctx, block, sk); err != nil {
+		b.key = nil
+		return err
+	}
+	b.key = sk
 	return nil
 }
 
-func readMemory(ctx context.Context, ops blockReader, kind nfctag.Kind, uid []byte) (nfctag.Result, error) {
-	res, err := nfctag.Read(ctx, &nfctag.Tag{
+func (b *blockIO) readWithKey(ctx context.Context, addr int, sk *sectorKey) ([]byte, error) {
+	keyed, ok := b.ops.(keyedBlockReader)
+	if !ok {
+		return nil, errNoKeyedRead
+	}
+	if addr < 0 || addr > 0xFF {
+		return nil, fmt.Errorf("block %d out of range", addr)
+	}
+	keyType := byte(pn532.MIFAREKeyA)
+	if sk.keyType == nfctag.KeyB {
+		keyType = pn532.MIFAREKeyB
+	}
+	data, err := keyed.ReadMIFAREBlockWithKey(ctx, byte(addr), keyType, sk.key[:])
+	if err != nil {
+		return nil, fmt.Errorf("read block %d with key: %w", addr, err)
+	}
+	return data, nil
+}
+
+// readMemory reads the tag through the shared tag layer. toyOnly reads a
+// MIFARE Classic tag only to identify a toy-to-life figure.
+func readMemory(
+	ctx context.Context, ops blockReader, kind nfctag.Kind, uid []byte, toyOnly bool,
+) (nfctag.Result, error) {
+	tag := &nfctag.Tag{
 		IO:   &blockIO{ops: ops, type2: kind == nfctag.KindType2},
 		UID:  uid,
 		Kind: kind,
-	})
+	}
+	read := nfctag.Read
+	if toyOnly {
+		read = nfctag.ReadToy
+	}
+	res, err := read(ctx, tag)
 	if err != nil {
 		return res, fmt.Errorf("read tag memory: %w", err)
 	}
