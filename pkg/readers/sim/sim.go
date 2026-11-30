@@ -33,6 +33,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -80,10 +81,13 @@ const (
 
 // Tag is a virtual tag presented to a sim reader.
 type Tag struct {
-	UID  string `json:"uid,omitempty"`
-	Text string `json:"text,omitempty"`
-	Data string `json:"data,omitempty"`
-	Type string `json:"type,omitempty"`
+	// Traits are what the reader identified about a toy-to-life figure, as
+	// the NFC readers report them.
+	Traits map[string]any `json:"traits,omitempty"`
+	UID    string         `json:"uid,omitempty"`
+	Text   string         `json:"text,omitempty"`
+	Data   string         `json:"data,omitempty"`
+	Type   string         `json:"type,omitempty"`
 	// Properties are what the reader identified about the object, as an
 	// optical drive reports a disc's kind, system and drive.
 	Properties []readers.ScanProperty `json:"properties,omitempty"`
@@ -779,13 +783,14 @@ func (d *Device) record(text, uid string, err error) error {
 
 func (r *Reader) token(t *Tag) *tokens.Token {
 	return &tokens.Token{
-		Type:     t.Type,
-		UID:      t.UID,
-		Text:     t.Text,
-		Data:     t.Data,
-		ScanTime: time.Now(),
-		Source:   tokens.SourceReader,
-		ReaderID: r.ReaderID(),
+		Type:         t.Type,
+		UID:          t.UID,
+		Text:         t.Text,
+		Data:         t.Data,
+		ScanTime:     time.Now(),
+		Source:       tokens.SourceReader,
+		ReaderID:     r.ReaderID(),
+		ReaderTraits: maps.Clone(t.Traits),
 	}
 }
 

@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -509,6 +510,23 @@ func TestGetExprEnv_ScannedContext(t *testing.T) {
 	assert.Equal(t, "scanned-token-id", env.Scanned.ID, "Scanned.ID should be populated")
 	assert.Equal(t, "**launch:/games/sonic.bin", env.Scanned.Value, "Scanned.Value should be populated")
 	assert.Equal(t, "NDEF-record-data", env.Scanned.Data, "Scanned.Data should be populated")
+}
+
+// TestGetExprEnv_LastScannedTraits verifies a toy's traits reach expressions.
+func TestGetExprEnv_LastScannedTraits(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+
+	cfg := &config.Instance{}
+	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
+	traits := map[string]any{"toy": "amiibo", "game_series": "Super Mario"}
+	st.SetActiveCard(tokens.Token{UID: "04aa", ScanTime: time.Now(), ReaderTraits: traits})
+
+	env := GetExprEnv(mockPlatform, cfg, st, nil, nil)
+
+	assert.Equal(t, traits, env.LastScanned.Traits)
 }
 
 // TestGetExprEnv_LaunchingContext verifies that Launching fields are populated.

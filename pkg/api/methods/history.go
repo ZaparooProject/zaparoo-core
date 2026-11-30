@@ -67,6 +67,7 @@ func HandleTokens(env requests.RequestEnv) (any, error) { //nolint:gocritic // s
 			Data:     data,
 			ScanTime: listed[i].ScanTime,
 			ReaderID: listed[i].ReaderID,
+			Traits:   listed[i].ReaderTraits,
 		})
 	}
 
@@ -80,6 +81,7 @@ func HandleTokens(env requests.RequestEnv) (any, error) { //nolint:gocritic // s
 			Data:     data,
 			ScanTime: last.ScanTime,
 			ReaderID: last.ReaderID,
+			Traits:   last.ReaderTraits,
 		}
 	}
 

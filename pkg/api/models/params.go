@@ -128,7 +128,7 @@ type AllMappingsParams struct {
 
 type AddMappingParams struct {
 	Label    string `json:"label" validate:"max=255"`
-	Type     string `json:"type" validate:"required,oneof=id value data uid text"`
+	Type     string `json:"type" validate:"required,oneof=id value data traits uid text"`
 	Match    string `json:"match" validate:"required,oneof=exact partial regex"`
 	Pattern  string `json:"pattern" validate:"required"`
 	Override string `json:"override"`
@@ -142,7 +142,7 @@ type DeleteMappingParams struct {
 type UpdateMappingParams struct {
 	Label    *string `json:"label" validate:"omitempty,max=255"`
 	Enabled  *bool   `json:"enabled"`
-	Type     *string `json:"type" validate:"omitempty,oneof=id value data uid text"`
+	Type     *string `json:"type" validate:"omitempty,oneof=id value data traits uid text"`
 	Match    *string `json:"match" validate:"omitempty,oneof=exact partial regex"`
 	Pattern  *string `json:"pattern" validate:"omitempty,min=1"`
 	Override *string `json:"override"`

@@ -242,3 +242,74 @@ func TestHandleAddMapping_AcceptsOverrideAtLimit(t *testing.T) {
 	require.NoError(t, err)
 	mockUserDB.AssertCalled(t, "AddMapping", mock.Anything)
 }
+
+func TestHandleAddMapping_Traits(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		pattern string
+		match   string
+		wantErr bool
+	}{
+		{name: "valid", pattern: `#toy=amiibo #game_series="Super Mario"`, match: userdb.MatchTypeExact},
+		// A traits pattern is never a regex, so one that is not a valid
+		// regex is still accepted.
+		{name: "regex match is ignored", pattern: "#name=[Mario,Luigi]", match: userdb.MatchTypeRegex},
+		{name: "not traits", pattern: "**launch:x", match: userdb.MatchTypeExact, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockUserDB := helpers.NewMockUserDBI()
+			mockUserDB.On("AddMapping", mock.Anything).Return(nil)
+			params, err := json.Marshal(models.AddMappingParams{
+				Label:    "toy",
+				Type:     userdb.MappingTypeTraits,
+				Match:    tt.match,
+				Pattern:  tt.pattern,
+				Override: "**launch:x",
+				Enabled:  true,
+			})
+			require.NoError(t, err)
+
+			env := requests.RequestEnv{
+				Context:  context.Background(),
+				Database: &database.Database{UserDB: mockUserDB},
+				Params:   params,
+			}
+
+			_, err = HandleAddMapping(env)
+			if tt.wantErr {
+				var clientErr *models.ClientError
+				require.ErrorAs(t, err, &clientErr)
+				mockUserDB.AssertNotCalled(t, "AddMapping", mock.Anything)
+				return
+			}
+			require.NoError(t, err)
+			mockUserDB.AssertCalled(t, "AddMapping", mock.Anything)
+		})
+	}
+}
+
+func TestHandleUpdateMapping_RejectsInvalidTraits(t *testing.T) {
+	t.Parallel()
+
+	mockUserDB := helpers.NewMockUserDBI()
+	mockUserDB.On("GetMapping", int64(7)).Return(dbMappingFixture(), nil)
+
+	mappingType := userdb.MappingTypeTraits
+	params, err := json.Marshal(models.UpdateMappingParams{ID: 7, Type: &mappingType})
+	require.NoError(t, err)
+
+	env := requests.RequestEnv{
+		Context:  context.Background(),
+		Database: &database.Database{UserDB: mockUserDB},
+		Params:   params,
+	}
+
+	_, err = HandleUpdateMapping(env)
+	require.Error(t, err, "the fixture's pattern is not traits")
+	mockUserDB.AssertNotCalled(t, "UpdateMapping", mock.Anything, mock.Anything)
+}

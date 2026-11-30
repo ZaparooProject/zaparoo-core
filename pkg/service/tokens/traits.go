@@ -37,8 +37,10 @@ const (
 	TraitHold = "hold"
 )
 
-// Traits is the set of traits a token declared, resolved once when the token
-// enters the system and copied with the token from then on.
+// Traits is the set of traits a token carries, resolved once when the token
+// enters the system and copied with the token from then on. They come from
+// two places: what the reader read off the physical object, such as a
+// toy-to-life figure's name, and what the token's ZapScript declared.
 //
 // Traits describe the token, not a step in running it, so nothing downstream
 // may add to or reinterpret them: a command running half way through a script
@@ -53,8 +55,38 @@ type Traits struct {
 // ResolveTraits settles a parsed script's traits into the set a token carries.
 // Call it once, where the token originates.
 func ResolveTraits(parsed map[string]any) Traits {
-	if len(parsed) == 0 {
+	return ResolveTokenTraits(nil, parsed)
+}
+
+// ResolveTokenTraits settles the traits a reader read off a token and the
+// traits its script declared into the set the token carries. A reader trait
+// wins over a script trait of the same name: it describes the object itself,
+// which a script cannot change. Call it once, where the token originates.
+func ResolveTokenTraits(reader, parsed map[string]any) Traits {
+	values := normalizeTraits(parsed)
+	for key, value := range normalizeTraits(reader) {
+		if existing, seen := values[key]; seen && !reflect.DeepEqual(existing, value) {
+			log.Debug().Str("trait", key).Msg("reader trait overrides the trait the script declared")
+		}
+		if values == nil {
+			values = make(map[string]any, len(reader))
+		}
+		values[key] = value
+	}
+	if len(values) == 0 {
 		return Traits{}
+	}
+
+	return Traits{
+		values:   values,
+		scanMode: resolveScanMode(values),
+	}
+}
+
+// normalizeTraits folds one source's trait keys to their canonical spelling.
+func normalizeTraits(parsed map[string]any) map[string]any {
+	if len(parsed) == 0 {
+		return nil
 	}
 
 	// Trait keys are case-insensitive, so "tap" and "TAP" name one trait.
@@ -82,19 +114,26 @@ func ResolveTraits(parsed map[string]any) Traits {
 			Msg("token declares the same trait twice with different values, inheriting it")
 		delete(values, normalized)
 	}
-	if len(values) == 0 {
-		return Traits{}
-	}
-
-	return Traits{
-		values:   values,
-		scanMode: resolveScanMode(values),
-	}
+	return values
 }
 
 // IsEmpty reports whether the token declared no traits.
 func (t Traits) IsEmpty() bool {
 	return len(t.values) == 0
+}
+
+// Values returns a copy of the traits, keyed by their canonical names, or nil
+// when there are none. The values are those the parser or reader gave: bool,
+// int64, float64, string, or a slice or map of them.
+func (t Traits) Values() map[string]any {
+	if len(t.values) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(t.values))
+	for key, value := range t.values {
+		out[key] = value
+	}
+	return out
 }
 
 // Names lists the declared trait names in a stable order. Intended for

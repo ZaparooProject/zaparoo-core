@@ -1,0 +1,69 @@
+toys.tsv.zst: names for toy-to-life figures (Amiibo, Skylanders, LEGO
+Dimensions and Disney Infinity)
+
+scripts/toys regenerates it from the files below and is the preferred form
+for modifying it. Only figure names and the game, element and type labels
+listed with them are taken; Dolphin's Skylanders enum names are given
+display spellings by the generator.
+
+Sources:
+
+- AmiiboAPI, database/amiibo.json
+  https://github.com/N3evin/AmiiboAPI/blob/5427f9f92722ec98b034cca4c98820abcbebf46f/database/amiibo.json
+  MIT License, text below.
+
+- Dolphin Emulator, Source/Core/Core/IOS/USB/Emulated/Skylanders/Skylander.cpp
+  https://github.com/dolphin-emu/dolphin/blob/fd7d53a7f78caea283bf11e86303cb305861e499/Source/Core/Core/IOS/USB/Emulated/Skylanders/Skylander.cpp
+  Copyright 2022 Dolphin Emulator Project. GPL-2.0-or-later.
+
+- Dolphin Emulator, Source/Core/Core/IOS/USB/Emulated/Infinity.cpp
+  https://github.com/dolphin-emu/dolphin/blob/a14c88ba67a51b0a563a5fc800cd089e82ffacaf/Source/Core/Core/IOS/USB/Emulated/Infinity.cpp
+  Copyright 2023 Dolphin Emulator Project. GPL-2.0-or-later. Dolphin credits
+  its figure list to the Disney Infinity Wiki's Model Numbers page,
+  https://disneyinfinity.fandom.com/wiki/Model_Numbers, whose text is
+  available under CC BY-SA.
+
+- Cemu, src/Cafe/OS/libs/nsyshid/Dimensions.cpp
+  https://github.com/cemu-project/Cemu/blob/0a5908502147c9d35189bdbfe38ba6d5bebd0f76/src/Cafe/OS/libs/nsyshid/Dimensions.cpp
+  Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. The source of
+  the covered file is available at the URL above.
+
+The GPL-2.0-or-later data is used under the GNU General Public License,
+version 3 or later, as part of Zaparoo Core; see LICENSE at the root of this
+repository. The MPL-2.0 file permits distribution as part of a larger work
+under the GPL as a Secondary License.
+
+The tag key and password derivations in this package follow the published
+algorithms in Proxmark3's common/generator.c,
+https://github.com/RfidResearchGroup/proxmark3 (GPL-3.0-or-later).
+
+Amiibo is a trademark of Nintendo. Skylanders is a trademark of Activision
+Publishing. LEGO and LEGO Dimensions are trademarks of the LEGO Group.
+Disney Infinity is a trademark of Disney. They are named here only to
+identify the figures; Zaparoo is not affiliated with or endorsed by any of
+them.
+
+--------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2017 Nevin Vu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+

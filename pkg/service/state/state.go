@@ -226,6 +226,7 @@ func (s *State) SetActiveCard(card tokens.Token) { //nolint:gocritic // single-u
 			Text:     card.Text,
 			Data:     card.Data,
 			ScanTime: card.ScanTime,
+			Traits:   card.ReaderTraits,
 		}
 	}
 

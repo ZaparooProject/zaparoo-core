@@ -35,9 +35,13 @@ import (
 )
 
 const (
-	MappingTypeID         = "id"
-	MappingTypeValue      = "value"
-	MappingTypeData       = "data"
+	MappingTypeID    = "id"
+	MappingTypeValue = "value"
+	MappingTypeData  = "data"
+	// MappingTypeTraits matches the traits a reader identified on a token,
+	// such as a toy-to-life figure's. Its pattern is ZapScript traits and its
+	// match type is always exact.
+	MappingTypeTraits     = "traits"
 	MatchTypeExact        = "exact"
 	MatchTypePartial      = "partial"
 	MatchTypeRegex        = "regex"
@@ -49,6 +53,7 @@ var AllowedMappingTypes = []string{
 	MappingTypeID,
 	MappingTypeValue,
 	MappingTypeData,
+	MappingTypeTraits,
 }
 
 var AllowedMatchTypes = []string{
@@ -64,6 +69,37 @@ func NormalizeID(uid string) string {
 	return uid
 }
 
+// normalizeMapping checks a mapping's pattern and puts it in the form it is
+// matched in.
+func normalizeMapping(m *database.Mapping) error {
+	switch m.Type {
+	case MappingTypeID:
+		m.Pattern = NormalizeID(m.Pattern)
+	case MappingTypeTraits:
+		m.Pattern = strings.TrimSpace(m.Pattern)
+		m.Match = MatchTypeExact
+	}
+
+	if m.Pattern == "" {
+		return errors.New("missing pattern")
+	}
+
+	if m.Type == MappingTypeTraits {
+		if _, err := ParseTraitsPattern(m.Pattern); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	if m.Match == MatchTypeRegex {
+		_, err := regexp.Compile(m.Pattern)
+		if err != nil {
+			return fmt.Errorf("invalid regex pattern: %s", m.Pattern)
+		}
+	}
+	return nil
+}
+
 func (db *UserDB) AddMapping(m *database.Mapping) error {
 	if !helpers.Contains(AllowedMappingTypes, m.Type) {
 		return fmt.Errorf("invalid mapping type: %s", m.Type)
@@ -73,19 +109,8 @@ func (db *UserDB) AddMapping(m *database.Mapping) error {
 		return fmt.Errorf("invalid match type: %s", m.Match)
 	}
 
-	if m.Type == MappingTypeID {
-		m.Pattern = NormalizeID(m.Pattern)
-	}
-
-	if m.Pattern == "" {
-		return errors.New("missing pattern")
-	}
-
-	if m.Match == MatchTypeRegex {
-		_, err := regexp.Compile(m.Pattern)
-		if err != nil {
-			return fmt.Errorf("invalid regex pattern: %s", m.Pattern)
-		}
+	if err := normalizeMapping(m); err != nil {
+		return err
 	}
 
 	m.Added = time.Now().Unix()
@@ -112,19 +137,8 @@ func (db *UserDB) UpdateMapping(id int64, m *database.Mapping) error {
 		return fmt.Errorf("invalid match type: %s", m.Match)
 	}
 
-	if m.Type == MappingTypeID {
-		m.Pattern = NormalizeID(m.Pattern)
-	}
-
-	if m.Pattern == "" {
-		return errors.New("missing pattern")
-	}
-
-	if m.Match == MatchTypeRegex {
-		_, err := regexp.Compile(m.Pattern)
-		if err != nil {
-			return fmt.Errorf("invalid regex pattern: %s", m.Pattern)
-		}
+	if err := normalizeMapping(m); err != nil {
+		return err
 	}
 
 	defer db.mappings.invalidate()
@@ -222,11 +236,18 @@ func MappingsFromConfig(cfg *config.Instance) []database.Mapping {
 			dbm.Type = MappingTypeData
 		case "value":
 			dbm.Type = MappingTypeValue
+		case MappingTypeTraits:
+			dbm.Type = MappingTypeTraits
 		default:
 			dbm.Type = MappingTypeID
 		}
 
 		switch {
+		case dbm.Type == MappingTypeTraits:
+			// A traits pattern is ZapScript, so it has no regex or wildcard
+			// form.
+			dbm.Match = MatchTypeExact
+			dbm.Pattern = strings.TrimSpace(m.MatchPattern)
 		case isCfgRegex(m.MatchPattern):
 			dbm.Match = MatchTypeRegex
 			dbm.Pattern = m.MatchPattern[1 : len(m.MatchPattern)-1]

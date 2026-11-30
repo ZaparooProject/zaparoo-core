@@ -240,6 +240,73 @@ token rather than a step in running it:
 
 ---
 
+## Toy traits
+
+A toy-to-life figure has no ZapScript on it, so Core reads what figure it is and
+attaches that to the token as traits. A mapping of type `traits` can then run a
+script for every figure that matches, and `scanned.traits` and
+`last_scanned.traits` expose the same values to expressions.
+
+| Family           | Token type       | Readers                         |
+| ---------------- | ---------------- | ------------------------------- |
+| Amiibo           | `Amiibo`         | PN532, libnfc, PC/SC (`ccid`)   |
+| LEGO Dimensions  | `LegoDimensions` | PN532, libnfc, PC/SC (`ccid`)   |
+| Skylanders       | `Skylanders`     | PN532, libnfc, PC/SC (`ccid`)   |
+| Disney Infinity  | `DisneyInfinity` | PN532, libnfc, PC/SC (`ccid`)   |
+
+Trait keys, shared between families where the meaning is the same:
+
+| Key             | Families                     | Value                                                   |
+| --------------- | ---------------------------- | ------------------------------------------------------- |
+| `toy`           | all                          | `amiibo`, `lego_dimensions`, `skylanders` or `disney_infinity` |
+| `name`          | all                          | The figure's name, such as `Isabelle - Winter`          |
+| `character`     | all                          | The character, without the variant                      |
+| `type`          | all                          | The kind of figure, such as `Figure`, `Card` or `Vehicle` |
+| `game_series`   | Amiibo                       | The character's franchise                               |
+| `series`        | Amiibo, Disney Infinity      | The product line or franchise                           |
+| `game`          | Skylanders                   | The game the figure was released for                    |
+| `element`       | Skylanders                   | The figure's element                                    |
+| `variant`       | Amiibo, Skylanders           | The variant number the tag stores                       |
+| `amiibo_id`     | Amiibo                       | The 16-digit hex ID                                     |
+| `skylander_id`  | Skylanders                   | The toy ID number                                       |
+| `dimensions_id` | LEGO Dimensions              | The character or vehicle ID number                      |
+| `infinity_id`   | Disney Infinity              | The figure number                                       |
+
+`toy` and the ID keys are always set on a recognised figure. The names come
+from a table built into Core, so a figure the table does not know carries only
+those. Reader traits win over a trait of the same name declared in ZapScript.
+
+### `traits` mappings
+
+The pattern is ZapScript trait syntax, and a token matches when it has every
+key in the pattern with a matching value:
+
+```text
+#toy=amiibo #game_series="Super Smash Bros."
+#character=spyro
+#amiibo_id=01000000000b0002
+```
+
+- Names compare as slugs, so case, spacing and punctuation do not matter:
+  `#game_series=super_smash_bros` matches `Super Smash Bros.`.
+- ID keys compare exactly, ignoring case. Numbers compare by value.
+- A list matches any of its members: `#character=[Mario,Luigi]`.
+- The match type is ignored and stored as `exact`. An invalid pattern is
+  rejected when the mapping is created or changed.
+- Only traits the reader read are matched, never ones a script declared.
+
+When several mappings match a token, the most specific wins: `uid`, then `data`,
+then `text`, then `traits`. Among `traits` mappings, the one
+with more keys wins. A tie goes to the first, database mappings before those in
+the `mappings` folder. In a TOML mapping file, use `token_key = "traits"`.
+
+- [ ] Scanning a figure reports its traits in `tokens.added`.
+- [ ] A `traits` mapping for a figure's character launches its script.
+- [ ] A UID mapping for the same figure wins over the `traits` mapping.
+- [ ] NTAG and MIFARE Classic cards written by Zaparoo still read as before.
+
+---
+
 ## Launch modifier cards
 
 A `**launch` card with no path and only modifier arguments changes how other

@@ -1,6 +1,6 @@
 {
   "GoVersion": "go1.27.4",
-  "GoZapScriptVersion": "v0.26.0",
+  "GoZapScriptVersion": "v0.27.0",
   "ExprSourceSHA256": "dc6a0920f3f9bababa98fdbbf867168982c5602d917b1b8d7cc252d2f3ca2a87",
   "BuiltinNames": [
     "abs",
@@ -106,6 +106,8 @@
     "zapscript.ArgExprEnv.LastScanned.Data:string",
     "zapscript.ArgExprEnv.LastScanned.ID:expr:\"id\" json:\"id\"",
     "zapscript.ArgExprEnv.LastScanned.ID:string",
+    "zapscript.ArgExprEnv.LastScanned.Traits:expr:\"traits\" json:\"traits,omitempty\"",
+    "zapscript.ArgExprEnv.LastScanned.Traits:map[string]interface {}",
     "zapscript.ArgExprEnv.LastScanned.Value:expr:\"value\" json:\"value\"",
     "zapscript.ArgExprEnv.LastScanned.Value:string",
     "zapscript.ArgExprEnv.LastScanned:expr:\"last_scanned\" json:\"last_scanned\"",
@@ -134,6 +136,8 @@
     "zapscript.ArgExprEnv.Scanned.Data:string",
     "zapscript.ArgExprEnv.Scanned.ID:expr:\"id\" json:\"id\"",
     "zapscript.ArgExprEnv.Scanned.ID:string",
+    "zapscript.ArgExprEnv.Scanned.Traits:expr:\"traits\" json:\"traits,omitempty\"",
+    "zapscript.ArgExprEnv.Scanned.Traits:map[string]interface {}",
     "zapscript.ArgExprEnv.Scanned.Value:expr:\"value\" json:\"value\"",
     "zapscript.ArgExprEnv.Scanned.Value:string",
     "zapscript.ArgExprEnv.Scanned:expr:\"scanned\" json:\"scanned,omitempty\"",

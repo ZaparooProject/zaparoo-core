@@ -51,6 +51,9 @@ const (
 	KindType2
 	KindClassic1K
 	KindClassic4K
+	// KindClassicMini is the 5-sector MIFARE Mini, used by Disney Infinity
+	// figures. It is only read to identify the figure and is never written.
+	KindClassicMini
 )
 
 // KeyType selects which MIFARE Classic sector key to authenticate with. The
@@ -115,11 +118,16 @@ type Tag struct {
 
 // Result is what a tag holds, in the form a token carries it.
 type Result struct {
+	// Traits describe a recognised toy-to-life figure, keyed by the names in
+	// package toys. It is nil for every other tag.
+	Traits map[string]any
 	// Type is always set, including when the read failed.
 	Type string
 	Text string
 	// Data is tag memory from the first user page or block, in BlockSize
-	// units, through the end of the NDEF data.
+	// units, through the end of the NDEF data. On a toy-to-life figure it is
+	// the memory that identifies the figure: the Amiibo ID, or block 1 of a
+	// Skylander or Disney Infinity figure.
 	Data []byte
 }
 
@@ -131,10 +139,34 @@ func Read(ctx context.Context, tag *Tag) (Result, error) {
 		return readType2(ctx, tag)
 	case KindClassic1K, KindClassic4K:
 		return readClassic(ctx, tag)
+	case KindClassicMini:
+		return readClassicMini(ctx, tag)
 	case KindUnknown:
 		return Result{Type: tokens.TypeUnknown}, nil
 	default:
 		return Result{Type: tokens.TypeUnknown}, nil
+	}
+}
+
+// ReadToy identifies a toy-to-life figure without looking for NDEF data on a
+// MIFARE Classic tag, for drivers that read NDEF some other way and only need
+// the figure. A Classic tag that is not a figure gives a MIFARE Result with
+// no data. Other kinds are read as Read reads them.
+func ReadToy(ctx context.Context, tag *Tag) (Result, error) {
+	switch tag.Kind {
+	case KindClassic1K, KindClassic4K:
+		auth, ok := tag.IO.(Authenticator)
+		if !ok {
+			return Result{Type: tokens.TypeMifare}, errNoAuthenticator
+		}
+		if res, found := probeSkylander(ctx, tag, auth); found {
+			return res, nil
+		}
+		return Result{Type: tokens.TypeMifare}, nil
+	case KindType2, KindClassicMini, KindUnknown:
+		return Read(ctx, tag)
+	default:
+		return Read(ctx, tag)
 	}
 }
 
@@ -154,7 +186,7 @@ func Write(ctx context.Context, tag *Tag, text string) (Result, error) {
 		return writeType2(ctx, tag, text, payload)
 	case KindClassic1K, KindClassic4K:
 		return writeClassic(ctx, tag, text, payload)
-	case KindUnknown:
+	case KindClassicMini, KindUnknown:
 		return Result{}, ErrUnsupported
 	default:
 		return Result{}, ErrUnsupported

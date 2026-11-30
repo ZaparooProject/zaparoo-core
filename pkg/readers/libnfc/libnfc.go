@@ -1081,13 +1081,14 @@ func (r *Reader) pollDevice(
 	}
 
 	card := &tokens.Token{
-		Type:     res.Type,
-		UID:      tagUID,
-		Text:     res.Text,
-		Data:     hex.EncodeToString(res.Data),
-		ScanTime: time.Now(),
-		Source:   tokens.SourceReader,
-		ReaderID: r.ReaderID(),
+		Type:         res.Type,
+		UID:          tagUID,
+		Text:         res.Text,
+		Data:         hex.EncodeToString(res.Data),
+		ScanTime:     time.Now(),
+		Source:       tokens.SourceReader,
+		ReaderID:     r.ReaderID(),
+		ReaderTraits: res.Traits,
 	}
 
 	return card, removed, nil

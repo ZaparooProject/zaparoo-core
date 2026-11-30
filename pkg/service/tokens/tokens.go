@@ -30,6 +30,8 @@ const (
 	TypeMifare         = "MIFARE"
 	TypeAmiibo         = "Amiibo"
 	TypeLegoDimensions = "LegoDimensions"
+	TypeSkylanders     = "Skylanders"
+	TypeDisneyInfinity = "DisneyInfinity"
 	TypeFeliCa         = "FeliCa"
 	TypeBarcode        = "Barcode"
 	TypeUnknown        = "Unknown"
@@ -82,10 +84,15 @@ type Token struct {
 	// such as the name and cover an external drive declares for the game it
 	// carries. It never decides what runs.
 	Metadata *Metadata
-	// Traits is the set of traits this token's ZapScript declared, resolved
-	// once where the token entered the system. Tokens derived from this one,
-	// such as playlist tracks and hook scripts, inherit it rather than
-	// resolving their own.
+	// ReaderTraits are the traits the reader read off the physical object,
+	// such as a toy-to-life figure's name and series, keyed by the names in
+	// package toys. They are set where the token is read, never changed after,
+	// and are what traits mappings match against.
+	ReaderTraits map[string]any
+	// Traits is the set of traits this token carries: its ReaderTraits and
+	// what its ZapScript declared, resolved once where the token entered the
+	// system. Tokens derived from this one, such as playlist tracks and hook
+	// scripts, inherit it rather than resolving their own.
 	Traits Traits
 	Unsafe bool
 	// AllowedCommands bounds which ZapScript commands this token may run.

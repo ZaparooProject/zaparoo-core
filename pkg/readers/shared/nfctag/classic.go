@@ -28,6 +28,7 @@ import (
 	"fmt"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/toys"
 )
 
 const (
@@ -113,12 +114,68 @@ func (c *classicCursor) advance() {
 }
 
 func readClassic(ctx context.Context, tag *Tag) (Result, error) {
-	res := Result{Type: tokens.TypeMifare}
+	auth, ok := tag.IO.(Authenticator)
+	if !ok {
+		return Result{Type: tokens.TypeMifare}, errNoAuthenticator
+	}
 
+	res, err := readClassicNDEF(ctx, tag, auth)
+	if err == nil && len(res.Data) > 0 {
+		return res, nil
+	}
+	// A Skylander keeps its sectors under keys of its own, so the NDEF read
+	// finds nothing. The figure is only looked for then, which keeps the
+	// probe off every tag Zaparoo wrote.
+	if toy, found := probeSkylander(ctx, tag, auth); found {
+		return toy, nil
+	}
+	return res, err
+}
+
+// probeSkylander reads block 1 of a Skylanders figure. found is false when
+// sector 0 does not open with the Skylanders key, which leaves the tag usable
+// under the Authenticator contract.
+func probeSkylander(ctx context.Context, tag *Tag, auth Authenticator) (res Result, found bool) {
+	if !opens(ctx, auth, toys.SkylandersBlock, toys.SkylandersKeyA) {
+		return Result{}, false
+	}
+	block, err := readBlock(ctx, tag.IO, toys.SkylandersBlock)
+	if err != nil {
+		return Result{}, false
+	}
+	return Result{Type: tokens.TypeSkylanders, Data: block, Traits: toys.DecodeSkylander(block)}, true
+}
+
+// opens reports whether key A opens the sector holding block. A figure that
+// does not open is simply not that figure, so the error is not returned.
+func opens(ctx context.Context, auth Authenticator, block int, key Key) bool {
+	return auth.Authenticate(ctx, block, KeyA, key) == nil
+}
+
+// readClassicMini identifies a Disney Infinity figure. A Mini is not an NDEF
+// tag, so any other gives a MIFARE Result with no data.
+func readClassicMini(ctx context.Context, tag *Tag) (Result, error) {
+	res := Result{Type: tokens.TypeMifare}
 	auth, ok := tag.IO.(Authenticator)
 	if !ok {
 		return res, errNoAuthenticator
 	}
+	key, ok := toys.InfinityKey(tag.UID)
+	if !ok {
+		return res, nil
+	}
+	if !opens(ctx, auth, toys.InfinityBlock, key) {
+		return res, nil
+	}
+	block, err := readBlock(ctx, tag.IO, toys.InfinityBlock)
+	if err != nil {
+		return res, err
+	}
+	return Result{Type: tokens.TypeDisneyInfinity, Data: block, Traits: toys.DecodeInfinity(tag.UID, block)}, nil
+}
+
+func readClassicNDEF(ctx context.Context, tag *Tag, auth Authenticator) (Result, error) {
+	res := Result{Type: tokens.TypeMifare}
 
 	cursor := newClassicCursor(tag.Kind)
 	next := func() ([]byte, error) {

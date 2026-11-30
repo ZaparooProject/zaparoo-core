@@ -553,13 +553,14 @@ func (r *Reader) readToken(ctx context.Context, dev device, atr, uid []byte) *to
 
 	log.Info().Msgf("ccid: detected %s tag: %s", res.Type, hex.EncodeToString(uid))
 	return &tokens.Token{
-		Type:     res.Type,
-		UID:      hex.EncodeToString(uid),
-		Text:     res.Text,
-		Data:     hex.EncodeToString(res.Data),
-		ScanTime: time.Now(),
-		Source:   tokens.SourceReader,
-		ReaderID: r.ReaderID(),
+		Type:         res.Type,
+		UID:          hex.EncodeToString(uid),
+		Text:         res.Text,
+		Data:         hex.EncodeToString(res.Data),
+		ScanTime:     time.Now(),
+		Source:       tokens.SourceReader,
+		ReaderID:     r.ReaderID(),
+		ReaderTraits: res.Traits,
 	}
 }
 
