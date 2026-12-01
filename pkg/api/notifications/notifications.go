@@ -149,6 +149,12 @@ func RunFailed(ns chan<- models.Notification, payload *models.RunFailedParams) {
 	sendNotification(ns, models.NotificationRunFailed, payload)
 }
 
+// ArcadeCard reports an arcade card waiting for, written to or refused by its
+// Zaparoo card.
+func ArcadeCard(ns chan<- models.Notification, payload *models.ArcadeCardParams) {
+	sendNotification(ns, models.NotificationCardsArcade, payload)
+}
+
 func PlaytimeExtended(ns chan<- models.Notification, payload *models.PlaytimeExtendedParams) {
 	sendNotification(ns, models.NotificationPlaytimeExtended, payload)
 }

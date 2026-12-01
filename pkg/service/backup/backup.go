@@ -903,6 +903,16 @@ func zaparooBackupDefinitions(configDir, dataDir string) []platforms.BackupDefin
 			RestoreRoot: config.ScriptsDir,
 			Category:    CategoryZaparoo, Include: []platforms.BackupPattern{{Glob: "*.txt"}},
 		},
+		{
+			// Device copies of emulated arcade cards, named by content hash.
+			// An NFC card too small for its data holds only the hash, so
+			// another device fetches the bytes from a remote backup.
+			SourceRoot:   filepath.Join(dataDir, config.ArcadeCardsDir),
+			RestoreRoot:  config.ArcadeCardsDir,
+			Category:     CategoryZaparoo,
+			NonRecursive: true,
+			Include:      []platforms.BackupPattern{{Glob: "*.bin"}},
+		},
 	}
 }
 

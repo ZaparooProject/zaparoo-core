@@ -58,6 +58,19 @@ const (
 	NotificationPlaylistsChanged     = "playlists.changed"
 	NotificationMediaPlayback        = "media.playback"
 	NotificationMediaLevels          = "media.levels"
+	NotificationCardsArcade          = "cards.arcade"
+)
+
+// Arcade card states reported by the cards.arcade notification.
+const (
+	// ArcadeCardPending is a saved arcade card waiting for its Zaparoo card
+	// to be tapped so it can be written.
+	ArcadeCardPending = "pending"
+	// ArcadeCardSaved is an arcade card written to its Zaparoo card.
+	ArcadeCardSaved = "saved"
+	// ArcadeCardFailed is an arcade card that could not be loaded, inserted
+	// or saved.
+	ArcadeCardFailed = "failed"
 )
 
 // Profile data swap statuses reported by the profiles.data notification.

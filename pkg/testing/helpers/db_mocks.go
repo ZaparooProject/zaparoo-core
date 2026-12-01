@@ -1023,6 +1023,25 @@ func (m *MockUserDBI) ListDeckSync() ([]database.DeckSyncRow, error) {
 	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+func (m *MockUserDBI) GetArcadeCard(key string) (database.ArcadeCard, bool, error) {
+	args := m.Called(key)
+	c, ok := args.Get(0).(database.ArcadeCard)
+	if !ok {
+		c = database.ArcadeCard{}
+	}
+	return c, args.Bool(1), args.Error(2) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockUserDBI) SetArcadeCard(card *database.ArcadeCard) error {
+	args := m.Called(card)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockUserDBI) ArcadeCardHashInUse(hash string) (bool, error) {
+	args := m.Called(hash)
+	return args.Bool(0), args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockUserDBI) GetDeckSync(deckID string) (database.DeckSyncRow, bool, error) {
 	args := m.Called(deckID)
 	row, ok := args.Get(0).(database.DeckSyncRow)

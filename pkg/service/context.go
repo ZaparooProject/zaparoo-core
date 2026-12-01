@@ -27,6 +27,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/arcadecards"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/autoadvance"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlistmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
@@ -45,8 +46,12 @@ import (
 // began in. Playlist and token runs launch on separate goroutines, so their
 // updates can arrive out of order; one from an older launch than the last
 // applied is dropped. A zero launchSeq is unordered.
+//
+// An update with replaces set changes the text of that owner, and is dropped
+// once anything else owns the media.
 type softwareTokenUpdate struct {
 	token           *tokens.Token
+	replaces        *tokens.Token
 	ownerGeneration uint64
 	exitGeneration  uint64
 	launchSeq       uint64
@@ -88,6 +93,9 @@ type ServiceContext struct {
 	// scans is the generation of the scripts queued tokens started, so a
 	// newer scan can cut short the delays an earlier one left pending.
 	scans scanGeneration
+	// ArcadeCards runs the arcade card sessions of launched games. Nil
+	// when the device keeps no arcade cards.
+	ArcadeCards *arcadecards.Manager
 	// cards tracks the newest run of each scanned card that can write it.
 	cards cardRuns
 	// launchSeq numbers media launches in the order they took the launch

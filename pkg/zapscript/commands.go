@@ -94,6 +94,9 @@ type RunCommandOptions struct {
 	// WriteCardMemory writes pending card memory to the card. A command
 	// marked ?credits calls it once the credit is taken, before it runs.
 	WriteCardMemory func() error
+	// PrepareArcadeCard places the arcade card the run's card holds before
+	// a launch starts. Nil when the card holds none.
+	PrepareArcadeCard func(launcher *platforms.Launcher, path string) (undo func(), err error)
 	// BeforeCommand is called once the command is admitted and its credit
 	// taken, before it runs. An error from it is returned as it is.
 	BeforeCommand func() error
@@ -892,6 +895,7 @@ func RunCommand(
 		Library:            opts.Library,
 		PlaylistMemory:     opts.PlaylistMemory,
 		CardMemory:         opts.CardMemory,
+		PrepareArcadeCard:  opts.PrepareArcadeCard,
 		PlaybackManager:    opts.PlaybackManager,
 		LauncherCache:      helpers.GlobalLauncherCache,
 		Launchers:          &platforms.LauncherSnapshot{},

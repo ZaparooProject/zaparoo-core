@@ -1,0 +1,33 @@
+# A player card holds only an arcade card. Tapped while a card game runs it
+# goes into a free seat, or in place of the card already in, which is saved
+# first. With no card game running it is refused.
+
+sim-start -scan-mode hold -readers sim0,sim1
+rom naomi/vf4.zip
+arcade-card P1 vf4 128 0x11
+arcade-card P2 vf4 128 0x22
+arcade-card P3 vf4 128 0x33
+
+# Refused with nothing running.
+tap -uid 0c -for 100 '$card="'$P2'"'
+notification cards.arcade state=failed
+sounds -wait fail
+! event launch
+
+# The launch card takes the first seat.
+tap -uid 0d -reader sim1 **launch:$ROMS/naomi/vf4.zip||'$card="'$P1'"'
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/vf4-p1.card 128 0x11
+
+# A player card goes into the free seat. Lifting it leaves the game running.
+tap -uid 0c -for 100 '$card="'$P2'"'
+card-file -check $ROOT/emulator/cards/vf4-p2.card 128 0x22
+! event stop
+
+# The game changes the second card, then a third player card arrives: every
+# seat is taken, so the first seat's card is saved and replaced.
+card-file $ROOT/emulator/cards/vf4-p1.card 128 0x12
+card-text -reader sim1 SAVED1 vf4 128 0x12
+tap -uid 0e -for 100 '$card="'$P3'"'
+card-file -check $ROOT/emulator/cards/vf4-p1.card 128 0x33
+card-file -check $ROOT/emulator/cards/vf4-p2.card 128 0x22

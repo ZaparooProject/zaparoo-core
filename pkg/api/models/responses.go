@@ -428,6 +428,18 @@ type RunFailedParams struct {
 	PlaylistID    string `json:"playlistId,omitempty"`
 }
 
+// ArcadeCardParams is the payload of the cards.arcade notification.
+type ArcadeCardParams struct {
+	// State is pending, saved or failed.
+	State string `json:"state"`
+	// Game names the games the card belongs to, such as "Initial D".
+	Game string `json:"game,omitempty"`
+	// ReaderID is the reader the Zaparoo card was scanned from.
+	ReaderID string `json:"readerId,omitempty"`
+	// Message says why a failed card failed.
+	Message string `json:"message,omitempty"`
+}
+
 type PlaytimeLimitWarningParams struct {
 	Interval  string `json:"interval"`
 	Remaining string `json:"remaining"`

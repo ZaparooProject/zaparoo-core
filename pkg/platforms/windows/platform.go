@@ -58,6 +58,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/pinup"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/playnite"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/standalone"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam/steamtracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/windows/windowfocus"
@@ -84,9 +85,12 @@ type processWindowFocuser interface {
 
 type Platform struct {
 	shared.InputManager
-	activeMedia             func() *models.ActiveMedia
-	setActiveMedia          func(*models.ActiveMedia)
-	customPlatformToSystem  map[string]string
+	activeMedia            func() *models.ActiveMedia
+	setActiveMedia         func(*models.ActiveMedia)
+	customPlatformToSystem map[string]string
+	// standaloneInstalls are the emulator installs the last launcher build
+	// found, reused to find their card folders for backups.
+	standaloneInstalls      map[string]standalone.WindowsInstall
 	systemToCustomPlatforms map[string][]string
 	trackedProcess          *os.Process
 	completedTrackedProcess *os.Process
@@ -110,6 +114,7 @@ type Platform struct {
 	launchBoxActiveMu       syncutil.Mutex
 	popperMu                syncutil.Mutex
 	playniteMu              syncutil.Mutex
+	standaloneInstallsMu    syncutil.Mutex
 }
 
 const errWindowsInvalidParameter syscall.Errno = 87

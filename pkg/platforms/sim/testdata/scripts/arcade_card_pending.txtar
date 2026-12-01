@@ -1,0 +1,45 @@
+# In tap mode the Zaparoo card is gone by the time the game saves, so the
+# save waits for the next tap. A tap while the game runs only saves; a tap
+# with nothing running saves, then launches with the new card.
+
+sim-start
+rom naomi/initd.zip
+arcade-card CARD initiald 207 0x41
+tap -uid 0b -for 100 **launch:$ROMS/naomi/initd.zip||'$card="'$CARD'"'
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x41
+
+# The card is off the reader when the game saves.
+card-file $ROOT/emulator/cards/initd.card 207 0x42
+notification cards.arcade state=pending
+
+# A tap while the game runs writes the save and launches nothing.
+mark
+tap -uid 0b **launch:$ROMS/naomi/initd.zip||'$card="'$CARD'"'
+notification cards.arcade state=saved
+card-text SAVED initiald 207 0x42
+! event launch
+remove
+
+# The game saves again after the card has gone, then stops.
+card-file $ROOT/emulator/cards/initd.card 207 0x43
+notification cards.arcade state=pending
+api stop
+notification media.stopped systemId=NAOMI
+card-gone $ROOT/emulator/cards/initd.card
+
+# A tap with nothing running writes the save, then launches with it.
+tap -uid 0b $SAVED
+notification cards.arcade state=saved
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x43
+card-text SAVED2 initiald 207 0x43
+
+# An old copy of the card can't roll the game back: the device keeps the
+# newest save and loads it.
+remove
+api stop
+notification media.stopped systemId=NAOMI
+tap -uid 0b **launch:$ROMS/naomi/initd.zip||'$card="'$CARD'"'
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x43

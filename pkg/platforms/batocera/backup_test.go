@@ -81,6 +81,12 @@ func TestBackupDefinitionsCoverEveryCategory(t *testing.T) {
 	}
 }
 
+func TestBackupDefinitionsKeepDolphinTriforceCards(t *testing.T) {
+	t.Parallel()
+	dolphin := findDefinition(t, BackupDefinitions(t.TempDir()), filepath.Join("saves", "dolphin-emu"), categorySaves)
+	assert.Contains(t, dolphin.Include, platforms.BackupPattern{Glob: "Triforce/**"})
+}
+
 func TestBackupPlanOmitsRestoreOnlyPolicies(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

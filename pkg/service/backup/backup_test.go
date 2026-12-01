@@ -693,6 +693,7 @@ func TestManagerCanonicalLocalBackupRoundTrip(t *testing.T) {
 		filepath.Join(env.DataDir, config.LaunchersDir, "custom.toml"):                "[[launchers]]\n",
 		filepath.Join(env.DataDir, config.MappingsDir, "tokens.toml"):                 "[[mappings]]\n",
 		filepath.Join(env.DataDir, config.ScriptsDir, "sub", "night.txt"):             "**echo:hi\n",
+		filepath.Join(env.DataDir, config.ArcadeCardsDir, testArcadeCardName):         "card-data\n",
 		filepath.Join(env.RootDir, "MiSTer.ini"):                                      "video_mode=0\n",
 		filepath.Join(env.RootDir, "nfc.csv"):                                         "match_uid,text\n",
 		filepath.Join(env.RootDir, "names.txt"):                                       "NES=My Nintendo\n",
@@ -714,6 +715,8 @@ func TestManagerCanonicalLocalBackupRoundTrip(t *testing.T) {
 		filepath.Join(env.RootDir, "config", "core_recent.cfg"):                    "recent=1\n",
 		filepath.Join(env.RootDir, "games", "game.rom"):                            "rom\n",
 		filepath.Join(env.DataDir, config.ScriptsDir, "notes.md"):                  "notes\n",
+		filepath.Join(env.DataDir, config.ArcadeCardsDir, "card.tmp"):              "partial\n",
+		filepath.Join(env.DataDir, config.ArcadeCardsDir, "sub", "nested.bin"):     "nested\n",
 	}
 	for filePath, contents := range excluded {
 		writeTestFile(t, filePath, contents)
@@ -762,6 +765,9 @@ func TestManagerCanonicalLocalBackupRoundTrip(t *testing.T) {
 		assert.ErrorIs(t, statErr, os.ErrNotExist, filePath)
 	}
 }
+
+// testArcadeCardName is a content-hash card file name as Core writes it.
+const testArcadeCardName = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.bin"
 
 func canonicalFixtureRestorePath(env *backupTestEnv, sourcePath string) (string, error) {
 	profileRoot := filepath.Join(env.DataDir, "profiles")
@@ -896,6 +902,9 @@ func TestZaparooRestorePolicyMirrorsCollector(t *testing.T) {
 	assert.True(t, allowed("mappings/deep/nested/dirs/file.toml"))
 	assert.True(t, allowed("scripts/arcade-night.txt"))
 	assert.True(t, allowed("scripts/sub/Party.TXT"))
+	assert.True(t, allowed("cards/"+testArcadeCardName))
+	assert.False(t, allowed("cards/sub/"+testArcadeCardName))
+	assert.False(t, allowed("cards/card.tmp"))
 	// user.db is constructed with a fixed name, never collected by glob;
 	// validateManifestPolicy allows it by exact name only.
 	assert.False(t, allowed("USER.DB"))

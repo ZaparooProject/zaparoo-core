@@ -22,12 +22,17 @@ package standalone
 import (
 	"path/filepath"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 )
 
 // WindowsSystem is one launcher an emulator provides for one system.
 type WindowsSystem struct {
-	Args     ArgsFunc
+	Args ArgsFunc
+	// Cards builds the launcher's arcade card hook. Nil when the system has
+	// no card support.
+	Cards    WindowsCardsFunc
 	ID       string
 	SystemID string
 	// Folders are the ROM folder names the launcher indexes. The Zaparoo
@@ -40,6 +45,12 @@ type WindowsSystem struct {
 	ExtraExtensions []string
 	NoScan          bool
 }
+
+// WindowsCardsFunc builds the Launcher.ArcadeCards hook of one installed
+// emulator system. It returns nil when the install has no card support.
+type WindowsCardsFunc func(env *WindowsLaunchEnv, install WindowsInstall, systemID string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error)
 
 // WindowsEmulator is one standalone Windows emulator and the launchers it
 // provides. Emulators are listed in priority order: when two launchers
@@ -75,6 +86,12 @@ func withExtensions(system WindowsSystem, extensions ...string) WindowsSystem {
 //nolint:gocritic // Value builders keep the static table readable.
 func withExtraExtensions(system WindowsSystem, extensions ...string) WindowsSystem {
 	system.ExtraExtensions = extensions
+	return system
+}
+
+//nolint:gocritic // Value builders keep the static table readable.
+func withCards(system WindowsSystem, cards WindowsCardsFunc) WindowsSystem {
+	system.Cards = cards
 	return system
 }
 
@@ -118,14 +135,16 @@ func WindowsEmulators() []WindowsEmulator {
 			Name: "GroovyMAME", Exes: []string{"groovymame.exe", "groovymame64.exe"},
 			DirHints: []string{"mame"}, WorkDirInstall: true, MAMEConfig: true,
 			Systems: []WindowsSystem{
-				withExtensions(sys("GroovyMAME", systemdefs.SystemArcade, MAMEArgs, "arcade", "mame"), ".zip", ".7z"),
+				withCards(withExtensions(sys("GroovyMAME", systemdefs.SystemArcade, MAMEArgs, "arcade", "mame"),
+					".zip", ".7z"), windowsMAMECards),
 			},
 		},
 		{
 			Name: "MAME", Exes: []string{"mame.exe", "mame64.exe"}, Scoop: []string{"mame"},
 			WorkDirInstall: true, MAMEConfig: true,
 			Systems: []WindowsSystem{
-				withExtensions(sys("MAME", systemdefs.SystemArcade, MAMEArgs, "arcade", "mame"), ".zip", ".7z"),
+				withCards(withExtensions(sys("MAME", systemdefs.SystemArcade, MAMEArgs, "arcade", "mame"),
+					".zip", ".7z"), windowsMAMECards),
 			},
 		},
 		{
@@ -147,7 +166,8 @@ func WindowsEmulators() []WindowsEmulator {
 			Systems: []WindowsSystem{
 				sys("FlycastDreamcast", systemdefs.SystemDreamcast,
 					Batch("-config", "window:fullscreen=yes"), "dreamcast", "dc"),
-				sys("FlycastNaomi", systemdefs.SystemNAOMI, Batch("-config", "window:fullscreen=yes"), "naomi"),
+				withCards(sys("FlycastNaomi", systemdefs.SystemNAOMI,
+					Batch("-config", "window:fullscreen=yes"), "naomi"), windowsFlycastCards),
 				sys("FlycastAtomiswave", systemdefs.SystemAtomiswave,
 					Batch("-config", "window:fullscreen=yes"), "atomiswave"),
 			},
@@ -169,6 +189,8 @@ func WindowsEmulators() []WindowsEmulator {
 			Systems: []WindowsSystem{
 				sys("DolphinGameCube", systemdefs.SystemGameCube, Batch("-b", "-e"), "gamecube", "gc"),
 				sys("DolphinWii", systemdefs.SystemWii, Batch("-b", "-e"), "wii"),
+				withCards(withExtraExtensions(sys("DolphinTriforce", systemdefs.SystemTriforce,
+					Batch("-b", "-e"), "triforce"), ".gcm", ".rvz"), windowsDolphinCards),
 			},
 		},
 		{

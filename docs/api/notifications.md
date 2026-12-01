@@ -84,6 +84,41 @@ The active token, the last one scanned, was removed from its reader, or that rea
 
 Returns `null`.
 
+### cards.arcade
+
+An arcade card stored on a Zaparoo card changed state. An emulated arcade game, such as
+Initial D, saves the player's card while it is played. Core writes it straight back
+when the Zaparoo card is still on the reader, and otherwise keeps it until that card is
+tapped again.
+
+| State     | Meaning                                                                                       |
+| :-------- | :-------------------------------------------------------------------------------------------- |
+| `pending` | The game saved the card and the Zaparoo card is not on the reader. The next tap writes it.    |
+| `saved`   | The card was written to the Zaparoo card.                                                     |
+| `failed`  | The card could not be loaded, inserted or written. `message` says why.                        |
+
+#### Response
+
+| Key      | Type   | Required | Description                                                |
+| :------- | :----- | :------- | :--------------------------------------------------------- |
+| state    | string | Yes      | `pending`, `saved` or `failed`.                            |
+| game     | string | No       | The games the card belongs to, such as `Initial D`.        |
+| readerId | string | No       | ID of the reader the Zaparoo card was scanned on.          |
+| message  | string | No       | Why a `failed` card failed; never holds a path or card data. |
+
+#### Example
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "cards.arcade",
+  "params": {
+    "state": "pending",
+    "game": "Initial D"
+  }
+}
+```
+
 ### tokens.modifiers
 
 The set of active launch modifiers changed: one was armed, applied, expired or lifted, or its reader disconnected. Carries the full current list, so clients can replace their copy.

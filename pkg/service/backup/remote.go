@@ -114,6 +114,11 @@ var (
 	// codes have always logged with.
 	errRemotePayloadTooLarge = errors.New("remote backup payload too large")
 	errRemoteBackupTooLarge  = errors.New("remote backup has too many files")
+
+	// ErrRemoteObjectNotFound reports that the server holds no live copy of a
+	// requested content hash, for example because no uploaded snapshot
+	// references it and it was garbage-collected.
+	ErrRemoteObjectNotFound = errors.New("remote backup object not found")
 )
 
 // IsRemoteUnlinkedError reports expected inactivity when no usable online
@@ -823,7 +828,10 @@ func locateRemotePacks(
 		}
 	}
 	if missing > 0 {
-		return nil, fmt.Errorf("remote backup objects are no longer available on the server: %d missing", missing)
+		return nil, fmt.Errorf(
+			"%w: remote backup objects are no longer available on the server: %d missing",
+			ErrRemoteObjectNotFound, missing,
+		)
 	}
 
 	located := make(map[string]struct{}, len(sizes))
@@ -862,7 +870,20 @@ func (c *remoteClient) stagePackObjects(
 	pack *remotePackObjects,
 	staging *restoreStaging,
 ) error {
-	packPath, err := c.downloadPack(ctx, pack, staging.dir)
+	return c.withDownloadedPack(ctx, pack, staging.dir, func(packFile *os.File) error {
+		return extractPackObjects(packFile, pack, staging)
+	})
+}
+
+// withDownloadedPack downloads one hash-verified pack into a temporary file
+// inside dir, passes the open file to use, then closes and removes it.
+func (c *remoteClient) withDownloadedPack(
+	ctx context.Context,
+	pack *remotePackObjects,
+	dir string,
+	use func(packFile *os.File) error,
+) error {
+	packPath, err := c.downloadPack(ctx, pack, dir)
 	if err != nil {
 		return err
 	}
@@ -871,7 +892,17 @@ func (c *remoteClient) stagePackObjects(
 			log.Warn().Err(removeErr).Str("path", packPath).Msg("failed to remove staged pack file")
 		}
 	}()
-	return extractPackObjects(packPath, pack, staging)
+	// #nosec G304 -- packPath is a temp file created inside a private staging directory.
+	packFile, err := os.Open(packPath)
+	if err != nil {
+		return fmt.Errorf("opening staged pack file: %w", err)
+	}
+	defer func() {
+		if closeErr := packFile.Close(); closeErr != nil {
+			log.Warn().Err(closeErr).Str("path", packPath).Msg("failed to close staged pack file")
+		}
+	}()
+	return use(packFile)
 }
 
 // downloadPack fetches a whole pack blob into a temporary file inside dir,
@@ -953,17 +984,7 @@ func (c *remoteClient) downloadPackAttempt(
 // extractPackObjects slices each located object out of a downloaded,
 // hash-verified pack file into its content-addressed staging file,
 // re-verifying every slice's sha256.
-func extractPackObjects(packPath string, pack *remotePackObjects, staging *restoreStaging) error {
-	// #nosec G304 -- packPath is a temp file created inside the private staging directory.
-	packFile, err := os.Open(packPath)
-	if err != nil {
-		return fmt.Errorf("opening staged pack file: %w", err)
-	}
-	defer func() {
-		if closeErr := packFile.Close(); closeErr != nil {
-			log.Warn().Err(closeErr).Str("path", packPath).Msg("failed to close staged pack file")
-		}
-	}()
+func extractPackObjects(packFile *os.File, pack *remotePackObjects, staging *restoreStaging) error {
 	for i := range pack.Objects {
 		if err := extractPackObject(packFile, &pack.Objects[i], staging.path(pack.Objects[i].Hash)); err != nil {
 			return err
@@ -983,7 +1004,12 @@ func extractPackObject(packFile *os.File, ref *remotePackObjectRef, destination 
 			err = errors.Join(err, fmt.Errorf("closing remote restore staging file: %w", closeErr))
 		}
 	}()
+	return writePackObject(packFile, ref, out)
+}
 
+// writePackObject copies one located object out of a downloaded pack into
+// out, verifying its length and sha256 against ref, and syncs out.
+func writePackObject(packFile *os.File, ref *remotePackObjectRef, out *os.File) error {
 	hasher := sha256.New()
 	section := io.NewSectionReader(packFile, ref.Offset, ref.Length)
 	written, copyErr := io.Copy(io.MultiWriter(out, hasher), section)

@@ -61,11 +61,18 @@ func retroArchEmulator() standalone.WindowsEmulator {
 // PC, leaving out IDs a custom launcher already uses.
 func (p *Platform) standaloneLaunchers(cfg *config.Instance, taken func(id string) bool) []platforms.Launcher {
 	emulators := standalone.WindowsEmulators()
-	all := append(append(make([]standalone.WindowsEmulator, 0, len(emulators)+1), emulators...),
-		retroArchEmulator())
+	all := append(append(make([]standalone.WindowsEmulator, 0, len(emulators)+2), emulators...),
+		retroArchEmulator(), standalone.TeknoParrotEmulator())
 	installs := standalone.DiscoverWindows(windowsStandaloneEnv(cfg), all)
+	p.standaloneInstallsMu.Lock()
+	p.standaloneInstalls = installs
+	p.standaloneInstallsMu.Unlock()
 
-	launchers := standalone.WindowsLaunchers(emulators, installs, taken, hideConsoleWindow)
+	launchers := standalone.WindowsLaunchers(emulators, installs, taken, &standalone.WindowsLaunchEnv{
+		Prepare:        hideConsoleWindow,
+		DolphinUserDir: dolphinUserDir,
+		CardsDir:       filepath.Join(helpers.DataDir(p), config.ArcadeCardsDir),
+	})
 	retroArch, ok := installs[retroArchName]
 	if !ok {
 		if dir, found := steam.FindInstallDirByAppID(retroArchSteamAppID); found {
@@ -77,6 +84,10 @@ func (p *Platform) standaloneLaunchers(cfg *config.Instance, taken func(id strin
 	}
 	if ok {
 		launchers = append(launchers, retroArchLaunchers(helpers.DataDir(p), retroArch, taken)...)
+	}
+	if install, found := installs[standalone.TeknoParrotName]; found &&
+		(taken == nil || !taken(standalone.TeknoParrotName)) {
+		launchers = append(launchers, standalone.NewTeknoParrotLauncher(nil, install, hideConsoleWindow))
 	}
 	return launchers
 }

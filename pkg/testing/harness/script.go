@@ -149,6 +149,10 @@ func ScriptCommands() map[string]func(ts *testscript.TestScript, neg bool, args 
 		"write-fail":     cmdWriteFail,
 		"sounds":         cmdSounds,
 		"status":         cmdStatus,
+		"arcade-card":    cmdArcadeCard,
+		"card-file":      cmdCardFile,
+		"card-gone":      cmdCardGone,
+		"card-text":      cmdCardText,
 	}
 }
 

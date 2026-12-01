@@ -148,13 +148,31 @@ func writeCardMemory(
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)
 	}
+	if _, err := writeCardText(runCtx, svc, readerID, uid, text); err != nil {
+		return "", err
+	}
+	mem.Written(text)
+	log.Info().Str("readerID", readerID).Msg("card memory written")
+	return text, nil
+}
+
+// writeCardText writes text to the card uid on the reader readerID and
+// returns the token now on it. The written token is recorded so the reader's
+// next sight of the card is not taken for a new scan.
+func writeCardText(
+	runCtx context.Context,
+	svc *ServiceContext,
+	readerID string,
+	uid string,
+	text string,
+) (*tokens.Token, error) {
 	r, err := readers.SelectWriterStrict(svc.State.ListReaders(), readerID)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)
+		return nil, fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)
 	}
 	w, ok := r.(readers.TargetWriter)
 	if !ok {
-		return "", fmt.Errorf("%w: reader cannot write a chosen card", cardmemory.ErrWrite)
+		return nil, fmt.Errorf("%w: reader cannot write a chosen card", cardmemory.ErrWrite)
 	}
 
 	ctx, cancel := context.WithTimeout(runCtx, cardMemoryWriteTimeout)
@@ -165,18 +183,26 @@ func writeCardMemory(
 	written, err := w.WriteTarget(ctx, text, readers.WriteOptions{TargetUID: uid})
 	if err != nil {
 		if errors.Is(err, nfctag.ErrTooLarge) {
-			return "", fmt.Errorf("%w: %w", cardmemory.ErrTooLarge, err)
+			return nil, fmt.Errorf("%w: %w", cardmemory.ErrTooLarge, err)
 		}
-		return "", fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)
+		return nil, fmt.Errorf("%w: %w", cardmemory.ErrWrite, err)
 	}
 	if written != nil {
 		written.ReaderID = readerID
 		svc.cards.recordWrite(written.UID, written.Text)
 		svc.State.SetWroteToken(written)
 	}
-	mem.Written(text)
-	log.Info().Str("readerID", readerID).Msg("card memory written")
-	return text, nil
+	return written, nil
+}
+
+// supersede stops the run of a card still going from writing the memory it
+// read, after something else has written the card.
+func (c *cardRuns) supersede(uid string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if run := c.runs[uid]; run != nil {
+		run.Supersede()
+	}
 }
 
 // scriptUsesCardMemory reports whether any command of a script changes the

@@ -72,10 +72,13 @@ const (
 	AssetsDir            = "assets"
 	MappingsDir          = "mappings"
 	LaunchersDir         = "launchers"
-	MediaDir             = "media"
-	ScriptsDir           = "scripts"
-	CacheDir             = "cache"
-	LogUploadURL         = "https://logs.zaparoo.org/"
+	// ArcadeCardsDir holds the device copy of every arcade card, one file per
+	// content hash.
+	ArcadeCardsDir = "cards"
+	MediaDir       = "media"
+	ScriptsDir     = "scripts"
+	CacheDir       = "cache"
+	LogUploadURL   = "https://logs.zaparoo.org/"
 	// LogUploadMaxBytes is the largest request logs.zaparoo.org accepts, and
 	// it is a decimal megabyte rather than a mebibyte. The limit applies to
 	// the whole request body, not the file part, so a bundle sent at exactly
