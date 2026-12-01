@@ -31,7 +31,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/arcadecard"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
 
@@ -182,8 +181,7 @@ func FlycastArcadeCards(
 		}
 		root, err := FlycastCardRoot(fs, flycastDirs)
 		if err != nil {
-			log.Debug().Err(err).Str("path", mediaPath).Msg("no arcade card support for this Flycast install")
-			return platforms.ArcadeCardTarget{}, false, nil
+			return platforms.ArcadeCardTarget{}, false, fmt.Errorf("find Flycast card folder: %w", err)
 		}
 		flash := filepath.Join(root, filepath.Base(mediaPath))
 		// Flycast's magnetic and RFID readers both load the card file on its

@@ -89,6 +89,9 @@ func (m *Manager) cardData(ctx context.Context, slot *arcadecard.Slot, family *a
 	hash := c.HashHex()
 	size := int64(c.Size) //nolint:gosec // bounded by MaxReferenceSize when decoded
 	if data, err := m.readCopy(hash, size); err == nil {
+		if !family.ValidData(data) {
+			return nil, fmt.Errorf("%w: %d bytes is not a %s card", arcadecard.ErrInvalid, len(data), family.Name)
+		}
 		return data, nil
 	}
 	if m.d.Fetch == nil {
@@ -114,8 +117,15 @@ func (m *Manager) cardData(ctx context.Context, slot *arcadecard.Slot, family *a
 }
 
 // saveRecord keeps data as the newest copy of a card, and removes the copy it
-// replaces once no card uses it.
+// replaces once no card uses it. Saves run one at a time, so one cannot prune
+// a copy another is about to name.
 func (m *Manager) saveRecord(uid string, family *arcadecard.Family, data []byte, revision uint64) error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	return m.saveRecordLocked(uid, family, data, revision)
+}
+
+func (m *Manager) saveRecordLocked(uid string, family *arcadecard.Family, data []byte, revision uint64) error {
 	hash, err := m.storeCopy(data)
 	if err != nil {
 		return err
@@ -159,6 +169,8 @@ func (m *Manager) adopt(uid string, family *arcadecard.Family, data []byte, revi
 	if data == nil {
 		return
 	}
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
 	rec, ok, err := m.d.Store.GetArcadeCard(recordKey(uid, family.ID))
 	if err != nil {
 		logErr(err, "could not read arcade card record")
@@ -167,7 +179,7 @@ func (m *Manager) adopt(uid string, family *arcadecard.Family, data []byte, revi
 	if ok && rec.Revision >= revision {
 		return
 	}
-	if err := m.saveRecord(uid, family, data, revision); err != nil {
+	if err := m.saveRecordLocked(uid, family, data, revision); err != nil {
 		logErr(err, "could not keep a copy of the arcade card")
 	}
 }

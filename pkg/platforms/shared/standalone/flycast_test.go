@@ -20,6 +20,7 @@
 package standalone
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -182,7 +183,30 @@ func TestFlycastArcadeCardsUsesSavePath(t *testing.T) {
 
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dirs.Config, "emu.cfg"),
 		[]byte("[config]\nDreamcast.SavePath = saves\n"), 0o600))
+	// A card game whose card folder cannot be found must not start without
+	// its card, so this is an error rather than no card support.
 	_, ok, err = hook(nil, "roms/naomi/clubkrt.zip")
-	require.NoError(t, err)
-	assert.False(t, ok, "relative save path")
+	require.Error(t, err, "relative save path")
+	assert.False(t, ok)
+
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(dirs.Config, "emu.cfg"),
+		[]byte("[config]\nDreamcast.SavePath = "+savePath+"\n"), 0o600))
+	unreadable := errOpenFs{Fs: fs, path: filepath.Join(dirs.Config, "emu.cfg")}
+	hook = FlycastArcadeCards(unreadable, systemdefs.SystemNAOMI, func() (FlycastDirs, bool) { return dirs, true })
+	_, ok, err = hook(nil, "roms/naomi/clubkrt.zip")
+	require.ErrorIs(t, err, os.ErrPermission, "unreadable emu.cfg")
+	assert.False(t, ok)
+}
+
+// errOpenFs fails to open one file with a permission error.
+type errOpenFs struct {
+	afero.Fs
+	path string
+}
+
+func (f errOpenFs) Open(name string) (afero.File, error) {
+	if name == f.path {
+		return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+	}
+	return f.Fs.Open(name) //nolint:wrapcheck // test double
 }

@@ -53,6 +53,7 @@ const (
 
 type fakeStore struct {
 	records map[string]Record
+	setErr  error
 	mu      syncutil.Mutex
 }
 
@@ -70,8 +71,17 @@ func (s *fakeStore) GetArcadeCard(key string) (Record, bool, error) {
 func (s *fakeStore) SetArcadeCard(rec *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
 	s.records[rec.Key] = *rec
 	return nil
+}
+
+func (s *fakeStore) failSets(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setErr = err
 }
 
 func (s *fakeStore) ArcadeCardHashInUse(hash string) (bool, error) {
@@ -792,4 +802,213 @@ func TestNonArcadeScanIsUntouched(t *testing.T) {
 	assert.False(t, res.Consumed)
 	assert.Equal(t, text, res.Text)
 	h.noNote(t)
+}
+
+// advanceUntil moves the clock on until done closes, for work that waits on
+// the clock.
+func (h *harness) advanceUntil(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		require.NoError(t, h.clock.BlockUntilContext(ctx, 1))
+		h.clock.Advance(pollInterval)
+	}
+}
+
+func TestPrepareWaitsForEndingSession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	h.put(t, cardPath, []byte("user card"))
+	initd := family(t, "initiald")
+	text := launchText(encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1))))
+	h.prepare(t, owner(text), true)
+	h.m.MediaStarted(state.MediaStart{Slot: mediaslot.Primary, Gen: 1})
+	played := fill(2, arcadecard.MagneticSize)
+	h.putCardFile(t, cardPath, played)
+	first := h.session(t)
+
+	// The game ends, and another card game launches while the first is
+	// still saving and putting its files back.
+	h.m.MediaEnded(state.MediaEnd{Slot: mediaslot.Primary, Gen: 1})
+	next := fill(3, arcadecard.MagneticSize)
+	other := Owner{UID: "bb", ReaderID: testReader}
+	other.Text = launchText(encode(t, new(arcadecard.NewCard(initd, next, 1))))
+	launch := &Launch{Memory: memoryOf(t, other.Text), Owner: other, Path: "/roms/naomi/initd.zip", Writable: true}
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		_, err = h.m.Prepare(context.Background(), launch)
+	}()
+	// The ending session cannot finish until the clock moves, so a launch
+	// that does not wait for it is done by now.
+	select {
+	case <-done:
+		t.Fatal("the launch placed its card while the ending session was still saving")
+	case <-time.After(100 * time.Millisecond):
+	}
+	h.advanceUntil(t, done)
+	require.NoError(t, err)
+	h.advanceUntil(t, first.finished)
+
+	rec := h.store.get(t, testUID, "initiald")
+	assert.Equal(t, uint64(2), rec.Revision, "the first game's save is kept under its own card")
+	assert.Equal(t, played, h.read(t, h.m.copyPath(rec.Hash)))
+	assert.Equal(t, next, h.read(t, cardPath), "the ending session does not take the new card out")
+	assert.True(t, h.m.Active())
+
+	h.m.Stop()
+	assert.Equal(t, []byte("user card"), h.read(t, cardPath))
+}
+
+func TestSaveNotKeptIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	initd := family(t, "initiald")
+	text := launchText(encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1))))
+	h.prepare(t, owner(text), true)
+
+	h.store.failSets(errors.New("disk full"))
+	played := fill(2, arcadecard.MagneticSize)
+	h.gameWrites(t, cardPath, played)
+	h.waitNote(t, models.ArcadeCardFailed)
+	assert.Equal(t, uint64(1), h.store.get(t, testUID, "initiald").Revision)
+
+	h.store.failSets(nil)
+	h.clock.Advance(pollInterval)
+	h.waitNote(t, models.ArcadeCardPending)
+	rec := h.store.get(t, testUID, "initiald")
+	assert.Equal(t, uint64(2), rec.Revision)
+	assert.Equal(t, played, h.read(t, h.m.copyPath(rec.Hash)))
+}
+
+func TestUnkeptSaveLeftForRecovery(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	h.put(t, cardPath, []byte("user card"))
+	initd := family(t, "initiald")
+	text := launchText(encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1))))
+	h.prepare(t, owner(text), true)
+	played := fill(2, arcadecard.MagneticSize)
+	h.putCardFile(t, cardPath, played)
+
+	h.store.failSets(errors.New("disk full"))
+	h.m.Stop()
+	assert.Equal(t, played, h.read(t, cardPath), "the files stay until the save is kept")
+	assert.True(t, h.exists(h.m.ledgerPath()))
+
+	m := h.newManager()
+	defer m.Stop()
+	require.Error(t, m.Start(), "still cannot keep it")
+	assert.True(t, h.exists(m.ledgerPath()))
+	h.store.failSets(nil)
+	require.NoError(t, m.Start())
+	rec := h.store.get(t, testUID, "initiald")
+	assert.Equal(t, uint64(2), rec.Revision)
+	assert.Equal(t, played, h.read(t, m.copyPath(rec.Hash)))
+	assert.Equal(t, []byte("user card"), h.read(t, cardPath))
+}
+
+func TestPrepareRecoversUnfinishedSessionFirst(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	h.put(t, cardPath, []byte("user card"))
+	initd := family(t, "initiald")
+	text := launchText(encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1))))
+	h.prepare(t, owner(text), true)
+	played := fill(2, arcadecard.MagneticSize)
+	h.put(t, cardPath, played)
+	h.m.cancel()
+	h.m.wg.Wait()
+
+	// The next start could not put the files back, and a card game launches.
+	m := h.newManager()
+	t.Cleanup(m.Stop)
+	other := Owner{UID: "bb", ReaderID: testReader}
+	next := fill(3, arcadecard.MagneticSize)
+	other.Text = launchText(encode(t, new(arcadecard.NewCard(initd, next, 1))))
+	_, err := m.Prepare(context.Background(), &Launch{
+		Memory: memoryOf(t, other.Text), Owner: other, Path: "/roms/naomi/initd.zip", Writable: true,
+	})
+	require.NoError(t, err)
+	rec := h.store.get(t, testUID, "initiald")
+	assert.Equal(t, uint64(2), rec.Revision, "the unfinished session's save is kept first")
+	assert.Equal(t, played, h.read(t, m.copyPath(rec.Hash)))
+	assert.Equal(t, next, h.read(t, cardPath))
+
+	m.Stop()
+	assert.Equal(t, []byte("user card"), h.read(t, cardPath))
+	assert.False(t, h.exists(m.ledgerPath()))
+}
+
+func TestSameOwnerTapRaisesSeatRevision(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	initd := family(t, "initiald")
+	text := launchText(encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1))))
+	h.prepare(t, owner(text), true)
+
+	// The card was played on another device meanwhile and is tapped again.
+	newer := playerText(encode(t, new(arcadecard.NewCard(initd, fill(5, arcadecard.MagneticSize), 2))))
+	res, err := h.m.HandleScan(context.Background(), &Scan{
+		Owner: owner(newer), Text: newer, Writable: true, MediaActive: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, res.Consumed)
+
+	played := fill(6, arcadecard.MagneticSize)
+	h.gameWrites(t, cardPath, played)
+	h.waitNote(t, models.ArcadeCardPending)
+	assert.Equal(t, uint64(3), h.store.get(t, testUID, "initiald").Revision, "newer than the card")
+
+	res, err = h.m.HandleScan(context.Background(), &Scan{
+		Owner: owner(newer), Text: newer, Writable: true, MediaActive: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, res.Text, h.waitWrite(t))
+	c := cardIn(t, res.Text, initd)
+	assert.Equal(t, played, c.Data)
+	assert.Equal(t, uint64(3), c.Revision)
+}
+
+func TestSaveOnlyPlayerTapDoesNotFail(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	initd := family(t, "initiald")
+	card := encode(t, new(arcadecard.NewCard(initd, fill(1, arcadecard.MagneticSize), 1)))
+	h.prepare(t, owner(launchText(card)), true)
+	played := fill(4, arcadecard.MagneticSize)
+	h.put(t, cardPath, played)
+	h.m.Stop()
+	h.waitNote(t, models.ArcadeCardPending)
+
+	m := h.newManager()
+	defer m.Stop()
+	require.NoError(t, m.Start())
+	text := playerText(card)
+	res, err := m.HandleScan(context.Background(), &Scan{Owner: owner(text), Text: text, Writable: true})
+	require.NoError(t, err)
+	assert.True(t, res.Consumed)
+	assert.Equal(t, played, cardIn(t, h.waitWrite(t), initd).Data)
+	h.waitNote(t, models.ArcadeCardSaved)
+	h.noNote(t)
+}
+
+func TestReferenceCopyOfWrongSizeIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "initiald")
+	initd := family(t, "initiald")
+	data := fill(5, arcadecard.MagneticSize+1)
+	ref := arcadecard.NewReference(initd, data, 1)
+	h.put(t, h.m.copyPath(ref.HashHex()), data)
+	text := launchText(encode(t, &ref))
+	_, err := h.m.Prepare(context.Background(), &Launch{Memory: memoryOf(t, text), Owner: owner(text), Writable: true})
+	require.ErrorIs(t, err, arcadecard.ErrInvalid)
+	assert.False(t, h.exists(cardPath))
 }

@@ -67,6 +67,13 @@ func TestScanTeknoParrotProfiles(t *testing.T) {
 	writeTeknoParrotProfile(t, fs, install.Dir, "UserProfiles", "-bad.xml",
 		"<GameProfile><GamePath>D:\\x.exe</GamePath></GameProfile>")
 	writeTeknoParrotProfile(t, fs, install.Dir, "UserProfiles", "notes.txt", "hello")
+	writeTeknoParrotProfile(t, fs, install.Dir, "UserProfiles", "NoGame.xml",
+		"<GameProfile><GamePath>D:\\Games\\x.exe</GamePath></GameProfile>")
+	for _, name := range []string{"SR3.xml", "ID6.xml", "NoPath.xml", "Broken.xml", "-bad.xml"} {
+		writeTeknoParrotProfile(t, fs, install.Dir, "GameProfiles", name, "<GameProfile/>")
+	}
+	require.NoError(t, fs.MkdirAll(filepath.Join(install.Dir, "GameProfiles", "NoGame.xml"), 0o750),
+		"a folder is not a game profile")
 
 	results, err = ScanTeknoParrotProfiles(fs, install.Dir)
 	require.NoError(t, err)
@@ -107,14 +114,18 @@ func TestTeknoParrotLauncherBuildsProfileCommand(t *testing.T) {
 		Dir:        install.Dir,
 	}, command)
 
-	_, err = launcher.BuildLaunchCommand(nil,
-		virtualpath.CreateVirtualPath(platformshared.SchemeTeknoParrot, "ID6", "ID6"), nil)
+	require.NoError(t, launcher.Preflight(nil, path, nil))
+
+	missing := virtualpath.CreateVirtualPath(platformshared.SchemeTeknoParrot, "ID6", "ID6")
+	_, err = launcher.BuildLaunchCommand(nil, missing, nil)
 	require.Error(t, err, "no game profile")
+	require.Error(t, launcher.Preflight(nil, missing, nil), "refused before the running game stops")
 
 	for _, name := range []string{"..", "-x", "a/b", `a\b`, "C:x", ".hidden"} {
-		_, err = launcher.BuildLaunchCommand(nil,
-			virtualpath.CreateVirtualPath(platformshared.SchemeTeknoParrot, name, "x"), nil)
+		bad := virtualpath.CreateVirtualPath(platformshared.SchemeTeknoParrot, name, "x")
+		_, err = launcher.BuildLaunchCommand(nil, bad, nil)
 		require.Error(t, err, name)
+		require.Error(t, launcher.Preflight(nil, bad, nil), name)
 	}
 }
 

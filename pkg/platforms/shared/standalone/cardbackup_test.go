@@ -39,6 +39,9 @@ func TestCardBackupDefinitions(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(flycast, 0o750))
 	require.NoError(t, fs.MkdirAll(filepath.Join(root, "other"), 0o750))
 	require.NoError(t, fs.MkdirAll(filepath.Join(dolphin, "Triforce"), 0o750))
+	// A fresh Dolphin profile has no Triforce folder yet.
+	freshDolphin := filepath.Join(root, "dolphin-fresh")
+	require.NoError(t, fs.MkdirAll(freshDolphin, 0o750))
 
 	definitions := CardBackupDefinitions(fs, []CardBackupRoot{
 		FlycastCardBackupRoot("flycast", flycast),
@@ -48,7 +51,13 @@ func TestCardBackupDefinitions(t *testing.T) {
 		FlycastCardBackupRoot("flycast-relative", "relative"),
 		FlycastCardBackupRoot("", flycast),
 		DolphinCardBackupRoot("dolphin", dolphin),
+		DolphinCardBackupRoot("dolphin-fresh", freshDolphin),
+		DolphinCardBackupRoot("dolphin-missing", filepath.Join(root, "no-dolphin")),
+		// Flycast saving into Dolphin's card folder still leaves Dolphin's
+		// cards backed up.
+		FlycastCardBackupRoot("flycast-in-dolphin", filepath.Join(freshDolphin, "Triforce")),
 	})
+	freshTricard := filepath.Join(freshDolphin, "Triforce")
 
 	tricard := filepath.Join(dolphin, "Triforce")
 	assert.Equal(t, []platforms.BackupDefinition{
@@ -68,6 +77,15 @@ func TestCardBackupDefinitions(t *testing.T) {
 			Category:           "saves",
 			Include:            []platforms.BackupPattern{{Glob: "tricard_*.bin"}},
 			SourceTrustedRoots: []string{tricard},
+			NonRecursive:       true,
+		},
+		{
+			SourceRoot:         freshTricard,
+			RestoreRoot:        filepath.Join("arcade-cards", "dolphin-fresh"),
+			RestoreTargetRoot:  freshTricard,
+			Category:           "saves",
+			Include:            []platforms.BackupPattern{{Glob: "tricard_*.bin"}},
+			SourceTrustedRoots: []string{freshTricard},
 			NonRecursive:       true,
 		},
 	}, definitions)

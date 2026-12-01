@@ -83,7 +83,7 @@ func ReadTriforceGame(r io.ReaderAt) (TriforceGame, error) {
 // starts and how long it is.
 func findRootFile(fst []byte, name string) (offset, size int64, err error) {
 	count := int(binary.BigEndian.Uint32(fst[8:12]))
-	if count < 1 || count*gcFSTEntry > len(fst) {
+	if count < 1 || count > len(fst)/gcFSTEntry {
 		return 0, 0, fmt.Errorf("%w: file table has %d entries", ErrNotTriforce, count)
 	}
 	names := fst[count*gcFSTEntry:]

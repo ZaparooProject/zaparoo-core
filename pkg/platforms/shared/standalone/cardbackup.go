@@ -21,6 +21,7 @@ package standalone
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/spf13/afero"
@@ -38,8 +39,12 @@ type CardBackupRoot struct {
 	// Name identifies the emulator install in the backup, such as
 	// "flycast" or "dolphin-flatpak". The same name restores to the same
 	// emulator's folder on another machine.
-	Name    string
-	Dir     string
+	Name string
+	Dir  string
+	// Parent, when set, is the folder that must exist instead of Dir. A
+	// fresh Dolphin profile has no Triforce folder until a card game runs,
+	// and a restore must still be able to put its cards there.
+	Parent  string
 	Include []platforms.BackupPattern
 }
 
@@ -54,32 +59,45 @@ func DolphinCardBackupRoot(name, userDir string) CardBackupRoot {
 	return CardBackupRoot{
 		Name:    name,
 		Dir:     filepath.Join(userDir, DolphinTriforceDir),
+		Parent:  userDir,
 		Include: []platforms.BackupPattern{{Glob: "tricard_*.bin"}},
 	}
 }
 
 // CardBackupDefinitions returns backup definitions for the card folders that
-// exist. Only the card files are taken, so the rest of an emulator's folder,
-// which can be large, stays out of the backup.
+// exist, or whose parent folder does when one is set. Only the card files are
+// taken, so the rest of an emulator's folder, which can be large, stays out of
+// the backup.
 func CardBackupDefinitions(fs afero.Fs, roots []CardBackupRoot) []platforms.BackupDefinition {
 	definitions := make([]platforms.BackupDefinition, 0, len(roots))
-	seenDirs := make(map[string]struct{}, len(roots))
+	seenRoots := make(map[string]struct{}, len(roots))
 	seenNames := make(map[string]struct{}, len(roots))
 	for _, root := range roots {
 		if root.Name == "" || root.Dir == "" || !filepath.IsAbs(root.Dir) {
 			continue
 		}
 		dir := filepath.Clean(root.Dir)
-		if _, ok := seenDirs[dir]; ok {
+		// Two emulators can share a folder and still take different files.
+		globs := make([]string, 0, len(root.Include)+1)
+		globs = append(globs, dir)
+		for _, p := range root.Include {
+			globs = append(globs, p.Glob)
+		}
+		key := strings.Join(globs, "\x00")
+		if _, ok := seenRoots[key]; ok {
 			continue
 		}
 		if _, ok := seenNames[root.Name]; ok {
 			continue
 		}
-		if !dirExists(fs, dir) {
+		mustExist := dir
+		if root.Parent != "" {
+			mustExist = filepath.Clean(root.Parent)
+		}
+		if !dirExists(fs, mustExist) {
 			continue
 		}
-		seenDirs[dir] = struct{}{}
+		seenRoots[key] = struct{}{}
 		seenNames[root.Name] = struct{}{}
 		definitions = append(definitions, platforms.BackupDefinition{
 			SourceRoot:         dir,

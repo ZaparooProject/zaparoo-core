@@ -94,6 +94,12 @@ func NewTeknoParrotLauncher(fs afero.Fs, install WindowsInstall, prepare func(*e
 			}
 			return nil
 		},
+		// Preflight refuses a profile TeknoParrot cannot open before the
+		// running game is stopped.
+		Preflight: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) error {
+			_, err := build(path)
+			return err
+		},
 		BuildLaunchCommand: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) (
 			*platforms.LaunchCommand, error,
 		) {
@@ -192,6 +198,11 @@ func ScanTeknoParrotProfiles(fs afero.Fs, dir string) ([]platforms.ScanResult, e
 			continue
 		}
 		if strings.TrimSpace(profile.GamePath) == "" {
+			continue
+		}
+		// TeknoParrot opens a game only through its GameProfiles entry.
+		info, err := fs.Stat(filepath.Join(dir, teknoParrotGameProfiles, fileName))
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		title := strings.TrimSpace(profile.GameName)

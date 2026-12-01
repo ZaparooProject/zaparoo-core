@@ -135,11 +135,15 @@ type Manager struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	session *session
+	// ending is the session of media that ended, still saving and putting
+	// its files back.
+	ending  *session
 	d       Deps
 	wg      sync.WaitGroup
 	nextID  uint64
 	mu      syncutil.Mutex
 	writeMu syncutil.Mutex
+	saveMu  syncutil.Mutex
 }
 
 // New returns a Manager. Start must run before it is used.

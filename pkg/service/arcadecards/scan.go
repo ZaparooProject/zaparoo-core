@@ -226,6 +226,11 @@ func (m *Manager) HandleScan(ctx context.Context, sc *Scan) (ScanResult, error) 
 			return res, fmt.Errorf("parse card: %w", err)
 		}
 		res.Consumed = true
+		// A tap that only saved, with no game to insert the card into, did
+		// its job.
+		if saved && !m.Active() {
+			return res, nil
+		}
 		if err := m.Insert(ctx, owner, newScript.Memory, sc.Writable); err != nil {
 			if saved && errors.Is(err, ErrNoSession) {
 				return res, nil
@@ -269,6 +274,13 @@ func (m *Manager) Insert(ctx context.Context, owner Owner, memory zapscript.Memo
 	seatIdx := -1
 	for _, st := range s.seats {
 		if st.owner.UID == owner.UID {
+			// The card can be newer than the seat, when it was played on
+			// another device meanwhile. The game's next save must still be
+			// newer than the card, or it is never written to it.
+			if slot.Card.Revision > st.revision {
+				st.revision = slot.Card.Revision
+				m.markPlaced(s, st)
+			}
 			s.mu.Unlock()
 			log.Debug().Msg("arcade card already inserted")
 			return nil
@@ -285,7 +297,7 @@ func (m *Manager) Insert(ctx context.Context, owner Owner, memory zapscript.Memo
 	if seatIdx < 0 {
 		// Every seat is taken: the first card comes out, saved first.
 		seatIdx = 0
-		m.commit(s, m.poll(s, true))
+		m.commit(s, true)
 	}
 
 	s.mu.Lock()
@@ -296,18 +308,27 @@ func (m *Manager) Insert(ctx context.Context, owner Owner, memory zapscript.Memo
 		return ErrNoSession
 	default:
 	}
-	if err := m.place(s.ledger, seatFiles(s.target.Files, seatIdx), data); err != nil {
-		m.notify(modelsFailed, family, owner.ReaderID, err)
-		return fmt.Errorf("place arcade card: %w", err)
-	}
-	s.seats[seatIdx] = newSeat(owner, seatFiles(s.target.Files, seatIdx), data, slot.Card.Revision)
+	// The new owner goes in the ledger with the placed files, so the ledger
+	// never names one card's owner for another card's data.
+	files := seatFiles(s.target.Files, seatIdx)
+	prevOwners := slices.Clone(s.ledger.Owners)
 	s.ledger.Owners = slices.DeleteFunc(s.ledger.Owners, func(o ledgerOwner) bool { return o.Seat == seatIdx })
 	s.ledger.Owners = append(s.ledger.Owners, ledgerOwner{
 		UID: owner.UID, ReaderID: owner.ReaderID, Seat: seatIdx, Revision: slot.Card.Revision,
 	})
-	if err := m.writeLedger(s.ledger); err != nil {
-		logErr(err, "could not record arcade card owner")
+	if err := m.place(s.ledger, files, data); err != nil {
+		s.ledger.Owners = prevOwners
+		if prev := s.seats[seatIdx]; prev != nil {
+			// The card that was in goes back in.
+			if putErr := m.place(s.ledger, files, prev.current); putErr != nil {
+				logErr(putErr, "could not put the arcade card back")
+			}
+			m.markPlaced(s, prev)
+		}
+		m.notify(modelsFailed, family, owner.ReaderID, err)
+		return fmt.Errorf("place arcade card: %w", err)
 	}
+	s.seats[seatIdx] = newSeat(owner, files, data, slot.Card.Revision)
 	log.Info().Str("family", family.ID).Int("seat", seatIdx).Msg("arcade card inserted")
 	return nil
 }

@@ -65,14 +65,19 @@ type fileStamp struct {
 
 // session is the running game's cards.
 type session struct {
-	done   chan struct{}
-	ledger *ledger
-	seats  map[int]*seat
-	target platforms.ArcadeCardTarget
-	id     uint64
-	gen    uint64
-	once   sync.Once
-	mu     syncutil.Mutex
+	done chan struct{}
+	// finished closes once the session's files are saved and put back.
+	finished chan struct{}
+	ledger   *ledger
+	seats    map[int]*seat
+	target   platforms.ArcadeCardTarget
+	id       uint64
+	gen      uint64
+	once     sync.Once
+	mu       syncutil.Mutex
+	// keepMu makes reading the saves that are ready and keeping them one
+	// step, so the same change is never kept twice.
+	keepMu syncutil.Mutex
 	bound  bool
 }
 
@@ -81,6 +86,7 @@ type save struct {
 	owner    Owner
 	data     []byte
 	revision uint64
+	seat     int
 }
 
 func newSeat(owner Owner, files []platforms.ArcadeCardFile, data []byte, revision uint64) *seat {
@@ -142,7 +148,10 @@ func (m *Manager) Prepare(ctx context.Context, l *Launch) (undo func(), err erro
 	}
 	target, ok, err := m.d.Locate(m.d.Config, l.Launcher, l.Path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnsupported, err)
+		// The game may have card support that could not be checked, so it
+		// does not start without the player's card.
+		m.notify(modelsFailed, nil, l.Owner.ReaderID, err)
+		return nil, fmt.Errorf("locate arcade card: %w", err)
 	}
 	if !ok || target.Family == nil || len(target.Files) == 0 {
 		return nil, ErrUnsupported
@@ -167,14 +176,25 @@ func (m *Manager) Prepare(ctx context.Context, l *Launch) (undo func(), err erro
 	// Media playing before was stopped before this runs, but its session
 	// may not have ended yet; it ends here so both never share the files.
 	m.mu.Lock()
-	prev := m.session
-	m.session = nil
+	prev, ending := m.session, m.ending
+	m.session, m.ending = nil, nil
 	m.mu.Unlock()
-	if prev != nil {
-		m.finish(prev, true)
+	for _, old := range []*session{prev, ending} {
+		if old != nil {
+			m.finish(old, true)
+		}
+	}
+	// Files a session could not put back are put back first, or the new
+	// ledger would replace the record of them.
+	if err := m.reconcile(); err != nil {
+		m.notify(modelsFailed, family, l.Owner.ReaderID, err)
+		return nil, err
 	}
 
-	led := &ledger{Family: family.ID}
+	led := &ledger{
+		Family: family.ID,
+		Owners: []ledgerOwner{{UID: l.Owner.UID, ReaderID: l.Owner.ReaderID, Revision: slot.Card.Revision}},
+	}
 	if err := m.placeAll(led, &target, data); err != nil {
 		if restoreErr := m.restore(led); restoreErr != nil {
 			logErr(restoreErr, "could not put arcade card files back")
@@ -183,14 +203,11 @@ func (m *Manager) Prepare(ctx context.Context, l *Launch) (undo func(), err erro
 		return nil, fmt.Errorf("place arcade card: %w", err)
 	}
 	s := &session{
-		done:   make(chan struct{}),
-		target: target,
-		ledger: led,
-		seats:  map[int]*seat{0: newSeat(l.Owner, seatFiles(target.Files, 0), data, slot.Card.Revision)},
-	}
-	led.Owners = []ledgerOwner{{UID: l.Owner.UID, ReaderID: l.Owner.ReaderID, Revision: slot.Card.Revision}}
-	if err := m.writeLedger(led); err != nil {
-		logErr(err, "could not record arcade card owner")
+		done:     make(chan struct{}),
+		finished: make(chan struct{}),
+		target:   target,
+		ledger:   led,
+		seats:    map[int]*seat{0: newSeat(l.Owner, seatFiles(target.Files, 0), data, slot.Card.Revision)},
 	}
 
 	m.mu.Lock()
@@ -254,6 +271,8 @@ func (m *Manager) MediaEnded(e state.MediaEnd) { //nolint:gocritic // the observ
 		return
 	}
 	m.session = nil
+	// A launch that comes before this finishes waits for it.
+	m.ending = s
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go func() {
@@ -278,7 +297,8 @@ func (m *Manager) end(s *session, deliver bool) {
 	m.finish(s, deliver)
 }
 
-// finish saves what the game last wrote, then puts the files back.
+// finish saves what the game last wrote, then puts the files back. A call
+// while another is finishing the session waits for it.
 func (m *Manager) finish(s *session, deliver bool) {
 	first := false
 	s.once.Do(func() {
@@ -286,11 +306,18 @@ func (m *Manager) finish(s *session, deliver bool) {
 		close(s.done)
 	})
 	if !first {
+		<-s.finished
 		return
 	}
+	defer close(s.finished)
 	if deliver {
 		m.settle(s)
-		m.commit(s, m.poll(s, true))
+		if !m.commit(s, true) {
+			// The ledger still shows the change, so the next start or card
+			// launch keeps it before putting the files back.
+			log.Warn().Msg("arcade card save not kept; its files are put back after it is kept")
+			return
+		}
 	}
 	s.mu.Lock()
 	err := m.restore(s.ledger)
@@ -332,7 +359,7 @@ func (m *Manager) watch(s *session) {
 		case <-s.done:
 			return
 		case <-t.Chan():
-			m.commit(s, m.poll(s, false))
+			m.commit(s, false)
 		}
 	}
 }
@@ -387,6 +414,7 @@ func (m *Manager) restamp(st *seat, path string) bool {
 
 // poll reads the session's files and returns the saves that are ready:
 // changes that have stopped changing, or every change when final is set.
+// A save counts as kept only once keep has stored it.
 func (m *Manager) poll(s *session, final bool) []save {
 	m.observe(s)
 	s.mu.Lock()
@@ -398,13 +426,45 @@ func (m *Manager) poll(s *session, final bool) []save {
 		if !st.dirty || (!final && now.Sub(st.changedAt) < settleTime) {
 			continue
 		}
-		st.dirty = false
-		st.saved = st.current
-		st.revision++
-		out = append(out, save{owner: st.owner, data: st.current, revision: st.revision})
-		m.markPlaced(s, st)
+		out = append(out, save{owner: st.owner, data: st.current, revision: st.revision + 1, seat: idx})
 	}
 	return out
+}
+
+// keep stores the saves that are ready on the device, and returns those it
+// kept and whether every one was kept. A save that is not kept stays
+// waiting, so the next poll tries it again.
+func (m *Manager) keep(s *session, final bool) (kept []save, ok bool) {
+	s.keepMu.Lock()
+	defer s.keepMu.Unlock()
+	family := s.target.Family
+	ok = true
+	for _, sv := range m.poll(s, final) {
+		if err := m.saveRecord(sv.owner.UID, family, sv.data, sv.revision); err != nil {
+			logErr(err, "could not keep arcade card save")
+			m.notify(modelsFailed, family, sv.owner.ReaderID, err)
+			ok = false
+			continue
+		}
+		log.Info().Str("family", family.ID).Uint64("revision", sv.revision).Msg("arcade card saved on device")
+		m.acknowledge(s, &sv)
+		kept = append(kept, sv)
+	}
+	return kept, ok
+}
+
+// acknowledge marks a kept save as the seat's saved data.
+func (m *Manager) acknowledge(s *session, sv *save) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.seats[sv.seat]
+	if st == nil || st.owner.UID != sv.owner.UID {
+		return
+	}
+	st.revision = max(st.revision, sv.revision)
+	st.saved = sv.data
+	st.dirty = !bytes.Equal(st.current, st.saved)
+	m.markPlaced(s, st)
 }
 
 func sortedSeats(seats map[int]*seat) []int {
@@ -437,18 +497,14 @@ func (m *Manager) markPlaced(s *session, st *seat) {
 	}
 }
 
-// commit keeps each save on the device and delivers it to its card.
-func (m *Manager) commit(s *session, saves []save) {
-	family := s.target.Family
-	for _, sv := range saves {
-		if err := m.saveRecord(sv.owner.UID, family, sv.data, sv.revision); err != nil {
-			logErr(err, "could not keep arcade card save")
-			m.notify(modelsFailed, family, sv.owner.ReaderID, err)
-			continue
-		}
-		log.Info().Str("family", family.ID).Uint64("revision", sv.revision).Msg("arcade card saved on device")
-		m.deliver(s, sv.owner, family)
+// commit keeps each save that is ready on the device and delivers it to its
+// card. It reports whether every save was kept.
+func (m *Manager) commit(s *session, final bool) bool {
+	kept, ok := m.keep(s, final)
+	for _, sv := range kept {
+		m.deliver(s, sv.owner, s.target.Family)
 	}
+	return ok
 }
 
 // deliver writes a card's newest save to it when it is on the reader, and
@@ -510,15 +566,10 @@ func (m *Manager) flushOwner(uid string) {
 	if s == nil {
 		return
 	}
-	saves := m.poll(s, true)
-	family := s.target.Family
-	for _, sv := range saves {
-		if err := m.saveRecord(sv.owner.UID, family, sv.data, sv.revision); err != nil {
-			logErr(err, "could not keep arcade card save")
-			continue
-		}
+	kept, _ := m.keep(s, true)
+	for _, sv := range kept {
 		if sv.owner.UID != uid {
-			m.deliver(s, sv.owner, family)
+			m.deliver(s, sv.owner, s.target.Family)
 		}
 	}
 }
@@ -545,11 +596,12 @@ func (m *Manager) reconcile() error {
 				if !changed || !family.ValidData(data) {
 					continue
 				}
+				// A save that cannot be kept leaves the files and ledger as
+				// they are, so the save is not lost and is tried again.
 				if err := m.saveRecord(owner.UID, family, data, owner.Revision+1); err != nil {
-					logErr(err, "could not keep arcade card save from an unfinished session")
-				} else {
-					log.Info().Str("family", family.ID).Msg("kept arcade card save from an unfinished session")
+					return fmt.Errorf("keep arcade card save from an unfinished session: %w", err)
 				}
+				log.Info().Str("family", family.ID).Msg("kept arcade card save from an unfinished session")
 				break
 			}
 		}

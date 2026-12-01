@@ -85,20 +85,23 @@ func (p *Platform) cardBackupRoots() []standalone.CardBackupRoot {
 	return roots
 }
 
-// cardEmulatorInstalls returns the installs the last launcher build found,
-// or looks for Flycast and Dolphin when launchers have not been built yet.
+// cardEmulatorInstalls looks for Flycast and Dolphin now, so a backup finds
+// an emulator installed since launchers were last built. Installs the last
+// launcher build found win, since they include paths set in the config.
 func (p *Platform) cardEmulatorInstalls() map[string]standalone.WindowsInstall {
-	p.standaloneInstallsMu.Lock()
-	installs := p.standaloneInstalls
-	p.standaloneInstallsMu.Unlock()
-	if installs != nil {
-		return installs
-	}
 	var emulators []standalone.WindowsEmulator
 	for _, emu := range standalone.WindowsEmulators() {
 		if emu.Name == flycastEmulatorName || emu.Name == dolphinEmulatorName {
 			emulators = append(emulators, emu)
 		}
 	}
-	return standalone.DiscoverWindows(windowsStandaloneEnv(nil), emulators)
+	installs := standalone.DiscoverWindows(windowsStandaloneEnv(nil), emulators)
+	p.standaloneInstallsMu.Lock()
+	defer p.standaloneInstallsMu.Unlock()
+	for _, emu := range emulators {
+		if install, ok := p.standaloneInstalls[emu.Name]; ok {
+			installs[emu.Name] = install
+		}
+	}
+	return installs
 }
