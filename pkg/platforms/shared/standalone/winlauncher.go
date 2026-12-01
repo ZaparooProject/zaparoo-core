@@ -30,16 +30,52 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformshared "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
+	"github.com/spf13/afero"
 )
+
+// WindowsLaunchEnv is what Windows standalone launchers need beyond the
+// emulator table.
+type WindowsLaunchEnv struct {
+	// FS reads emulator settings and disc images. Nil uses the OS.
+	FS afero.Fs
+	// Prepare, if set, adjusts each command before it starts.
+	Prepare func(cmd *exec.Cmd)
+	// DolphinUserDir returns the user directory of a Dolphin install, or
+	// false when it is unknown.
+	DolphinUserDir func(install WindowsInstall) (string, bool)
+	// CardsDir is Core's arcade card folder. Empty turns off the card
+	// files Core names itself.
+	CardsDir string
+}
+
+func (env *WindowsLaunchEnv) fs() afero.Fs {
+	if env == nil || env.FS == nil {
+		return afero.NewOsFs()
+	}
+	return env.FS
+}
+
+func (env *WindowsLaunchEnv) prepare() func(cmd *exec.Cmd) {
+	if env == nil {
+		return nil
+	}
+	return env.Prepare
+}
+
+func (env *WindowsLaunchEnv) cardsDir() string {
+	if env == nil {
+		return ""
+	}
+	return env.CardsDir
+}
 
 // WindowsLaunchers returns a launcher for every system of every discovered
 // emulator, in table order, leaving out IDs for which skip returns true.
-// prepare, if set, adjusts each command before it starts.
 func WindowsLaunchers(
 	emulators []WindowsEmulator,
 	installs map[string]WindowsInstall,
 	skip func(id string) bool,
-	prepare func(cmd *exec.Cmd),
+	env *WindowsLaunchEnv,
 ) []platforms.Launcher {
 	result := make([]platforms.Launcher, 0, len(installs)*2)
 	for i := range emulators {
@@ -51,7 +87,7 @@ func WindowsLaunchers(
 			if skip != nil && skip(emulators[i].Systems[j].ID) {
 				continue
 			}
-			result = append(result, NewWindowsLauncher(&emulators[i], &emulators[i].Systems[j], install, prepare))
+			result = append(result, NewWindowsLauncher(&emulators[i], &emulators[i].Systems[j], install, env))
 		}
 	}
 	return result
@@ -62,13 +98,14 @@ func NewWindowsLauncher(
 	emu *WindowsEmulator,
 	system *WindowsSystem,
 	install WindowsInstall,
-	prepare func(cmd *exec.Cmd),
+	env *WindowsLaunchEnv,
 ) platforms.Launcher {
+	prepare := env.prepare()
 	showConfig := func(command *platforms.LaunchCommand) ([]byte, error) {
 		return MAMEShowConfig(command, prepare)
 	}
 	build := func(path string) (*platforms.LaunchCommand, error) {
-		return BuildWindowsCommand(emu, system, install, path, showConfig)
+		return BuildWindowsCommand(emu, system, install, path, env.cardsDir(), showConfig)
 	}
 	launcher := platforms.Launcher{
 		ID:                 system.ID,
@@ -107,22 +144,52 @@ func NewWindowsLauncher(
 			return cmd.Process, nil
 		},
 	}
+	if system.Cards != nil {
+		launcher.ArcadeCards = system.Cards(env, install, system.SystemID)
+	}
 	return launcher
 }
 
-// BuildWindowsCommand builds the command line for launching path. For MAME
-// builds, showConfig runs the command it is given and returns the output.
+func windowsFlycastCards(env *WindowsLaunchEnv, install WindowsInstall, systemID string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	dirs := FlycastWindowsDirs(install.Exe)
+	return FlycastArcadeCards(env.fs(), systemID, func() (FlycastDirs, bool) { return dirs, true })
+}
+
+func windowsDolphinCards(env *WindowsLaunchEnv, install WindowsInstall, systemID string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	if env == nil || env.DolphinUserDir == nil {
+		return nil
+	}
+	resolve := env.DolphinUserDir
+	return DolphinTriforceArcadeCards(env.fs(), systemID, func() (string, bool) { return resolve(install) })
+}
+
+func windowsMAMECards(env *WindowsLaunchEnv, _ WindowsInstall, _ string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	if env.cardsDir() == "" {
+		return nil
+	}
+	return MAMEArcadeCards(env.cardsDir())
+}
+
+// BuildWindowsCommand builds the command line for launching path. cardsDir
+// is Core's arcade card folder, empty for none. For MAME builds, showConfig
+// runs the command it is given and returns the output.
 func BuildWindowsCommand(
 	emu *WindowsEmulator,
 	system *WindowsSystem,
 	install WindowsInstall,
-	path string,
+	path, cardsDir string,
 	showConfig func(command *platforms.LaunchCommand) ([]byte, error),
 ) (*platforms.LaunchCommand, error) {
 	if err := ValidateMediaFile(path); err != nil {
 		return nil, err
 	}
-	ctx := &Context{Path: path, InstallDir: install.Dir, Exe: install.Exe}
+	ctx := &Context{Path: path, InstallDir: install.Dir, Exe: install.Exe, CardsDir: cardsDir}
 	if emu.MAMEConfig && showConfig != nil {
 		ctx.MAMEConfig = func() ([]byte, error) {
 			return showConfig(&platforms.LaunchCommand{

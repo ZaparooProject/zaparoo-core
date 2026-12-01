@@ -169,6 +169,8 @@ func executeTokenZapScript(
 
 	originToken := token
 	cmds := token.Commands
+	// Places the arcade card the run's card holds before its launch.
+	var prepareCard func(*platforms.Launcher, string) (func(), error)
 	// The memory of the card the run was scanned from. A run given its
 	// commands directly has no card text to hold memory in, so it has none.
 	var mem *cardmemory.Memory
@@ -194,6 +196,9 @@ func executeTokenZapScript(
 		cmds = script.Cmds
 		locked := cardMemoryLock(svc, &token, hasMapping, inHookContext)
 		mem = cardmemory.New(token.Text, script.Memory, locked)
+		if !hasMapping && !inHookContext {
+			prepareCard = prepareArcadeCard(runCtx, svc, &originToken, mem, locked)
+		}
 		if locked == nil {
 			release := svc.cards.claim(token.UID, mem)
 			defer release()
@@ -554,18 +559,19 @@ func executeTokenZapScript(
 				WaitForMediaReady: func(ctx context.Context) error {
 					return waitForMediaReady(ctx, svc, mediaReadyGen, awaitMedia)
 				},
-				PlaybackManager:  svc.PlaybackManager,
-				UI:               svc.UI,
-				RefreshOwnedDeck: svc.State.RefreshLibraryDeck,
-				BackgroundMedia:  svc.State.BackgroundMedia,
-				ActiveMedia:      svc.State.ActiveMedia,
-				Library:          zapScriptLibrary(svc),
-				PlaylistMemory:   playlistMemoryFor(svc),
-				ScanCtx:          scanContextFrom(runCtx),
-				Expansions:       expansions,
-				CardMemory:       mem,
-				WriteCardMemory:  writeMemory,
-				BeforeCommand:    beforeCommand,
+				PlaybackManager:   svc.PlaybackManager,
+				UI:                svc.UI,
+				RefreshOwnedDeck:  svc.State.RefreshLibraryDeck,
+				BackgroundMedia:   svc.State.BackgroundMedia,
+				ActiveMedia:       svc.State.ActiveMedia,
+				Library:           zapScriptLibrary(svc),
+				PlaylistMemory:    playlistMemoryFor(svc),
+				ScanCtx:           scanContextFrom(runCtx),
+				Expansions:        expansions,
+				CardMemory:        mem,
+				WriteCardMemory:   writeMemory,
+				PrepareArcadeCard: prepareCard,
+				BeforeCommand:     beforeCommand,
 			},
 			&cmdEnv,
 		)

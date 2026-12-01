@@ -359,6 +359,7 @@ const (
 	SystemJalecoMegaSystem1   = "JalecoMegaSystem1"
 	SystemNamcoSystem1        = "NamcoSystem1"
 	SystemPGM                 = "PGM"
+	SystemPGM2                = "PGM2"
 	SystemSegaSTV             = "SegaSTV"
 	SystemSegaSystem16        = "SegaSystem16"
 	SystemSegaSystem18        = "SegaSystem18"
@@ -1705,6 +1706,11 @@ var Systems = map[string]System{
 	SystemPGM: {
 		ID:        SystemPGM,
 		Slugs:     []string{"igs", "igspgm", "polygamemaster"},
+		Fallbacks: []string{SystemArcade},
+	},
+	SystemPGM2: {
+		ID:        SystemPGM2,
+		Slugs:     []string{"igspgm2", "polygamemaster2"},
 		Fallbacks: []string{SystemArcade},
 	},
 	SystemSegaSTV: {

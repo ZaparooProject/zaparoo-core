@@ -102,6 +102,7 @@ var playlists = map[string][]string{
 	"PCFX":                  {"NEC - PC-FX"},
 	"PET2001":               {"Commodore - PET"},
 	"PGM":                   {"FBNeo - Arcade Games", "MAME"},
+	"PGM2":                  {"MAME"},
 	"PokemonMini":           {"Nintendo - Pokemon Mini"},
 	"PS2":                   {"Sony - PlayStation 2"},
 	"PS3":                   {"Sony - PlayStation 3"},

@@ -105,6 +105,8 @@ func defaultRetroArchLaunchers(options *Options) []platforms.Launcher {
 
 // AttachPlainESDEScanners enriches filesystem results from explicit index roots
 // using standard ~/ES-DE/gamelists metadata. It never adds or scans roots.
+//
+//nolint:gocritic // Value API owns a copy, which normalize fills in.
 func AttachPlainESDEScanners(cfg *config.Instance, options Options, catalog []platforms.Launcher) {
 	options.normalize()
 	configurePlainESDEScanners(cfg, &options, catalog)
@@ -113,6 +115,8 @@ func AttachPlainESDEScanners(cfg *config.Instance, options Options, catalog []pl
 // AttachPlainESDEScannersForRoots is AttachPlainESDEScanners for the roots a
 // platform indexes, which can be a default ROM folder when no index roots are
 // configured.
+//
+//nolint:gocritic // Value API owns a copy, which normalize fills in.
 func AttachPlainESDEScannersForRoots(
 	cfg *config.Instance,
 	options Options,

@@ -1456,6 +1456,12 @@ func getLaunchClosure(
 				opts.MediaExited = launchAccess.MediaExited
 			}
 		}
+		if env.PrepareArcadeCard != nil && normalizedSlot == mediaslot.Primary {
+			if opts == nil {
+				opts = &platforms.LaunchOptions{}
+			}
+			opts.PrepareStart = env.PrepareArcadeCard
+		}
 		return pl.LaunchMedia(env.Cfg, target.path, launcher, env.Database, opts)
 	}
 }

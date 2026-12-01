@@ -137,3 +137,48 @@ func TestMAMEShowConfigRunsCommand(t *testing.T) {
 	_, err = MAMEShowConfig(&platforms.LaunchCommand{Executable: filepath.Join(dir, "missing.exe")}, nil)
 	require.ErrorContains(t, err, "read MAME configuration")
 }
+
+func TestMAMEArgsPassPGM2Card(t *testing.T) {
+	t.Parallel()
+
+	gameDir := filepath.Join(t.TempDir(), "Arcade")
+	cardsDir := filepath.Join(t.TempDir(), "cards")
+	args, err := MAMEArgs(&Context{Path: filepath.Join(gameDir, "orleg2.zip"), CardsDir: cardsDir})
+	require.NoError(t, err)
+	card := filepath.Join(cardsDir, "mame", "orleg2-p1.pg2")
+	assert.Equal(t, []string{"-rompath", gameDir + ";roms", "-memc1", card, "orleg2"}, args)
+	info, err := os.Stat(filepath.Dir(card))
+	require.NoError(t, err)
+	assert.True(t, info.IsDir(), "card folder is created for MAME")
+
+	args, err = MAMEArgs(&Context{Path: filepath.Join(gameDir, "1941.zip"), CardsDir: cardsDir})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"-rompath", gameDir + ";roms", "1941"}, args, "game without a card")
+
+	args, err = MAMEArgs(&Context{Path: filepath.Join(gameDir, "orleg2.zip")})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"-rompath", gameDir + ";roms", "orleg2"}, args, "cards turned off")
+}
+
+func TestMAMEArcadeCards(t *testing.T) {
+	t.Parallel()
+
+	cardsDir := filepath.Join(t.TempDir(), "cards")
+	hook := MAMEArcadeCards(cardsDir)
+
+	target, ok, err := hook(nil, "roms/arcade/kov3_102.zip")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "kov3", target.Family.ID)
+	assert.Equal(t, []platforms.ArcadeCardFile{
+		{Path: filepath.Join(cardsDir, "mame", "kov3_102-p1.pg2"), Seat: 0},
+	}, target.Files)
+
+	_, ok, err = hook(nil, "roms/arcade/initdexp.zip")
+	require.NoError(t, err)
+	assert.False(t, ok, "card family MAME does not take as -memc1")
+
+	_, ok, err = MAMEArcadeCards("")(nil, "roms/arcade/orleg2.zip")
+	require.NoError(t, err)
+	assert.False(t, ok, "cards turned off")
+}

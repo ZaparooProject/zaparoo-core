@@ -1656,6 +1656,13 @@ type UserDBI interface {
 	ListUnreportedRemoteCommands(limit int) ([]RemoteCommand, error)
 	ListRecentRemoteCommands(limit int) ([]RemoteCommand, error)
 	PruneRemoteCommands(before time.Time) (int64, error)
+
+	// Arcade cards: the device copy of each card's latest data. Device
+	// state, shared by every profile.
+	GetArcadeCard(key string) (ArcadeCard, bool, error)
+	SetArcadeCard(card *ArcadeCard) error
+	ArcadeCardHashInUse(hash string) (bool, error)
+
 	Backup(reason string, manual bool) (BackupInfo, error)
 	BackupForUpdate(targetVersion string) (BackupInfo, func() error, error)
 	BackupForTransfer(ctx context.Context, reason string) (BackupInfo, func() error, error)

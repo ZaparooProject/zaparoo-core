@@ -240,7 +240,7 @@ The first launch after boot journals `stop intent=preemption` with no launcher. 
 
 ### Per-system launchers
 
-There is one launcher per system in the ES-DE system map, with ID `Sim<SystemID>` (for example `SimSNES`). Its folders are the ES-DE folders for that system and its extensions are the ES-DE extensions, lowercased. It is lifecycle Tracked, and its child is `sleep infinity` unless `exitAfterMs` is set. It has these controls: `save_state`, `load_state`, `reset`, `toggle_pause`, `toggle_menu`, `fast_forward`. Each control journals a `control` event.
+There is one launcher per system in the ES-DE system map, with ID `Sim<SystemID>` (for example `SimSNES`). Its folders are the ES-DE folders for that system and its extensions are the ES-DE extensions, lowercased. A launcher whose system has arcade cards keeps them in `<root>/emulator/cards`: `<romset>.card`, one `<romset>-p1.card` and `-p2.card` per seat for two-seat cards, and the memory card at 0x10000 of `<romset>.sav` for Neo Geo. It is lifecycle Tracked, and its child is `sleep infinity` unless `exitAfterMs` is set. It has these controls: `save_state`, `load_state`, `reset`, `toggle_pause`, `toggle_menu`, `fast_forward`. Each control journals a `control` event.
 
 ### Behaviour launchers
 
@@ -526,10 +526,14 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `fault JSON` / `fault clear [LAUNCHER]` | JSON uses the camelCase fault fields. Unknown fields are an error. |
 | `write-complete [-reader R] [UID]` | Present a tag to the pending write. |
 | `write-fail [-reader R] MODE` | Make the next write fail. |
+| `arcade-card [-revision N] [-ref] NAME FAMILY SIZE BYTE` | Set `$NAME` to the `card` memory value of an arcade card of FAMILY holding SIZE copies of BYTE. `-ref` makes it a reference to a device copy. Splice it into a script as `'$card="'$NAME'"'`. |
+| `card-file [-check] [-offset N] [-file-size N] [-timeout D] PATH SIZE BYTE` | Write SIZE copies of BYTE at the offset of an emulator card file, as the game would. `-check` waits until the file holds them instead; `! card-file -check` asserts it does not, without waiting. |
+| `card-text [-reader R] [-ref] [-timeout D] NAME FAMILY SIZE BYTE` | Wait for a write to the reader whose arcade card holds SIZE copies of BYTE, then set `$NAME` to the written text so a later `tap` can present it. |
+| `card-gone [-timeout D] PATH` | Wait until Core removes a card file it placed. |
 | `sounds [-wait NAME] [-timeout D]` | Print the sounds since the last `sounds`, one per line, and reset. A sound can play after the notification you waited for, so `-wait` first waits until that sound has played. |
 | `status` | Print the control status as JSON. |
 
-Only `api`, `api-wait`, `notification` and `event` accept `!`. `notification` and `event` time out after 15s unless `-timeout` is given.
+Only `api`, `api-wait`, `notification`, `event` and `card-file -check` accept `!`. `notification` and `event` time out after 15s unless `-timeout` is given.
 
 Existing scenarios: `faults`, `hold_api_launch_remove`, `hold_playlist_remove`, `launch_guard`, `launch_modifier_hold`, `launch_random_hold`, `library`, `lifecycles`, `preemption`, `scrape`, `tap_launch_remove`, `write_card`.
 

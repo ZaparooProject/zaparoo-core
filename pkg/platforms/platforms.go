@@ -354,6 +354,10 @@ type CmdEnv struct {
 	// CardMemory is the memory of the card the run was scanned from, shared
 	// by every command of the run. Nil when the run has no card memory.
 	CardMemory *cardmemory.Memory
+	// PrepareArcadeCard puts the arcade card held in the run's card memory
+	// where the emulator about to launch path reads it. Nil when the card
+	// holds no arcade card.
+	PrepareArcadeCard func(launcher *Launcher, path string) (undo func(), err error)
 	// AllowedCommands is the bound the running token carries. It is forwarded
 	// so a playlist opened by this command keeps the same bound, the way
 	// Unsafe does.
@@ -519,6 +523,12 @@ type LaunchOptions struct {
 	// before the launch preempts it. Core-supplied and may be nil; call it
 	// through RecordStop.
 	RecordMediaStop func(reason string) (cancel func())
+	// PrepareStart runs once the media playing before has been stopped and
+	// before the launcher starts anything, for files the new media must find
+	// in place, such as an arcade card. Core-supplied and may be nil. When it
+	// fails the launch is abandoned; the undo it returns, which may be nil,
+	// runs if the launcher then fails to start.
+	PrepareStart func(launcher *Launcher, path string) (undo func(), err error)
 	// RenderScale is the preferred internal rendering size as a percentage of
 	// available output dimensions. It does not change physical display mode.
 	RenderScale *int
@@ -580,11 +590,15 @@ type Launcher struct {
 	// this launcher can play, such as a game in a listing file. Optional. It
 	// must confirm the entry exists, not just that the path has its shape: a
 	// launch of a path that is neither on disk nor vouched for is refused.
-	VirtualPathExists  func(*config.Instance, string) bool
-	Availability       func(*config.Instance) error
-	Preflight          func(*config.Instance, string, *LaunchOptions) error
-	Kill               func(*config.Instance) error
-	Launch             func(*config.Instance, string, *LaunchOptions) (*os.Process, error)
+	VirtualPathExists func(*config.Instance, string) bool
+	Availability      func(*config.Instance) error
+	Preflight         func(*config.Instance, string, *LaunchOptions) error
+	Kill              func(*config.Instance) error
+	Launch            func(*config.Instance, string, *LaunchOptions) (*os.Process, error)
+	// ArcadeCards returns where this launcher's emulator keeps the arcade
+	// card of path, and false when the game has no card support. Optional;
+	// a platform's ArcadeCardLocator is asked when it is nil.
+	ArcadeCards        func(cfg *config.Instance, path string) (ArcadeCardTarget, bool, error)
 	Collection         func(context.Context, *config.Instance, string) ([]CollectionItem, error)
 	BuildLaunchCommand func(*config.Instance, string, *LaunchOptions) (*LaunchCommand, error)
 	WaitForReady       func(context.Context, *config.Instance, *models.ActiveMedia) error

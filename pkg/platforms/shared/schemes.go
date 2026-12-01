@@ -45,6 +45,8 @@ const (
 	SchemeAndroid    = "android"
 	SchemeRomM       = "romm"
 	SchemeMoonlight  = "moonlight"
+	// SchemeTeknoParrot names a TeknoParrot game profile.
+	SchemeTeknoParrot = "teknoparrot"
 )
 
 // SchemeSource is media in a folder a host application granted to Core. Its
@@ -103,6 +105,7 @@ var customSchemes = []string{
 	SchemeAndroid,
 	SchemeRomM,
 	SchemeMoonlight,
+	SchemeTeknoParrot,
 	SchemeKodiMovie,
 	SchemeKodiEpisode,
 	SchemeKodiSong,

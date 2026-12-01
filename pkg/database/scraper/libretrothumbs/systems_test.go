@@ -40,7 +40,7 @@ func TestSystemsForDatabase(t *testing.T) {
 		{" Sony - PlayStation ", []string{systemdefs.SystemPSX}},
 		{"MAME", []string{
 			systemdefs.SystemArcade, systemdefs.SystemCPS1, systemdefs.SystemCPS2, systemdefs.SystemCPS3,
-			systemdefs.SystemCave68000, systemdefs.SystemPGM,
+			systemdefs.SystemCave68000, systemdefs.SystemPGM, systemdefs.SystemPGM2,
 		}},
 		{"Microsoft - MSX2", []string{systemdefs.SystemMSX2, systemdefs.SystemMSX}},
 		{"Commodore - Amiga", []string{systemdefs.SystemAmiga, systemdefs.SystemAmiga500, systemdefs.SystemAmiga1200}},

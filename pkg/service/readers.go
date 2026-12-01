@@ -929,6 +929,10 @@ preprocessing:
 				log.Debug().Msg("ignoring stale hold-owner clear")
 				continue preprocessing
 			}
+			if update.replaces != nil && !helpers.TokensEqual(update.replaces, svc.State.GetSoftwareToken()) {
+				log.Debug().Msg("ignoring hold-owner text update for a replaced owner")
+				continue preprocessing
+			}
 			if update.launchSeq != 0 {
 				if update.launchSeq < ownerLaunchSeq {
 					log.Debug().Msg("ignoring hold-owner update from an older launch")
@@ -1279,6 +1283,10 @@ preprocessing:
 			svc.State.SetWroteTokenForReader(scanReaderID, nil)
 
 			if handlePendingWrite(svc, scan, player) {
+				continue preprocessing
+			}
+
+			if handleArcadeCardScan(svc, scan, player) {
 				continue preprocessing
 			}
 

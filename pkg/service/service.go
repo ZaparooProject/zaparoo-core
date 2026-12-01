@@ -788,6 +788,11 @@ func startServiceWithOptions(
 		svc.Positions = playlistmemory.NewPositionTracker(svc.PlaylistMemory, playbackManager, st.ActiveMedia, nil)
 		svc.Positions.Start()
 	}
+	svc.ArcadeCards = newArcadeCards(svc, afero.NewOsFs(), clockwork.NewRealClock(), backupManager, player)
+	if arcadeErr := svc.ArcadeCards.Start(); arcadeErr != nil {
+		log.Error().Err(arcadeErr).Msg("error restoring arcade card files left by the last session")
+	}
+	st.AddMediaObserver(svc.ArcadeCards)
 	playlistNotify := newPlaylistNotifier(st, notifBroker.Publish)
 	backgroundWG.Add(1)
 	go func() {
@@ -963,6 +968,7 @@ func startServiceWithOptions(
 		svc.AutoAdvance.Stop()
 		svc.Positions.Stop()
 		svc.PlaylistMemory.Stop()
+		svc.ArcadeCards.Stop()
 		dataSwap.Stop()
 		closeDatabase(db)
 		return nil, fmt.Errorf("api startup failed: %w", apiErr)
@@ -1282,6 +1288,7 @@ func startServiceWithOptions(
 		<-readerManagerDone
 		backgroundWG.Wait()
 		svc.PlaylistMemory.Stop()
+		svc.ArcadeCards.Stop()
 		// Wait for idle-scheduled tasks (history retention, zaplink prune,
 		// etc.) before closing the database so an in-flight task can't
 		// race with closeDatabase.
