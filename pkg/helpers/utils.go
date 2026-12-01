@@ -295,20 +295,20 @@ func ListZip(filePath string) ([]string, error) {
 // ListZipWithYield lists ZIP filenames while allowing long central-directory
 // reads and parsing to yield cooperatively or stop on context cancellation.
 func ListZipWithYield(ctx context.Context, filePath string, yield func() error) ([]string, error) {
-	return listZipWithYield(ctx, filePath, yield, nil)
+	return readZipMemberNames(ctx, filePath, yield, nil)
 }
 
 // ListZipWithUnicodeNames returns the original member names and any valid
 // Info-ZIP Unicode Path overrides. The original names identify members when launching.
 func ListZipWithUnicodeNames(
 	ctx context.Context, filePath string, yield func() error,
-) ([]string, map[string]string, error) {
-	unicodeNames := make(map[string]string)
-	names, err := listZipWithYield(ctx, filePath, yield, unicodeNames)
+) (names []string, unicodeNames map[string]string, err error) {
+	unicodeNames = make(map[string]string)
+	names, err = readZipMemberNames(ctx, filePath, yield, unicodeNames)
 	return names, unicodeNames, err
 }
 
-func listZipWithYield(
+func readZipMemberNames(
 	ctx context.Context, filePath string, yield func() error, unicodeNames map[string]string,
 ) ([]string, error) {
 	if err := ctx.Err(); err != nil {
