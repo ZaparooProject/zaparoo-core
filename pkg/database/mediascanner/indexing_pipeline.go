@@ -53,6 +53,7 @@ type PathFragmentParams struct {
 	SystemID            string
 	MediaType           slugs.MediaType
 	ProvidedName        string
+	UnicodeFileName     string
 	PrefixPolicy        browseprefix.Policy
 	NoExt               bool
 	StripLeadingNumbers bool
@@ -71,13 +72,14 @@ type MediaPathFragments struct {
 
 // StageMediaPathParams contains parameters for StageMediaPath.
 type StageMediaPathParams struct {
-	Config       *config.Instance
-	Source       *platforms.MediaSource
-	DB           database.MediaDBI
-	Path         string
-	SystemID     string
-	MediaType    slugs.MediaType
-	ProvidedName string
+	Config          *config.Instance
+	Source          *platforms.MediaSource
+	DB              database.MediaDBI
+	Path            string
+	SystemID        string
+	MediaType       slugs.MediaType
+	ProvidedName    string
+	UnicodeFileName string
 	// LinkTarget is the path of the media this file is a symlink alias of.
 	LinkTarget string
 	// GameIDMisses, when set, remembers disc images that were read and carry
@@ -99,13 +101,14 @@ type StageMediaPathParams struct {
 // staged, so scanner memory does not grow with library or database size.
 func StageMediaPath(params *StageMediaPathParams) error {
 	pf := GetPathFragments(&PathFragmentParams{
-		Config:       params.Config,
-		Path:         params.Path,
-		NoExt:        params.NoExt,
-		PrefixPolicy: params.PrefixPolicy,
-		SystemID:     params.SystemID,
-		MediaType:    params.MediaType,
-		ProvidedName: params.ProvidedName,
+		Config:          params.Config,
+		Path:            params.Path,
+		NoExt:           params.NoExt,
+		PrefixPolicy:    params.PrefixPolicy,
+		SystemID:        params.SystemID,
+		MediaType:       params.MediaType,
+		ProvidedName:    params.ProvidedName,
+		UnicodeFileName: params.UnicodeFileName,
 	})
 
 	metadata := mediadb.GenerateSlugMetadataFromTokens(params.MediaType, pf.Title, pf.Slug, pf.SlugTokens)
@@ -418,6 +421,9 @@ func GetPathFragments(params *PathFragmentParams) MediaPathFragments {
 			if !helpers.IsValidExtension(f.Ext) {
 				f.Ext = ""
 			}
+		}
+		if params.UnicodeFileName != "" {
+			fileBase = filepath.Base(params.UnicodeFileName)
 		}
 		f.FileName, _ = strings.CutSuffix(fileBase, f.Ext)
 	}

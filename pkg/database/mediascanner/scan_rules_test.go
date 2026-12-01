@@ -36,14 +36,20 @@ import (
 // numbering, non-Latin titles, provided names, arcade sets, ScummVM targets
 // and the non-game media types.
 var scanRulesSamples = []struct {
-	system       string
-	name         string
-	providedName string
-	noExt        bool
+	system          string
+	name            string
+	providedName    string
+	unicodeFileName string
+	noExt           bool
 }{
 	{system: systemdefs.SystemNES, name: "Super Mario Bros. 3 (USA) (Rev 1).nes"},
 	{system: systemdefs.SystemNES, name: "Legend of Zelda, The (Europe) (En,Fr,De).nes"},
 	{system: systemdefs.SystemNES, name: "Mega Man 2 [!].nes"},
+	{
+		system:          systemdefs.SystemNES,
+		name:            "Example.zip/1943 \xd6\xd0\xcd\xbe\xb5\xba (Japan).nes",
+		unicodeFileName: "1943 中途岛 (Japan).nes", //nolint:gosmopolitan // Unicode ZIP member sample
+	},
 	{system: systemdefs.SystemNES, name: "001 - Contra (Japan) (Beta) [T+Eng].nes"},
 	{system: systemdefs.SystemSNES, name: "Final Fantasy III (USA) (Rev 1) [h1].sfc"},
 	{system: systemdefs.SystemSNES, name: "Zelda no Densetsu - Kamigami no Triforce (Japan) (v1.2).sfc"},
@@ -84,6 +90,7 @@ func scanRulesMediaType(tb testing.TB, systemID string) slugs.MediaType {
 // reconciled once under the new rules.
 var scanRulesGolden = map[int]string{
 	2: "db9e0652649f97b063874b2646c94e32b702b272b1935bb3433908bfebf05f83",
+	3: "2ada07b78e215c257425047c02a92295ece043b28f18035ec02d51b9d2317ebd",
 }
 
 func scanRulesDigest(tb testing.TB) string {
@@ -93,11 +100,12 @@ func scanRulesDigest(tb testing.TB) string {
 		sample := &scanRulesSamples[i]
 		mediaType := scanRulesMediaType(tb, sample.system)
 		pf := GetPathFragments(&PathFragmentParams{
-			Path:         "/games/" + sample.system + "/Folder Name/" + sample.name,
-			NoExt:        sample.noExt,
-			SystemID:     sample.system,
-			MediaType:    mediaType,
-			ProvidedName: sample.providedName,
+			Path:            "/games/" + sample.system + "/Folder Name/" + sample.name,
+			NoExt:           sample.noExt,
+			SystemID:        sample.system,
+			MediaType:       mediaType,
+			ProvidedName:    sample.providedName,
+			UnicodeFileName: sample.unicodeFileName,
 		})
 		metadata := mediadb.GenerateSlugMetadataFromTokens(mediaType, pf.Title, pf.Slug, pf.SlugTokens)
 		_, _ = fmt.Fprintf(digest, "%q %q %q %q %q %q %q %d %d %q\n",

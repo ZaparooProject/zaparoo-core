@@ -480,6 +480,9 @@ type ScanResult struct {
 	// Name is the display name of the media, shown to the users and used for
 	// search queries.
 	Name string
+	// UnicodeFileName is an optional decoded ZIP filename for title and tag parsing.
+	// Path retains the original archive member name for launch and lookup.
+	UnicodeFileName string
 	// LinkTarget is the absolute path of the media this entry is a symlink
 	// alias of, when the launcher indexes its alias trees as links. The index
 	// gives such a row its target's scraped data. A pipeline scanner that
