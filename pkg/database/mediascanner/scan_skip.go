@@ -67,7 +67,7 @@ func scanWalkMarker(cfg *config.Instance, files []platforms.ScanResult) (marker 
 			source = fmt.Sprintf("%+v", *file.Source)
 		}
 		records = append(records, strings.Join([]string{
-			file.Path, file.Name, strconv.FormatBool(file.NoExt), source,
+			file.Path, file.Name, file.UnicodeFileName, strconv.FormatBool(file.NoExt), source,
 		}, "\x00"))
 	}
 	sort.Strings(records)
