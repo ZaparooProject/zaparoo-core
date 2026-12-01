@@ -41,7 +41,7 @@ import (
 // sample files changes without a bump.
 //
 // It is a variable so a test can stand in for a later release.
-var scanRulesVersion = 2
+var scanRulesVersion = 3
 
 // scanWalkMarker describes everything a system's reconcile is derived from:
 // each walked entry as the scanners reported it, and the settings, code and
@@ -67,7 +67,7 @@ func scanWalkMarker(cfg *config.Instance, files []platforms.ScanResult) (marker 
 			source = fmt.Sprintf("%+v", *file.Source)
 		}
 		records = append(records, strings.Join([]string{
-			file.Path, file.Name, strconv.FormatBool(file.NoExt), source,
+			file.Path, file.Name, file.UnicodeFileName, strconv.FormatBool(file.NoExt), source,
 		}, "\x00"))
 	}
 	sort.Strings(records)

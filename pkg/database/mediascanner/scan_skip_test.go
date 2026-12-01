@@ -194,6 +194,9 @@ func TestScanWalkMarker_CoversEverythingAnEntryIsStagedFrom(t *testing.T) {
 		"file removed":   base[:1],
 		"name changed":   {{Path: "/games/nes/a.nes", Name: "Renamed"}, base[1]},
 		"no-ext changed": {{Path: "/games/nes/a.nes", Name: "A", NoExt: true}, base[1]},
+		"unicode file name changed": {
+			{Path: "/games/nes/a.nes", Name: "A", UnicodeFileName: "Ä.nes"}, base[1],
+		},
 		"source added": {
 			{Path: "/games/nes/a.nes", Name: "A", Source: &platforms.MediaSource{}}, base[1],
 		},

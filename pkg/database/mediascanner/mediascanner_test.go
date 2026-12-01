@@ -24,8 +24,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2322,6 +2324,15 @@ func TestGetFiles_ZipsAsDirs(t *testing.T) {
 		_, writeErr := fw.Write([]byte("data"))
 		require.NoError(t, writeErr)
 	}
+	const rawName = "1943 \xd6\xd0\xcd\xbe\xb5\xba (Japan).nes"
+	const unicodeName = "1943 中途岛 (Japan).nes" //nolint:gosmopolitan // Unicode ZIP member sample
+	const displayTitle = "1943 中途岛"            //nolint:gosmopolitan // Unicode ZIP member sample
+	extra := []byte{0x75, 0x70, 5 + byte(len(unicodeName)), 0, 1}
+	extra = binary.LittleEndian.AppendUint32(extra, crc32.ChecksumIEEE([]byte(rawName)))
+	_, err = w.CreateHeader(&zip.FileHeader{
+		Name: rawName, NonUTF8: true, Extra: append(extra, unicodeName...),
+	})
+	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	require.NoError(t, zipFile.Close())
 
@@ -2353,18 +2364,44 @@ func TestGetFiles_ZipsAsDirs(t *testing.T) {
 	}()
 
 	ctx := context.Background()
-	files, err := GetFiles(ctx, cfg, platform, systemdefs.SystemNES, rootDir, nil)
+	files, err := getScanResultsReporting(ctx, cfg, platform, systemdefs.SystemNES, rootDir, nil, nil)
 	require.NoError(t, err)
 
-	// Should find the 2 .nes files inside the zip, but not readme.txt
-	assert.Len(t, files, 2)
-	foundFiles := make(map[string]bool)
-	for _, f := range files {
-		foundFiles[filepath.Base(f)] = true
+	// Match ROMs only and retain the exact member names in their launch paths.
+	require.Len(t, files, 3)
+	foundFiles := make(map[string]platforms.ScanResult)
+	for _, file := range files {
+		foundFiles[filepath.Base(file.Path)] = file
 	}
-	assert.True(t, foundFiles["game1.nes"])
-	assert.True(t, foundFiles["game2.nes"])
-	assert.False(t, foundFiles["readme.txt"])
+	assert.Contains(t, foundFiles, "game1.nes")
+	assert.Contains(t, foundFiles, "game2.nes")
+	assert.NotContains(t, foundFiles, "readme.txt")
+	require.Contains(t, foundFiles, rawName)
+	member := foundFiles[rawName]
+	assert.Equal(t, filepath.Join(zipPath, rawName), member.Path)
+	assert.Equal(t, unicodeName, member.UnicodeFileName)
+
+	// Verify that indexing uses the Unicode name without changing the stored path.
+	mediaDB, cleanup := testhelpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, SeedCanonicalTags(ctx, mediaDB))
+	require.NoError(t, mediaDB.BeginTransaction(true))
+	require.NoError(t, mediaDB.ClearScanStage())
+	require.NoError(t, StageMediaPath(&StageMediaPathParams{
+		DB: mediaDB, SystemID: systemdefs.SystemNES, Path: member.Path, UnicodeFileName: member.UnicodeFileName,
+	}))
+	_, err = mediaDB.ReconcileStagedSystem(ctx, systemdefs.SystemNES, database.ScanReconcileOpts{})
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.CommitTransaction())
+	results, err := mediaDB.SearchMediaWithFilters(ctx, &database.SearchFilters{
+		Systems: []systemdefs.System{{ID: systemdefs.SystemNES}},
+		Query:   displayTitle,
+		Limit:   10,
+	})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, displayTitle, results[0].Name)
+	assert.Equal(t, filepath.ToSlash(member.Path), results[0].Path)
 }
 
 func TestShouldSkipExcludedSymlink_FsTimeout(t *testing.T) {

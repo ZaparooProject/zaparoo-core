@@ -274,6 +274,9 @@ func coalesceScanResults(systemID string, files []platforms.ScanResult) []platfo
 				Str("ignoredName", file.Name).
 				Msg("coalesced scan result with conflicting name")
 		}
+		if existing.UnicodeFileName == "" {
+			existing.UnicodeFileName = file.UnicodeFileName
+		}
 		if !sourceConflicts[key] {
 			switch {
 			case existing.Source == nil:
@@ -1155,7 +1158,7 @@ func getScanResultsReporting(
 		if helpers.IsZip(p) && platform.Settings().ZipsAsDirs {
 			log.Trace().Str("path", p).Msg("opening zip file for indexing")
 			zipStarted := time.Now()
-			zipFiles, zipErr := helpers.ListZipWithYield(
+			zipFiles, unicodeNames, zipErr := helpers.ListZipWithUnicodeNames(
 				ctx, p, func() error { return pauser.Wait(ctx) },
 			)
 			zipElapsed := time.Since(zipStarted)
@@ -1178,7 +1181,10 @@ func getScanResultsReporting(
 			for i := range zipFiles {
 				abs := filepath.Join(p, zipFiles[i])
 				if matcher.MatchSystemArchiveEntryForScan(system.ID, abs) {
-					results = append(results, platforms.ScanResult{Path: abs})
+					results = append(results, platforms.ScanResult{
+						Path:            abs,
+						UnicodeFileName: unicodeNames[zipFiles[i]],
+					})
 				}
 			}
 			mu.Unlock()
@@ -2212,17 +2218,18 @@ func NewNamesIndexWithSources(
 
 			insertStart := time.Now()
 			addErr := StageMediaPath(&StageMediaPathParams{
-				Config:       cfg,
-				DB:           db,
-				Path:         file.Path,
-				SystemID:     systemID,
-				MediaType:    mediaType,
-				ProvidedName: file.Name,
-				PrefixPolicy: prefixPolicy,
-				Source:       file.Source,
-				LinkTarget:   file.LinkTarget,
-				NoExt:        file.NoExt,
-				Producers:    producers.of(file.Path),
+				Config:          cfg,
+				DB:              db,
+				Path:            file.Path,
+				SystemID:        systemID,
+				MediaType:       mediaType,
+				ProvidedName:    file.Name,
+				UnicodeFileName: file.UnicodeFileName,
+				PrefixPolicy:    prefixPolicy,
+				Source:          file.Source,
+				LinkTarget:      file.LinkTarget,
+				NoExt:           file.NoExt,
+				Producers:       producers.of(file.Path),
 
 				GameIDUnresolved: &gameIDUnresolved,
 				GameIDMisses:     discMisses,

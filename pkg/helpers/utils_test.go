@@ -22,8 +22,10 @@ package helpers
 import (
 	"archive/zip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +33,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
@@ -1192,6 +1195,60 @@ func TestListZip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestListZipWithUnicodeNames(t *testing.T) {
+	t.Parallel()
+
+	const unicodeName = "中途岛.nes" //nolint:gosmopolitan // Unicode ZIP member sample
+	const flagsName = "東京.nes"    //nolint:gosmopolitan // UTF-8 ZIP member sample
+	const valid = "\xd6\xd0\xcd\xbe\xb5\xba.nes"
+	const stale = "\xd6\xd0-stale.nes"
+	const invalid = "\xd6\xd0-invalid.nes"
+	const truncated = "\xd6\xd0-truncated.nes"
+	zipPath := filepath.Join(t.TempDir(), "unicode-path.zip")
+	file, err := os.Create(zipPath) //nolint:gosec // Test path is created under t.TempDir.
+	require.NoError(t, err)
+	writer := zip.NewWriter(file)
+	for _, header := range []zip.FileHeader{
+		{Name: valid, NonUTF8: true, Extra: append([]byte{0xfe, 0xca, 0, 0}, unicodePathExtra(valid, unicodeName)...)},
+		{Name: stale, NonUTF8: true, Extra: unicodePathExtra(valid, unicodeName)},
+		{Name: invalid, NonUTF8: true, Extra: unicodePathExtra(invalid, "\xff.nes")},
+		{Name: truncated, NonUTF8: true, Extra: []byte{0x75, 0x70, 6, 0, 1}},
+		{Name: flagsName, Extra: unicodePathExtra(flagsName, unicodeName)},
+	} {
+		_, err = writer.CreateHeader(&header)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	require.NoError(t, file.Close())
+
+	want := []string{valid, stale, invalid, truncated, flagsName}
+	names, unicodeNames, err := ListZipWithUnicodeNames(context.Background(), zipPath, nil)
+	require.NoError(t, err)
+	assert.Equal(t, want, names)
+	assert.Equal(t, map[string]string{valid: unicodeName}, unicodeNames)
+
+	names, err = ListZip(zipPath)
+	require.NoError(t, err)
+	assert.Equal(t, want, names)
+}
+
+func unicodePathExtra(rawName, unicodeName string) []byte {
+	extra := []byte{0x75, 0x70, 0, 0, 1}
+	binary.LittleEndian.PutUint16(extra[2:], uint16(5+len(unicodeName))) //nolint:gosec // Fixed short test names.
+	extra = binary.LittleEndian.AppendUint32(extra, crc32.ChecksumIEEE([]byte(rawName)))
+	return append(extra, unicodeName...)
+}
+
+func FuzzZipUnicodeName(f *testing.F) {
+	const rawName = "\xd6\xd0.nes"
+	f.Add([]byte(rawName), unicodePathExtra(rawName, "中.nes")) //nolint:gosmopolitan // Unicode ZIP member sample
+	f.Add([]byte(rawName), []byte{0x75, 0x70, 5, 0, 1})
+
+	f.Fuzz(func(t *testing.T, rawName, extra []byte) {
+		assert.True(t, utf8.ValidString(zipUnicodeName(rawName, extra)))
+	})
 }
 
 func createZipWithEntries(t *testing.T, count int) string {
