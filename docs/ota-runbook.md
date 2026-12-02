@@ -236,8 +236,26 @@ muOS, MiSTer and Batocera installs that pass platform preflight.
   `eligibility: unsupported` and never elevates.
 - Managed MiSTer/Batocera installations remain on their package-manager path.
   Batocera payload files are installed only for unmanaged archive installs.
-- macOS is excluded. Its supported update path must operate on a signed app
-  bundle or App Store installation, not replace one raw executable.
+- macOS updates the whole signed app bundle, never one executable inside it.
+  Core running from `<name>.app/Contents/MacOS/` selects the
+  `zaparoo-macapp_universal-<version>.zip` asset (published from 2.25.0), unpacks
+  `Zaparoo Core.app/` beside the installed bundle as
+  `<name>.zaparoo-update-new.app`, and rejects any member outside that bundle,
+  any path that is absolute or climbs, and any symlink that resolves outside
+  it. Before anything in it runs, `codesign --verify --deep --strict` must pass
+  against the Developer ID requirement for the running bundle's team, and the
+  staged bundle's TeamIdentifier and identifier must equal the running
+  bundle's. A running bundle that is ad-hoc signed or unsigned (a local build)
+  reports `eligibility: unsupported`; it never installs an update without a
+  signer to compare. The install renames the installed bundle to
+  `<name>.zaparoo-update-backup.app`, renames the staged one into place and
+  restarts its executable at the same path; rollback renames the backup back.
+  Between those two renames the bundle path is briefly empty; the marker tells
+  the next start to move the backup back. A bundle in a read-only or
+  translocated location (run straight from a downloaded disk image or
+  quarantined folder) reports `eligibility: unsupported`.
+- A raw `zaparoo` CLI on macOS, outside any bundle, updates like Linux from the
+  signed `zaparoo-mac_<arch>-<version>.zip` assets.
 
 ### Readiness checklist
 
@@ -312,6 +330,15 @@ never comes back looks from the outside like one that simply took a while.
 On an installer-owned protected location, verify unsupported eligibility and
 installer guidance with no elevation or mutation. On battery-equipped hardware,
 include the 20% manual and 40% automatic thresholds.
+
+### macOS
+
+From a Developer ID signed bundle in `/Applications`, cover apply/confirm with
+the restart coming back from the same path, forced startup rollback, a staged
+bundle signed by another team or ad-hoc (refused before install, nothing
+beside the installed bundle afterwards), and a bundle whose seal was broken
+after signing. Check that a local ad-hoc build reports `unsupported`. Confirm a
+raw CLI install still takes the `mac_<arch>` asset and the single-binary swap.
 
 ### Steam Deck / SteamOS
 

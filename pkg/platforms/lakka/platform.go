@@ -88,10 +88,18 @@ func newTestablePlatform(fs afero.Fs, exec command.Executor, clock clockwork.Clo
 			scanned[launch.SystemID] = true
 		}
 	}
+	front := newFrontend(exec, clock, addr)
+	front.guard = retroarch.NewStatusGuard(retroarch.StatusGuardOptions{
+		FS:         fs,
+		Addr:       addr,
+		ConfigPath: RetroArchConfigPath,
+		InfoDirs:   []string{retroArchCoresDir},
+		Core:       func() string { return runningCore(fs) },
+	})
 	return &Platform{
 		Base:          linuxbase.NewBase(platformids.Lakka),
 		fs:            fs,
-		frontend:      newFrontend(exec, clock, addr),
+		frontend:      front,
 		playlists:     newPlaylistStore(fs, playlistsDir, func(id string) bool { return scanned[id] }),
 		coresDir:      retroArchCoresDir,
 		retroArchExec: retroArchExecutable,
@@ -285,6 +293,7 @@ func (p *Platform) retroArchOptions() retroarch.Options {
 		Exec:           []string{p.retroArchExec},
 		CoresDir:       p.coresDir,
 		NetworkCmdAddr: p.frontend.addr,
+		InfoDirs:       []string{p.coresDir},
 	}
 }
 
@@ -326,13 +335,22 @@ func (p *Platform) adaptLauncher(
 // close content rather than quit: quitting RetroArch on Lakka is quitting the
 // whole frontend.
 func (p *Platform) controls() map[string]platforms.Control {
-	controls := retroarch.Controls(p.frontend.addr)
+	controls := retroarch.GuardedControls(p.frontend.addr, p.statusGuard())
 	controls[platforms.ControlStop] = platforms.Control{
 		Func: func(context.Context, *config.Instance, platforms.ControlParams) error {
 			return p.StopActiveLauncher(platforms.StopForMenu)
 		},
 	}
 	return controls
+}
+
+// statusGuard is the frontend's GET_STATUS guard, or one that knows only
+// RetroArch's version when the frontend has none.
+func (p *Platform) statusGuard() *retroarch.StatusGuard {
+	if guard, ok := p.frontend.guard.(*retroarch.StatusGuard); ok {
+		return guard
+	}
+	return retroarch.NewStatusGuard(retroarch.StatusGuardOptions{FS: p.fs, Addr: p.frontend.addr})
 }
 
 func (p *Platform) context() context.Context {

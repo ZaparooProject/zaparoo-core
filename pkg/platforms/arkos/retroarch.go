@@ -52,7 +52,33 @@ func (p *Platform) retroArchControls(launch *esLaunch) map[string]platforms.Cont
 	if !enabled {
 		return nil
 	}
-	return sharedretroarch.Controls(net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	core := retroArchCore(launch)
+	guard := sharedretroarch.NewStatusGuard(sharedretroarch.StatusGuardOptions{
+		FS:         p.fs,
+		Addr:       addr,
+		ConfigPath: path,
+		Home:       frontendHome,
+		// RetroArch's own default when the config leaves the info path unset.
+		InfoDirs: []string{filepath.Join(filepath.Dir(path), "cores")},
+		Core:     func() string { return core },
+	})
+	return sharedretroarch.GuardedControls(addr, guard)
+}
+
+// retroArchCore returns the core a launch passes to RetroArch with -L, or ""
+// when the command names none.
+func retroArchCore(launch *esLaunch) string {
+	command := strings.NewReplacer(
+		"%HOME%", frontendHome, "%CORE%", launch.core, "%EMULATOR%", launch.emulator,
+	).Replace(launch.command)
+	fields := strings.Fields(command)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "-L" && !strings.Contains(fields[i+1], "%") {
+			return fields[i+1]
+		}
+	}
+	return ""
 }
 
 func parseNetworkCommandConfig(cfg string) (enabled bool, port int) {

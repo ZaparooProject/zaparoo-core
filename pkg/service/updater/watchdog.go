@@ -82,7 +82,7 @@ type watchdogFileOps struct {
 	// binary puts back a file that may be the image this process is running
 	// from, which not every platform will let a plain replacement touch, and
 	// clears whatever an earlier swap had to leave behind to do it.
-	binary          installBinaryOps
+	binary          *installBinaryOps
 	syncDirectory   func(string) error
 	removeStaging   func(context.Context, string) error
 	restoreDatabase func(context.Context, afero.Fs, string, string) error
@@ -159,7 +159,7 @@ func defaultWatchdogFileOps() watchdogFileOps {
 			clear:  clearMarker,
 			record: recordMarkerResult,
 		},
-		binary:          defaultInstallBinaryOps(),
+		binary:          new(defaultInstallBinaryOps()),
 		syncDirectory:   syncDir,
 		removeStaging:   removeStagingDir,
 		restoreDatabase: userdb.RestoreFileTo,
@@ -317,7 +317,7 @@ func runStartupWatchdogWithOps(
 
 	case actionAbortInstall:
 		return abortInstallWithOps(ctx, dataDir, m,
-			installSidecarPath(m.TargetPath, installCandidateSuffix), fileOps.binary,
+			installSidecarPath(m.TargetPath, installCandidateSuffix), *fileOps.binary,
 			payloadInstallOps{
 				fs:            fileOps.fs,
 				replace:       fileOps.replace,
@@ -542,6 +542,7 @@ func rollBack(
 	ctx context.Context, dataDir string, m *pendingMarker, fileOps watchdogFileOps,
 ) error {
 	dir := stateDirFor(dataDir)
+	fileOps.binary = new(fileOps.binary.forMarker(m))
 	m.State = markerRollingBack
 	m.RollbackAttempts++
 	if err := fileOps.save(dir, m); err != nil {
@@ -580,11 +581,11 @@ func rollBack(
 	m.Outcome = outcomeRolledBack
 	m.OutcomeAt = time.Now().UTC()
 	if err := fileOps.save(dir, m); err != nil {
-		return newRolledBackError(m.TargetPath,
+		return newRolledBackError(m.restartPath(),
 			fmt.Errorf("recording the completed rollback: %w", err))
 	}
 	if err := finalizeTerminalUpdate(ctx, dataDir, m, fileOps); err != nil {
-		return newRolledBackError(m.TargetPath,
+		return newRolledBackError(m.restartPath(),
 			fmt.Errorf("finalizing the completed rollback: %w", err))
 	}
 
@@ -592,7 +593,7 @@ func rollBack(
 		Str("failed", m.TargetVersion).
 		Str("restored", m.PreviousVersion).
 		Msg("update rolled back")
-	return newRolledBackError(m.TargetPath, nil)
+	return newRolledBackError(m.restartPath(), nil)
 }
 
 func handleRollbackFailure(
@@ -792,6 +793,7 @@ func finalizeTerminalUpdate(
 	if m == nil || (m.Outcome != outcomeSucceeded && m.Outcome != outcomeRolledBack) {
 		return errors.New("finalizing an update needs a completed outcome")
 	}
+	fileOps.binary = new(fileOps.binary.forMarker(m))
 	dir := stateDirFor(dataDir)
 	if err := fileOps.record(dir, m); err != nil {
 		return err
@@ -858,7 +860,12 @@ func removeReplacedFiles(m *pendingMarker, fileOps watchdogFileOps) error {
 	var cleanupErr error
 	dirs := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
-		if err := fileOps.fs.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		remove := fileOps.fs.Remove
+		if m.isBundle() && path == m.BackupPath {
+			// The displaced bundle is a directory tree.
+			remove = fileOps.fs.RemoveAll
+		}
+		if err := remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			cleanupErr = errors.Join(cleanupErr,
 				fmt.Errorf("removing backup of replaced file %q: %w", path, err))
 			continue

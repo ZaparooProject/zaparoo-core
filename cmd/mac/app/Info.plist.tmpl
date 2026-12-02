@@ -11,7 +11,7 @@
     <key>CFBundleIdentifier</key>
     <string>org.zaparoo.core</string>
     <key>CFBundleExecutable</key>
-    <string>app.sh</string>
+    <string>Zaparoo Core</string>
     <key>CFBundleIconFile</key>
     <string>icon.icns</string>
     <key>CFBundleDisplayName</key>
@@ -19,18 +19,22 @@
     <key>CFBundleName</key>
     <string>Zaparoo Core</string>
     <key>CFBundleVersion</key>
-    <string>0.0.1</string>
+    <string>{{.BundleVersion}}</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.0.1</string>
+    <string>{{.BundleVersion}}</string>
     <key>NSHumanReadableCopyright</key>
-    <string>© 2025 Contributors to the Zaparoo project</string>
-    <key>CFBundleSignature</key>
-    <string>????</string>
+    <string>© {{.Year}} Contributors to the Zaparoo project</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>LSUIElement</key>
-    <string>1</string>
+    <true/>
     <key>LSMultipleInstancesProhibited</key>
     <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Zaparoo Core uses Bluetooth to connect to wireless NFC readers.</string>
 </dict>
 </plist>

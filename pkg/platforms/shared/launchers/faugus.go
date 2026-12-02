@@ -169,8 +169,3 @@ func scanFaugusGames(path string) ([]platforms.ScanResult, error) {
 	}
 	return results, nil
 }
-
-func validApplicationField(value string, maxLength int) bool {
-	return value != "" && len(value) <= maxLength && !strings.HasPrefix(value, "-") &&
-		!virtualpath.ContainsControlChar(value)
-}

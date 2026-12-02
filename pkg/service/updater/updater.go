@@ -64,14 +64,19 @@ type platformPreflightCache struct {
 }
 
 func (c *platformPreflightCache) check(fs afero.Fs, goos, targetPath string) error {
-	key := goos + "\x00" + targetPath
+	return c.checkWith(goos+"\x00"+targetPath, func() error {
+		return preflightPlatform(fs, goos, targetPath)
+	})
+}
+
+func (c *platformPreflightCache) checkWith(key string, run func() error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if result, ok := c.results[key]; ok {
 		return result
 	}
-	result := preflightPlatform(fs, goos, targetPath)
+	result := run()
 	if c.results == nil {
 		c.results = make(map[string]error)
 	}
@@ -193,13 +198,23 @@ func makeUpdater(opts Options) (*session, error) { //nolint:gocritic // hugePara
 	transport := tlsroots.Transport(nil)
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
 
+	// The source picks the release asset this install takes, which for a Mac
+	// app bundle is not the one its platform and architecture name. A target
+	// that cannot be resolved falls back to those names; Apply resolves it
+	// again and reports the failure properly.
+	target, err := resolveUpdateTarget(runtime.GOOS, runtime.GOARCH, opts.PlatformID, currentBinaryPath())
+	if err != nil {
+		log.Debug().Err(err).Msg("could not resolve what an update would replace")
+		target = updateTarget{assetPlatform: opts.PlatformID, assetArch: runtime.GOARCH}
+	}
+
 	return &session{
 		source: &verifiedSource{
 			baseURL:    updateURL,
 			transport:  transport,
 			stateDir:   stateDirFor(opts.DataDir),
-			platformID: opts.PlatformID,
-			goarch:     runtime.GOARCH,
+			platformID: target.assetPlatform,
+			goarch:     target.assetArch,
 			verify:     otameta.Verify,
 		},
 		close: transport.CloseIdleConnections,
@@ -439,11 +454,33 @@ func eligibilityFor(opts *Options) string {
 		// somewhere read-only, and "use your package manager" is the answer
 		// there. Apply still runs the preflight itself.
 		return EligibilityManaged
-	case eligibilityPreflight.check(afero.NewOsFs(), runtime.GOOS, currentBinaryPath()) != nil:
+	case targetEligibility(opts.PlatformID) != nil:
 		return EligibilityUnsupported
 	default:
 		return EligibilityEligible
 	}
+}
+
+// targetEligibility reports why this install cannot update itself in place.
+// For an app bundle that includes a signature that cannot vouch for an update,
+// which is every development build.
+func targetEligibility(platformID string) error {
+	target, err := resolveUpdateTarget(runtime.GOOS, runtime.GOARCH, platformID, currentBinaryPath())
+	if err != nil {
+		return err
+	}
+	if err := eligibilityPreflight.check(afero.NewOsFs(), runtime.GOOS, target.path); err != nil {
+		return err
+	}
+	if target.bundle == nil {
+		return nil
+	}
+	return eligibilityPreflight.checkWith("bundle\x00"+target.path, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), bundleIdentityTimeout)
+		defer cancel()
+		_, err := runningBundleIdentity(ctx, defaultBundleChecker(), target.path)
+		return err
+	})
 }
 
 // currentBinaryPath resolves the executable an update would replace, or an
@@ -605,19 +642,23 @@ func Apply(ctx context.Context, opts Options) (string, error) { //nolint:gocriti
 	}
 	report.setVersion(version)
 
-	targetPath, err := restart.BinaryPath()
+	exe, err := restart.BinaryPath()
 	if err != nil {
 		return fail(fmt.Errorf("resolving the binary to update: %w", err))
+	}
+	target, err := resolveUpdateTarget(runtime.GOOS, runtime.GOARCH, opts.PlatformID, exe)
+	if err != nil {
+		return fail(fmt.Errorf("resolving what the update replaces: %w", err))
 	}
 	// Checked here rather than at the top of Apply so that a device already on
 	// the newest version is told that, instead of being told its platform is
 	// unsupported. Everything below this point costs the user something the
 	// install can never spend well.
-	if platformErr := preflightPlatform(afero.NewOsFs(), runtime.GOOS, targetPath); platformErr != nil {
+	if platformErr := preflightPlatform(afero.NewOsFs(), runtime.GOOS, target.path); platformErr != nil {
 		return fail(platformErr)
 	}
 	stagingRoot := stagingRootFor(opts.DataDir)
-	if spaceErr := preflightSpace(&opts, manifestRelease, targetPath, stagingRoot); spaceErr != nil {
+	if spaceErr := preflightSpace(&opts, manifestRelease, &target, stagingRoot); spaceErr != nil {
 		return fail(spaceErr)
 	}
 	stageOpts := &StageOptions{
@@ -625,12 +666,29 @@ func Apply(ctx context.Context, opts Options) (string, error) { //nolint:gocriti
 		PlatformID:     opts.PlatformID,
 		Arch:           runtime.GOARCH,
 		OS:             runtime.GOOS,
-		TargetPath:     targetPath,
+		TargetPath:     target.executable,
 		StagingRoot:    stagingRoot,
 		CurrentVersion: config.AppVersion,
 		progress:       report,
+		assetPlatform:  target.assetPlatform,
+		assetArch:      target.assetArch,
 	}
-	stageOpts.payload = updatePayloadFiles(&opts)
+	if target.bundle != nil {
+		// Read before anything is downloaded: a bundle that cannot vouch for
+		// its replacement is refused now, not after the download.
+		checker := defaultBundleChecker()
+		running, idErr := runningBundleIdentity(ctx, checker, target.path)
+		if idErr != nil {
+			return fail(idErr)
+		}
+		stageOpts.bundle = &bundleStageOptions{
+			checker:       checker,
+			candidatePath: installSidecarPath(target.path, installCandidateSuffix),
+			running:       running,
+		}
+	} else {
+		stageOpts.payload = updatePayloadFiles(&opts)
+	}
 	staged, err := Stage(ctx, stageOpts)
 	if err != nil {
 		return fail(fmt.Errorf("staging update: %w", err))
@@ -639,7 +697,8 @@ func Apply(ctx context.Context, opts Options) (string, error) { //nolint:gocriti
 	if err := installStaged(ctx, &installOptions{
 		Staged:             staged,
 		UserDB:             opts.UserDB,
-		TargetPath:         targetPath,
+		TargetPath:         target.path,
+		BundleExecutable:   bundleExecutableOf(&target),
 		DataDir:            opts.DataDir,
 		PreviousVersion:    config.AppVersion,
 		PlatformID:         opts.PlatformID,
@@ -672,19 +731,19 @@ func updatePayloadFiles(opts *Options) []updatepayload.File {
 	return append([]updatepayload.File(nil), opts.Payload...)
 }
 
-func preflightSpace(opts *Options, release *otameta.Release, targetPath, stagingRoot string) error {
-	asset, err := otameta.SelectAsset(release, opts.PlatformID, runtime.GOARCH)
+func preflightSpace(opts *Options, release *otameta.Release, target *updateTarget, stagingRoot string) error {
+	asset, err := otameta.SelectAsset(release, target.assetPlatform, target.assetArch)
 	if err != nil {
 		return nil //nolint:nilerr // Stage reports this properly a moment later
 	}
 	payloadSize := int64(0)
-	if len(updatePayloadFiles(opts)) > 0 {
+	if target.bundle == nil && len(updatePayloadFiles(opts)) > 0 {
 		payloadSize = maxStagedPayloadBytes
 	}
 	return checkFreeSpace(&spaceNeeds{
 		archiveSize: asset.Size,
 		payloadSize: payloadSize,
-		targetPath:  targetPath,
+		targetPath:  target.path,
 		stagingRoot: stagingRoot,
 		userDBPath:  filepath.Join(opts.DataDir, config.UserDbFile),
 	})

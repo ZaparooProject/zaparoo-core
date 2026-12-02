@@ -90,6 +90,10 @@ func (l *InputManager) gamepadUnavailable() error {
 	if l.gamepadErr != nil {
 		return fmt.Errorf("virtual gamepad unavailable: %w", l.gamepadErr)
 	}
+	// Enabling it would not help where there is no backend to enable.
+	if !platformHasGamepad && l.NewGamepad == nil {
+		return fmt.Errorf("virtual gamepad unavailable: %w", ErrInputUnsupported)
+	}
 	return ErrGamepadDisabled
 }
 

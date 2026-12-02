@@ -73,9 +73,28 @@ type Options struct {
 	ExtraEnv         []string
 	LaunchEnv        EnvFunc
 	ExtraArgs        []string
+	// InfoDirs are where this RetroArch may read core info, used when
+	// ConfigPath does not set libretro_info_path. Core checks the running
+	// core's info before asking for GET_STATUS, which crashes some RetroArch
+	// versions; see StatusGuard.
+	InfoDirs []string
 	// Windows selects _libretro.dll cores and skips the Unix execute
 	// permission check.
 	Windows bool
+	// MacOS selects _libretro.dylib cores.
+	MacOS bool
+}
+
+// coreSuffix is the core library filename suffix for the target platform.
+func (o *Options) coreSuffix() string {
+	switch {
+	case o.Windows:
+		return windowsCoreSuffix
+	case o.MacOS:
+		return macOSCoreSuffix
+	default:
+		return unixCoreSuffix
+	}
 }
 
 // CoreLaunch maps one Core system to one libretro core.
@@ -182,5 +201,6 @@ func cloneOptions(opts *Options) Options {
 	cloned.VTWrap = append([]string(nil), opts.VTWrap...)
 	cloned.ExtraEnv = append([]string(nil), opts.ExtraEnv...)
 	cloned.ExtraArgs = append([]string(nil), opts.ExtraArgs...)
+	cloned.InfoDirs = append([]string(nil), opts.InfoDirs...)
 	return cloned
 }
