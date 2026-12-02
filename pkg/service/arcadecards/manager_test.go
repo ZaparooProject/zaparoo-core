@@ -111,9 +111,9 @@ type harness struct {
 	m        *Manager
 	notes    chan *models.ArcadeCardParams
 	writes   chan string
+	saves    chan struct{}
 	target   platforms.ArcadeCardTarget
 	maxText  int
-	saved    int
 	mu       syncutil.Mutex
 	present  bool
 	located  bool
@@ -132,6 +132,7 @@ func newHarness(t *testing.T, family string, files ...platforms.ArcadeCardFile) 
 		store:   newFakeStore(),
 		notes:   make(chan *models.ArcadeCardParams, 64),
 		writes:  make(chan string, 64),
+		saves:   make(chan struct{}, 64),
 		target:  platforms.ArcadeCardTarget{Family: f, Files: files},
 		located: true,
 	}
@@ -178,11 +179,8 @@ func (h *harness) newManager() *Manager {
 			return fmt.Errorf("no object %s for %s", hash, destination)
 		},
 		Notify: func(p *models.ArcadeCardParams) { h.notes <- p },
-		Saved: func() {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			h.saved++
-		},
+		// The saved notification goes out before Saved is called.
+		Saved: func() { h.saves <- struct{}{} },
 	})
 }
 
@@ -472,9 +470,11 @@ func TestSaveWrittenStraightAwayWhileCardIsHeld(t *testing.T) {
 	rec := h.store.get(t, testUID, "initiald")
 	assert.Equal(t, uint64(5), rec.Revision)
 	assert.Equal(t, played, h.read(t, h.m.copyPath(rec.Hash)))
-	h.mu.Lock()
-	assert.Equal(t, 1, h.saved)
-	h.mu.Unlock()
+	select {
+	case <-h.saves:
+	case <-time.After(waitLimit):
+		t.Fatal("save sound not played")
+	}
 
 	h.m.Stop()
 	assert.Equal(t, []byte("user card"), h.read(t, cardPath), "the player's own card is put back")
@@ -483,6 +483,7 @@ func TestSaveWrittenStraightAwayWhileCardIsHeld(t *testing.T) {
 		t.Fatalf("saved twice: %s", extra)
 	default:
 	}
+	assert.Empty(t, h.saves, "the save sound plays once")
 }
 
 func TestSaveWaitsForTapWhileGameRuns(t *testing.T) {
