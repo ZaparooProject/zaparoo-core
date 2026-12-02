@@ -133,12 +133,21 @@ See the [Contributors](https://zaparoo.org/docs/community/contributors/) page fo
                 </a>
             </td>
             <td align="center">
+                <a href="https://github.com/jacul">
+                    <img src="https://avatars.githubusercontent.com/u/564000?v=4" width="100;" alt="jacul"/>
+                    <br />
+                    <sub><b>jacul</b></sub>
+                </a>
+            </td>
+            <td align="center">
                 <a href="https://github.com/kragent66-glitch">
                     <img src="https://avatars.githubusercontent.com/u/314170412?v=4" width="100;" alt="kragent66-glitch"/>
                     <br />
                     <sub><b>Utkarsh Bhangale</b></sub>
                 </a>
             </td>
+		</tr>
+		<tr>
             <td align="center">
                 <a href="https://github.com/turnercore">
                     <img src="https://avatars.githubusercontent.com/u/85597948?v=4" width="100;" alt="turnercore"/>
@@ -146,8 +155,6 @@ See the [Contributors](https://zaparoo.org/docs/community/contributors/) page fo
                     <sub><b>Turner Monroe</b></sub>
                 </a>
             </td>
-		</tr>
-		<tr>
             <td align="center">
                 <a href="https://github.com/treyturner">
                     <img src="https://avatars.githubusercontent.com/u/1878152?v=4" width="100;" alt="treyturner"/>
@@ -183,6 +190,8 @@ See the [Contributors](https://zaparoo.org/docs/community/contributors/) page fo
                     <sub><b>Kyle Filz</b></sub>
                 </a>
             </td>
+		</tr>
+		<tr>
             <td align="center">
                 <a href="https://github.com/jerris">
                     <img src="https://avatars.githubusercontent.com/u/2783269?v=4" width="100;" alt="jerris"/>
@@ -190,8 +199,6 @@ See the [Contributors](https://zaparoo.org/docs/community/contributors/) page fo
                     <sub><b>Jerris Heaton</b></sub>
                 </a>
             </td>
-		</tr>
-		<tr>
             <td align="center">
                 <a href="https://github.com/gmcnaught">
                     <img src="https://avatars.githubusercontent.com/u/1371263?v=4" width="100;" alt="gmcnaught"/>
