@@ -131,20 +131,24 @@ type payloadBackup struct {
 // config, database or network is available, because the failure it exists to
 // catch is precisely a binary that cannot get that far.
 type pendingMarker struct {
-	InstalledAt        time.Time       `json:"installedAt"`
-	OutcomeAt          time.Time       `json:"outcomeAt,omitempty"`
-	StagingDir         string          `json:"stagingDir"`
-	PreviousVersion    string          `json:"previousVersion"`
-	OutcomeDetail      string          `json:"outcomeDetail,omitempty"`
-	Trigger            updateTrigger   `json:"trigger"`
-	TargetPath         string          `json:"targetPath"`
-	BackupPath         string          `json:"backupPath"`
-	State              markerState     `json:"state"`
-	Outcome            updateOutcome   `json:"outcome,omitempty"`
-	TargetVersion      string          `json:"targetVersion"`
-	PlatformID         string          `json:"platformId"`
-	UserDBSnapshotPath string          `json:"userDbSnapshotPath"`
-	RestoringPath      string          `json:"restoringPath,omitempty"`
+	InstalledAt        time.Time     `json:"installedAt"`
+	OutcomeAt          time.Time     `json:"outcomeAt,omitempty"`
+	StagingDir         string        `json:"stagingDir"`
+	PreviousVersion    string        `json:"previousVersion"`
+	OutcomeDetail      string        `json:"outcomeDetail,omitempty"`
+	Trigger            updateTrigger `json:"trigger"`
+	TargetPath         string        `json:"targetPath"`
+	BackupPath         string        `json:"backupPath"`
+	State              markerState   `json:"state"`
+	Outcome            updateOutcome `json:"outcome,omitempty"`
+	TargetVersion      string        `json:"targetVersion"`
+	PlatformID         string        `json:"platformId"`
+	UserDBSnapshotPath string        `json:"userDbSnapshotPath"`
+	RestoringPath      string        `json:"restoringPath,omitempty"`
+	// BundleExecutable is set when TargetPath is a macOS app bundle rather than
+	// a binary. It is the executable inside the bundle, which is what a
+	// restart after rollback has to run.
+	BundleExecutable   string          `json:"bundleExecutable,omitempty"`
 	PayloadBackups     []payloadBackup `json:"payloadBackups,omitempty"`
 	ManifestGeneration int64           `json:"manifestGeneration"`
 	Attempts           int             `json:"attempts"`
@@ -163,6 +167,18 @@ type pendingMarker struct {
 	// next boot, and repeating this step would discard everything written in
 	// between.
 	UserDBRestored bool `json:"userDbRestored,omitempty"`
+}
+
+func (m *pendingMarker) isBundle() bool {
+	return m.BundleExecutable != ""
+}
+
+// restartPath is the executable to run once this update is resolved.
+func (m *pendingMarker) restartPath() string {
+	if m.isBundle() {
+		return m.BundleExecutable
+	}
+	return m.TargetPath
 }
 
 // markerPath returns the marker file inside the updater's state directory.

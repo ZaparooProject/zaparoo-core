@@ -2,12 +2,11 @@ version: "3"
 
 tasks:
   build-app:
-    desc: Build macOS universal app bundle
+    desc: Build the unsigned universal "Zaparoo Core.app" (sign it with scripts/mac/sign.sh)
     cmds:
       - task: build-arm64
       - task: build-amd64
       - rm -rf "./_build/mac_universal" && mkdir -p "./_build/mac_universal"
-      - cp -r "./cmd/mac/app/Zaparoo Core.app" "./_build/mac_universal/Zaparoo Core.app"
       - task: :docker:run
         vars:
           BUILD_OS: darwin
@@ -15,7 +14,7 @@ tasks:
           PLATFORM: mac
           IMAGE_NAME: zaparoo/zigcc
           EXEC: lipo -output ./_build/mac_universal/zaparoo -create ./_build/mac_arm64/zaparoo ./_build/mac_amd64/zaparoo
-      - cp ./_build/mac_universal/zaparoo "./_build/mac_universal/Zaparoo Core.app/Contents/MacOS/Zaparoo Core"
+      - ./scripts/mac/assemble.sh ./_build/mac_universal/zaparoo "${APP_VERSION:-$(git rev-parse --short HEAD)-dev}" ./_build/mac_universal
 
   build-arm64:
     desc: Build macOS ARM64 binary

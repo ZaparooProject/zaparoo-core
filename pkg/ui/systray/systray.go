@@ -42,6 +42,7 @@ func systrayOnReady(
 	pl platforms.Platform,
 	icon []byte,
 	notify func(string),
+	opts Options,
 ) func() {
 	return func() {
 		systray.SetIcon(icon)
@@ -82,6 +83,19 @@ func systrayOnReady(
 		mOpenDataDir.Hide()
 		if cfg.DebugLogging() {
 			mOpenDataDir.Show()
+		}
+
+		// A nil channel never fires, so without a login item its case in the
+		// select below is simply never chosen.
+		var loginClicked <-chan struct{}
+		var mLogin *systray.MenuItem
+		if opts.LoginItem != nil {
+			on, err := opts.LoginItem.Enabled()
+			if err != nil {
+				log.Warn().Err(err).Msg("failed to read login item state")
+			}
+			mLogin = systray.AddMenuItemCheckbox("Start at Login", "Start Zaparoo Core when you log in", on)
+			loginClicked = mLogin.ClickedCh
 		}
 
 		systray.AddSeparator()
@@ -168,6 +182,8 @@ func systrayOnReady(
 						"www.zaparoo.org"
 					nativeDialog("About Zaparoo Core",
 						fmt.Sprintf(msg, config.AppVersion, time.Now().Year()))
+				case <-loginClicked:
+					toggleLoginItem(opts.LoginItem, mLogin, nativeDialog)
 				case <-mQuit.ClickedCh:
 					systray.Quit()
 				}
@@ -229,7 +245,58 @@ func Run(
 	notify func(string),
 	exit func(),
 ) {
-	systray.Run(systrayOnReady(cfg, pl, icon, notify), exit)
+	RunWithOptions(cfg, pl, icon, notify, exit, Options{})
+}
+
+// Options adds optional entries to the tray menu.
+type Options struct {
+	// LoginItem, if set, adds a "Start at Login" checkbox that drives it.
+	LoginItem LoginToggle
+}
+
+// LoginToggle is a setting that starts Core when the user logs in.
+type LoginToggle interface {
+	Enabled() (bool, error)
+	SetEnabled(enabled bool) error
+}
+
+// RunWithOptions is Run with extra menu entries.
+func RunWithOptions(
+	cfg *config.Instance,
+	pl platforms.Platform,
+	icon []byte,
+	notify func(string),
+	exit func(),
+	opts Options,
+) {
+	systray.Run(systrayOnReady(cfg, pl, icon, notify, opts), exit)
+}
+
+// checkEntry is the part of a checkbox menu item toggleLoginItem drives.
+type checkEntry interface {
+	Checked() bool
+	Check()
+	Uncheck()
+}
+
+// toggleLoginItem flips the login item, then sets the checkmark from what the
+// login item reports rather than from the click, so a failed change never
+// leaves the menu claiming a state that is not true.
+func toggleLoginItem(toggle LoginToggle, item checkEntry, show showDialog) {
+	if err := toggle.SetEnabled(!item.Checked()); err != nil {
+		log.Error().Err(err).Msg("failed to change login item")
+		show("Start at Login", "Zaparoo Core could not change whether it starts at login:\n\n"+err.Error())
+	}
+	on, err := toggle.Enabled()
+	if err != nil {
+		log.Error().Err(err).Msg("failed to read login item state")
+		return
+	}
+	if on {
+		item.Check()
+	} else {
+		item.Uncheck()
+	}
 }
 
 // Quit ends the tray's event loop, which lets Run return. It is safe to call

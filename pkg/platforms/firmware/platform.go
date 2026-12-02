@@ -115,6 +115,7 @@ func applianceRetroArchOptions() retroarch.Options {
 		ConfigPath: filepath.Join(pack, "retroarch.cfg"),
 		LibDir:     filepath.Join(pack, "lib"),
 		Home:       userdataPath("home"),
+		InfoDirs:   []string{filepath.Join(pack, "info"), userdataPath("home", ".config", "retroarch", "cores")},
 		// RetroArch runs as the service user, which cannot create files in the
 		// root-owned /userdata top level; log next to the service's own logs.
 		ExtraArgs:      []string{"-v", "--log-file", filepath.Join(logDir(), "retroarch.log")},

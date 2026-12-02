@@ -30,6 +30,10 @@ import (
 // uinput devices already speak the evdev codes the input engine works in, so
 // they satisfy the backend interfaces without an adapter.
 
+// platformHasGamepad reports whether this platform has a virtual gamepad
+// backend at all.
+const platformHasGamepad = true
+
 func newPlatformKeyboard() (KeyboardDevice, error) {
 	kbd, err := linuxinput.NewKeyboard()
 	if err != nil {

@@ -31,8 +31,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// serveStatus answers each GET_STATUS datagram with the next reply, repeating
-// the last one, and returns the address it listens on.
+// serveStatus answers VERSION with a version whose GET_STATUS is safe, and
+// each GET_STATUS datagram with the next reply, repeating the last one. It
+// returns the address it listens on.
 func serveStatus(t *testing.T, replies ...string) string {
 	t.Helper()
 	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
@@ -40,12 +41,17 @@ func serveStatus(t *testing.T, replies ...string) string {
 	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		buf := make([]byte, 128)
-		for i := 0; ; i++ {
-			_, peer, err := listener.ReadFromUDP(buf)
+		for i := 0; ; {
+			n, peer, err := listener.ReadFromUDP(buf)
 			if err != nil {
 				return
 			}
+			if string(buf[:n]) == commandVersion {
+				_, _ = listener.WriteToUDP([]byte(fixedVersion+"\n"), peer)
+				continue
+			}
 			reply := replies[min(i, len(replies)-1)]
+			i++
 			_, _ = listener.WriteToUDP([]byte(reply), peer)
 		}
 	}()
@@ -57,7 +63,7 @@ func TestWaitForContent_ReadyWhenPlaying(t *testing.T) {
 
 	addr := serveStatus(t, "GET_STATUS PLAYING super_nes,Game,crc32=1234abcd")
 
-	err := waitForContent(addr, clockwork.NewFakeClock())(t.Context(), nil, nil)
+	err := waitForContent(addr, versionGuard(addr), clockwork.NewFakeClock())(t.Context(), nil, nil)
 
 	require.NoError(t, err)
 }
@@ -73,7 +79,7 @@ func TestWaitForContent_PreviousGameIsNotReady(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	media := models.NewActiveMedia("SNES", "SNES", "/roms/snes/Other.sfc", "Other", "RetroArch")
 	done := make(chan error, 1)
-	go func() { done <- waitForContent(addr, clock)(t.Context(), nil, media) }()
+	go func() { done <- waitForContent(addr, versionGuard(addr), clock)(t.Context(), nil, media) }()
 
 	for range 2 {
 		require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
@@ -89,7 +95,7 @@ func TestWaitForContent_LaunchedGameByNameIsReadyAtOnce(t *testing.T) {
 	addr := serveStatus(t, "GET_STATUS PLAYING super_nes,Game,crc32=1234abcd")
 	media := models.NewActiveMedia("SNES", "SNES", "/roms/snes/game.sfc", "Game", "RetroArch")
 
-	require.NoError(t, waitForContent(addr, clockwork.NewFakeClock())(t.Context(), nil, media))
+	require.NoError(t, waitForContent(addr, versionGuard(addr), clockwork.NewFakeClock())(t.Context(), nil, media))
 }
 
 func TestWaitForContent_PausedCountsAsLoaded(t *testing.T) {
@@ -97,7 +103,7 @@ func TestWaitForContent_PausedCountsAsLoaded(t *testing.T) {
 
 	addr := serveStatus(t, "GET_STATUS PAUSED super_nes,Game,crc32=1234abcd")
 
-	require.NoError(t, waitForContent(addr, clockwork.NewFakeClock())(t.Context(), nil, nil))
+	require.NoError(t, waitForContent(addr, versionGuard(addr), clockwork.NewFakeClock())(t.Context(), nil, nil))
 }
 
 func TestWaitForContent_WaitsForContent(t *testing.T) {
@@ -110,7 +116,7 @@ func TestWaitForContent_WaitsForContent(t *testing.T) {
 	)
 	clock := clockwork.NewFakeClock()
 	done := make(chan error, 1)
-	go func() { done <- waitForContent(addr, clock)(t.Context(), nil, nil) }()
+	go func() { done <- waitForContent(addr, versionGuard(addr), clock)(t.Context(), nil, nil) }()
 
 	for range 2 {
 		require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
@@ -127,7 +133,7 @@ func TestWaitForContent_NoContentIsNotUnavailable(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- waitForContent(addr, clock)(ctx, nil, nil) }()
+	go func() { done <- waitForContent(addr, versionGuard(addr), clock)(ctx, nil, nil) }()
 
 	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
 	cancel()
@@ -148,7 +154,7 @@ func TestWaitForContent_NothingListeningIsUnavailable(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- waitForContent(addr, clock)(ctx, nil, nil) }()
+	go func() { done <- waitForContent(addr, versionGuard(addr), clock)(ctx, nil, nil) }()
 
 	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
 	cancel()
@@ -166,4 +172,9 @@ func TestNewLauncher_ReadinessNeedsNetworkCommands(t *testing.T) {
 
 	withoutNCI := NewLauncher(Options{}, core)
 	assert.Nil(t, withoutNCI.WaitForReady, "no network command interface to ask")
+}
+
+// versionGuard is the guard Controls uses: it judges RetroArch by version alone.
+func versionGuard(addr string) *StatusGuard {
+	return NewStatusGuard(StatusGuardOptions{Addr: addr})
 }

@@ -7,7 +7,6 @@
 package linuxemu
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -34,6 +33,19 @@ func DesktopRetroArchConfigPath() string {
 	return filepath.Join(linuxbase.Settings().ConfigDir, retroArchNetworkConfig)
 }
 
+// FlatpakRetroArchInfoDirs returns where the RetroArch Flatpak may read core
+// info: the folder the core updater fills and the info shipped in the app.
+func FlatpakRetroArchInfoDirs() []string {
+	files := sharedlaunchers.FlatpakFilesPaths(RetroArchFlatpakID)
+	dirs := make([]string, 0, len(files)+1)
+	dirs = append(dirs,
+		filepath.Join(sharedlaunchers.FlatpakAppPath(RetroArchFlatpakID), "config", "retroarch", "cores"))
+	for _, root := range files {
+		dirs = append(dirs, filepath.Join(root, "share", "libretro", "info"))
+	}
+	return dirs
+}
+
 // DesktopRetroArchOptions builds standard Flatpak RetroArch options for Linux desktops.
 func DesktopRetroArchOptions(appendConfigPath string) sharedretroarch.Options {
 	options := sharedretroarch.Options{
@@ -43,6 +55,7 @@ func DesktopRetroArchOptions(appendConfigPath string) sharedretroarch.Options {
 		),
 		AppendConfigPath: appendConfigPath,
 		NetworkCmdAddr:   RetroArchNetworkAddr,
+		InfoDirs:         FlatpakRetroArchInfoDirs(),
 		Preflight: sharedretroarch.MemoizePreflight(func(_ string) error {
 			if !sharedlaunchers.IsFlatpakInstalled(RetroArchFlatpakID) {
 				return errors.New("RetroArch Flatpak is not installed")
@@ -147,65 +160,7 @@ func attachPlainESDEScannersToRoots(
 	if !directoryExists(gamelistsPath) {
 		return
 	}
-	attached := make(map[string]struct{})
-	for i := range catalog {
-		launcher := &catalog[i]
-		if launcher.SystemID == "" || launcher.Scanner != nil || launcher.SkipFilesystemScan ||
-			len(launcher.Folders) == 0 {
-			continue
-		}
-		if _, exists := attached[launcher.SystemID]; exists {
-			continue
-		}
-		folder := firstRelativeFolder(launcher.Folders)
-		if folder == "" {
-			continue
-		}
-		launcher.Scanner = plainESDEScanner(roots, gamelistsPath, folder)
-		attached[launcher.SystemID] = struct{}{}
-	}
-}
-
-func plainESDEScanner(
-	roots []string,
-	gamelistsPath, folder string,
-) func(context.Context, *config.Instance, string, []platforms.ScanResult) ([]platforms.ScanResult, error) {
-	rootCopy := append([]string(nil), roots...)
-	return func(
-		ctx context.Context,
-		_ *config.Instance,
-		_ string,
-		results []platforms.ScanResult,
-	) ([]platforms.ScanResult, error) {
-		byPath := make(map[string]platforms.ScanResult, len(results))
-		for i := range results {
-			byPath[results[i].Path] = results[i]
-		}
-		for _, root := range rootCopy {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if err := esde.EnhanceResultsFromGamelist(byPath, esde.ScannerConfig{
-				RomsBasePath: root, GamelistBasePath: gamelistsPath, SystemFolder: folder,
-			}); err != nil {
-				return nil, fmt.Errorf("enhance ES-DE results: %w", err)
-			}
-		}
-		output := make([]platforms.ScanResult, len(results))
-		for i := range results {
-			output[i] = byPath[results[i].Path]
-		}
-		return output, nil
-	}
-}
-
-func firstRelativeFolder(folders []string) string {
-	for _, folder := range folders {
-		if folder != "" && !filepath.IsAbs(folder) {
-			return folder
-		}
-	}
-	return ""
+	esde.AttachGamelistScanners(catalog, roots, gamelistsPath)
 }
 
 func directoryExists(path string) bool {

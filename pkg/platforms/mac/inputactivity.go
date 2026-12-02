@@ -25,6 +25,7 @@ import (
 	"context"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/inputactivity"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/macinput"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 )
 
@@ -32,10 +33,11 @@ var _ platforms.InputActivitySource = (*Platform)(nil)
 
 // InputCoverage implements platforms.InputActivitySource.
 func (*Platform) InputCoverage() platforms.InputClass {
-	return platforms.InputClass(inputactivity.NewMac().Coverage())
+	return platforms.InputClass(inputactivity.NewMac(macinput.LastKeyboardInjection).Coverage())
 }
 
 // WatchInput implements platforms.InputActivitySource.
 func (*Platform) WatchInput(ctx context.Context, responsive bool, onActivity func()) error {
-	return inputactivity.NewMac().Watch(ctx, responsive, onActivity) //nolint:wrapcheck // already descriptive
+	watcher := inputactivity.NewMac(macinput.LastKeyboardInjection)
+	return watcher.Watch(ctx, responsive, onActivity) //nolint:wrapcheck // already descriptive
 }

@@ -58,8 +58,18 @@ const (
 	readyQueryTimeout = 500 * time.Millisecond
 )
 
-// Controls returns RetroArch network-command controls for addr.
+// Controls returns RetroArch network-command controls for addr, for a
+// RetroArch whose running core is not known.
 func Controls(addr string) map[string]platforms.Control {
+	if addr == "" {
+		return nil
+	}
+	return GuardedControls(addr, NewStatusGuard(StatusGuardOptions{Addr: addr}))
+}
+
+// GuardedControls returns RetroArch network-command controls for addr. The
+// controls that read GET_STATUS first ask guard whether it is safe.
+func GuardedControls(addr string, guard *StatusGuard) map[string]platforms.Control {
 	if addr == "" {
 		return nil
 	}
@@ -75,7 +85,7 @@ func Controls(addr string) map[string]platforms.Control {
 	discControl := func(command string) platforms.Control {
 		return platforms.Control{
 			Func: func(ctx context.Context, _ *config.Instance, _ platforms.ControlParams) error {
-				return sendDiscCommand(ctx, addr, command)
+				return sendDiscCommand(ctx, addr, guard, command)
 			},
 		}
 	}
@@ -83,7 +93,7 @@ func Controls(addr string) map[string]platforms.Control {
 	pauseControl := func(pause bool) platforms.Control {
 		return platforms.Control{
 			Func: func(ctx context.Context, _ *config.Instance, _ platforms.ControlParams) error {
-				return sendPauseState(ctx, addr, pause)
+				return sendPauseState(ctx, addr, guard, pause)
 			},
 		}
 	}
@@ -108,14 +118,25 @@ func Controls(addr string) map[string]platforms.Control {
 // sendDiscCommand checks that the NCI has content before sending a hotkey.
 // RetroArch does not acknowledge disk hotkeys or expose the core's disk API,
 // so a successful send cannot confirm that the core changed discs. Never retry
-// these non-idempotent commands after an ambiguous network failure.
-func sendDiscCommand(ctx context.Context, addr, command string) error {
+// these non-idempotent commands after an ambiguous network failure. When the
+// status cannot be read safely the hotkey is sent unchecked; RetroArch ignores
+// it without content.
+func sendDiscCommand(ctx context.Context, addr string, guard *StatusGuard, command string) error {
+	if err := guard.Check(ctx); err != nil {
+		if errors.Is(err, ErrStatusUnsafe) {
+			return sendCommand(ctx, addr, command)
+		}
+		return err
+	}
 	return sendGated(ctx, addr, func(string) (string, bool) { return command, true })
 }
 
 // sendPauseState pauses or resumes RetroArch. PAUSE_TOGGLE is not idempotent,
 // so the current state is read first and nothing is sent when it already matches.
-func sendPauseState(ctx context.Context, addr string, pause bool) error {
+func sendPauseState(ctx context.Context, addr string, guard *StatusGuard, pause bool) error {
+	if err := guard.Check(ctx); err != nil {
+		return fmt.Errorf("cannot read retroarch pause state: %w", err)
+	}
 	return sendGated(ctx, addr, func(status string) (string, bool) {
 		paused := strings.HasPrefix(status, statusPausedPrefix)
 		return commandTogglePause, paused != pause
@@ -190,14 +211,24 @@ func sendCommand(ctx context.Context, addr, command string) error {
 // Content already loaded when the probe starts is the previous game. Its
 // status is remembered, and the probe is ready once the status changes or
 // names the launched file.
+//
+// A RetroArch whose status could crash it is never asked; readiness is then
+// unavailable.
 func waitForContent(
 	addr string,
+	guard *StatusGuard,
 	clock clockwork.Clock,
 ) func(context.Context, *config.Instance, *models.ActiveMedia) error {
 	return func(ctx context.Context, _ *config.Instance, media *models.ActiveMedia) error {
 		var before string
 		first := true
-		return platforms.PollReady(ctx, clock, readyPollInterval, func(ctx context.Context) (bool, error) {
+		err := platforms.PollReady(ctx, clock, readyPollInterval, func(ctx context.Context) (bool, error) {
+			if err := guard.Check(ctx); err != nil {
+				if errors.Is(err, ErrStatusUnsafe) {
+					return false, err
+				}
+				return false, fmt.Errorf("%w: %w", platforms.ErrReadinessUnavailable, err)
+			}
 			status, err := readStatus(ctx, addr)
 			if err != nil {
 				return false, fmt.Errorf("%w: %w", platforms.ErrReadinessUnavailable, err)
@@ -218,6 +249,10 @@ func waitForContent(
 			}
 			return status != before, nil
 		})
+		if errors.Is(err, ErrStatusUnsafe) {
+			return fmt.Errorf("%w: %w", platforms.ErrReadinessUnavailable, err)
+		}
+		return err //nolint:wrapcheck // PollReady's errors are the readiness sentinels callers check.
 	}
 }
 

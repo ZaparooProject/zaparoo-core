@@ -274,11 +274,21 @@ jobs:
             !_build/windows_${{matrix.arch}}/Zaparoo.exe
             !_build/windows_${{matrix.arch}}/Output/
           retention-days: 30
+      - name: Upload unsigned Mac binary
+        # Uploaded on test builds too: sign-mac ad-hoc signs and packages them
+        # there, so the app bundle and disk image are built every time.
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-mac-binary-${{matrix.arch}}
+          path: _build/mac_${{matrix.arch}}/zaparoo
+          retention-days: 30
       - name: Add release (non-Windows)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.BUILD_TAG }}
-        if: matrix.platform != 'windows' && !inputs.test_build
+        # Mac archives hold signed binaries, so sign-mac uploads them.
+        if: matrix.platform != 'windows' && matrix.platform != 'mac' && !inputs.test_build
         run: |
           # Determine archive extension based on platform
           case "${{matrix.platform}}" in
@@ -467,6 +477,121 @@ jobs:
                "_signed/${arch}/zaparoo-${arch}-${VERSION}-setup.exe" --clobber
           done
 
+  sign-mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    name: Sign and package Mac app
+    needs: build
+    # Runs on test builds too, ad-hoc signed and not notarized, so the bundle
+    # and disk image steps are exercised before a release depends on them.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Write release version
+        run: |
+          VERSION="${BUILD_TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9] ]]; then
+            VERSION="$(git rev-parse --short HEAD)-dev"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Download unsigned binary (arm64)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-mac-binary-arm64
+          path: _unsigned/arm64/
+      - name: Download unsigned binary (amd64)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-mac-binary-amd64
+          path: _unsigned/amd64/
+      - name: Assemble app bundle
+        run: |
+          mkdir -p _build/mac_universal
+          lipo -create -output _build/mac_universal/zaparoo \
+            _unsigned/arm64/zaparoo _unsigned/amd64/zaparoo
+          lipo -verify_arch arm64 x86_64 _build/mac_universal/zaparoo
+          ./scripts/mac/assemble.sh _build/mac_universal/zaparoo "$VERSION" _build/mac_universal
+      - name: Import Developer ID certificate
+        if: ${{ !inputs.test_build }}
+        env:
+          P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          for name in P12 P12_PASSWORD API_KEY_P8 API_KEY_ID API_ISSUER_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Mac signing secret for $name is not set"
+              exit 1
+            fi
+          done
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/devid.p12" -k "$keychain" -P "$P12_PASSWORD" \
+            -f pkcs12 -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          # shellcheck disable=SC2046 # the existing list is one path per line
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No Developer ID Application identity in the imported certificate"
+            exit 1
+          fi
+          printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          {
+            echo "KEYCHAIN=$keychain"
+            echo "IDENTITY=$identity"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"
+            echo "APPLE_API_KEY_ID=$API_KEY_ID"
+            echo "APPLE_API_ISSUER_ID=$API_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+      - name: Sign and package
+        run: |
+          mode=developer-id
+          if [[ "${{ inputs.test_build }}" == "true" ]]; then
+            mode=adhoc
+          fi
+          ./scripts/mac/sign.sh "$mode" "_build/mac_universal/Zaparoo Core.app" \
+            _unsigned/arm64/zaparoo _unsigned/amd64/zaparoo "$VERSION" _dist
+      - name: Upload release assets
+        if: ${{ !inputs.test_build }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ env.BUILD_TAG }}
+        run: |
+          gh release upload "$tag" \
+            "_dist/zaparoo-mac_arm64-${VERSION}.zip" \
+            "_dist/zaparoo-mac_amd64-${VERSION}.zip" \
+            "_dist/zaparoo-macapp_universal-${VERSION}.zip" \
+            "_dist/Zaparoo-Core-${VERSION}.dmg" \
+            --clobber
+      - name: Upload test build
+        if: ${{ inputs.test_build }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-adhoc
+          path: _dist/
+          retention-days: 7
+      - name: Remove signing keychain
+        if: ${{ always() }}
+        run: |
+          if [[ -n "${KEYCHAIN:-}" ]]; then
+            security delete-keychain "$KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/devid.p12"
+
   build-batocera-any:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -582,8 +707,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     name: Attest release artifacts
-    needs: [sign-windows, build-batocera-any]
-    if: ${{ !cancelled() && !inputs.test_build && needs.sign-windows.result == 'success' && needs.build-batocera-any.result == 'success' }}
+    needs: [sign-windows, sign-mac, build-batocera-any]
+    if: >-
+      ${{ !cancelled() && !inputs.test_build
+      && needs.sign-windows.result == 'success'
+      && needs.sign-mac.result == 'success'
+      && needs.build-batocera-any.result == 'success' }}
     permissions:
       contents: write
       id-token: write
@@ -601,7 +730,8 @@ jobs:
             --pattern "zaparoo-*.tar.gz" \
             --pattern "zaparoo-*.zip" \
             --pattern "zaparoo-core-*.pkg.tar.zst" \
-            --pattern "zaparoo-*-setup.exe"
+            --pattern "zaparoo-*-setup.exe" \
+            --pattern "Zaparoo-Core-*.dmg"
 
       - name: Generate SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
@@ -612,12 +742,16 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: '_release/zaparoo-*'
+          subject-path: |
+            _release/zaparoo-*
+            _release/Zaparoo-Core-*.dmg
 
       - name: Attest SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: '_release/zaparoo-*'
+          subject-path: |
+            _release/zaparoo-*
+            _release/Zaparoo-Core-*.dmg
           sbom-path: _release/sbom.spdx.json
 
       - name: Upload SBOM to release
@@ -625,62 +759,3 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.BUILD_TAG }}
         run: gh release upload "$tag" _release/sbom.spdx.json --clobber
-
-#  build_mac_app:
-#    runs-on: macos-12
-#    name: Package and release Mac app
-#    needs:
-#      - build
-#    steps:
-#      - uses: actions/checkout@master
-#      - name: Download core arm64
-#        uses: actions/download-artifact@v3
-#        with:
-#          name: core-arm64
-#          path: FranzCocoa/resources/
-#      - name: Download core x86_64
-#        uses: actions/download-artifact@v3
-#        with:
-#          name: core-x86_64
-#          path: FranzCocoa/resources/
-#      - name: Install Certificates
-#        run: |
-#          # https://docs.github.com/en/actions/deployment/deploying-xcode-applications/installing-an-apple-certificate-on-macos-runners-for-xcode-development
-#          MAC_DEV_CER_PATH=$RUNNER_TEMP/madev.p12
-#          DEVELOPER_ID_CER_PATH=$RUNNER_TEMP/devid.p12
-#          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-#          echo -n "$MAC_DEV_CER" | base64 --decode -o $MAC_DEV_CER_PATH
-#          echo -n "$DEVELOPER_ID_CER" | base64 --decode -o $DEVELOPER_ID_CER_PATH
-#          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-#          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
-#          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-#          security import $MAC_DEV_CER_PATH -P "$MAC_DEV_CER_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
-#          security import $DEVELOPER_ID_CER_PATH -P "$DEVELOPER_ID_CER_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
-#          security list-keychain -d user -s $KEYCHAIN_PATH
-#        env:
-#          DEVELOPER_ID_CER: ${{ secrets.DEVELOPER_ID_CER }}
-#          DEVELOPER_ID_CER_PASSWORD: ${{ secrets.DEVELOPER_ID_CER_PASSWORD }}
-#          MAC_DEV_CER: ${{ secrets.MAC_DEV_CER }}
-#          MAC_DEV_CER_PASSWORD: ${{ secrets.MAC_DEV_CER_PASSWORD }}
-#          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-#      - name: Build Franz.app
-#        run: |
-#          mkdir -p dist
-#          npx create-dmg dist/Franz.app dist/
-#          mv dist/Franz*.dmg dist/Franz.dmg
-#      - name: Notarize Franz.dmg
-#        run: |
-#          xcrun notarytool submit \
-#            --team-id 'H3YE679B58' \
-#            --apple-id 'bogdan@defn.io' \
-#            --password "$NOTARY_PASSWORD" \
-#            --wait \
-#            dist/Franz.dmg
-#          xcrun stapler staple dist/Franz.dmg
-#        env:
-#          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-#      - name: Upload Franz.dmg
-#        uses: actions/upload-artifact@v3
-#        with:
-#          name: Franz.dmg
-#          path: dist/Franz.dmg

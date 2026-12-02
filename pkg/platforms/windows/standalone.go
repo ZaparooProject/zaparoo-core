@@ -102,6 +102,7 @@ func retroArchLaunchers(
 		Exec:             []string{install.Exe},
 		ExtraArgs:        []string{"--fullscreen"},
 		CoresDir:         filepath.Join(install.Dir, "cores"),
+		InfoDirs:         []string{filepath.Join(install.Dir, "info")},
 		AppendConfigPath: overlay,
 		NetworkCmdAddr:   retroArchNetworkAddr,
 		Windows:          true,

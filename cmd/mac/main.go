@@ -41,6 +41,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/cli"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/macapp"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mac"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/restart"
@@ -80,6 +82,14 @@ func run() error {
 	}
 
 	pl := &mac.Platform{}
+
+	// Finder and launchd start the app bundle with no arguments of ours, and
+	// that has to mean the tray rather than a TUI with no terminal to draw in.
+	os.Args = append(os.Args[:1], macapp.UserArgs(os.Args[1:])...)
+	exe := executablePath()
+	bundle, inBundle := macapp.BundlePath(exe)
+	bundleDefault := inBundle && len(os.Args) == 1
+
 	flags := cli.SetupFlags()
 
 	daemonMode := flag.Bool(
@@ -94,6 +104,9 @@ func run() error {
 	)
 
 	flags.Pre(pl)
+	if bundleDefault {
+		*guiMode = true
+	}
 
 	var logWriters []io.Writer
 	if *daemonMode || *guiMode {
@@ -160,9 +173,13 @@ func run() error {
 		restarting = restart.WaitForShutdown(sigs, exit, svcDone, restartRequested, nil)
 	case *guiMode:
 		restarting = restart.WaitForShutdown(sigs, exit, svcDone, restartRequested, systray.Quit)
-		systray.Run(cfg, pl, systrayIcon, func(string) {}, func() {
+		var opts systray.Options
+		if inBundle {
+			opts.LoginItem = loginItem(pl, exe, bundle)
+		}
+		systray.RunWithOptions(cfg, pl, systrayIcon, func(string) {}, func() {
 			exit <- true
-		})
+		}, opts)
 	default:
 		// default to showing the TUI
 		app, err := tui.BuildMain(
@@ -202,6 +219,40 @@ func run() error {
 	}
 
 	return nil
+}
+
+// executablePath is this process's executable with symlinks resolved, or ""
+// if it cannot be found.
+func executablePath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+// loginItem returns the tray's "Start at Login" toggle for the bundle Core is
+// running from, turning it on the first time an installed bundle runs. A
+// bundle run from a disk image, Downloads or an App Translocation copy gets no
+// toggle, so trying the app out never leaves an agent pointing at a path that
+// is about to disappear.
+func loginItem(pl *mac.Platform, exe, bundle string) systray.LoginToggle {
+	item, err := macapp.NewLoginItem(exe, helpers.DataDir(pl))
+	if err != nil {
+		log.Warn().Err(err).Msg("start at login unavailable")
+		return nil
+	}
+	if !macapp.IsInstalled(bundle, item.Home) {
+		log.Info().Str("bundle", bundle).Msg("start at login needs the app in an Applications folder")
+		return nil
+	}
+	if err := item.Sync(); err != nil {
+		log.Warn().Err(err).Msg("failed to set up start at login")
+	}
+	return item
 }
 
 // warnTUIUnavailable reports a TUI that could not start, typically because

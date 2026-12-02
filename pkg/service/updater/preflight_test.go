@@ -24,6 +24,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/updater/otameta"
@@ -204,7 +205,12 @@ func TestPreflightSpace_LeavesAssetSelectionToStage(t *testing.T) {
 	err := preflightSpace(
 		&Options{PlatformID: testStagePlatform, DataDir: dir},
 		release,
-		filepath.Join(dir, "zaparoo"),
+		&updateTarget{
+			path:          filepath.Join(dir, "zaparoo"),
+			executable:    filepath.Join(dir, "zaparoo"),
+			assetPlatform: testStagePlatform,
+			assetArch:     runtime.GOARCH,
+		},
 		filepath.Join(dir, "updater", "staging"),
 	)
 	require.NoError(t, err)

@@ -31,6 +31,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
 	"github.com/jonboulle/clockwork"
@@ -38,15 +39,48 @@ import (
 	"github.com/spf13/afero"
 )
 
+// launchedCores holds the core most recently launched into the RetroArch at
+// each network command address. It is shared by every launcher, not kept per
+// launcher, because a platform may build its launchers again: the instance
+// that launched a game is not always the one whose controls run next.
+var launchedCores = &coreRegistry{cores: make(map[string]string)}
+
+type coreRegistry struct {
+	cores map[string]string
+	mu    syncutil.Mutex
+}
+
+func (r *coreRegistry) set(addr, core string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cores[addr] = core
+}
+
+func (r *coreRegistry) get(addr string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cores[addr]
+}
+
 // NewLauncher creates a blocking RetroArch launcher.
 func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocritic // Public value API.
 	opts = cloneOptions(&opts)
 	c = cloneCoreLaunch(&c)
+	guard := NewStatusGuard(StatusGuardOptions{
+		FS:         opts.FS,
+		Addr:       opts.NetworkCmdAddr,
+		ConfigPath: opts.ConfigPath,
+		Home:       opts.Home,
+		InfoDirs:   opts.InfoDirs,
+		Core: func() string {
+			return launchedCores.get(opts.NetworkCmdAddr)
+		},
+	})
 	launcher := platforms.Launcher{
 		ID:        c.ID,
 		SystemID:  c.SystemID,
 		Lifecycle: platforms.LifecycleBlocking,
-		Controls:  Controls(opts.NetworkCmdAddr),
+		Controls:  GuardedControls(opts.NetworkCmdAddr, guard),
 	}
 	if c.Scan {
 		launcher.Folders = c.Folders
@@ -55,7 +89,7 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 	}
 
 	launcher.Availability = func(cfg *config.Instance) error {
-		core, err := resolveCore(cfg, &c, opts.Windows)
+		core, err := resolveCore(cfg, &c, opts.coreSuffix())
 		if err != nil {
 			return err
 		}
@@ -66,7 +100,7 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 		mediaPath string,
 		_ *platforms.LaunchOptions,
 	) (*platforms.LaunchCommand, error) {
-		core, err := resolveCore(cfg, &c, opts.Windows)
+		core, err := resolveCore(cfg, &c, opts.coreSuffix())
 		if err != nil {
 			return nil, err
 		}
@@ -81,6 +115,7 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 		if spec.Name == "" {
 			return nil, errors.New("retroarch executable is not configured")
 		}
+		launchedCores.set(opts.NetworkCmdAddr, corePath)
 		env := append([]string(nil), spec.Env...)
 		if opts.LaunchEnv != nil {
 			env = helpers.MergeEnviron(env, opts.LaunchEnv())
@@ -112,7 +147,7 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 	}
 
 	if opts.NetworkCmdAddr != "" {
-		launcher.WaitForReady = waitForContent(opts.NetworkCmdAddr, clockwork.NewRealClock())
+		launcher.WaitForReady = waitForContent(opts.NetworkCmdAddr, guard, clockwork.NewRealClock())
 		launcher.Kill = func(_ *config.Instance) error {
 			return sendCommand(context.Background(), opts.NetworkCmdAddr, commandQuit)
 		}
@@ -130,7 +165,7 @@ func NewLaunchers(opts Options, cs []CoreLaunch) []platforms.Launcher { //nolint
 	return launchers
 }
 
-func resolveCore(cfg *config.Instance, c *CoreLaunch, windows bool) (string, error) {
+func resolveCore(cfg *config.Instance, c *CoreLaunch, suffix string) (string, error) {
 	core := c.Core
 	if cfg != nil {
 		if override := cfg.LookupLauncherDefaults(c.ID, nil).LoadPath; override != "" {
@@ -138,8 +173,8 @@ func resolveCore(cfg *config.Instance, c *CoreLaunch, windows bool) (string, err
 		}
 	}
 
-	if windows {
-		if name, ok := strings.CutSuffix(core, windowsCoreSuffix); ok {
+	if suffix != unixCoreSuffix {
+		if name, ok := strings.CutSuffix(core, suffix); ok {
 			core = name + unixCoreSuffix
 		}
 	}
@@ -147,15 +182,13 @@ func resolveCore(cfg *config.Instance, c *CoreLaunch, windows bool) (string, err
 	if err != nil {
 		return "", fmt.Errorf("invalid RetroArch core override for %s: %w", c.ID, err)
 	}
-	if windows {
-		resolved = strings.TrimSuffix(resolved, unixCoreSuffix) + windowsCoreSuffix
-	}
-	return resolved, nil
+	return strings.TrimSuffix(resolved, unixCoreSuffix) + suffix, nil
 }
 
 const (
 	unixCoreSuffix    = "_libretro.so"
 	windowsCoreSuffix = "_libretro.dll"
+	macOSCoreSuffix   = "_libretro.dylib"
 )
 
 func normalizeCoreFilename(core string) (string, error) {

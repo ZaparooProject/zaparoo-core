@@ -64,14 +64,18 @@ import (
 var errNoHIDIdle = errors.New("HIDIdleTime is not available")
 
 // Mac reports keyboard and mouse from IOKit's HIDIdleTime. Game controllers
-// have no equivalent counter, so they are not covered.
+// have no equivalent counter, so they are not covered. Key presses Core posts
+// itself also reset HIDIdleTime, so input that lines up with one is
+// discounted.
 type Mac struct {
-	clock clockwork.Clock
+	clock             clockwork.Clock
+	keyboardInjection func() time.Time
 }
 
-// NewMac returns a keyboard and mouse source.
-func NewMac() *Mac {
-	return &Mac{clock: clockwork.NewRealClock()}
+// NewMac returns a keyboard and mouse source. keyboardInjection returns when
+// Core last posted a key event and may be nil.
+func NewMac(keyboardInjection func() time.Time) *Mac {
+	return &Mac{clock: clockwork.NewRealClock(), keyboardInjection: keyboardInjection}
 }
 
 func hidIdle() (time.Duration, bool) {
@@ -104,7 +108,11 @@ func (m *Mac) Watch(ctx context.Context, responsive bool, onActivity func()) err
 			// Not knowing counts as activity so rotation never fires blind.
 			return true
 		}
-		return tracker.Observe(idle) || idle < every
+		var injected time.Time
+		if m.keyboardInjection != nil {
+			injected = m.keyboardInjection()
+		}
+		return hidInputActive(tracker, idle, every, m.clock.Now(), injected)
 	}, throttle.Trigger)
 	return nil
 }

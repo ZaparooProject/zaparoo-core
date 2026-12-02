@@ -118,7 +118,7 @@ load_path = "snes9x"
 `))
 
 	coreLaunch := CoreLaunch{ID: "RetroArchBSNES", Core: "bsnes_libretro.so"}
-	core, err := resolveCore(cfg, &coreLaunch, false)
+	core, err := resolveCore(cfg, &coreLaunch, unixCoreSuffix)
 
 	require.NoError(t, err)
 	assert.Equal(t, "snes9x_libretro.so", core)
@@ -132,7 +132,7 @@ func TestResolveCoreUsesDLLsOnWindows(t *testing.T) {
 	require.NoError(t, err)
 
 	coreLaunch := CoreLaunch{ID: "RetroArchSNES9x", Core: "snes9x_libretro.so"}
-	core, err := resolveCore(cfg, &coreLaunch, true)
+	core, err := resolveCore(cfg, &coreLaunch, windowsCoreSuffix)
 	require.NoError(t, err)
 	assert.Equal(t, "snes9x_libretro.dll", core)
 
@@ -141,12 +141,44 @@ func TestResolveCoreUsesDLLsOnWindows(t *testing.T) {
 launcher = "RetroArchSNES9x"
 load_path = "bsnes_libretro.dll"
 `))
-	core, err = resolveCore(cfg, &coreLaunch, true)
+	core, err = resolveCore(cfg, &coreLaunch, windowsCoreSuffix)
 	require.NoError(t, err)
 	assert.Equal(t, "bsnes_libretro.dll", core)
 
-	_, err = resolveCore(cfg, &coreLaunch, false)
+	_, err = resolveCore(cfg, &coreLaunch, unixCoreSuffix)
 	require.Error(t, err, "DLL cores are only accepted on Windows")
+}
+
+func TestResolveCoreUsesDylibsOnMacOS(t *testing.T) {
+	t.Parallel()
+
+	fs := testinghelpers.NewMemoryFS()
+	cfg, err := testinghelpers.NewTestConfig(fs, t.TempDir())
+	require.NoError(t, err)
+
+	coreLaunch := CoreLaunch{ID: "RetroArchSNES9x", Core: "snes9x_libretro.so"}
+	core, err := resolveCore(cfg, &coreLaunch, macOSCoreSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "snes9x_libretro.dylib", core)
+
+	require.NoError(t, cfg.LoadTOML(`
+[[launchers.default]]
+launcher = "RetroArchSNES9x"
+load_path = "bsnes_libretro.dylib"
+`))
+	core, err = resolveCore(cfg, &coreLaunch, macOSCoreSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "bsnes_libretro.dylib", core)
+
+	_, err = resolveCore(cfg, &coreLaunch, windowsCoreSuffix)
+	require.Error(t, err, "dylib cores are only accepted on macOS")
+}
+
+func TestOptionsCoreSuffix(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, unixCoreSuffix, (&Options{}).coreSuffix())
+	assert.Equal(t, windowsCoreSuffix, (&Options{Windows: true}).coreSuffix())
+	assert.Equal(t, macOSCoreSuffix, (&Options{MacOS: true}).coreSuffix())
 }
 
 func TestWindowsLauncherSkipsExecuteBitAndBuildsDLLCommand(t *testing.T) {
