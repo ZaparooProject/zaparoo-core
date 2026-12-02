@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -449,124 +450,135 @@ func TestMediaSearchBounds_CachesAndClears(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// The bounds tests below run in a synctest bubble: the mocked query's delay
+// is on the bubble's clock, and synctest.Wait shows when each caller is
+// parked, so the in-flight window never depends on the runner's speed.
+
 func TestMediaSearchBounds_CoalescesSameSystem(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := testsqlmock.NewSQLMock()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
-		WithArgs(int64(7)).
-		WillDelayFor(100 * time.Millisecond).
-		WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(100, 200))
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := testsqlmock.NewSQLMock()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
+			WithArgs(int64(7)).
+			WillDelayFor(100 * time.Millisecond).
+			WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(100, 200))
 
-	mediaDB := &MediaDB{}
-	mediaDB.sql.Store(db)
-	type boundsResult struct {
-		err    error
-		bounds mediaDBIDBounds
-		found  bool
-	}
-	results := make(chan boundsResult, 2)
-	load := func() {
-		bounds, found, queryErr := mediaDB.getMediaSearchBounds(context.Background(), 7)
-		results <- boundsResult{err: queryErr, bounds: bounds, found: found}
-	}
-	go load()
-	require.Eventually(t, func() bool {
+		mediaDB := &MediaDB{}
+		mediaDB.sql.Store(db)
+		type boundsResult struct {
+			err    error
+			bounds mediaDBIDBounds
+			found  bool
+		}
+		results := make(chan boundsResult, 2)
+		load := func() {
+			bounds, found, queryErr := mediaDB.getMediaSearchBounds(context.Background(), 7)
+			results <- boundsResult{err: queryErr, bounds: bounds, found: found}
+		}
+		go load()
+		synctest.Wait()
 		mediaDB.mediaSearchBoundsMu.RLock()
-		defer mediaDB.mediaSearchBoundsMu.RUnlock()
-		return mediaDB.mediaSearchBoundsLoads[7] != nil
-	}, time.Second, time.Millisecond)
-	go load()
+		inFlight := mediaDB.mediaSearchBoundsLoads[7] != nil
+		mediaDB.mediaSearchBoundsMu.RUnlock()
+		require.True(t, inFlight, "the first caller should be running the query")
+		go load()
+		synctest.Wait()
 
-	for range 2 {
-		result := <-results
-		require.NoError(t, result.err)
-		assert.True(t, result.found)
-		assert.Equal(t, mediaDBIDBounds{first: 100, last: 200}, result.bounds)
-	}
-	assert.NoError(t, mock.ExpectationsWereMet(), "same-system misses should share one SQL query")
+		for range 2 {
+			result := <-results
+			require.NoError(t, result.err)
+			assert.True(t, result.found)
+			assert.Equal(t, mediaDBIDBounds{first: 100, last: 200}, result.bounds)
+		}
+		assert.NoError(t, mock.ExpectationsWereMet(), "same-system misses should share one SQL query")
+	})
 }
 
 func TestMediaSearchBounds_CoalescesPerSystem(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := testsqlmock.NewSQLMock()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(4)
-	mock.MatchExpectationsInOrder(false)
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := testsqlmock.NewSQLMock()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(4)
+		mock.MatchExpectationsInOrder(false)
 
-	for _, systemDBID := range []int64{7, 8} {
-		mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
-			WithArgs(systemDBID).
-			WillDelayFor(100 * time.Millisecond).
-			WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(systemDBID*10, systemDBID*10+9))
-	}
+		for _, systemDBID := range []int64{7, 8} {
+			mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
+				WithArgs(systemDBID).
+				WillDelayFor(100 * time.Millisecond).
+				WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(systemDBID*10, systemDBID*10+9))
+		}
 
-	mediaDB := &MediaDB{}
-	mediaDB.sql.Store(db)
-	type boundsResult struct {
-		err    error
-		bounds mediaDBIDBounds
-		found  bool
-	}
-	results := make(chan boundsResult, 2)
-	for _, systemDBID := range []int64{7, 8} {
-		go func() {
-			bounds, found, queryErr := mediaDB.getMediaSearchBounds(context.Background(), systemDBID)
-			results <- boundsResult{err: queryErr, bounds: bounds, found: found}
-		}()
-	}
+		mediaDB := &MediaDB{}
+		mediaDB.sql.Store(db)
+		type boundsResult struct {
+			err    error
+			bounds mediaDBIDBounds
+			found  bool
+		}
+		results := make(chan boundsResult, 2)
+		for _, systemDBID := range []int64{7, 8} {
+			go func() {
+				bounds, found, queryErr := mediaDB.getMediaSearchBounds(context.Background(), systemDBID)
+				results <- boundsResult{err: queryErr, bounds: bounds, found: found}
+			}()
+		}
 
-	require.Eventually(t, func() bool {
+		synctest.Wait()
 		mediaDB.mediaSearchBoundsMu.RLock()
-		defer mediaDB.mediaSearchBoundsMu.RUnlock()
-		return len(mediaDB.mediaSearchBoundsLoads) == 2
-	}, time.Second, time.Millisecond, "different systems should load concurrently")
+		loads := len(mediaDB.mediaSearchBoundsLoads)
+		mediaDB.mediaSearchBoundsMu.RUnlock()
+		assert.Equal(t, 2, loads, "different systems should load concurrently")
 
-	for range 2 {
-		result := <-results
-		require.NoError(t, result.err)
-		assert.True(t, result.found)
-		assert.Positive(t, result.bounds.first)
-	}
-	assert.NoError(t, mock.ExpectationsWereMet())
+		for range 2 {
+			result := <-results
+			require.NoError(t, result.err)
+			assert.True(t, result.found)
+			assert.Positive(t, result.bounds.first)
+		}
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
 }
 
 func TestMediaSearchBounds_InvalidatedLoadIsNotCached(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := testsqlmock.NewSQLMock()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
-		WithArgs(int64(7)).
-		WillDelayFor(100 * time.Millisecond).
-		WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(100, 200))
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := testsqlmock.NewSQLMock()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectQuery("SELECT MIN\\(DBID\\), MAX\\(DBID\\).*FROM Media").
+			WithArgs(int64(7)).
+			WillDelayFor(100 * time.Millisecond).
+			WillReturnRows(sqlmock.NewRows([]string{"min", "max"}).AddRow(100, 200))
 
-	mediaDB := &MediaDB{}
-	mediaDB.sql.Store(db)
-	result := make(chan mediaDBIDBounds, 1)
-	go func() {
-		bounds, _, _ := mediaDB.getMediaSearchBounds(context.Background(), 7)
-		result <- bounds
-	}()
+		mediaDB := &MediaDB{}
+		mediaDB.sql.Store(db)
+		result := make(chan mediaDBIDBounds, 1)
+		go func() {
+			bounds, _, _ := mediaDB.getMediaSearchBounds(context.Background(), 7)
+			result <- bounds
+		}()
 
-	require.Eventually(t, func() bool {
+		synctest.Wait()
 		mediaDB.mediaSearchBoundsMu.RLock()
-		defer mediaDB.mediaSearchBoundsMu.RUnlock()
-		return mediaDB.mediaSearchBoundsLoads[7] != nil
-	}, time.Second, time.Millisecond)
-	mediaDB.clearMediaSearchBounds()
+		inFlight := mediaDB.mediaSearchBoundsLoads[7] != nil
+		mediaDB.mediaSearchBoundsMu.RUnlock()
+		require.True(t, inFlight, "the query should still be running")
+		mediaDB.clearMediaSearchBounds()
 
-	assert.Equal(t, mediaDBIDBounds{first: 100, last: 200}, <-result)
-	mediaDB.mediaSearchBoundsMu.RLock()
-	_, cached := mediaDB.mediaSearchBounds[7]
-	mediaDB.mediaSearchBoundsMu.RUnlock()
-	assert.False(t, cached, "an invalidated in-flight result must not be cached")
-	assert.NoError(t, mock.ExpectationsWereMet())
+		assert.Equal(t, mediaDBIDBounds{first: 100, last: 200}, <-result)
+		mediaDB.mediaSearchBoundsMu.RLock()
+		_, cached := mediaDB.mediaSearchBounds[7]
+		mediaDB.mediaSearchBoundsMu.RUnlock()
+		assert.False(t, cached, "an invalidated in-flight result must not be cached")
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
 }
 
 func TestMediaSearchBounds_MetadataInvalidationPreservesCache(t *testing.T) {
