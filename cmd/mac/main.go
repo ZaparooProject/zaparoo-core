@@ -235,8 +235,8 @@ func executablePath() string {
 }
 
 // loginItem returns the tray's "Start at Login" toggle for the bundle Core is
-// running from. A bundle installed in an Applications folder turns it on the
-// first time it runs; one run from a disk image or Downloads only offers the
+// running from, turning it on the first time an installed bundle runs. A
+// bundle run from a disk image, Downloads or an App Translocation copy gets no
 // toggle, so trying the app out never leaves an agent pointing at a path that
 // is about to disappear.
 func loginItem(pl *mac.Platform, exe, bundle string) systray.LoginToggle {
@@ -245,10 +245,12 @@ func loginItem(pl *mac.Platform, exe, bundle string) systray.LoginToggle {
 		log.Warn().Err(err).Msg("start at login unavailable")
 		return nil
 	}
-	if macapp.IsInstalled(bundle, item.Home) {
-		if err := item.Sync(); err != nil {
-			log.Warn().Err(err).Msg("failed to set up start at login")
-		}
+	if !macapp.IsInstalled(bundle, item.Home) {
+		log.Info().Str("bundle", bundle).Msg("start at login needs the app in an Applications folder")
+		return nil
+	}
+	if err := item.Sync(); err != nil {
+		log.Warn().Err(err).Msg("failed to set up start at login")
 	}
 	return item
 }

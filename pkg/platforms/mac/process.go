@@ -169,9 +169,12 @@ func (t *processTracker) claimWaiterLocked(proc *os.Process) {
 	done := t.done
 	go func() {
 		// A process Core did not start, such as a Steam game, cannot be
-		// waited on; liveness polling covers it instead.
+		// waited on; liveness polling covers it instead. It stays tracked, so
+		// a stop that fails to end it can be retried.
 		if _, err := proc.Wait(); err != nil {
 			log.Debug().Err(err).Int("pid", proc.Pid).Msg("tracked process wait ended with error")
+			close(done)
+			return
 		}
 		t.finish(proc, done)
 	}()

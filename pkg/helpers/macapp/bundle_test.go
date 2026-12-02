@@ -20,6 +20,7 @@
 package macapp
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,7 +61,7 @@ func TestBundlePath(t *testing.T) {
 			t.Parallel()
 			bundle, ok := BundlePath(tt.exe)
 			assert.Equal(t, tt.ok, ok)
-			assert.Equal(t, tt.bundle, bundle)
+			assert.Equal(t, filepath.FromSlash(tt.bundle), bundle)
 		})
 	}
 }

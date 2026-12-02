@@ -118,17 +118,19 @@ func (k *Keyboard) send(code int, down bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	// Held state is updated before the permission check so a release always
-	// clears it, even when the press it matches was refused.
+	// A release clears held state before the permission check, so it always
+	// lets go of a modifier. A press is recorded only once the check passes,
+	// so a refused press is not left held for later keys.
 	var modifier bool
-	if down {
-		modifier = k.held.press(code)
-	} else {
+	if !down {
 		modifier = k.held.release(code)
 	}
 
 	if !k.trusted() {
 		return ErrAccessibilityDenied
+	}
+	if down {
+		modifier = k.held.press(code)
 	}
 
 	markKeyboardInjection()

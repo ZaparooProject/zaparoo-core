@@ -56,7 +56,7 @@ func BundlePath(exe string) (string, bool) {
 // in an App Translocation copy, none of which should be started at login.
 func IsInstalled(bundle, home string) bool {
 	parent := filepath.Dir(filepath.Clean(bundle))
-	if parent == "/Applications" {
+	if parent == filepath.FromSlash("/Applications") {
 		return true
 	}
 	return home != "" && parent == filepath.Join(home, "Applications")

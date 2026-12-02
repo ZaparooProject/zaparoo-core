@@ -237,3 +237,25 @@ func TestWaitAndStopReapOnce(t *testing.T) {
 	}
 	assert.Nil(t, state.get())
 }
+
+// A process Core did not start, such as a Steam game, cannot be waited on.
+// The waiter giving up must not drop it, or a stop that fails to end it
+// could not be retried.
+func TestWaiterKeepsProcessItCannotWaitOn(t *testing.T) {
+	t.Parallel()
+	tracker, _ := newTestTracker()
+	// This test process is no child of itself, so Wait on it fails.
+	self, err := os.FindProcess(os.Getpid())
+	require.NoError(t, err)
+	tracker.SetTrackedProcess(self)
+
+	tracker.mu.Lock()
+	tracker.claimWaiterLocked(self)
+	done := tracker.done
+	tracker.mu.Unlock()
+	<-done
+
+	tracker.mu.Lock()
+	defer tracker.mu.Unlock()
+	assert.Same(t, self, tracker.tracked)
+}

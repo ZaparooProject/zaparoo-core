@@ -21,6 +21,7 @@ package macapp
 
 import (
 	"encoding/xml"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -163,4 +164,30 @@ func TestLoginItem_SyncLeavesMatchingPlist(t *testing.T) {
 
 	ro := newTestLoginItem(afero.NewReadOnlyFs(fs), testExe)
 	require.NoError(t, ro.Sync(), "an up to date plist is not rewritten")
+}
+
+// failingDirFs refuses to create files inside dir.
+type failingDirFs struct {
+	afero.Fs
+	dir string
+}
+
+func (f failingDirFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if flag&os.O_CREATE != 0 && filepath.Dir(name) == f.dir {
+		return nil, os.ErrPermission
+	}
+	return f.Fs.OpenFile(name, flag, perm) //nolint:wrapcheck // Test passthrough.
+}
+
+func TestLoginItem_SyncLeavesItemOffWhenMarkerFails(t *testing.T) {
+	t.Parallel()
+
+	mem := afero.NewMemMapFs()
+	l := newTestLoginItem(mem, testExe)
+	l.Fs = failingDirFs{Fs: mem, dir: l.DataDir}
+
+	require.Error(t, l.Sync())
+	on, err := l.Enabled()
+	require.NoError(t, err)
+	assert.False(t, on, "without a recorded first run the item is not turned on")
 }

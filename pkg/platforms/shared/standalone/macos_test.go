@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Zaparoo Core
 // Copyright (c) 2026 The Zaparoo Project Contributors.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,6 +18,9 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
+
+// These tests write macOS paths with forward slashes; the discovery they
+// cover only runs on macOS.
 
 package standalone
 

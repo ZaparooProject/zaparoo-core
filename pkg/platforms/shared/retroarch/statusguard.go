@@ -428,6 +428,9 @@ func decodeRZIP(data []byte, limit int64) ([]byte, error) {
 }
 
 // configValue returns the last value set for key in RetroArch config text.
+// Like RetroArch, it reads a quoted value up to its closing quote and an
+// unquoted one up to the first whitespace, so a trailing "# comment" is not
+// part of the value.
 func configValue(cfg, key string) string {
 	value := ""
 	for line := range strings.SplitSeq(cfg, "\n") {
@@ -435,9 +438,25 @@ func configValue(cfg, key string) string {
 		if !found || strings.TrimSpace(k) != key {
 			continue
 		}
-		value = strings.Trim(strings.TrimSpace(v), `"`)
+		value = parseConfigValue(strings.TrimSpace(v))
 	}
 	return value
+}
+
+func parseConfigValue(v string) string {
+	if quoted, ok := strings.CutPrefix(v, `"`); ok {
+		value, _, _ := strings.Cut(quoted, `"`)
+		return value
+	}
+	if strings.HasPrefix(v, "#") {
+		return ""
+	}
+	value, _, _ := strings.Cut(v, "#")
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
 }
 
 func readCapped(fs afero.Fs, path string, limit int64) ([]byte, error) {

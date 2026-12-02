@@ -64,19 +64,29 @@ type platformPreflightCache struct {
 }
 
 func (c *platformPreflightCache) check(fs afero.Fs, goos, targetPath string) error {
-	return c.checkWith(goos+"\x00"+targetPath, func() error {
-		return preflightPlatform(fs, goos, targetPath)
+	return c.checkWith(goos+"\x00"+targetPath, func() (bool, error) {
+		return true, preflightPlatform(fs, goos, targetPath)
 	})
 }
 
-func (c *platformPreflightCache) checkWith(key string, run func() error) error {
+// checkWith returns the cached result for key, or runs the check. run reports
+// whether its result may be cached: an answer cut short by a timeout is not,
+// so the next call asks again. The lock is not held while run works, so a
+// slow check does not hold up checks for other keys.
+func (c *platformPreflightCache) checkWith(key string, run func() (cache bool, err error)) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if result, ok := c.results[key]; ok {
+	result, ok := c.results[key]
+	c.mu.Unlock()
+	if ok {
 		return result
 	}
-	result := run()
+
+	cache, result := run()
+	if !cache {
+		return result
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.results == nil {
 		c.results = make(map[string]error)
 	}
@@ -475,11 +485,12 @@ func targetEligibility(platformID string) error {
 	if target.bundle == nil {
 		return nil
 	}
-	return eligibilityPreflight.checkWith("bundle\x00"+target.path, func() error {
+	return eligibilityPreflight.checkWith("bundle\x00"+target.path, func() (bool, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), bundleIdentityTimeout)
 		defer cancel()
 		_, err := runningBundleIdentity(ctx, defaultBundleChecker(), target.path)
-		return err
+		// A killed codesign does not report the deadline, so ask the context.
+		return ctx.Err() == nil, err
 	})
 }
 

@@ -166,6 +166,27 @@ func TestStatusCrashes(t *testing.T) {
 	}
 }
 
+func TestConfigValue(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		cfg  string
+		want string
+	}{
+		{cfg: `systemid = "nes"`, want: "nes"},
+		{cfg: `systemid = ""`, want: ""},
+		{cfg: `systemid =`, want: ""},
+		{cfg: `systemid = "a # b" # note`, want: "a # b"},
+		{cfg: `systemid = nes # note`, want: "nes"},
+		{cfg: `systemid = # none`, want: ""},
+		{cfg: "systemid = \"x\"\nsystemid = \"y\"", want: "y"},
+		{cfg: `# systemid = "nes"`, want: ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, configValue(tt.cfg, "systemid"), tt.cfg)
+	}
+}
+
 func TestStatusGuard_FixedVersionSkipsCoreInfo(t *testing.T) {
 	t.Parallel()
 	fake := serveRetroArch(t, fixedVersion, "")

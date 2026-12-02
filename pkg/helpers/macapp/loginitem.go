@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/spf13/afero"
 )
 
@@ -83,7 +84,7 @@ func (l *LoginItem) SetEnabled(enabled bool) error {
 	if err := l.Fs.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", dir, err)
 	}
-	if err := afero.WriteFile(l.Fs, l.PlistPath(), body, 0o644); err != nil {
+	if err := pathutil.WriteFileAtomic(l.Fs, l.PlistPath(), body, 0o644); err != nil {
 		return fmt.Errorf("writing login item: %w", err)
 	}
 	return nil
@@ -120,17 +121,18 @@ func (l *LoginItem) Sync() error {
 	return l.SetEnabled(true)
 }
 
+// enableFirstRun records the first-run decision before acting on it. A
+// marker that cannot be written would otherwise turn the item back on at
+// every start, overriding a user who turned it off; an enable that fails
+// after the marker is written is left to the tray toggle.
 func (l *LoginItem) enableFirstRun(marker string) error {
-	if err := l.SetEnabled(true); err != nil {
-		return err
-	}
 	if err := l.Fs.MkdirAll(l.DataDir, 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", l.DataDir, err)
 	}
 	if err := afero.WriteFile(l.Fs, marker, nil, 0o644); err != nil {
 		return fmt.Errorf("writing login item marker: %w", err)
 	}
-	return nil
+	return l.SetEnabled(true)
 }
 
 // LaunchAgentPlist renders the agent that starts exe in tray mode at login.
