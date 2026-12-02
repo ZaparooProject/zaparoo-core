@@ -74,6 +74,9 @@ var scanRulesSamples = []struct {
 	{system: systemdefs.SystemTVShow, name: "show.name.2x05.episode.title.720p.mp4"},
 	{system: systemdefs.SystemMusicTrack, name: "03 - Artist Name - Track Title (Live).flac"},
 	{system: systemdefs.SystemVideo, name: "Holiday Video 2019-12-25 (Part 1).mp4"},
+	{system: systemdefs.SystemNES, name: "St. Dragon (Japan).nes"},
+	{system: systemdefs.SystemGenesis, name: "Viña del Mar (Spain).md"},
+	{system: systemdefs.SystemMusicTrack, name: "Album CD 1.flac"},
 }
 
 // scanRulesMediaType is the media type the scanner parses a system's files as.
@@ -91,6 +94,7 @@ func scanRulesMediaType(tb testing.TB, systemID string) slugs.MediaType {
 var scanRulesGolden = map[int]string{
 	2: "db9e0652649f97b063874b2646c94e32b702b272b1935bb3433908bfebf05f83",
 	3: "2ada07b78e215c257425047c02a92295ece043b28f18035ec02d51b9d2317ebd",
+	4: "f9fcc6cf70e2056d0aaba08cdc3527705385c75d1d2476955d9761eb43335847",
 }
 
 func scanRulesDigest(tb testing.TB) string {
