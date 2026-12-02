@@ -26,10 +26,14 @@ remove
 event stop intent=menu
 notification media.stopped systemId=SNES
 
-# A launch card written after its launch also stays the hold owner.
+# A launch card written after its launch also stays the hold owner. The
+# success sound plays once the card is written back, so wait for it before
+# reading the card.
+sounds
 tap -uid 0d '**launch.random:snes||**memory.add:plays,1||$plays=0'
 event launch launcher=SimSNES
 notification media.started systemId=SNES
+sounds -wait success
 status
 stdout '\|\|\$plays=1"'
 remove
