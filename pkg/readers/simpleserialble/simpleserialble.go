@@ -33,6 +33,11 @@
 // for it and connecting to whatever answers is not an option. Advertising a
 // recognisable local name is the natural way to add detection later.
 //
+// macOS never tells apps a device's address. There the path is the UUID the
+// Mac gave the device instead, and while a reader is being looked for every
+// device nearby offering the service is logged with its UUID, so the right
+// one can be picked out.
+//
 // Unlike a serial port, the device may be out of range or switched off for
 // long stretches, so the driver owns the link: Open attaches to the adapter
 // and returns at once, and a background loop finds, connects to and
@@ -47,6 +52,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -96,6 +102,9 @@ type Reader struct {
 	attached   bool
 	linked     bool
 	removable  bool
+	// reportNearby logs the devices offering the service while the
+	// configured one is being looked for.
+	reportNearby bool
 }
 
 // NewReader builds a reader over the system's Bluetooth stack. It never powers the
@@ -113,10 +122,11 @@ func newReaderWith(
 	clock clockwork.Clock,
 ) *Reader {
 	return &Reader{
-		cfg:       cfg,
-		open:      open,
-		clock:     clock,
-		removable: true,
+		cfg:          cfg,
+		open:         open,
+		clock:        clock,
+		removable:    true,
+		reportNearby: ble.UUIDDeviceIDs,
 	}
 }
 
@@ -135,7 +145,7 @@ func (*Reader) IDs() []string {
 }
 
 // Open attaches to the Bluetooth adapter and starts looking for the device.
-// It fails only for what cannot be retried by waiting: a bad address, no
+// It fails only for what cannot be retried by waiting: a bad device id, no
 // adapter, an adapter that cannot act as a central. Whether the device is
 // in range is the background loop's business, so the reader manager, which
 // calls Open on its own tick, is never held up by a device that is off.
@@ -147,9 +157,14 @@ func (r *Reader) Open(
 	if !readers.MatchesDriverID(r.IDs(), device.Driver) {
 		return errors.New("invalid reader id: " + device.Driver)
 	}
-	address, err := ble.NormalizeAddress(device.Path)
+	address, err := ble.NormalizeDeviceID(device.Path)
 	if err != nil {
 		return fmt.Errorf("reader path: %w", err)
+	}
+	if ble.UUIDDeviceIDs && strings.Contains(address, ":") {
+		log.Warn().Str("address", address).
+			Msg("macOS does not reveal bluetooth addresses, so this reader cannot be found by one; " +
+				"set its path to the device UUID logged when a nearby reader is seen")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -176,21 +191,42 @@ func (r *Reader) Open(
 	r.mu.Unlock()
 
 	log.Info().Str("address", address).Msg("bluetooth simple serial reader attached, looking for device")
-	go r.run(ctx, central, done, iq)
+	go r.run(ctx, central, adapter.Gone(), done, iq)
 	return nil
 }
 
-// run keeps the device connected for as long as the reader is attached.
-// What it needs is passed in rather than read from the reader, so Close
-// can clear the reader's fields without racing this goroutine.
-func (r *Reader) run(ctx context.Context, central ble.Central, done chan<- struct{}, iq chan<- readers.Scan) {
+// run keeps the device connected for as long as the reader is attached,
+// or until the adapter goes away, which detaches the reader so the reader
+// manager opens it again over a fresh adapter. What it needs is passed in
+// rather than read from the reader, so Close can clear the reader's fields
+// without racing this goroutine.
+func (r *Reader) run(
+	ctx context.Context,
+	central ble.Central,
+	gone <-chan struct{},
+	done chan struct{},
+	iq chan<- readers.Scan,
+) {
 	defer close(done)
+
+	// linkCtx also ends when the adapter goes, which not every backend's
+	// Find notices by itself.
+	linkCtx, stopLink := context.WithCancel(ctx)
+	defer stopLink()
+	go func() {
+		select {
+		case <-gone:
+			stopLink()
+		case <-linkCtx.Done():
+		}
+	}()
 
 	reported := false
 	for {
-		dev, values, err := r.connect(ctx, central)
+		dev, values, err := r.connect(linkCtx, central)
 		if err != nil {
-			if ctx.Err() != nil {
+			if linkCtx.Err() != nil {
+				r.detachIfGone(ctx, gone, done)
 				return
 			}
 			event := log.Debug()
@@ -201,7 +237,8 @@ func (r *Reader) run(ctx context.Context, central ble.Central, done chan<- struc
 			event.Err(err).Str("address", r.address).
 				Msg("bluetooth simple serial reader not reachable, will keep trying")
 			select {
-			case <-ctx.Done():
+			case <-linkCtx.Done():
+				r.detachIfGone(ctx, gone, done)
 				return
 			case <-r.clock.After(retryPause):
 			}
@@ -212,7 +249,7 @@ func (r *Reader) run(ctx context.Context, central ble.Central, done chan<- struc
 		r.setLinked(true)
 		log.Info().Str("address", r.address).Msg("bluetooth simple serial reader connected")
 
-		r.readLoop(ctx, iq, dev, values)
+		r.readLoop(linkCtx, iq, dev, values)
 		r.setLinked(false)
 		// The device is released however the link ended: one that dropped
 		// on its own still holds what the adapter keeps for it.
@@ -221,12 +258,44 @@ func (r *Reader) run(ctx context.Context, central ble.Central, done chan<- struc
 			return
 		}
 		r.linkLost(ctx, iq)
+		if linkCtx.Err() != nil {
+			r.detachIfGone(ctx, gone, done)
+			return
+		}
 	}
+}
+
+// detachIfGone detaches the reader when its adapter went away, unless it
+// is being closed or a new Open has taken over, so the reader manager opens
+// it again over a fresh adapter.
+func (r *Reader) detachIfGone(ctx context.Context, gone <-chan struct{}, done chan struct{}) {
+	if ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-gone:
+	default:
+		return
+	}
+	r.mu.Lock()
+	if r.done == done {
+		r.attached = false
+		r.linked = false
+	}
+	r.mu.Unlock()
+	log.Info().Str("address", r.address).Msg("bluetooth adapter went away, detaching simple serial reader")
 }
 
 // connect finds and connects the device and subscribes to its TX stream.
 func (r *Reader) connect(ctx context.Context, central ble.Central) (ble.Device, <-chan []byte, error) {
+	var stopReport func()
+	if r.reportNearby {
+		stopReport = r.reportNearbyReaders(ctx, central)
+	}
 	dev, err := central.Find(ctx, r.address)
+	if stopReport != nil {
+		stopReport()
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("find: %w", err)
 	}
@@ -246,6 +315,36 @@ func (r *Reader) connect(ctx context.Context, central ble.Central) (ble.Device, 
 		return nil, nil, fmt.Errorf("subscribe: %w", err)
 	}
 	return dev, values, nil
+}
+
+// reportNearbyReaders logs, once each, the devices offering the serial
+// service until the returned function is called, which waits for it to
+// stop.
+func (r *Reader) reportNearbyReaders(ctx context.Context, central ble.Central) func() {
+	scanCtx, cancel := context.WithCancel(ctx)
+	results, err := central.Scan(scanCtx, ble.ScanFilter{ServiceUUIDs: []string{nusServiceUUID}})
+	if err != nil {
+		cancel()
+		log.Debug().Err(err).Msg("bluetooth scan for nearby readers failed")
+		return func() {}
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		seen := make(map[string]bool)
+		for result := range results {
+			if seen[result.Address] || strings.EqualFold(result.Address, r.address) {
+				continue
+			}
+			seen[result.Address] = true
+			log.Info().Str("name", result.Name).Str("id", result.Address).
+				Msg("bluetooth serial reader nearby; set a reader's path to its id to use it")
+		}
+	}()
+	return func() {
+		cancel()
+		<-stopped
+	}
 }
 
 // disconnect drops the link, best effort.

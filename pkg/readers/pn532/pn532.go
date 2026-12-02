@@ -105,7 +105,10 @@ var (
 	probeNodeID    = serialport.NodeID
 	probeClock     = clockwork.NewRealClock()
 	listProbePorts = serialport.USBPorts
-	guardProbes    = serialport.GuardProbes
+	// listNonUSBPorts is never probed: on macOS it holds Bluetooth serial
+	// ports, and opening one makes macOS connect to the paired device.
+	listNonUSBPorts = serialport.NonUSBPorts
+	guardProbes     = serialport.GuardProbes
 )
 
 // refreshFailedProbes removes entries that are due a retry or where the
@@ -907,6 +910,7 @@ func (*Reader) Detect(connected []string) string {
 		ignorePaths = append(ignorePaths, path)
 	}
 	probeStateMu.Unlock()
+	ignorePaths = append(ignorePaths, listNonUSBPorts()...)
 
 	// Ports another program has open are left alone, and the rest get their
 	// settings put back once probing shows they are not a PN532.

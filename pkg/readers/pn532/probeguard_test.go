@@ -165,3 +165,28 @@ func TestDetect_OffersAReplacedPortStraightAway(t *testing.T) {
 	assert.Equal(t, [][]string{{"/dev/ttyUSB0"}, {"/dev/ttyUSB0"}}, *guarded,
 		"a different device at the same path is not held to the old one's deferral")
 }
+
+func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
+	// On macOS, opening a Bluetooth serial port makes the system connect to
+	// the paired headset or controller behind it.
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	origNonUSB := listNonUSBPorts
+	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
+	listNonUSBPorts = func() []string {
+		return []string{"/dev/cu.Headphones", "/dev/tty.Headphones"}
+	}
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	var ignored []string
+	detectAll = func(_ context.Context, opts *detection.Options) ([]detection.DeviceInfo, error) {
+		ignored = opts.IgnorePaths
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.Contains(t, ignored, "/dev/cu.Headphones")
+	assert.Contains(t, ignored, "/dev/tty.Headphones")
+}

@@ -23,7 +23,6 @@ package ble
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"syscall"
@@ -283,8 +282,6 @@ func communicationError(op string, status gatt.GattCommunicationStatus) error {
 		return fmt.Errorf("%s: gatt status %d", op, status)
 	}
 }
-
-var errDisconnected = errors.New("bluetooth: device disconnected")
 
 // guidFromUUID converts a textual UUID into the GUID the API takes.
 func guidFromUUID(uuid string) (syscall.GUID, error) {

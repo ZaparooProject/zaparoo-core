@@ -296,6 +296,51 @@ func TestManager_UnsupportedPlatformIsAskedOnce(t *testing.T) {
 	assert.Equal(t, int32(1), opens.Load())
 }
 
+// centralOnlyPlatformAdapter is an adapter on a platform that can never
+// run the app transport, as on macOS.
+type centralOnlyPlatformAdapter struct {
+	*mocks.FakeAdapter
+}
+
+func (centralOnlyPlatformAdapter) Peripheral() (ble.Peripheral, error) {
+	return nil, fmt.Errorf("%w: no app transport here", ble.ErrUnsupported)
+}
+
+func TestManager_PlatformWithoutPeripheralIsAskedOnce(t *testing.T) {
+	t.Parallel()
+	for _, reader := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reader=%v", reader), func(t *testing.T) {
+			t.Parallel()
+			cfg := newTestConfig(t, true)
+			if reader {
+				withBLEReader(t, cfg)
+			}
+			adapter := centralOnlyPlatformAdapter{mocks.NewFakeAdapter(ble.RoleCentral)}
+			var opens atomic.Int32
+			clock := clockwork.NewFakeClock()
+			m := newManagerWith(cfg, clock, func(context.Context) (ble.Adapter, error) {
+				opens.Add(1)
+				return adapter, nil
+			})
+			m.Start()
+			defer m.Stop()
+
+			require.Eventually(t, adapter.Closed, eventually, 10*time.Millisecond)
+			for range 3 {
+				advance(t, clock)
+			}
+			require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+			assert.Equal(t, int32(1), opens.Load())
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			assert.True(t, m.unsupported)
+			assert.False(t, m.roleReported, "nothing to warn about")
+			assert.False(t, m.readerReported)
+			assert.Zero(t, m.failures)
+		})
+	}
+}
+
 func TestManager_ClosesWhenDisabledAtRuntime(t *testing.T) {
 	t.Parallel()
 

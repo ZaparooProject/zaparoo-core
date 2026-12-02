@@ -20,6 +20,7 @@
 package simpleserialble
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -28,9 +29,12 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/bluetooth/ble"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/jonboulle/clockwork"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -387,4 +391,104 @@ func TestCloseWhileSearching(t *testing.T) {
 	require.NoError(t, rig.reader.Close())
 	assert.False(t, rig.reader.Connected())
 	assert.True(t, rig.adapter.Closed())
+}
+
+// The reader detaches when its adapter goes away, so the reader manager
+// opens it again over a fresh one instead of it retrying a dead adapter.
+func TestAdapterGoneWhileSearchingDetaches(t *testing.T) {
+	t.Parallel()
+
+	rig := newTestRig(t)
+	rig.open(t)
+	require.Eventually(t, func() bool { return len(rig.adapter.Cent.Finds()) == 1 },
+		testTimeout, 10*time.Millisecond)
+
+	rig.adapter.MarkGone()
+	require.Eventually(t, func() bool { return !rig.reader.Connected() }, testTimeout, 10*time.Millisecond)
+	assert.Len(t, rig.adapter.Cent.Finds(), 1, "a gone adapter is not searched again")
+	require.NoError(t, rig.reader.Close())
+	assert.True(t, rig.adapter.Closed())
+}
+
+func TestAdapterGoneWhileLinkedDetaches(t *testing.T) {
+	t.Parallel()
+
+	rig := newTestRig(t)
+	rig.addDevice()
+	rig.open(t)
+	rig.waitLinked(t)
+	rig.tx.Push([]byte("SCAN\tuid=abc123\n"))
+	require.NotNil(t, rig.scan(t).Token)
+
+	rig.adapter.MarkGone()
+	scan := rig.scan(t)
+	assert.Nil(t, scan.Token)
+	assert.True(t, scan.ReaderError, "losing the adapter must not look like a removal")
+	require.Eventually(t, func() bool { return !rig.reader.Connected() }, testTimeout, 10*time.Millisecond)
+	assert.Positive(t, rig.device.Disconnects())
+}
+
+func TestDeviceUUIDPath(t *testing.T) {
+	t.Parallel()
+
+	rig := newTestRig(t)
+	err := rig.reader.Open(config.ReadersConnect{
+		Driver: DriverID,
+		Path:   "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+	}, rig.scans, readers.OpenOpts{})
+	if !ble.UUIDDeviceIDs {
+		require.Error(t, err, "only macOS identifies devices by UUID")
+		assert.False(t, rig.reader.Connected())
+		return
+	}
+	require.NoError(t, err)
+	assert.Equal(t, "6F1C2A3B-4D5E-4F60-8A7B-9C0D1E2F3A4B", rig.reader.Path())
+	require.Eventually(t, func() bool { return len(rig.adapter.Cent.Finds()) == 1 },
+		testTimeout, 10*time.Millisecond)
+	assert.Equal(t, "6F1C2A3B-4D5E-4F60-8A7B-9C0D1E2F3A4B", rig.adapter.Cent.Finds()[0].Address)
+}
+
+// lockedBuffer is a log sink the reader's goroutines write while the test
+// reads.
+type lockedBuffer struct {
+	buf bytes.Buffer
+	mu  syncutil.Mutex
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p) //nolint:wrapcheck // test sink
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// While the configured reader is looked for, the others nearby are logged
+// with their ids so the right one can be configured.
+func TestSearchReportsNearbyReaders(t *testing.T) {
+	var out lockedBuffer
+	original := log.Logger
+	log.Logger = zerolog.New(&out).Level(zerolog.InfoLevel)
+	t.Cleanup(func() { log.Logger = original })
+
+	rig := newTestRig(t)
+	rig.reader.reportNearby = true
+	const nearby = "11111111-2222-3333-4444-555555555555"
+	other := mocks.NewFakeDevice(nearby)
+	other.Name = "Zap Pad"
+	rig.adapter.Cent.AddDevice(other)
+	rig.open(t)
+
+	require.Eventually(t, func() bool { return strings.Contains(out.String(), nearby) },
+		testTimeout, 10*time.Millisecond)
+	assert.Contains(t, out.String(), "Zap Pad")
+
+	rig.addDevice()
+	rig.waitLinked(t)
+	assert.Equal(t, 1, strings.Count(out.String(), nearby), "each device is logged once")
+	assert.NotContains(t, out.String(), `"id":"`+testAddress+`"`)
 }

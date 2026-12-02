@@ -33,14 +33,6 @@ import (
 	gatt "github.com/saltosystems/winrt-go/windows/devices/bluetooth/genericattributeprofile"
 )
 
-const (
-	// scanBuffer is how many scan results a consumer may leave unread
-	// before the oldest are dropped.
-	scanBuffer = 64
-	// notifyBuffer is how many notifications a subscriber may leave unread.
-	notifyBuffer = 64
-)
-
 // central is the Windows Central.
 type central struct {
 	a *adapter
@@ -53,20 +45,6 @@ func (c *central) Scan(ctx context.Context, filter ScanFilter) (<-chan ScanResul
 	return c.watch(ctx, func(r *ScanResult) bool {
 		return advertisesAny(r.ServiceUUIDs, filter.ServiceUUIDs)
 	})
-}
-
-// advertisesAny reports whether have contains one of want; an empty want
-// accepts everything.
-func advertisesAny(have, want []string) bool {
-	if len(want) == 0 {
-		return true
-	}
-	for _, w := range want {
-		if slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, w) }) {
-			return true
-		}
-	}
-	return false
 }
 
 // watch runs an advertisement watcher and reports every device that passes
@@ -122,55 +100,6 @@ func (c *central) watch(ctx context.Context, match func(*ScanResult) bool) (<-ch
 		watcher.release()
 	}()
 	return out, nil
-}
-
-// mergeScanResult folds a new sighting into what is known and reports
-// whether anything but the signal strength changed.
-func mergeScanResult(known, update *ScanResult) bool {
-	changed := !known.HasRSSI
-	known.RSSI, known.HasRSSI = update.RSSI, true
-	if update.Name != "" && update.Name != known.Name {
-		known.Name = update.Name
-		changed = true
-	}
-	for _, uuid := range update.ServiceUUIDs {
-		if !slices.Contains(known.ServiceUUIDs, uuid) {
-			known.ServiceUUIDs = append(known.ServiceUUIDs, uuid)
-			changed = true
-		}
-	}
-	for id, data := range update.ManufacturerData {
-		if known.ManufacturerData == nil {
-			known.ManufacturerData = make(map[uint16][]byte)
-		}
-		if !slices.Equal(known.ManufacturerData[id], data) {
-			known.ManufacturerData[id] = data
-			changed = true
-		}
-	}
-	return changed
-}
-
-// emitScanResult delivers a copy of r, dropping the oldest undelivered
-// result when the consumer is behind.
-func emitScanResult(out chan ScanResult, r *ScanResult) {
-	result := *r
-	result.ServiceUUIDs = slices.Clone(r.ServiceUUIDs)
-	result.ManufacturerData = make(map[uint16][]byte, len(r.ManufacturerData))
-	for id, data := range r.ManufacturerData {
-		result.ManufacturerData[id] = slices.Clone(data)
-	}
-	for {
-		select {
-		case out <- result:
-			return
-		default:
-		}
-		select {
-		case <-out:
-		default:
-		}
-	}
 }
 
 // Find returns the device with the given address. Windows hands back a

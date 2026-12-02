@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.bug.st/serial/enumerator"
 )
 
 func TestIgnoreSerialDevice(t *testing.T) {
@@ -191,4 +192,27 @@ func TestSerialDeviceIgnoreList(t *testing.T) {
 		assert.NotEmpty(t, device.Vid, "VID should not be empty")
 		assert.NotEmpty(t, device.Pid, "PID should not be empty")
 	}
+}
+
+func TestFilterDarwinPorts(t *testing.T) {
+	t.Parallel()
+
+	ports := []*enumerator.PortDetails{
+		{Name: "/dev/cu.usbserial-1410", IsUSB: true, VID: "0403", PID: "6001"},
+		{Name: "/dev/cu.usbmodem14201", IsUSB: true, VID: "2E8A", PID: "000A"},
+		{Name: "/dev/cu.SLAB_USBtoUART", IsUSB: true, VID: "10C4", PID: "EA60"},
+		{Name: "/dev/cu.wchusbserial1420", IsUSB: true, VID: "1A86", PID: "7523"},
+		{Name: "/dev/cu.Bluetooth-Incoming-Port"},
+		{Name: "/dev/cu.debug-console"},
+		// Sinden Lightgun, on the ignore list.
+		{Name: "/dev/cu.usbmodem1", IsUSB: true, VID: "16C0", PID: "0F38"},
+		nil,
+	}
+
+	assert.Equal(t, []string{
+		"/dev/tty.usbserial-1410",
+		"/dev/tty.usbmodem14201",
+		"/dev/tty.SLAB_USBtoUART",
+		"/dev/tty.wchusbserial1420",
+	}, filterDarwinPorts(ports))
 }
