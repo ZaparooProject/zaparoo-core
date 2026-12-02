@@ -304,6 +304,13 @@ func (a *cbAdapter) waitUsable() error {
 	timer := time.NewTimer(a.callTimeout)
 	defer timer.Stop()
 	for {
+		// A radio that came back after the adapter gave up is no use to
+		// it: its devices and scans are gone for good.
+		select {
+		case <-a.gone:
+			return a.goneErr()
+		default:
+		}
 		a.mu.Lock()
 		state, changed := a.state, a.stateChanged
 		a.mu.Unlock()
@@ -575,6 +582,10 @@ type cbCentral struct {
 func (c *cbCentral) Scan(ctx context.Context, filter ScanFilter) (<-chan ScanResult, error) {
 	want := make([]string, 0, len(filter.ServiceUUIDs))
 	for _, uuid := range filter.ServiceUUIDs {
+		// CoreBluetooth aborts the process on a UUID it cannot parse.
+		if !cbValidUUID(uuid) {
+			return nil, fmt.Errorf("scan: invalid service UUID %q", uuid)
+		}
 		want = append(want, cbUUIDIn(uuid))
 	}
 	return c.watch(ctx, want, func(r *ScanResult) bool {
@@ -601,12 +612,12 @@ func (c *cbCentral) watch(
 		if closed {
 			return
 		}
-		known := seen[update.Address]
-		if known == nil {
+		known, heard := seen[update.Address]
+		if !heard {
 			known = &ScanResult{Address: update.Address}
 			seen[update.Address] = known
 		}
-		if !mergeScanResult(known, update) {
+		if !mergeScanResult(known, update) && heard {
 			return
 		}
 		if match(known) {
@@ -713,7 +724,15 @@ type cbDevice struct {
 	writeWait  map[string][]chan error
 	subs       map[string]map[*cbSub]struct{}
 	// services maps each service found by Connect to its characteristics.
-	services  map[string][]string
+	services map[string][]string
+	// notifyTurn is held from changing a characteristic's subscribers to
+	// the peripheral acknowledging the notify command that follows, so an
+	// old subscriber's disable cannot land after a newer one's enable.
+	notifyTurn chan struct{}
+	// writeTurn is held from checking for room for a write without
+	// response to submitting it. The host runs the write before the next
+	// writer's check, so that check sees the room this write took.
+	writeTurn chan struct{}
 	id        string
 	readyWait []chan struct{}
 	mu        syncutil.Mutex
@@ -736,6 +755,22 @@ func newCBDevice(a *cbAdapter, id string) *cbDevice {
 		readWait:     make(map[string][]chan cbReadResult),
 		writeWait:    make(map[string][]chan error),
 		subs:         make(map[string]map[*cbSub]struct{}),
+		notifyTurn:   make(chan struct{}, 1),
+		writeTurn:    make(chan struct{}, 1),
+	}
+}
+
+// takeTurn waits for turn, giving up as cbAwait does.
+func (d *cbDevice) takeTurn(ctx context.Context, turn chan struct{}) error {
+	select {
+	case turn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-d.disconnected:
+		return errDisconnected
+	case <-d.a.gone:
+		return d.a.goneErr()
 	}
 }
 
@@ -954,6 +989,9 @@ func (c *cbChar) setNotify(ctx context.Context, on bool) error {
 // Subscribe enables notifications and streams values until ctx ends, the
 // device disconnects or the adapter is gone.
 func (c *cbChar) Subscribe(ctx context.Context) (<-chan []byte, error) {
+	if err := c.d.takeTurn(ctx, c.d.notifyTurn); err != nil {
+		return nil, fmt.Errorf("enable notifications: %w", err)
+	}
 	sub := &cbSub{out: make(chan []byte, notifyBuffer)}
 	c.d.mu.Lock()
 	if c.d.subs[c.key()] == nil {
@@ -963,15 +1001,28 @@ func (c *cbChar) Subscribe(ctx context.Context) (<-chan []byte, error) {
 	c.d.mu.Unlock()
 
 	if err := c.setNotify(ctx, true); err != nil {
-		c.unsubscribe(sub)
+		if c.unsubscribe(sub) {
+			// The peripheral may still accept the enable after giving up
+			// on it here; turn notifications off behind it so none flow
+			// with nobody reading them.
+			go func() {
+				defer func() { <-c.d.notifyTurn }()
+				c.stopNotify()
+			}()
+		} else {
+			<-c.d.notifyTurn
+		}
 		return nil, fmt.Errorf("enable notifications: %w", err)
 	}
+	<-c.d.notifyTurn
 	go func() {
 		select {
 		case <-ctx.Done():
+			c.d.notifyTurn <- struct{}{}
 			if c.unsubscribe(sub) {
 				c.stopNotify()
 			}
+			<-c.d.notifyTurn
 		case <-c.d.disconnected:
 			c.unsubscribe(sub)
 		case <-c.d.a.gone:
@@ -1030,6 +1081,10 @@ func (c *cbChar) Read(ctx context.Context) ([]byte, error) {
 // waits for room in the peripheral's queue first.
 func (c *cbChar) Write(ctx context.Context, value []byte, withResponse bool) error {
 	if !withResponse {
+		if err := c.d.takeTurn(ctx, c.d.writeTurn); err != nil {
+			return fmt.Errorf("write characteristic: %w", err)
+		}
+		defer func() { <-c.d.writeTurn }()
 		if err := c.waitWriteRoom(ctx); err != nil {
 			return fmt.Errorf("write characteristic: %w", err)
 		}
@@ -1115,6 +1170,20 @@ func cbUUIDIn(uuid string) string {
 		return uuid + cbBaseSuffix
 	default:
 		return uuid
+	}
+}
+
+// cbValidUUID reports whether uuid is in a form CoreBluetooth parses: 4 or
+// 8 hex digits, or the full 8-4-4-4-12 form.
+func cbValidUUID(uuid string) bool {
+	uuid = strings.TrimSpace(uuid)
+	switch len(uuid) {
+	case 4, 8:
+		_, err := hex.DecodeString(uuid)
+		return err == nil
+	default:
+		_, ok := normalizeDeviceUUID(uuid)
+		return ok
 	}
 }
 

@@ -52,10 +52,15 @@ func advertisesAny(have, want []string) bool {
 }
 
 // mergeScanResult folds a new sighting into what is known and reports
-// whether anything but the signal strength changed.
+// whether anything but the signal strength changed. A sighting without a
+// signal reading keeps the last one. The caller reports a device's first
+// sighting whatever this returns: it may carry nothing at all.
 func mergeScanResult(known, update *ScanResult) bool {
-	changed := !known.HasRSSI
-	known.RSSI, known.HasRSSI = update.RSSI, true
+	changed := false
+	if update.HasRSSI {
+		changed = !known.HasRSSI
+		known.RSSI, known.HasRSSI = update.RSSI, true
+	}
 	if update.Name != "" && update.Name != known.Name {
 		known.Name = update.Name
 		changed = true
@@ -66,11 +71,13 @@ func mergeScanResult(known, update *ScanResult) bool {
 			changed = true
 		}
 	}
+	// Presence is checked as well as the bytes: an entry with an empty
+	// payload is still news the first time.
 	for id, data := range update.ManufacturerData {
 		if known.ManufacturerData == nil {
 			known.ManufacturerData = make(map[uint16][]byte)
 		}
-		if !slices.Equal(known.ManufacturerData[id], data) {
+		if old, ok := known.ManufacturerData[id]; !ok || !slices.Equal(old, data) {
 			known.ManufacturerData[id] = data
 			changed = true
 		}
@@ -79,7 +86,7 @@ func mergeScanResult(known, update *ScanResult) bool {
 		if known.ServiceData == nil {
 			known.ServiceData = make(map[string][]byte)
 		}
-		if !slices.Equal(known.ServiceData[uuid], data) {
+		if old, ok := known.ServiceData[uuid]; !ok || !slices.Equal(old, data) {
 			known.ServiceData[uuid] = data
 			changed = true
 		}
@@ -91,9 +98,10 @@ func mergeScanResult(known, update *ScanResult) bool {
 // undelivered result when the consumer is behind: a newer sighting is worth
 // more.
 func emitScanResult(out chan ScanResult, r *ScanResult) {
+	snapshot := r.clone()
 	for {
 		select {
-		case out <- r.clone():
+		case out <- snapshot:
 			return
 		default:
 		}

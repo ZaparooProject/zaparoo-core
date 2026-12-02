@@ -481,13 +481,15 @@ func TestSearchReportsNearbyReaders(t *testing.T) {
 	other := mocks.NewFakeDevice(nearby)
 	other.Name = "Zap Pad"
 	rig.adapter.Cent.AddDevice(other)
+	// The configured device is in range from the start, so the scan hears
+	// it too and has to leave it out.
+	rig.addDevice()
 	rig.open(t)
 
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), nearby) },
 		testTimeout, 10*time.Millisecond)
 	assert.Contains(t, out.String(), "Zap Pad")
 
-	rig.addDevice()
 	rig.waitLinked(t)
 	assert.Equal(t, 1, strings.Count(out.String(), nearby), "each device is logged once")
 	assert.NotContains(t, out.String(), `"id":"`+testAddress+`"`)

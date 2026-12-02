@@ -150,17 +150,39 @@ func TestCardRuns_OnlyNewestRunOfACardStaysCurrent(t *testing.T) {
 	second := cardmemory.New("", nil, nil)
 	third := cardmemory.New("", nil, nil)
 
-	releaseFirst := cards.claim("04aa", first)
-	cards.claim("04bb", other)
-	cards.claim("04aa", second)
+	scan := time.Now()
+	releaseFirst := cards.claim("04aa", scan, first)
+	cards.claim("04bb", scan, other)
+	cards.claim("04aa", scan.Add(time.Millisecond), second)
 	assert.True(t, first.Superseded())
 	assert.False(t, second.Superseded())
 	assert.False(t, other.Superseded(), "another card is not affected")
 
 	// The older run ending does not forget the newer one.
 	releaseFirst()
-	cards.claim("04aa", third)
+	cards.claim("04aa", scan.Add(2*time.Millisecond), third)
 	assert.True(t, second.Superseded())
+}
+
+// Runs of two quick taps can start in either order, so the later scan wins
+// even when its run claims the card first.
+func TestCardRuns_LaterScanWinsWhicheverRunClaimsFirst(t *testing.T) {
+	t.Parallel()
+	var cards cardRuns
+	earlier := cardmemory.New("", nil, nil)
+	later := cardmemory.New("", nil, nil)
+	scan := time.Now()
+
+	releaseLater := cards.claim("04aa", scan.Add(time.Millisecond), later)
+	cards.claim("04aa", scan, earlier)
+	assert.True(t, earlier.Superseded())
+	assert.False(t, later.Superseded())
+
+	// It still loses once the later run has ended.
+	releaseLater()
+	late := cardmemory.New("", nil, nil)
+	cards.claim("04aa", scan, late)
+	assert.True(t, late.Superseded())
 }
 
 func TestWriteCardMemory_SupersededRunDoesNotWrite(t *testing.T) {

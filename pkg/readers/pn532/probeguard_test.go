@@ -22,6 +22,7 @@ package pn532
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -174,8 +175,8 @@ func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
 	stubGuard(t, nil)
 	origNonUSB := listNonUSBPorts
 	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
-	listNonUSBPorts = func() []string {
-		return []string{"/dev/cu.Headphones", "/dev/tty.Headphones"}
+	listNonUSBPorts = func() ([]string, error) {
+		return []string{"/dev/cu.Headphones", "/dev/tty.Headphones"}, nil
 	}
 
 	orig := detectAll
@@ -189,4 +190,28 @@ func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
 	assert.Empty(t, (&Reader{}).Detect(nil))
 	assert.Contains(t, ignored, "/dev/cu.Headphones")
 	assert.Contains(t, ignored, "/dev/tty.Headphones")
+}
+
+func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
+	// A port listing that failed cannot say which ports are Bluetooth, and
+	// go-pn532's own fallback listing would then probe them.
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	origNonUSB := listNonUSBPorts
+	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
+	listNonUSBPorts = func() ([]string, error) {
+		return nil, errors.New("IOKit unavailable")
+	}
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	called := false
+	detectAll = func(context.Context, *detection.Options) ([]detection.DeviceInfo, error) {
+		called = true
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.False(t, called, "nothing is probed while the non-USB ports are unknown")
 }

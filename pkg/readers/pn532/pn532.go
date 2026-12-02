@@ -910,7 +910,14 @@ func (*Reader) Detect(connected []string) string {
 		ignorePaths = append(ignorePaths, path)
 	}
 	probeStateMu.Unlock()
-	ignorePaths = append(ignorePaths, listNonUSBPorts()...)
+	nonUSB, err := listNonUSBPorts()
+	if err != nil {
+		// Without the list, a Bluetooth port could be probed, and opening
+		// one connects the paired device behind it.
+		log.Debug().Err(err).Msg("PN532: skipping detection, non-USB serial ports unknown")
+		return ""
+	}
+	ignorePaths = append(ignorePaths, nonUSB...)
 
 	// Ports another program has open are left alone, and the rest get their
 	// settings put back once probing shows they are not a PN532.

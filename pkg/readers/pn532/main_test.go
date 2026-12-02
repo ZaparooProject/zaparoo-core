@@ -30,6 +30,6 @@ func TestMain(m *testing.M) {
 	// Tests must not open the host's serial ports or read its process list.
 	guardProbes = func([]string) *serialport.ProbeGuard { return &serialport.ProbeGuard{} }
 	listProbePorts = func() []serialport.USBPort { return nil }
-	listNonUSBPorts = func() []string { return nil }
+	listNonUSBPorts = func() ([]string, error) { return nil, nil }
 	goleak.VerifyTestMain(m)
 }

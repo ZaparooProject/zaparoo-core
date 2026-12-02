@@ -200,7 +200,7 @@ func executeTokenZapScript(
 			prepareCard = prepareArcadeCard(runCtx, svc, &originToken, mem, locked)
 		}
 		if locked == nil {
-			release := svc.cards.claim(token.UID, mem)
+			release := svc.cards.claim(token.UID, token.ScanTime, mem)
 			defer release()
 		}
 		// script.Traits is deliberately dropped here. Traits are resolved once,

@@ -38,6 +38,10 @@ const UUIDDeviceIDs = runtime.GOOS == "darwin"
 // platform's Find takes it, and returns it in canonical form: an address in
 // the upper-case colon form, or, where UUIDDeviceIDs is set, also a device
 // UUID in upper-case 8-4-4-4-12 form. Elsewhere it is NormalizeAddress.
+// An address is still accepted where UUIDDeviceIDs is set, but Find there
+// can never match one and waits for its context to end. Callers accept it
+// so they can keep scanning meanwhile and show the UUIDs of the devices
+// nearby, one of which is what Find needs.
 func NormalizeDeviceID(id string) (string, error) {
 	return normalizeDeviceIDFor(id, UUIDDeviceIDs)
 }

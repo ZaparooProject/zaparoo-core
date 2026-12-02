@@ -22,17 +22,18 @@
 package serialport
 
 import (
-	"github.com/rs/zerolog/log"
+	"fmt"
+
 	"go.bug.st/serial/enumerator"
 )
 
 // NonUSBPorts lists the serial device nodes reader auto-detection must never
-// open: on macOS these are Bluetooth serial ports and the debug console.
-func NonUSBPorts() []string {
+// open: on macOS these are Bluetooth serial ports and the debug console. An
+// error means they are unknown, so nothing is safe to probe.
+func NonUSBPorts() ([]string, error) {
 	details, err := enumerator.GetDetailedPortsList()
 	if err != nil {
-		log.Debug().Err(err).Msg("failed to list serial ports")
-		return nil
+		return nil, fmt.Errorf("list serial ports: %w", err)
 	}
-	return nonUSBPortPaths(details)
+	return nonUSBPortPaths(details), nil
 }

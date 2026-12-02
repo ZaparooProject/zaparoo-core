@@ -62,12 +62,12 @@ func (c *central) watch(ctx context.Context, match func(*ScanResult) bool) (<-ch
 		if closed {
 			return
 		}
-		known := seen[update.Address]
-		if known == nil {
+		known, heard := seen[update.Address]
+		if !heard {
 			known = &ScanResult{Address: update.Address}
 			seen[update.Address] = known
 		}
-		if !mergeScanResult(known, &update) {
+		if !mergeScanResult(known, &update) && heard {
 			// Nothing new but the signal strength.
 			return
 		}

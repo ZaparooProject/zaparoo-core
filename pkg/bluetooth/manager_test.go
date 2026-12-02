@@ -322,14 +322,12 @@ func TestManager_PlatformWithoutPeripheralIsAskedOnce(t *testing.T) {
 				opens.Add(1)
 				return adapter, nil
 			})
-			m.Start()
-			defer m.Stop()
-
-			require.Eventually(t, adapter.Closed, eventually, 10*time.Millisecond)
-			for range 3 {
-				advance(t, clock)
+			// Ticks run here rather than on the watch loop, so each has
+			// finished before the next and before the count is checked.
+			for range 4 {
+				m.tick(t.Context())
 			}
-			require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+			assert.True(t, adapter.Closed())
 			assert.Equal(t, int32(1), opens.Load())
 			m.mu.Lock()
 			defer m.mu.Unlock()

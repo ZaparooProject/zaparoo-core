@@ -23,6 +23,6 @@ package serialport
 
 // NonUSBPorts lists serial device nodes auto-detection must never open. Only
 // macOS needs it; Linux and Windows readers enumerate USB ports already.
-func NonUSBPorts() []string {
-	return nil
+func NonUSBPorts() ([]string, error) {
+	return nil, nil
 }

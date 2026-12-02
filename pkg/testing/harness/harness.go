@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/audio"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -265,12 +266,21 @@ func Start(ctx context.Context, opts *Options) (in *Instance, err error) {
 	return in, nil
 }
 
-// WaitReaders waits until Core has opened each named sim reader.
+// WaitReaders waits until Core has opened each named sim reader and lists it
+// as connected. The device opens a moment before Core registers the reader,
+// and an API call in between finds no reader.
 func (in *Instance) WaitReaders(ctx context.Context, names ...string) error {
 	for {
+		connected := map[string]bool{}
+		var resp models.ReadersResponse
+		if err := in.API.CallInto(ctx, models.MethodReaders, nil, &resp); err == nil {
+			for i := range resp.Readers {
+				connected[resp.Readers[i].ReaderID] = resp.Readers[i].Connected
+			}
+		}
 		open := map[string]bool{}
 		for _, st := range in.Platform.Hub().List() {
-			open[st.Name] = st.Open
+			open[st.Name] = st.Open && connected[st.ReaderID]
 		}
 		missing := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return open[n] })
 		if len(missing) == 0 {

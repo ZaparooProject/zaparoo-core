@@ -24,6 +24,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,10 @@ const (
 // at once, on the caller's goroutine, unless a hook replaces it.
 type fakeCBHost struct {
 	connectHook func(id string)
+	// cancelHook, when set, replaces the disconnect a cancel reports.
+	cancelHook func(id string)
+	// canSendHook runs at the start of every check for write room.
+	canSendHook func()
 	notifyHook  func(id, service, char string, on bool)
 	sink        cbSink
 	connectErr  error
@@ -65,6 +70,9 @@ type fakeCBHost struct {
 	maxWrite    int
 	mu          syncutil.Mutex
 	canSend     bool
+	// fillOnWrite has a write without response take the queue's last
+	// room.
+	fillOnWrite bool
 	closed      bool
 	scanning    bool
 }
@@ -127,7 +135,12 @@ func (f *fakeCBHost) cancelConnection(id string) {
 	f.cancelled = append(f.cancelled, id)
 	wasConnected := f.connected[id]
 	delete(f.connected, id)
+	hook := f.cancelHook
 	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+		return
+	}
 	if wasConnected {
 		f.sink.onDisconnect(id, nil)
 	}
@@ -170,6 +183,9 @@ func (f *fakeCBHost) read(id, service, char string) {
 func (f *fakeCBHost) write(id, service, char string, value []byte, withResponse bool) {
 	f.mu.Lock()
 	f.writes = append(f.writes, slices.Clone(value))
+	if !withResponse && f.fillOnWrite {
+		f.canSend = false
+	}
 	err := f.writeErr
 	f.mu.Unlock()
 	if withResponse {
@@ -178,6 +194,12 @@ func (f *fakeCBHost) write(id, service, char string, value []byte, withResponse 
 }
 
 func (f *fakeCBHost) canSendWriteWithoutResponse(string) bool {
+	f.mu.Lock()
+	hook := f.canSendHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.canSend
@@ -397,6 +419,38 @@ func TestCBAdapterCloseIsNotGoneCause(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 }
 
+func TestCBCentralRefusedAfterRadioCameBack(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	a, _ := newCBTestCentral(t, host)
+	host.sink.onState(cbStatePoweredOff)
+	cbRequireClosed(t, a.Gone())
+	host.sink.onState(cbStatePoweredOn)
+	c, err := a.Central()
+	assert.Nil(t, c)
+	require.ErrorIs(t, err, ErrPoweredOff, "a gone adapter stays gone; the manager opens a new one")
+}
+
+func TestCBScanRejectsMalformedUUIDs(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	_, c := newCBTestCentral(t, host)
+	for _, bad := range []string{"not-a-uuid", "180G", "", "6e400001b5a3f393e0a9e50e24dcca9e", "6e400001-b5a3"} {
+		_, err := c.Scan(context.Background(), ScanFilter{ServiceUUIDs: []string{"180F", bad}})
+		require.Error(t, err, "%q", bad)
+	}
+	select {
+	case f := <-host.scanStarts:
+		require.FailNow(t, "a scan started with a malformed filter", "%v", f)
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := c.Scan(ctx, ScanFilter{ServiceUUIDs: []string{"180f", "0000180F", cbTestSvc}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{cbTestBattS, cbTestSvc}, cbRecv(t, host.scanStarts))
+}
+
 func TestCBScanFilterUnion(t *testing.T) {
 	t.Parallel()
 	host := newFakeCBHost()
@@ -468,6 +522,33 @@ func TestCBScanFiltersAndDedups(t *testing.T) {
 
 	cancel()
 	cbRequireClosed(t, results)
+}
+
+// A device advertising nothing but its presence, with no signal reading,
+// is still reported once.
+func TestCBScanReportsBareFirstSighting(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	_, c := newCBTestCentral(t, host)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results, err := c.Scan(ctx, ScanFilter{})
+	require.NoError(t, err)
+	cbRecv(t, host.scanStarts)
+
+	host.sink.onDiscover(cbScanResult(cbTestID, "", "", nil, "", 127))
+	got := cbRecv(t, results)
+	assert.Equal(t, cbTestID, got.Address)
+	assert.False(t, got.HasRSSI)
+	host.sink.onDiscover(cbScanResult(cbTestID, "", "", nil, "", 127))
+	host.sink.onDiscover(cbScanResult(cbTestID, "", "", []byte{0x34, 0x12}, "", 127))
+	got = cbRecv(t, results)
+	assert.Contains(t, got.ManufacturerData, uint16(0x1234), "an empty payload is still recorded")
+	select {
+	case r := <-results:
+		require.FailNow(t, "unexpected scan result", "%+v", r)
+	default:
+	}
 }
 
 func TestCBFindKnownDevice(t *testing.T) {
@@ -662,7 +743,20 @@ func TestCBDisconnectWaitsForLinkToGo(t *testing.T) {
 	t.Parallel()
 	host := newFakeCBHost()
 	a, d := connectedCBDevice(t, host)
-	require.NoError(t, d.Disconnect(context.Background()))
+	cancelled := make(chan struct{})
+	host.set(func(f *fakeCBHost) { f.cancelHook = func(string) { close(cancelled) } })
+	done := make(chan error, 1)
+	go func() { done <- d.Disconnect(context.Background()) }()
+	cbRecv(t, cancelled)
+	select {
+	case <-done:
+		require.FailNow(t, "Disconnect returned before the link went")
+	case <-time.After(50 * time.Millisecond):
+	}
+	assert.Same(t, d, a.device(cbTestID), "the device keeps its events until the link goes")
+
+	host.sink.onDisconnect(cbTestID, nil)
+	require.NoError(t, cbRecv(t, done))
 	cbRequireClosed(t, d.Disconnected())
 	assert.Nil(t, a.device(cbTestID))
 	// A second Disconnect does nothing.
@@ -710,6 +804,85 @@ func TestCBSubscribeStopsNotifyOnCancel(t *testing.T) {
 		defer host.mu.Unlock()
 		return slices.Equal(host.notifies, []bool{true, false})
 	}, cbTestWait, time.Millisecond)
+}
+
+// A caller that gives up on enabling notifications still has them turned
+// off behind it, in case the peripheral accepts the enable afterwards.
+func TestCBSubscribeCancelledWhileEnablingTurnsNotifyOff(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	_, d := connectedCBDevice(t, host)
+	rc, err := d.Characteristic(cbTestSvc, cbTestTX)
+	require.NoError(t, err)
+	calls := make(chan bool, 4)
+	host.set(func(f *fakeCBHost) { f.notifyHook = func(_, _, _ string, on bool) { calls <- on } })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, subErr := rc.Subscribe(ctx)
+		done <- subErr
+	}()
+	assert.True(t, cbRecv(t, calls))
+	cancel()
+	require.ErrorIs(t, cbRecv(t, done), context.Canceled)
+	assert.False(t, cbRecv(t, calls), "notifications are turned off again")
+	host.sink.onNotifyState(cbTestID, cbTestSvc, cbTestTX, nil)
+	host.sink.onNotifyState(cbTestID, cbTestSvc, cbTestTX, nil)
+	d.mu.Lock()
+	assert.Empty(t, d.subs)
+	d.mu.Unlock()
+}
+
+// A subscriber arriving while the last one's disable is in flight waits
+// for it, so its own enable is what the peripheral is left with.
+func TestCBSubscribeWaitsForAnEarlierDisable(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	_, d := connectedCBDevice(t, host)
+	rc, err := d.Characteristic(cbTestSvc, cbTestTX)
+	require.NoError(t, err)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	valuesA, err := rc.Subscribe(ctxA)
+	require.NoError(t, err)
+
+	calls := make(chan bool, 4)
+	host.set(func(f *fakeCBHost) {
+		f.notifyHook = func(id, service, char string, on bool) {
+			calls <- on
+			if on {
+				f.sink.onNotifyState(id, service, char, nil)
+			}
+		}
+	})
+	cancelA()
+	cbRequireClosed(t, valuesA)
+	assert.False(t, cbRecv(t, calls))
+
+	type subResult struct {
+		values <-chan []byte
+		err    error
+	}
+	done := make(chan subResult, 1)
+	go func() {
+		values, subErr := rc.Subscribe(context.Background())
+		done <- subResult{values: values, err: subErr}
+	}()
+	select {
+	case <-done:
+		require.FailNow(t, "subscribed before the earlier disable was acknowledged")
+	case <-calls:
+		require.FailNow(t, "enabled before the earlier disable was acknowledged")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	host.sink.onNotifyState(cbTestID, cbTestSvc, cbTestTX, nil)
+	got := cbRecv(t, done)
+	require.NoError(t, got.err)
+	assert.True(t, cbRecv(t, calls))
+	host.sink.onValue(cbTestID, cbTestSvc, cbTestTX, []byte("x"), nil)
+	assert.Equal(t, []byte("x"), cbRecv(t, got.values))
 }
 
 func TestCBSubscribeNotifyRefused(t *testing.T) {
@@ -786,6 +959,51 @@ func TestCBWriteWithoutResponseWaitsForRoom(t *testing.T) {
 	d.mu.Lock()
 	assert.Empty(t, d.readyWait)
 	d.mu.Unlock()
+}
+
+// Two writers cannot both take the queue's last room: the second checks
+// only once the first's write is submitted.
+func TestCBWriteWithoutResponseTakesRoomInTurn(t *testing.T) {
+	t.Parallel()
+	host := newFakeCBHost()
+	_, d := connectedCBDevice(t, host)
+	rx, err := d.Characteristic(cbTestSvc, cbTestRX)
+	require.NoError(t, err)
+
+	checks := make(chan struct{}, 8)
+	gate := make(chan struct{})
+	var first sync.Once
+	host.set(func(f *fakeCBHost) {
+		f.fillOnWrite = true
+		f.canSendHook = func() {
+			checks <- struct{}{}
+			first.Do(func() { <-gate })
+		}
+	})
+
+	doneA := make(chan error, 1)
+	go func() { doneA <- rx.Write(context.Background(), []byte("a"), false) }()
+	cbRecv(t, checks)
+	doneB := make(chan error, 1)
+	go func() { doneB <- rx.Write(context.Background(), []byte("b"), false) }()
+	select {
+	case <-checks:
+		require.FailNow(t, "a second writer checked for room the first had not used yet")
+	case <-doneB:
+		require.FailNow(t, "a second writer finished while the first held the room")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(gate)
+	require.NoError(t, cbRecv(t, doneA))
+	cbRecv(t, checks)
+	host.set(func(f *fakeCBHost) {
+		assert.Equal(t, [][]byte{[]byte("a")}, f.writes, "the queue is full after the first write")
+		f.canSend = true
+	})
+	host.sink.onReadyToWrite(cbTestID)
+	require.NoError(t, cbRecv(t, doneB))
+	host.set(func(f *fakeCBHost) { assert.Equal(t, [][]byte{[]byte("a"), []byte("b")}, f.writes) })
 }
 
 func TestCBWriteWithoutResponseEndsOnDisconnect(t *testing.T) {
