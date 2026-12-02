@@ -23,6 +23,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
@@ -131,6 +132,34 @@ func TestLaunch_UnsafeStatusStartsSeparateInstance(t *testing.T) {
 	for _, sent := range ra.sent() {
 		assert.NotContains(t, sent, commandLoadContent)
 	}
+}
+
+func TestStop_UnsafeStatusClosesWithoutAsking(t *testing.T) {
+	t.Parallel()
+	f, ra, exec := guardedFrontend(t, crashVersion, "")
+	closed := make(chan struct{})
+	ra.mu.Lock()
+	ra.handle = func(msg string) (string, bool) {
+		if msg == commandCloseContent {
+			close(closed)
+			return "", false
+		}
+		return crashVersion + "\n", msg == versionCommand
+	}
+	ra.mu.Unlock()
+	expectSystemctl(exec, errInactive, "is-active", "--quiet", transientUnit)
+	f.launchedPath = testContent
+
+	require.NoError(t, f.stop(context.Background()))
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("CLOSE_CONTENT was not sent")
+	}
+	assert.Equal(t, 1, ra.count(commandCloseContent))
+	assert.Zero(t, ra.count(commandGetStatus))
+	assert.Empty(t, f.currentLaunch())
 }
 
 func TestTracker_UnsafeStatusIsNotPolled(t *testing.T) {

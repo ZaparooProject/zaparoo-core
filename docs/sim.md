@@ -532,6 +532,7 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `card-gone [-timeout D] PATH` | Wait until Core removes a card file it placed. |
 | `sounds [-wait NAME] [-timeout D]` | Print the sounds since the last `sounds`, one per line, and reset. A sound can play after the notification you waited for, so `-wait` first waits until that sound has played. |
 | `status` | Print the control status as JSON. |
+| `hold-owner [-timeout D]` | Wait until a token owns hold-mode exit. A launch records its owner after `media.started`, so wait with this before a `remove` that must stop the media or a re-tap that must not relaunch it. |
 
 Only `api`, `api-wait`, `notification`, `event` and `card-file -check` accept `!`. `notification` and `event` time out after 15s unless `-timeout` is given.
 

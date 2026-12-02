@@ -298,6 +298,15 @@ func (f *frontend) stop(ctx context.Context) error {
 		}
 		status, err = f.status(ctx)
 	}
+	if errors.Is(err, retroarch.ErrStatusUnsafe) {
+		// Whether content is loaded cannot be asked, and closing with nothing
+		// loaded does nothing, so close without confirming.
+		if sendErr := f.send(ctx, commandCloseContent); sendErr != nil {
+			return fmt.Errorf("%w: %w", platforms.ErrStopFailed, sendErr)
+		}
+		f.clearLaunch(launched)
+		return nil
+	}
 	if err != nil || !isLoaded(status) {
 		f.clearLaunch(launched)
 		return nil //nolint:nilerr // Nothing reachable is running content.

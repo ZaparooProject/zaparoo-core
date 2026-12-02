@@ -10,6 +10,7 @@ tap -uid 0c '**launch.random:snes?credits||$credits=2'
 event launch launcher=SimSNES
 event tracked launcher=SimSNES
 notification media.started systemId=SNES
+hold-owner
 status
 stdout '"text": "\*\*launch.random:snes\?credits\|\|\$credits=1"'
 

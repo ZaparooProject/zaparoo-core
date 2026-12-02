@@ -124,6 +124,8 @@ func ScriptSetup(env *testscript.Env) error {
 //	                           make the next write fail (error, removed, no-tag, unsupported, too-large)
 //	sounds                     print the sounds played since the last sounds, one per line
 //	status                     print the sim control status as JSON
+//	hold-owner [-timeout D]    wait until a token owns hold-mode exit; a launch
+//	                           records its owner after media.started is sent
 //
 // KEY=VALUE matches use dotted paths into the JSON params or event, such as
 // media.systemId=SNES or launcher=SimBlocking.
@@ -149,6 +151,7 @@ func ScriptCommands() map[string]func(ts *testscript.TestScript, neg bool, args 
 		"write-fail":     cmdWriteFail,
 		"sounds":         cmdSounds,
 		"status":         cmdStatus,
+		"hold-owner":     cmdHoldOwner,
 		"arcade-card":    cmdArcadeCard,
 		"card-file":      cmdCardFile,
 		"card-gone":      cmdCardGone,
@@ -740,6 +743,33 @@ func cmdSounds(ts *testscript.TestScript, neg bool, args []string) {
 		_, _ = fmt.Fprintln(ts.Stdout(), s)
 	}
 	st.in.Audio.Reset()
+}
+
+func cmdHoldOwner(ts *testscript.TestScript, neg bool, args []string) {
+	noNeg(ts, neg, "hold-owner")
+	st := running(ts)
+	fs := scriptFlags(ts, "hold-owner")
+	timeout := fs.Duration("timeout", ScriptWaitTimeout, "how long to wait")
+	parse(ts, fs, args)
+	if fs.NArg() > 0 {
+		ts.Fatalf("usage: hold-owner [-timeout D]")
+	}
+	ctx, cancel := ctxFor(*timeout)
+	defer cancel()
+	for {
+		raw, err := st.in.API.Call(ctx, models.MethodReaders, nil)
+		ts.Check(err)
+		var res models.ReadersResponse
+		ts.Check(json.Unmarshal(raw, &res))
+		if res.HoldOwnerReaderID != "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			ts.Fatalf("hold-owner: no hold owner after %s", *timeout)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 func cmdStatus(ts *testscript.TestScript, neg bool, _ []string) {
