@@ -173,7 +173,7 @@ type failingDirFs struct {
 }
 
 func (f failingDirFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_CREATE != 0 && filepath.Dir(name) == f.dir {
+	if flag&os.O_CREATE != 0 && filepath.Dir(name) == filepath.Clean(f.dir) {
 		return nil, os.ErrPermission
 	}
 	return f.Fs.OpenFile(name, flag, perm) //nolint:wrapcheck // Test passthrough.
