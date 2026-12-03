@@ -22,9 +22,10 @@ stdout '"uid": "04c102"'
 ! stdout '"last"'
 
 # The playlist lists the slots' games in slot order, named after each game,
-# and plays the first.
+# and plays the first. playlists.changed is sent apart from the other
+# notifications, so it is peeked at rather than waited for in order.
 api run {"text":"**playlist.play:readers://slot1,slot2"}
-notification playlists.changed playlists.0.items.0.name=Alpha playlists.0.items.1.name=Beta
+notification -peek playlists.changed playlists.0.items.0.name=Alpha playlists.0.items.1.name=Beta
 notification media.started systemId=SNES mediaName=Alpha
 api media
 stdout '"id": "readers://slot1,slot2"'
@@ -35,8 +36,8 @@ stdout '"total": 2'
 launch-idle
 mark
 remove -reader r2
-notification readers.tokens
-notification playlists.changed
+notification -peek readers.tokens
+notification -peek playlists.changed playlists.0.total=1 playlists.0.items.0.name=Beta
 ! notification media.stopped
 api media
 stdout '"total": 1'
@@ -45,8 +46,8 @@ stdout '"mediaName": "Alpha"'
 # A card placed in a slot joins the playlist without launching.
 mark
 tap -reader r2 -uid 04c103 $ROMS/snes/Gamma.sfc
-notification readers.tokens token.uid=04c103
-notification playlists.changed
+notification -peek readers.tokens token.uid=04c103
+notification playlists.changed playlists.0.total=2 playlists.0.items.0.name=Gamma
 api media
 stdout '"total": 2'
 stdout '"mediaName": "Alpha"'
@@ -54,9 +55,9 @@ stdout '"mediaName": "Alpha"'
 # With every slot empty the playlist stays open with nothing in it.
 mark
 remove -reader r2
-notification playlists.changed
+notification playlists.changed playlists.0.total=1
 remove -reader r3
-notification playlists.changed
+notification playlists.changed playlists.0.total=0
 api media
 stdout '"id": "readers://slot1,slot2"'
 stdout '"total": 0'

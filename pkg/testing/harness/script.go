@@ -102,11 +102,13 @@ func ScriptSetup(env *testscript.Env) error {
 //	                           -bg runs a blocking call such as readers.write in
 //	                           the background
 //	api-wait                   wait for the api -bg call and report it like api
-//	notification [-timeout D] METHOD [KEY=VALUE...]
+//	notification [-peek] [-timeout D] METHOD [KEY=VALUE...]
 //	                           wait for a Core notification after the cursor and
 //	                           move the cursor past it; ! notification asserts
 //	                           none arrives (testscript's own wait is for
-//	                           background commands)
+//	                           background commands); -peek leaves the cursor
+//	                           where it was, for notifications whose order is
+//	                           not fixed
 //	event [-peek] [-timeout D] KIND [KEY=VALUE...]
 //	                           the same for sim journal events (launch, stop, ...);
 //	                           -peek leaves the cursor where it was, for events
@@ -534,6 +536,10 @@ func waitFlags(
 
 func cmdNotification(ts *testscript.TestScript, neg bool, args []string) {
 	st := running(ts)
+	peek := len(args) > 0 && args[0] == "-peek"
+	if peek {
+		args = args[1:]
+	}
 	method, matches, timeout := waitFlags(ts, "notification", neg, args)
 	ctx, cancel := ctxFor(timeout)
 	defer cancel()
@@ -546,7 +552,9 @@ func cmdNotification(ts *testscript.TestScript, neg bool, args []string) {
 	case err != nil:
 		ts.Fatalf("%v; seen since cursor:\n%s", err, describeNotifications(st.in.Events.All(st.notifications)))
 	}
-	st.notifications = next
+	if !peek {
+		st.notifications = next
+	}
 	ts.Logf("%s %s", n.Method, n.Params)
 }
 
