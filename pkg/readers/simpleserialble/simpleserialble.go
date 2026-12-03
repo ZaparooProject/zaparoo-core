@@ -401,15 +401,18 @@ func (r *Reader) handleLine(ctx context.Context, line string, iq chan<- readers.
 		r.mu.Unlock()
 	}
 
-	if !helpers.TokensEqual(parsed.Token, r.lastToken) {
+	isNew := !helpers.TokensEqual(parsed.Token, r.lastToken)
+	// The token was seen when its line arrived, not once the manager took
+	// the scan, so a slow handoff cannot push its removal back.
+	r.lastToken = parsed.Token
+	r.lastSeenAt = r.clock.Now()
+	if isNew {
 		r.emit(ctx, iq, &readers.Scan{
 			Source:   tokens.SourceReader,
 			ReaderID: r.ReaderID(),
 			Token:    parsed.Token,
 		})
 	}
-	r.lastToken = parsed.Token
-	r.lastSeenAt = r.clock.Now()
 }
 
 // checkRemoval reports the token gone once the reader stops repeating it.
