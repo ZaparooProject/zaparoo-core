@@ -180,10 +180,71 @@ func (c *client) get(ctx context.Context, endpoint string, extra url.Values, lim
 	if int64(len(body)) > limit {
 		return nil, fmt.Errorf("screenscraper: %s: reply larger than %d bytes", endpoint, limit)
 	}
-	if err := statusError(resp.StatusCode, body); err != nil {
+	if err := statusError(resp.StatusCode, body, c.secrets()...); err != nil {
 		return nil, fmt.Errorf("%w (%s)", err, endpoint)
 	}
 	return body, nil
+}
+
+// errorBodyMax caps how much of a refused reply is read for its error text.
+const errorBodyMax = 64 << 10
+
+// download streams a file reply into w, so a large file is never held in
+// memory, and returns the first bytes for type sniffing and the size
+// written. A reply over limit, or one that is a login error in place of a
+// file, is an error; w then holds a partial copy the caller discards.
+func (c *client) download(
+	ctx context.Context, endpoint string, extra url.Values, limit int64, w io.Writer,
+) (head []byte, n int64, err error) {
+	if !HasDevCredentials() {
+		return nil, 0, ErrNoDevCredentials
+	}
+	reqURL := c.base + "/" + endpoint + "?" + c.params(extra).Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
+	if err != nil {
+		return nil, 0, fmt.Errorf("screenscraper: %s: build request failed", endpoint)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("screenscraper: %s: %w", endpoint, stripURL(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, errorBodyMax))
+		if readErr != nil {
+			return nil, 0, fmt.Errorf("screenscraper: %s: read reply: %w", endpoint, stripURL(readErr))
+		}
+		if statusErr := statusError(resp.StatusCode, body, c.secrets()...); statusErr != nil {
+			return nil, 0, fmt.Errorf("%w (%s)", statusErr, endpoint)
+		}
+		return nil, 0, fmt.Errorf("screenscraper: %s: HTTP %d", endpoint, resp.StatusCode)
+	}
+	head = make([]byte, min(limit+1, 512))
+	read, err := io.ReadFull(resp.Body, head)
+	head = head[:read]
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, fmt.Errorf("screenscraper: %s: read reply: %w", endpoint, stripURL(err))
+	}
+	if looksLikeLoginError(head) {
+		return nil, 0, fmt.Errorf("%w (%s)", ErrBadLogin, endpoint)
+	}
+	if _, writeErr := w.Write(head); writeErr != nil {
+		return nil, 0, fmt.Errorf("screenscraper: %s: write reply: %w", endpoint, writeErr)
+	}
+	rest, err := io.Copy(w, io.LimitReader(resp.Body, limit+1-int64(read)))
+	n = int64(read) + rest
+	if err != nil {
+		return nil, 0, fmt.Errorf("screenscraper: %s: read reply: %w", endpoint, stripURL(err))
+	}
+	if n > limit {
+		return nil, 0, fmt.Errorf("screenscraper: %s: reply larger than %d bytes", endpoint, limit)
+	}
+	return head, n, nil
+}
+
+// secrets are the credential values an error excerpt must never carry.
+func (c *client) secrets() []string {
+	return []string{c.login.Password}
 }
 
 // stripURL drops the request URL a transport error carries, keeping the
@@ -201,7 +262,7 @@ func stripURL(err error) error {
 
 // statusError maps a reply to an error. The server answers errors with a
 // French text body, and a refused login sometimes with HTTP 200.
-func statusError(code int, body []byte) error {
+func statusError(code int, body []byte, secrets ...string) error {
 	switch code {
 	case http.StatusOK:
 		if looksLikeLoginError(body) {
@@ -209,7 +270,7 @@ func statusError(code int, body []byte) error {
 		}
 		return nil
 	case http.StatusBadRequest:
-		return fmt.Errorf("screenscraper: request refused: %s", errorText(body))
+		return fmt.Errorf("screenscraper: request refused: %s", errorText(body, secrets...))
 	case http.StatusUnauthorized:
 		return ErrBusy
 	case http.StatusForbidden:
@@ -233,7 +294,7 @@ func statusError(code int, body []byte) error {
 		if code >= 500 {
 			return fmt.Errorf("%w: HTTP %d", ErrBusy, code)
 		}
-		return fmt.Errorf("screenscraper: HTTP %d: %s", code, errorText(body))
+		return fmt.Errorf("screenscraper: HTTP %d: %s", code, errorText(body, secrets...))
 	}
 }
 
@@ -250,12 +311,20 @@ func looksLikeLoginError(body []byte) bool {
 
 // errorText is a short, credential-free excerpt of an error body. Error
 // bodies are plain sentences; anything that looks like it carries a URL or a
-// credential is replaced.
-func errorText(body []byte) string {
+// credential, or holds a developer credential or one of secrets, is replaced.
+// The whole body is checked, since the excerpt could cut a secret in half.
+func errorText(body []byte, secrets ...string) string {
+	full := string(body)
+	for _, secret := range append([]string{devID, devPassword}, secrets...) {
+		if secret != "" && strings.Contains(full, secret) {
+			return "error reply"
+		}
+	}
 	s := strings.TrimSpace(string(body[:min(len(body), 160)]))
 	lower := strings.ToLower(s)
 	if strings.Contains(lower, "://") || strings.Contains(lower, "password") ||
-		strings.Contains(lower, "devid") || strings.Contains(lower, "ssid") {
+		strings.Contains(lower, "passe") || strings.Contains(lower, "devid") ||
+		strings.Contains(lower, "ssid") {
 		return "error reply"
 	}
 	return s

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -210,14 +211,18 @@ func unlinkScreenScraper(env *requests.RequestEnv) (any, error) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
 	}
 	baseURL := env.Config.ScraperScreenScraperBaseURL()
+	// Remove every login the scraper and status would pick, including one
+	// saved under a parent URL or a bare host, until none is left. A bearer
+	// token or an Online link is never a ScreenScraper login.
+	creds := maps.Clone(config.GetAuthCfg())
 	removed := []string{}
-	for domain, stored := range config.GetAuthCfg() {
-		if stored.Bearer != "" || stored.LinkedVia != "" {
-			continue
+	for {
+		domain, stored := config.LookupAuthKey(creds, baseURL)
+		if stored == nil || stored.Bearer != "" || stored.LinkedVia != "" {
+			break
 		}
-		if strings.EqualFold(strings.TrimRight(domain, "/"), baseURL) {
-			removed = append(removed, domain)
-		}
+		removed = append(removed, domain)
+		delete(creds, domain)
 	}
 	if len(removed) > 0 {
 		if err := env.Config.DeleteAuthEntries(removed); err != nil {

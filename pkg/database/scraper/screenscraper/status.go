@@ -37,6 +37,10 @@ type Status struct {
 var (
 	statusMu   syncutil.RWMutex
 	lastStatus *Status
+	// statusGen changes whenever the saved login changes. A run records
+	// status only under the generation it started with, so a run still
+	// working for a removed or replaced login cannot bring its quota back.
+	statusGen uint64
 )
 
 // LastStatus returns the last recorded status, if any.
@@ -50,22 +54,45 @@ func LastStatus() (Status, bool) {
 }
 
 // ClearStatus forgets the recorded status, such as when the login is
-// removed.
+// removed. Runs that started before it record nothing more.
 func ClearStatus() {
 	statusMu.Lock()
 	defer statusMu.Unlock()
 	lastStatus = nil
+	statusGen++
 }
 
-func recordQuota(now time.Time, q *Quota) {
+// statusGeneration is the generation a run records its status under.
+func statusGeneration() uint64 {
+	statusMu.RLock()
+	defer statusMu.RUnlock()
+	return statusGen
+}
+
+// recordNewLogin starts a generation for a login that was just checked and
+// records its quota, so earlier runs record nothing more.
+func recordNewLogin(now time.Time, q *Quota) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
+	statusGen++
 	lastStatus = &Status{CheckedAt: now, Quota: *q}
 }
 
-func recordError(now time.Time, err error) {
+func recordQuota(now time.Time, gen uint64, q *Quota) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
+	if gen != statusGen {
+		return
+	}
+	lastStatus = &Status{CheckedAt: now, Quota: *q}
+}
+
+func recordError(now time.Time, gen uint64, err error) {
+	statusMu.Lock()
+	defer statusMu.Unlock()
+	if gen != statusGen {
+		return
+	}
 	st := Status{CheckedAt: now, Error: err.Error()}
 	if lastStatus != nil {
 		st.Quota = lastStatus.Quota

@@ -108,6 +108,19 @@ func TestBuildMetadata(t *testing.T) {
 	assert.Equal(t, "The hedgehog & friends", desc)
 }
 
+func TestBuildMetadataCompoundGenreKeepsTheme(t *testing.T) {
+	t.Parallel()
+	g := &apiGame{ID: "1", Genres: []apiCategory{cat("Action / Horror"), cat("Action / Adventure")}}
+	r := &run{unmapped: newUnmapped()}
+	p := prefs{langs: []string{"en"}}
+	title := tagStrings(r.buildMetadata(matched{game: g}, &p).TitleTags)
+	assert.Contains(t, title, "genre:action")
+	assert.Contains(t, title, "theme:horror")
+	for _, tag := range title {
+		assert.NotEqual(t, "theme:exploration", tag, "a genre piece is never read as a theme")
+	}
+}
+
 func TestBuildMetadataFileFieldsOnlyFromFileMatch(t *testing.T) {
 	t.Parallel()
 	g := &apiGame{ID: "1", Rom: &apiRom{Regions: "us", Langues: "en"}, Rotation: "90"}

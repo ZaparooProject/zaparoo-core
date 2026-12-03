@@ -490,7 +490,7 @@ func TestScrapeMediaDownloadAndReuse(t *testing.T) {
 	db.media = db.media[:1]
 	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{}).FatalErr)
 
-	file := "boxart-aaaaaaaaaaaa.png"
+	file := "boxart-aaaaaaaaaaaa-1280.png"
 	write := db.byMedia()[1]
 	require.NotNil(t, write)
 	got := propMap(write.MediaProps)
@@ -521,19 +521,59 @@ func TestScrapeMediaDownloadAndReuse(t *testing.T) {
 	assert.Equal(t, mediaPath("100", file),
 		propMap(db.byMedia()[1].MediaProps)[tags.PropertyTypeTag(tags.TagPropertyImageBoxart)])
 
-	// A changed file replaces the old one.
+	// A smaller max_image_size downloads again at the new size.
+	h.cfg.SetScraperMaxImageSize(640)
+	h.ss.reset()
+	db.writes = nil
+	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{}).FatalErr)
+	assert.Equal(t, mediaPath("100", "boxart-aaaaaaaaaaaa-640.png"),
+		propMap(db.byMedia()[1].MediaProps)[tags.PropertyTypeTag(tags.TagPropertyImageBoxart)])
+	for _, q := range h.ss.calls("mediaJeu.php") {
+		assert.Equal(t, "640", q.Get("maxwidth"))
+	}
+	h.cfg.SetScraperMaxImageSize(0)
+
+	// A changed file downloads under a new name. The old file stays, since
+	// another row for the same game may still point at it.
 	h.ss.mu.Lock()
 	h.ss.games["100"].medias[0].md5 = "BBBBBBBBBBBBBBBB"
 	h.ss.mu.Unlock()
 	db.writes = nil
 	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{}).FatalErr)
-	newFile := "boxart-bbbbbbbbbbbb.png"
+	newFile := "boxart-bbbbbbbbbbbb-1280.png"
 	assert.Equal(t, mediaPath("100", newFile),
 		propMap(db.byMedia()[1].MediaProps)[tags.PropertyTypeTag(tags.TagPropertyImageBoxart)])
 	_, err = h.fs.Stat(stored)
-	require.Error(t, err, "the replaced file is removed")
+	require.NoError(t, err, "an older file is kept")
 	_, err = h.fs.Stat(filepath.Join(mediaDir, "3", "100", newFile))
 	require.NoError(t, err)
+	parts, err := afero.Glob(h.fs, filepath.Join(mediaDir, "3", "100", "*.part"))
+	require.NoError(t, err)
+	assert.Empty(t, parts, "no temp files are left behind")
+}
+
+func TestScrapeMediaRejectsWrongFormatForKind(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, true)
+	pdf := "%PDF-1.4\n" + strings.Repeat("x", 120)
+	h.ss.add(&fakeGame{id: "100", name: "Alpha", medias: []fakeMedia{
+		{typ: "box-2D", region: "us", md5: "aa", body: pdf},
+		{typ: "manuel", region: "us", md5: "bb", body: pdf},
+	}})
+	db := &fakeDB{
+		media: []database.MediaWithFullPath{
+			{DBID: 1, MediaTitleDBID: 11, Path: "/roms/NES/Alpha (USA).nes", TitleSlug: slugOf("Alpha")},
+		},
+		props: map[int64][]database.MediaProperty{1: {prop(tags.TagPropertyScreenScraperID, "100")}},
+	}
+	h.cfg.SetScraperMedia([]string{config.ScraperMediaBoxart, config.ScraperMediaManual})
+	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{}).FatalErr)
+
+	got := propMap(db.byMedia()[1].MediaProps)
+	assert.NotContains(t, got, tags.PropertyTypeTag(tags.TagPropertyImageBoxart), "a PDF is not box art")
+	assert.Equal(t, mediaPath("100", "manual-bb.pdf"), got[tags.PropertyTypeTag(tags.TagPropertyManual)])
+	_, err := h.fs.Stat(filepath.Join(mediaDir, "3", "100", "boxart-aa-1280.pdf"))
+	require.Error(t, err, "the rejected file is not kept")
 }
 
 func TestScrapeReusesStoredHashes(t *testing.T) {
@@ -576,11 +616,29 @@ func TestScrapeSkipImages(t *testing.T) {
 	assert.Equal(t, "100", propMap(write.MediaProps)[tags.PropertyTypeTag(tags.TagPropertyScreenScraperID)])
 }
 
+func TestScrapeMetadataOnlyMissStaysEligibleForArt(t *testing.T) {
+	t.Parallel()
+	for _, skip := range []bool{true, false} {
+		h := newHarness(t, true)
+		db := &fakeDB{media: []database.MediaWithFullPath{
+			{DBID: 1, MediaTitleDBID: 11, Path: "/roms/NES/Zulu.nes", TitleSlug: slugOf("Zulu")},
+		}}
+		require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{SkipImages: skip}).FatalErr)
+		write := db.byMedia()[1]
+		require.NotNil(t, write, "skip=%v", skip)
+		// The database drops the sentinel from a SkipImages write, so only an
+		// ordinary run's miss is final.
+		assert.Equal(t, skip, write.SkipImages, "skip=%v", skip)
+		assert.Equal(t, scraper.SentinelTagInfo(ScraperID), write.Sentinel, "skip=%v", skip)
+	}
+}
+
 func TestScrapeLowSpaceStopsRun(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, true)
 	db := ladderFixture(h)
 	db.media = db.media[:2]
+	h.ss.games["200"].medias = []fakeMedia{{typ: "box-2D", region: "us", md5: "dd", body: pngBody}}
 	h.freeSpace = func(string) (uint64, error) { return 0, nil }
 	last := h.scrape(t, db, scraper.ScrapeOptions{})
 	require.ErrorIs(t, last.FatalErr, errLowSpace)
@@ -588,7 +646,11 @@ func TestScrapeLowSpaceStopsRun(t *testing.T) {
 	write := db.byMedia()[1]
 	require.NotNil(t, write, "the row keeps its metadata")
 	assert.Empty(t, write.Sentinel.Type, "and stays pending for its art")
-	assert.NotContains(t, db.byMedia(), int64(2), "the run stops")
+	// A row in flight when the run stopped keeps what it finished, but its
+	// art is missing too, so nothing marks it done.
+	if second := db.byMedia()[2]; second != nil {
+		assert.Empty(t, second.Sentinel.Type, "a row in flight at the stop stays pending")
+	}
 }
 
 func TestScrapeAnonymousUsesOneThreadAndNoLogin(t *testing.T) {
@@ -649,6 +711,28 @@ func TestScrapeQuotaErrorsStopAndRecord(t *testing.T) {
 			requireNoSecret(t, st.Error)
 		})
 	}
+}
+
+func TestStatusFromAnEarlierLoginIsDropped(t *testing.T) {
+	ClearStatus()
+	t.Cleanup(ClearStatus)
+	gate := &quotaGate{clock: clockwork.NewFakeClock(), gen: statusGeneration()}
+	q := Quota{Username: testUser, MaxRequestsPerDay: 100}
+
+	// The login is removed while the run is still working.
+	ClearStatus()
+	gate.set(&q)
+	recordError(gate.clock.Now(), gate.gen, ErrDailyQuota)
+	_, ok := LastStatus()
+	assert.False(t, ok, "a run for a removed login records nothing")
+
+	// A new login replaces the old one mid-run.
+	gate = &quotaGate{clock: gate.clock, gen: statusGeneration()}
+	recordNewLogin(gate.clock.Now(), &Quota{Username: "other"})
+	gate.set(&q)
+	st, ok := LastStatus()
+	require.True(t, ok)
+	assert.Equal(t, "other", st.Quota.Username)
 }
 
 func TestScrapeSpentQuotaSendsNothing(t *testing.T) {

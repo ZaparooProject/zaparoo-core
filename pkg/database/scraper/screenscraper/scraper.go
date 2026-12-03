@@ -128,7 +128,7 @@ func newScraper(d *deps) platforms.Scraper {
 				fs:             fs,
 				client:         newClient(d.hc, base, login),
 				clock:          d.clock,
-				gate:           &quotaGate{clock: d.clock},
+				gate:           &quotaGate{clock: d.clock, gen: statusGeneration()},
 				unmapped:       &scraper.UnmappedValues{},
 				freeSpace:      d.freeSpace,
 				mediaWanted:    wanted,
@@ -291,7 +291,7 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
 		if fatal(err) || errors.Is(err, errLowSpace) {
-			recordError(r.clock.Now(), err)
+			recordError(r.clock.Now(), r.gate.gen, err)
 		}
 		ch <- scraper.ScrapeUpdate{
 			FatalErr: err, Processed: all.processed, Total: all.processed, Matched: all.matched,
@@ -354,7 +354,11 @@ func (r *run) scrapeRow(ctx context.Context, ssSystem int, j *job) result {
 	info := r.inspect(&j.row, j.props)
 	m, err := r.match(ctx, ssSystem, &j.row, j.props, &info)
 	if errors.Is(err, ErrNotFound) {
-		out.write = &database.ScrapeWrite{FillMissing: r.opts.FillMissing, MediaProps: info.hashProps()}
+		// A metadata-only miss keeps no sentinel, so a later run that
+		// downloads art still asks again.
+		out.write = &database.ScrapeWrite{
+			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: info.hashProps(),
+		}
 		r.markDone(out.write)
 		return out
 	}
@@ -454,12 +458,13 @@ func (r *run) scrapeSystem(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// The collector reads every result until results closes, so a
+			// row that finished, with any file it wrote, is always delivered.
 			for j := range jobs {
-				select {
-				case results <- r.scrapeRow(workCtx, ssSystem, j):
-				case <-workCtx.Done():
+				if workCtx.Err() != nil {
 					return
 				}
+				results <- r.scrapeRow(workCtx, ssSystem, j)
 			}
 		}()
 	}
@@ -531,11 +536,19 @@ loop:
 		progress(nil)
 	}
 	if stopErr != nil {
-		drain()
+		// Stop starting rows, but keep what the workers already finished.
+		cancel()
+		for res := range results {
+			if res.write == nil {
+				continue
+			}
+			batch.pending = append(batch.pending, database.ScrapeWriteTarget{
+				MediaDBID: res.row.DBID, MediaTitleDBID: res.row.MediaTitleDBID, Write: res.write,
+			})
+		}
 	}
-	// Work that finished is kept even when the run was cancelled: the final
-	// write does not inherit the cancellation.
-	if err := batch.flush(context.WithoutCancel(ctx)); err != nil {
+	// Work that finished is kept even when the run was cancelled.
+	if err := batch.flush(ctx); err != nil {
 		return c, fmt.Errorf("screenscraper: %w", err)
 	}
 	if stopErr != nil {
@@ -573,10 +586,13 @@ func (b *writeBatch) due() bool {
 		(len(b.pending) > 0 && b.clock.Since(b.started) >= batchInterval)
 }
 
-func (b *writeBatch) flush(ctx context.Context) error {
+// flush writes the pending rows. They are finished work, so the write does
+// not inherit a cancellation: a cancelled run still keeps them.
+func (b *writeBatch) flush(parent context.Context) error {
 	if len(b.pending) == 0 {
 		return nil
 	}
+	ctx := context.WithoutCancel(parent)
 	targets := b.pending
 	b.pending = nil
 	if batcher, ok := b.db.(database.ScrapeResultBatchApplier); ok {

@@ -92,8 +92,10 @@ type quotaGate struct {
 	clock   clockwork.Clock
 	refusal error
 	quota   Quota
-	mu      syncutil.Mutex
-	known   bool
+	// gen is the status generation the run started under.
+	gen   uint64
+	mu    syncutil.Mutex
+	known bool
 }
 
 // refuse remembers the first run-ending reply.
@@ -122,7 +124,7 @@ func (g *quotaGate) set(q *Quota) {
 	g.mu.Lock()
 	g.quota, g.known = *q, true
 	g.mu.Unlock()
-	recordQuota(g.clock.Now(), q)
+	recordQuota(g.clock.Now(), g.gen, q)
 }
 
 func (g *quotaGate) check() error {

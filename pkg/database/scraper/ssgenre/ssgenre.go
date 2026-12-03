@@ -361,6 +361,12 @@ func lookupKey(raw string) string {
 	return b.String()
 }
 
+// Pieces splits a genre name at the characters sources join genres and
+// subgenres with.
+func Pieces(raw string) []string {
+	return strings.FieldsFunc(raw, isSeparator)
+}
+
 // isSeparator reports the characters sources join genres and subgenres with.
 func isSeparator(r rune) bool {
 	switch r {

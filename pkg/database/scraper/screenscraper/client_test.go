@@ -20,7 +20,9 @@
 package screenscraper
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,6 +109,14 @@ func TestErrorTextRedacts(t *testing.T) {
 		got := errorText([]byte(body))
 		assert.Equal(t, "error reply", got)
 	}
+	assert.Equal(t, "error reply", errorText([]byte("Erreur : mot de passe "+testPassword)))
+	assert.Equal(t, "error reply", errorText([]byte("Erreur : "+testPassword), testPassword))
+	assert.Equal(t, "error reply", errorText([]byte("Erreur : "+testDevPassword)))
+	assert.Equal(t, "error reply", errorText([]byte(strings.Repeat("a", 150)+testPassword), testPassword),
+		"a secret the excerpt would cut in half is still caught")
+	err := statusError(http.StatusBadRequest, []byte("Erreur : "+testPassword), testPassword)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), testPassword)
 	assert.Equal(t, "Erreur : Jeu non trouvée !", errorText([]byte(" Erreur : Jeu non trouvée ! ")))
 	assert.Len(t, errorText([]byte(strings.Repeat("a", 500))), 160)
 }
@@ -182,6 +192,44 @@ func TestGetRefusesOversizedReply(t *testing.T) {
 	_, err := c.get(t.Context(), "mediaJeu.php", nil, 50)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "larger than")
+}
+
+func TestDownloadStreamsWithinLimit(t *testing.T) {
+	t.Parallel()
+	bodies := map[string]struct {
+		body string
+		code int
+	}{
+		"/ok.php":    {strings.Repeat("x", 1000), http.StatusOK},
+		"/big.php":   {strings.Repeat("x", 1001), http.StatusOK},
+		"/login.php": {"Erreur de login : verifier vos identifiants !", http.StatusOK},
+		"/echo.php":  {"Erreur : mot de passe " + testPassword, http.StatusBadRequest},
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := bodies[r.URL.Path]
+		w.WriteHeader(b.code)
+		_, _ = w.Write([]byte(b.body))
+	}))
+	t.Cleanup(ts.Close)
+	c := newClient(ts.Client(), ts.URL, Login{Username: testUser, Password: testPassword})
+
+	var buf bytes.Buffer
+	head, n, err := c.download(t.Context(), "ok.php", nil, 1000, &buf)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1000), n)
+	assert.Len(t, head, 512)
+	assert.Equal(t, 1000, buf.Len(), "the whole reply is written out")
+
+	_, _, err = c.download(t.Context(), "big.php", nil, 1000, io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "larger than")
+
+	_, _, err = c.download(t.Context(), "login.php", nil, 1000, io.Discard)
+	require.ErrorIs(t, err, ErrBadLogin)
+
+	_, _, err = c.download(t.Context(), "echo.php", nil, 1000, io.Discard)
+	require.Error(t, err)
+	requireNoSecret(t, err.Error())
 }
 
 func TestGameQueryValues(t *testing.T) {

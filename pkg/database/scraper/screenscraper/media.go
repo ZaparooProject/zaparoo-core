@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -91,6 +90,19 @@ var mediaKinds = []mediaKind{
 	{config.ScraperMediaMix, tags.TagPropertyImageMix, []string{"mixrbv2", "mixrbv1"}, true},
 	{config.ScraperMediaVideo, tags.TagPropertyVideo, []string{"video-normalized", "video"}, false},
 	{config.ScraperMediaManual, tags.TagPropertyManual, []string{"manuel"}, false},
+}
+
+// accepts reports whether a sniffed content type suits the kind: images for
+// the image kinds, video for video and PDF for manuals.
+func (k *mediaKind) accepts(mime string) bool {
+	switch {
+	case k.sized:
+		return strings.HasPrefix(mime, "image/")
+	case k.name == config.ScraperMediaVideo:
+		return strings.HasPrefix(mime, "video/")
+	default:
+		return mime == "application/pdf"
+	}
 }
 
 // fileTypes are the formats kept, by sniffed content type.
@@ -225,7 +237,9 @@ func (r *run) downloadMedia(ctx context.Context, ssSystem int, g *apiGame, p *pr
 
 // storeMedia returns the slash path, under the scraper's folder, of one
 // media file, downloading it unless the same file is already stored. Files
-// are named after the server's digest, so a changed file downloads again.
+// are named after the server's digest and, for images, the size asked for,
+// so a changed file or a changed max_image_size downloads again. Older
+// files are kept: another row for the same game may still point at one.
 func (r *run) storeMedia(
 	ctx context.Context, ssSystem int, gameID string, kind *mediaKind, m *apiMedia,
 ) (string, error) {
@@ -237,10 +251,16 @@ func (r *run) storeMedia(
 	if isHex(digest) {
 		stem += "-" + digest[:min(len(digest), 12)]
 	}
+	if kind.sized {
+		stem += "-" + strconv.Itoa(r.maxImageSize)
+	}
 	relDir := strconv.Itoa(ssSystem) + "/" + gameID
 	dir := filepath.Join(r.root, strconv.Itoa(ssSystem), gameID)
 	if !r.opts.Force {
-		for _, ext := range fileTypes {
+		for mime, ext := range fileTypes {
+			if !kind.accepts(mime) {
+				continue
+			}
 			if st, err := r.fs.Stat(filepath.Join(dir, stem+ext)); err == nil && st.Size() > 0 {
 				return relDir + "/" + stem + ext, nil
 			}
@@ -264,48 +284,54 @@ func (r *run) storeMedia(
 	if err := r.gate.refused(); err != nil {
 		return "", err
 	}
-	data, err := r.client.get(ctx, endpoint, values, limit)
+	if err := r.fs.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	tmpFile, err := afero.TempFile(r.fs, dir, stem+".*.part")
+	if err != nil {
+		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
+	}
+	tmp := tmpFile.Name()
+	head, n, err := r.client.download(ctx, endpoint, values, limit, tmpFile)
+	if closeErr := tmpFile.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("write %s: %w", tmp, closeErr)
+	}
+	ext, err := r.checkDownload(kind, head, n, err)
+	if err != nil {
+		_ = r.fs.Remove(tmp)
+		return "", err
+	}
+	final := filepath.Join(dir, stem+ext)
+	if err := r.fs.Rename(tmp, final); err != nil {
+		_ = r.fs.Remove(tmp)
+		return "", fmt.Errorf("replace %s: %w", final, err)
+	}
+	return relDir + "/" + stem + ext, nil
+}
+
+// checkDownload vets a finished download and returns its file extension.
+// The file is already on disk, so the free-space check is that the reserve
+// is still intact.
+func (r *run) checkDownload(kind *mediaKind, head []byte, n int64, err error) (string, error) {
 	if err != nil {
 		r.gate.refuse(err)
 		return "", err
 	}
-	if len(data) < minMediaBytes {
+	if n < minMediaBytes {
 		return "", fmt.Errorf("%w: short reply", errBadMedia)
 	}
-	ext, ok := fileTypes[http.DetectContentType(data)]
+	mime := http.DetectContentType(head)
+	ext, ok := fileTypes[mime]
 	if !ok {
 		return "", fmt.Errorf("%w: unsupported file type", errBadMedia)
 	}
-	if !r.hasSpaceFor(uint64(len(data))) {
+	if !kind.accepts(mime) {
+		return "", fmt.Errorf("%w: %s is not a %s file", errBadMedia, mime, kind.name)
+	}
+	if !r.hasSpaceFor(0) {
 		return "", errLowSpace
 	}
-	if err := writeFile(r.fs, filepath.Join(dir, stem+ext), data); err != nil {
-		return "", err
-	}
-	r.removeStale(dir, kind.name, stem+ext)
-	return relDir + "/" + stem + ext, nil
-}
-
-// removeStale drops older files of the same kind, so the stored path is the
-// only copy.
-func (r *run) removeStale(dir, kind, keep string) {
-	entries, err := afero.ReadDir(r.fs, dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if name == keep || e.IsDir() {
-			continue
-		}
-		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		if stem != kind && !strings.HasPrefix(stem, kind+"-") {
-			continue
-		}
-		if err := r.fs.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Debug().Err(err).Msg("screenscraper: stale media not removed")
-		}
-	}
+	return ext, nil
 }
 
 // hasSpaceFor reports whether the folder can take size more bytes and keep
@@ -320,31 +346,4 @@ func (r *run) hasSpaceFor(size uint64) bool {
 	}
 	log.Warn().Uint64("freeMB", free/(1024*1024)).Msg("screenscraper: not enough free space for media")
 	return false
-}
-
-// writeFile replaces p atomically, so an interrupted run never leaves a
-// truncated file a later run would reuse.
-func writeFile(fs afero.Fs, p string, data []byte) error {
-	dir := filepath.Dir(p)
-	if err := fs.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
-	}
-	tmpFile, err := afero.TempFile(fs, dir, filepath.Base(p)+".*.part")
-	if err != nil {
-		return fmt.Errorf("create temp file for %s: %w", p, err)
-	}
-	tmp := tmpFile.Name()
-	_, writeErr := tmpFile.Write(data)
-	if closeErr := tmpFile.Close(); writeErr == nil {
-		writeErr = closeErr
-	}
-	if writeErr != nil {
-		_ = fs.Remove(tmp)
-		return fmt.Errorf("write %s: %w", tmp, writeErr)
-	}
-	if err := fs.Rename(tmp, p); err != nil {
-		_ = fs.Remove(tmp)
-		return fmt.Errorf("replace %s: %w", p, err)
-	}
-	return nil
 }

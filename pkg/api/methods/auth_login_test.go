@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -325,6 +326,40 @@ func TestSettingsAuthUnlink_ScreenScraper(t *testing.T) {
 
 	_, err = HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{"provider": "nope"}))
 	require.Error(t, err)
+}
+
+func TestSettingsAuthUnlink_ScreenScraperParentAndHostEntries(t *testing.T) {
+	stubScreenScraperLogin(t, nil)
+	env := newAuthUnlinkTestEnv(t)
+	t.Cleanup(screenscraper.ClearStatus)
+
+	base, err := url.Parse(config.DefaultScreenScraperBaseURL)
+	require.NoError(t, err)
+	parent := base.Scheme + "://" + base.Host
+	// Status and the scraper pick a login saved under a parent URL or a bare
+	// host just as they pick one under the base URL, so unlink removes them.
+	for _, key := range []string{parent, base.Host} {
+		require.NoError(t, env.Config.SaveAuthEntry(key, config.CredentialEntry{
+			Username: "alice", Password: testSSPassword,
+		}))
+	}
+	require.NoError(t, env.Config.SaveAuthEntry("https://other.example", config.CredentialEntry{
+		Username: "bob", Password: "other",
+	}))
+
+	result, err := HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{"provider": "screenscraper"}))
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthUnlinkResponse)
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{parent, base.Host}, resp.Domains)
+	assert.Nil(t, config.LookupAuth(config.GetAuthCfg(), config.DefaultScreenScraperBaseURL))
+	assert.Contains(t, config.GetAuthCfg(), "https://other.example")
+
+	status, err := HandleSettingsAuthStatus(withLoginParams(t, env, map[string]string{"provider": "screenscraper"}))
+	require.NoError(t, err)
+	statusResp, ok := status.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.False(t, statusResp.Linked)
 }
 
 func TestSettingsAuthUnlink_OnlineLeavesScreenScraperLogin(t *testing.T) {

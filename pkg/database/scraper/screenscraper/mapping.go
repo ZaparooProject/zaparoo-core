@@ -250,6 +250,14 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 			if !addTheme(name) {
 				note(tags.TagTypeGenre, name)
 			}
+		} else {
+			// A compound such as "Action / Horror" keeps the theme pieces
+			// ssgenre consumes without a genre value.
+			for _, piece := range ssgenre.Pieces(name) {
+				if pv, pu := ssgenre.Lookup(piece); len(pv) == 0 && len(pu) == 0 {
+					addTheme(strings.TrimSpace(piece))
+				}
+			}
 		}
 		for _, piece := range unmapped {
 			note(tags.TagTypeGenre, piece)

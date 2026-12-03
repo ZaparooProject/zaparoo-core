@@ -147,12 +147,12 @@ func (g *apiGame) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeReply(body []byte) (*apiReply, error) {
+func decodeReply(body []byte, secrets ...string) (*apiReply, error) {
 	var reply apiReply
 	if err := json.Unmarshal(body, &reply); err != nil {
 		// The server sometimes answers a miss with a text body and HTTP 200.
 		if !strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
-			return nil, fmt.Errorf("%w: %s", ErrNotFound, errorText(body))
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, errorText(body, secrets...))
 		}
 		return nil, fmt.Errorf("screenscraper: decode reply: %w", err)
 	}
@@ -166,7 +166,7 @@ func (c *client) userInfo(ctx context.Context) (Quota, error) {
 	if err != nil {
 		return Quota{}, err
 	}
-	reply, err := decodeReply(body)
+	reply, err := decodeReply(body, c.secrets()...)
 	if err != nil {
 		return Quota{}, err
 	}
@@ -191,7 +191,7 @@ func VerifyLogin(ctx context.Context, hc *http.Client, baseURL string, login Log
 	if !strings.EqualFold(quota.Username, login.Username) {
 		return Quota{}, ErrBadLogin
 	}
-	recordQuota(time.Now(), &quota)
+	recordNewLogin(time.Now(), &quota)
 	return quota, nil
 }
 
@@ -238,7 +238,7 @@ func (c *client) gameInfo(ctx context.Context, q *gameQuery) (*apiGame, *Quota, 
 	if err != nil {
 		return nil, nil, err
 	}
-	reply, err := decodeReply(body)
+	reply, err := decodeReply(body, c.secrets()...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,7 +265,7 @@ func (c *client) search(ctx context.Context, systemID int, title string) ([]apiG
 	if err != nil {
 		return nil, err
 	}
-	reply, err := decodeReply(body)
+	reply, err := decodeReply(body, c.secrets()...)
 	if err != nil {
 		return nil, err
 	}
