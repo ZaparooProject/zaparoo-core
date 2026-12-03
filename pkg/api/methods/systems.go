@@ -169,6 +169,9 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 			if sm.Manufacturer != "" {
 				sr.Manufacturer = &sm.Manufacturer
 			}
+			if sm.ManufacturerID != "" {
+				sr.ManufacturerID = &sm.ManufacturerID
+			}
 		}
 		applyOrdinarySystemCategories(&sr, categoryResolver, system.ID)
 		respSystems = append(respSystems, sr)
@@ -241,6 +244,7 @@ func applyOrdinarySystemCategories(
 	systemID string,
 ) {
 	system.Categories = resolver.ForSystem(systemID, system.Category)
+	applySystemCategoryIDs(system)
 }
 
 func applyVirtualSystemCategories(
@@ -249,4 +253,19 @@ func applyVirtualSystemCategories(
 	additional []string,
 ) {
 	system.Category, system.Categories = resolver.VirtualSystem(system.Category, additional)
+	applySystemCategoryIDs(system)
+}
+
+// applySystemCategoryIDs fills the translation keys for Category and
+// Categories from their English names.
+func applySystemCategoryIDs(system *models.System) {
+	system.CategoryID = config.BuiltInCategoryID(system.Category)
+	if len(system.Categories) == 0 {
+		system.CategoryIDs = nil
+		return
+	}
+	system.CategoryIDs = make([]string, len(system.Categories))
+	for i, category := range system.Categories {
+		system.CategoryIDs[i] = config.BuiltInCategoryID(category)
+	}
 }

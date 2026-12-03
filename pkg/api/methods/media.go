@@ -1183,6 +1183,9 @@ func searchResultSystem(
 		if metadata.Manufacturer != "" {
 			result.Manufacturer = &metadata.Manufacturer
 		}
+		if metadata.ManufacturerID != "" {
+			result.ManufacturerID = &metadata.ManufacturerID
+		}
 		applyOrdinarySystemCategories(&result, categoryResolver, system.ID)
 		return result
 	}

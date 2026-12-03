@@ -883,12 +883,17 @@ Titles Core knows to be the same game under different names (see [Versions and l
 | id           | string | No       | Internal system ID for this system.                                      |
 | name         | string | No       | Display name of the system.                                              |
 | category     | string   | No       | Deprecated: use `categories`. Primary category of system (e.g., "Console", "Computer"), kept for clients that support one category. Always equal to the first entry of `categories`. |
+| categoryId   | string   | No       | Deprecated: use `categoryIds`. Stable key of `category` when it is a built-in category. Omitted for a user-configured category. |
 | categories   | string[] | No       | Complete ordered category membership. The primary category is first, followed by configured additional memberships. |
+| categoryIds  | string[] | No       | Stable keys parallel to `categories`, same length and order: `arcade`, `computer`, `console`, `handheld`, `media`, `other` or `software` for a built-in category, and `""` for a user-configured one. |
 | releaseDate  | string   | No       | Release date of the system in ISO 8601 format (YYYY-MM-DD).              |
 | manufacturer | string | No       | Manufacturer of the system (e.g., "Nintendo", "Sega").                   |
+| manufacturerId | string | No     | Stable lowercase key of `manufacturer` (e.g., "nintendo", "sega"). Omitted when the system has no manufacturer. |
 | mediaCount   | number | No       | Populated only in `systems` responses; not included on System objects nested in `media.search` results. Exact non-missing indexed media-row count for this system, or exact matching count when `systems.tags` is set. Zero means the system is supported but empty. Omitted by older Core versions or when counts are unavailable. |
 
 Clients should use `categories` and fall back to `[category]` only when connected to older Core versions that do not send it. Custom category strings are literal display values configured in Core TOML. Core matches configured references case-insensitively but returns canonical built-in spelling or custom declaration spelling. References to undeclared categories are ignored, and a virtual system whose primary category is undeclared reports `Other`. Clients display unknown custom values as received.
+
+`name`, `category`, `categories` and `manufacturer` are English. To show them in another language, a client translates from the system `id`, `categoryIds` and `manufacturerId`, and shows the English value when it has no translation. User-configured categories have an empty key and are shown as written.
 
 Available categories remain dynamic: derive them from `categories` on systems returned by the current request. Core does not return a separate fixed category catalog. Filters such as `systems.tags` may therefore change which categories are represented.
 

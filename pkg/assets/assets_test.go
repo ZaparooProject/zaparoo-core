@@ -88,11 +88,12 @@ func TestGetSystemMetadata_CanonicalAndAlias(t *testing.T) {
 	canonical, err := GetSystemMetadata("Genesis")
 	require.NoError(t, err)
 	assert.Equal(t, SystemMetadata{
-		ID:           "Genesis",
-		Name:         "Genesis",
-		Category:     "Console",
-		ReleaseDate:  "1988-10-29",
-		Manufacturer: "Sega",
+		ID:             "Genesis",
+		Name:           "Genesis",
+		Category:       "Console",
+		ReleaseDate:    "1988-10-29",
+		Manufacturer:   "Sega",
+		ManufacturerID: "sega",
 	}, canonical)
 
 	alias, err := GetSystemMetadata("MegaDrive")

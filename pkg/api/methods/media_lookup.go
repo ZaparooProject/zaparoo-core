@@ -81,6 +81,9 @@ func HandleMediaLookup(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		if metadata.Manufacturer != "" {
 			resultSystem.Manufacturer = &metadata.Manufacturer
 		}
+		if metadata.ManufacturerID != "" {
+			resultSystem.ManufacturerID = &metadata.ManufacturerID
+		}
 	}
 	applyOrdinarySystemCategories(&resultSystem, systemCategoryResolver(env.Config), system.ID)
 
