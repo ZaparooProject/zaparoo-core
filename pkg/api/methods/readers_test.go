@@ -104,6 +104,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.EqualError(t, err, "failed to select writer: no readers with write capability connected")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryNotFound, quietErr.Category)
 	})
 
 	t.Run("strict mode - reader not found", func(t *testing.T) {
@@ -118,6 +119,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "not found")
+		requireReaderErrCategory(t, err, models.ErrorCategoryNotFound)
 		var quietErr *models.QuietClientError
 		assert.NotErrorAs(t, err, &quietErr)
 	})
@@ -136,6 +138,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "not connected")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnavailable)
 	})
 
 	t.Run("strict mode - reader lacks write capability", func(t *testing.T) {
@@ -153,6 +156,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "write capability")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnsupported)
 	})
 
 	t.Run("strict mode - success", func(t *testing.T) {
@@ -300,6 +304,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryExecutionFailed, quietErr.Category)
 		assert.Equal(t, []bool{true, false}, writeActivity)
 		m.AssertExpectations(t)
 	})
@@ -318,6 +323,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryCancelled, quietErr.Category)
 		m.AssertExpectations(t)
 	})
 
@@ -408,6 +414,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select reader")
+		requireReaderErrCategory(t, err, models.ErrorCategoryNotFound)
 	})
 
 	t.Run("strict mode - reader not connected", func(t *testing.T) {
@@ -423,6 +430,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not connected")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnavailable)
 	})
 
 	t.Run("strict mode - reader lacks write capability", func(t *testing.T) {
@@ -439,6 +447,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "write capability")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnsupported)
 	})
 
 	t.Run("strict mode - cancels specific reader", func(t *testing.T) {
@@ -931,4 +940,11 @@ scan_mode = "track"
 		assert.Equal(t, config.ScanModeTap, resp.HoldScanMode,
 			"the owner's own override outranks its reader's configured mode")
 	})
+}
+
+func requireReaderErrCategory(t *testing.T, err error, category string) {
+	t.Helper()
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, category, clientErr.Category)
 }

@@ -231,6 +231,7 @@ func TestSettingsAuthLinkJellyfin_Disabled(t *testing.T) {
 		var clientErr *models.ClientError
 		require.ErrorAs(t, err, &clientErr)
 		assert.Contains(t, err.Error(), "Quick Connect is disabled")
+		assert.Equal(t, models.ErrorCategoryDisabled, clientErr.Category)
 	}
 	authLinkMu.Lock()
 	defer authLinkMu.Unlock()
@@ -380,6 +381,7 @@ func TestSettingsAuthLinkJellyfin_RequiresURL(t *testing.T) {
 		_, err := HandleSettingsAuthLink(env, nil)
 		var clientErr *models.ClientError
 		require.ErrorAs(t, err, &clientErr, u)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category, u)
 	}
 	assert.Nil(t, activeAuthLink)
 }

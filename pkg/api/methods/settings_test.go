@@ -2546,6 +2546,7 @@ func TestHandleSettingsUpdate_RefusesToOverwriteUnloadableConfig(t *testing.T) {
 	// back to them with the parse position and stays out of error reports.
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryExecutionFailed, clientErr.Category)
 	require.ErrorIs(t, err, config.ErrInvalidConfigFile)
 
 	onDisk, err := os.ReadFile(cfgPath) //nolint:gosec // test path from t.TempDir()
@@ -2573,6 +2574,7 @@ func TestHandleSettingsReload_UnparseableConfigIsClientError(t *testing.T) {
 	})
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryExecutionFailed, clientErr.Category)
 	require.ErrorIs(t, err, config.ErrInvalidConfigFile)
 }
 

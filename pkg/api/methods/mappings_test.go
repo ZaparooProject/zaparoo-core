@@ -284,6 +284,7 @@ func TestHandleAddMapping_Traits(t *testing.T) {
 			if tt.wantErr {
 				var clientErr *models.ClientError
 				require.ErrorAs(t, err, &clientErr)
+				assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 				mockUserDB.AssertNotCalled(t, "AddMapping", mock.Anything)
 				return
 			}

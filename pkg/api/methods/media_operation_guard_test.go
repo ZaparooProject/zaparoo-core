@@ -112,6 +112,7 @@ func requireBusyError(t *testing.T, err error, message string) {
 	assert.Empty(t, catErr.Params)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryBusy, clientErr.Category)
 }
 
 // A second index or scrape is refused by the status slot rather than the

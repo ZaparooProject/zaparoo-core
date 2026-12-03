@@ -147,6 +147,7 @@ func TestHandleInputKeyboard_MissingParams(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleInputKeyboard_PlatformError(t *testing.T) {
@@ -237,6 +238,7 @@ func TestHandleInputGamepad_MissingParams(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleInputGamepad_PlatformError(t *testing.T) {

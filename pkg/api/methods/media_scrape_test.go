@@ -2733,6 +2733,7 @@ func TestHandleMediaScrape_RejectsSkipImagesForUnsupportedScraper(t *testing.T) 
 	require.Error(t, err)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryUnsupported, clientErr.Category)
 	assert.Contains(t, err.Error(), `scraper "art-only" does not support skipImages`)
 	assert.False(t, IsScrapingRunning())
 	mockDB.AssertNotCalled(t, "SetScrapingOperation", assertmock.Anything)
