@@ -20,6 +20,7 @@
 package tui
 
 import (
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -48,7 +49,7 @@ func showTextViewer(
 
 	focusView := func() { app.SetFocus(view) }
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack).
 		SetOnUp(focusView).
 		SetOnDown(focusView)
@@ -72,7 +73,7 @@ func showTextViewer(
 	})
 
 	frame.SetButtonBar(buttonBar)
-	frame.SetHelpText("Up/Down and PgUp/PgDn to scroll")
+	frame.SetHelpText(i18n.T("Up/Down and PgUp/PgDn to scroll"))
 	frame.SetContent(view)
 	pages.AddAndSwitchToPage(pageName, frame, true)
 	app.SetFocus(view)

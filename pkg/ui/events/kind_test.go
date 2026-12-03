@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -116,4 +117,19 @@ func TestHostNoticeUnusedWhenTheRendererShowsTheKind(t *testing.T) {
 	require.NoError(t, err)
 	shown := <-renderer.presented
 	assert.Equal(t, models.UIEventKindPicker, shown.Kind)
+}
+
+type glyphRenderer struct{ plainRenderer }
+
+func (glyphRenderer) Glyphs() i18n.CanDraw { return func(r rune) bool { return r < 0x80 } }
+
+func TestRendererGlyphs(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, RendererGlyphs(nil))
+	assert.Nil(t, RendererGlyphs(plainRenderer{}), "a renderer without a font says nothing")
+	glyphs := RendererGlyphs(glyphRenderer{})
+	require.NotNil(t, glyphs)
+	assert.True(t, glyphs()('a'))
+	assert.False(t, glyphs()('日')) //nolint:gosmopolitan // a character outside the font
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -319,27 +320,27 @@ func (p *ProgressBar) Draw(screen tcell.Screen) {
 func formatDBMenuLabel(db *models.IndexingStatusResponse) string {
 	if db.Indexing {
 		if db.Paused {
-			return "Update index: paused"
+			return i18n.T("Update index: paused")
 		}
-		return "Update index: in progress"
+		return i18n.T("Update index: in progress")
 	}
 	if !db.Exists {
-		return "Update index: not indexed"
+		return i18n.T("Update index: not indexed")
 	}
 
 	mediaCount := 0
 	if db.TotalMedia != nil {
 		mediaCount = *db.TotalMedia
 	}
-	return fmt.Sprintf("Update index: %d media", mediaCount)
+	return i18n.Tn("Update index: %d media", "Update index: %d media", mediaCount, mediaCount)
 }
 
 func mediaIndexBlockedByScrapeLabel() string {
-	return "Update index: scrape running"
+	return i18n.T("Update index: scrape running")
 }
 
 func mediaScrapeBlockedByIndexLabel() string {
-	return "Scrape metadata: index running"
+	return i18n.T("Scrape metadata: index running")
 }
 
 func scraperSupportsSystem(scraper models.ScraperInfo, systemID string) bool {
@@ -383,31 +384,33 @@ func pruneSelectedScrapeSystems(selected []string, systems []SystemItem) []strin
 
 func formatScrapeSystemsLabel(selected []string, systems []SystemItem) string {
 	if len(systems) == 0 {
-		return "No supported systems"
+		return i18n.T("No supported systems")
 	}
 	if len(selected) > 0 {
 		return strings.Join(selected, ", ")
 	}
-	return "All systems"
+	return i18n.T("All systems")
 }
 
 func formatScrapeMenuLabel(status *models.ScrapingStatusResponse) string {
 	if status.Scraping {
 		if status.Paused {
-			return "Scrape metadata: paused"
+			return i18n.T("Scrape metadata: paused")
 		}
-		return "Scrape metadata: in progress"
+		return i18n.T("Scrape metadata: in progress")
 	}
 	if status.ScraperID == "" && !status.Scraping && !status.Done {
 		if status.TotalScraped > 0 {
-			return fmt.Sprintf("Scrape metadata: %d scraped", status.TotalScraped)
+			return i18n.Tn("Scrape metadata: %d scraped", "Scrape metadata: %d scraped",
+				status.TotalScraped, status.TotalScraped)
 		}
-		return "Scrape metadata"
+		return i18n.T("Scrape metadata")
 	}
 	if status.TotalScraped > 0 {
-		return fmt.Sprintf("Scrape metadata: %d scraped", status.TotalScraped)
+		return i18n.Tn("Scrape metadata: %d scraped", "Scrape metadata: %d scraped",
+			status.TotalScraped, status.TotalScraped)
 	}
-	return fmt.Sprintf("Scrape metadata: %d matched", status.Matched)
+	return i18n.Tn("Scrape metadata: %d matched", "Scrape metadata: %d matched", status.Matched, status.Matched)
 }
 
 func formatScrapeProgress(status *models.ScrapingStatusResponse, scraperName string) string {
@@ -431,9 +434,9 @@ func formatScrapeProgress(status *models.ScrapingStatusResponse, scraperName str
 		lines = append(lines, prefix)
 	}
 	if status.CurrentStep != nil && status.TotalSteps != nil {
-		overall := fmt.Sprintf("Overall: %d / %d", *status.CurrentStep, *status.TotalSteps)
+		overall := i18n.Tf("Overall: %d / %d", *status.CurrentStep, *status.TotalSteps)
 		if status.CurrentStepDisplay != nil && *status.CurrentStepDisplay != "" {
-			overall = fmt.Sprintf("Overall: %s (%d / %d)",
+			overall = i18n.Tf("Overall: %s (%d / %d)",
 				*status.CurrentStepDisplay, *status.CurrentStep, *status.TotalSteps)
 		}
 		lines = append(lines, overall)
@@ -449,19 +452,17 @@ func formatScrapeProgress(status *models.ScrapingStatusResponse, scraperName str
 		matched = status.CurrentSystem.Matched
 		skipped = status.CurrentSystem.Skipped
 	}
-	progress := "Records"
-	if status.Paused {
-		progress = "Paused"
-	}
 	switch {
+	case total > 0 && status.Paused:
+		lines = append(lines, i18n.Tf("Paused: %d / %d", processed, total))
 	case total > 0:
-		lines = append(lines, fmt.Sprintf("%s: %d / %d", progress, processed, total))
+		lines = append(lines, i18n.Tf("Records: %d / %d", processed, total))
 	case status.Paused:
-		lines = append(lines, "Paused")
+		lines = append(lines, i18n.T("Paused"))
 	default:
-		lines = append(lines, fmt.Sprintf("Records: %d processed", processed))
+		lines = append(lines, i18n.Tn("Records: %d processed", "Records: %d processed", processed, processed))
 	}
-	lines = append(lines, fmt.Sprintf("Matched: %d  Skipped: %d", matched, skipped))
+	lines = append(lines, i18n.Tf("Matched: %d  Skipped: %d", matched, skipped))
 	return strings.Join(lines, "\n")
 }
 
@@ -509,14 +510,14 @@ func handleMediaManageEscape(
 // toggle is shown only for scrapers that accept it.
 func addScrapeOptionToggles(list *SettingsList, scraper models.ScraperInfo, force, skipImages *bool) {
 	list.AddToggle(
-		"Re-scrape already scraped games",
-		"Include already scraped games",
+		i18n.T("Re-scrape already scraped games"),
+		i18n.T("Include already scraped games"),
 		force,
 		func(_ bool) {})
 	if scraper.SupportsSkipImages {
 		list.AddToggle(
-			"Metadata only (skip art)",
-			"Import metadata without images, videos or manuals",
+			i18n.T("Metadata only (skip art)"),
+			i18n.T("Import metadata without images, videos or manuals"),
 			skipImages,
 			func(_ bool) {})
 	}
@@ -544,7 +545,7 @@ func BuildGenerateDBPage(
 ) {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancel called in goBack
 	frame := NewPageFrame(app).
-		SetTitle("Manage Media")
+		SetTitle(i18n.T("Manage Media"))
 
 	goBack := func() {
 		cancel()
@@ -558,7 +559,7 @@ func BuildGenerateDBPage(
 
 	progressStatusText := tview.NewTextView().
 		SetTextAlign(tview.AlignCenter).
-		SetText("Starting...")
+		SetText(i18n.T("Starting..."))
 
 	completeText := tview.NewTextView().
 		SetTextAlign(tview.AlignCenter)
@@ -654,7 +655,7 @@ func BuildGenerateDBPage(
 
 	progressContent := tview.NewFlex().SetDirection(tview.FlexRow)
 	progressTitle := tview.NewTextView().
-		SetText("Working...").
+		SetText(i18n.T("Working...")).
 		SetTextAlign(tview.AlignCenter)
 	showIndexProgressLayout := func() {
 		progressContent.Clear()
@@ -682,7 +683,7 @@ func BuildGenerateDBPage(
 
 	loadingText := tview.NewTextView().
 		SetTextAlign(tview.AlignCenter).
-		SetText("Loading media status...")
+		SetText(i18n.T("Loading media status..."))
 	loadingContent := tview.NewFlex().SetDirection(tview.FlexRow)
 	loadingContent.AddItem(nil, 0, 1, false)
 	loadingContent.AddItem(loadingText, 1, 0, false)
@@ -705,15 +706,15 @@ func BuildGenerateDBPage(
 	})
 
 	cancelCurrentOperation := func() {
-		ShowConfirmModal(pages, app, "Cancel the current media operation?", func() {
+		ShowConfirmModal(pages, app, i18n.T("Cancel the current media operation?"), func() {
 			operation := getOperation()
 			if operation == "" {
 				frame.FocusButtonBar()
 				return
 			}
 
-			progressStatusText.SetText("Cancelling...")
-			frame.SetHelpText("Cancelling...")
+			progressStatusText.SetText(i18n.T("Cancelling..."))
+			frame.SetHelpText(i18n.T("Cancelling..."))
 			frame.FocusButtonBar()
 
 			go func(operation string) {
@@ -741,9 +742,9 @@ func BuildGenerateDBPage(
 					setCancelled(operation)
 					setOperation("")
 					setProgressVisible(false)
-					completeText.SetText("Media operation cancelled.")
+					completeText.SetText(i18n.T("Media operation cancelled."))
 					statePages.SwitchToPage(mediaManageCompletePage)
-					frame.SetHelpText("Operation cancelled")
+					frame.SetHelpText(i18n.T("Operation cancelled"))
 					frame.SetButtonBar(createCompleteButtonBar())
 					frame.FocusButtonBar()
 				})
@@ -781,8 +782,8 @@ func BuildGenerateDBPage(
 			}
 
 			app.QueueUpdateDraw(func() {
-				progressStatusText.SetText("Resuming...")
-				frame.SetHelpText("Stop current operation")
+				progressStatusText.SetText(i18n.T("Resuming..."))
+				frame.SetHelpText(i18n.T("Stop current operation"))
 				setProgressButtonBar(false)
 			})
 		}(operation)
@@ -790,11 +791,11 @@ func BuildGenerateDBPage(
 	createProgressButtonBar = func(paused bool) *ButtonBar {
 		bar := NewButtonBar(app)
 		if paused {
-			bar.AddButtonWithHelp("Resume", "Continue paused operation", resumeCurrentOperation)
+			bar.AddButtonWithHelp(i18n.T("Resume"), i18n.T("Continue paused operation"), resumeCurrentOperation)
 		} else {
-			bar.AddButtonWithHelp("Cancel", "Stop current operation", cancelCurrentOperation)
+			bar.AddButtonWithHelp(i18n.T("Cancel"), i18n.T("Stop current operation"), cancelCurrentOperation)
 		}
-		bar.AddButtonWithHelp("Back", "Continue in background", showInitial)
+		bar.AddButtonWithHelp(i18n.T("Back"), i18n.T("Continue in background"), showInitial)
 		bar.focusedIndex = 1
 		bar.SetupNavigation(showInitial)
 		bar.SetHelpCallback(func(help string) {
@@ -814,7 +815,7 @@ func BuildGenerateDBPage(
 
 	createCompleteButtonBar = func() *ButtonBar {
 		bar := NewButtonBar(app)
-		bar.AddButton("Done", func() {
+		bar.AddButton(i18n.T("Done"), func() {
 			showInitial()
 		})
 		bar.SetupNavigation(goBack)
@@ -825,11 +826,11 @@ func BuildGenerateDBPage(
 		setProgressVisible(false)
 		initialList.ClearItems()
 
-		dbLabel := "Update index: unavailable"
+		dbLabel := i18n.T("Update index: unavailable")
 		if state.mediaErr == nil {
 			dbLabel = formatDBMenuLabel(&state.media.Database)
 		}
-		scrapeLabel := "Scrape metadata: unavailable"
+		scrapeLabel := i18n.T("Scrape metadata: unavailable")
 		if state.scrapeErr == nil {
 			scrapeLabel = formatScrapeMenuLabel(&state.scrapeStatus)
 		}
@@ -841,13 +842,13 @@ func BuildGenerateDBPage(
 		switch {
 		case state.mediaErr == nil && state.media.Database.Indexing:
 			setOperation(mediaManageIndex)
-			initialList.AddAction(dbLabel, "View index progress", func() {
+			initialList.AddAction(dbLabel, i18n.T("View index progress"), func() {
 				showIndexProgress(state.media.Database)
 			})
 		case state.scrapeErr == nil && state.scrapeStatus.Scraping:
-			initialList.AddAction(mediaIndexBlockedByScrapeLabel(), "Wait for scrape to finish", func() {})
+			initialList.AddAction(mediaIndexBlockedByScrapeLabel(), i18n.T("Wait for scrape to finish"), func() {})
 		default:
-			initialList.AddAction(dbLabel, "Scan media folders", func() {
+			initialList.AddAction(dbLabel, i18n.T("Scan media folders"), func() {
 				startCtx, startCancel := tuiContext()
 				err := startMediaIndex(startCtx, cfg)
 				startCancel()
@@ -859,12 +860,12 @@ func BuildGenerateDBPage(
 				setOperation(mediaManageIndex)
 				setCancelled("")
 				showIndexProgressLayout()
-				progressTitle.SetText("Updating media index...")
+				progressTitle.SetText(i18n.T("Updating media index..."))
 				progressBar.SetProgress(0)
-				progressStatusText.SetText("Starting scan...")
+				progressStatusText.SetText(i18n.T("Starting scan..."))
 				statePages.SwitchToPage(mediaManageProgressPage)
 				setProgressVisible(true)
-				frame.SetHelpText("Stop current operation")
+				frame.SetHelpText(i18n.T("Stop current operation"))
 				setProgressButtonBar(false)
 			})
 		}
@@ -872,15 +873,15 @@ func BuildGenerateDBPage(
 		switch {
 		case state.scrapeErr == nil && state.scrapeStatus.Scraping:
 			setOperation(mediaManageScrape)
-			initialList.AddAction(scrapeLabel, "View scrape progress", func() {
+			initialList.AddAction(scrapeLabel, i18n.T("View scrape progress"), func() {
 				showScrapeProgress(state.scrapeStatus)
 			})
 		case state.mediaErr == nil && state.media.Database.Indexing:
-			initialList.AddAction(mediaScrapeBlockedByIndexLabel(), "Wait for index to finish", func() {})
+			initialList.AddAction(mediaScrapeBlockedByIndexLabel(), i18n.T("Wait for index to finish"), func() {})
 		default:
-			initialList.AddNavAction(scrapeLabel, "Scrape indexed media", showScrapeSetup)
+			initialList.AddNavAction(scrapeLabel, i18n.T("Scrape indexed media"), showScrapeSetup)
 		}
-		initialList.AddAction("Back", "Return to main menu", goBack)
+		initialList.AddAction(i18n.T("Back"), i18n.T("Return to main menu"), goBack)
 		initialList.TriggerInitialHelp()
 	}
 
@@ -900,7 +901,7 @@ func BuildGenerateDBPage(
 			app.QueueUpdateDraw(func() {
 				renderInitial(state)
 				statePages.SwitchToPage(mediaManageInitialPage)
-				frame.SetHelpText("Update index or scrape metadata")
+				frame.SetHelpText(i18n.T("Update index or scrape metadata"))
 				app.SetFocus(initialList.List)
 			})
 		}()
@@ -909,7 +910,8 @@ func BuildGenerateDBPage(
 	refreshScrapeSetup = func() {
 		scrapeSetupList.ClearItems()
 		if len(scrapeState.scrapers) == 0 {
-			scrapeSetupList.AddAction("No scrapers available", "No metadata scrapers are available", func() {})
+			scrapeSetupList.AddAction(i18n.T("No scrapers available"),
+				i18n.T("No metadata scrapers are available"), func() {})
 			scrapeSetupList.TriggerInitialHelp()
 			return
 		}
@@ -924,19 +926,19 @@ func BuildGenerateDBPage(
 		systemsLabel := formatScrapeSystemsLabel(scrapeState.selected, scrapeState.systems)
 
 		scrapeSetupList.AddCycle(
-			"Scraper",
-			"Choose metadata scraper",
+			i18n.T("Scraper"),
+			i18n.T("Choose metadata scraper"),
 			scraperNames,
 			&scrapeState.scraperIndex,
 			func(_ string, _ int) {
 				refreshScrapeSetup()
 			})
 		if len(scrapeState.systems) == 0 {
-			scrapeSetupList.AddAction("Systems: "+systemsLabel, "No supported systems", func() {})
+			scrapeSetupList.AddAction(i18n.Tf("Systems: %s", systemsLabel), i18n.T("No supported systems"), func() {})
 		} else {
 			scrapeSetupList.AddNavAction(
-				"Systems: "+systemsLabel,
-				"Choose systems to scrape",
+				i18n.Tf("Systems: %s", systemsLabel),
+				i18n.T("Choose systems to scrape"),
 				func() {
 					selector := NewSystemSelector(&SystemSelectorConfig{
 						Systems:  scrapeState.systems,
@@ -955,21 +957,21 @@ func BuildGenerateDBPage(
 					})
 					statePages.RemovePage(mediaManageSystemsPage)
 					statePages.AddPage(mediaManageSystemsPage, selector, true, true)
-					frame.SetHelpText("Space selects systems, Esc returns")
+					frame.SetHelpText(i18n.T("Space selects systems, Esc returns"))
 					app.SetFocus(selector)
 				})
 		}
 		addScrapeOptionToggles(scrapeSetupList, scraper, &scrapeState.force, &scrapeState.skipImages)
 		if len(scrapeState.systems) == 0 {
-			scrapeSetupList.AddAction("Start scrape", "No supported systems", func() {})
+			scrapeSetupList.AddAction(i18n.T("Start scrape"), i18n.T("No supported systems"), func() {})
 		} else {
 			scrapeSetupList.AddAction(
-				"Start scrape",
-				"Start metadata scrape",
+				i18n.T("Start scrape"),
+				i18n.T("Start metadata scrape"),
 				startScrapeFromSetup,
 			)
 		}
-		scrapeSetupList.AddBackWithDesc("Return to Manage Media")
+		scrapeSetupList.AddBackWithDesc(i18n.T("Return to Manage Media"))
 		scrapeSetupList.TriggerInitialHelp()
 	}
 
@@ -1012,7 +1014,7 @@ func BuildGenerateDBPage(
 			scrapeState.allSystems = append(scrapeState.allSystems, SystemItem{ID: system.ID, Name: name})
 		}
 
-		frame.SetHelpText("Configure metadata scrape")
+		frame.SetHelpText(i18n.T("Configure metadata scrape"))
 		refreshScrapeSetup()
 		statePages.SwitchToPage(mediaManageSetupPage)
 		frame.SetButtonBar(nil)
@@ -1038,13 +1040,13 @@ func BuildGenerateDBPage(
 		setOperation(mediaManageScrape)
 		setCancelled("")
 		showScrapeProgressLayout()
-		progressTitle.SetText("Starting scrape...")
+		progressTitle.SetText(i18n.T("Starting scrape..."))
 		progressBar.SetProgress(0)
 		systemProgressBar.SetProgress(0)
 		progressStatusText.SetText("")
 		statePages.SwitchToPage(mediaManageProgressPage)
 		setProgressVisible(true)
-		frame.SetHelpText("Stop current operation")
+		frame.SetHelpText(i18n.T("Stop current operation"))
 		setProgressButtonBar(false)
 
 		go func() {
@@ -1062,11 +1064,11 @@ func BuildGenerateDBPage(
 				Scraping:  true,
 			}
 			app.QueueUpdateDraw(func() {
-				progressTitle.SetText("Scraping metadata...")
+				progressTitle.SetText(i18n.T("Scraping metadata..."))
 				progressBar.SetProgress(scrapeOverallProgress(&status))
 				systemProgressBar.SetProgress(scrapeCurrentSystemProgress(&status))
 				progressStatusText.SetText(formatScrapeProgress(&status, scraper.Name))
-				frame.SetHelpText("Stop current operation")
+				frame.SetHelpText(i18n.T("Stop current operation"))
 				setProgressButtonBar(false)
 			})
 		}()
@@ -1075,7 +1077,7 @@ func BuildGenerateDBPage(
 	updateIndexProgress := func(current, total int, status string) {
 		app.QueueUpdateDraw(func() {
 			showIndexProgressLayout()
-			progressTitle.SetText("Updating media index...")
+			progressTitle.SetText(i18n.T("Updating media index..."))
 			progressBar.SetProgress(mediaIndexProgress(current, total))
 			progressStatusText.SetText(status)
 			setProgressButtonBar(false)
@@ -1085,7 +1087,7 @@ func BuildGenerateDBPage(
 	updateScrapeProgress := func(status models.ScrapingStatusResponse) {
 		app.QueueUpdateDraw(func() {
 			showScrapeProgressLayout()
-			progressTitle.SetText("Scraping metadata...")
+			progressTitle.SetText(i18n.T("Scraping metadata..."))
 			progressBar.SetProgress(scrapeOverallProgress(&status))
 			systemProgressBar.SetProgress(scrapeCurrentSystemProgress(&status))
 			scraperName := ""
@@ -1104,7 +1106,7 @@ func BuildGenerateDBPage(
 		setOperation(mediaManageIndex)
 		setCancelled("")
 		showIndexProgressLayout()
-		progressTitle.SetText("Updating media index...")
+		progressTitle.SetText(i18n.T("Updating media index..."))
 		if status.CurrentStep != nil && status.TotalSteps != nil {
 			progressBar.SetProgress(mediaIndexProgress(*status.CurrentStep, *status.TotalSteps))
 		} else {
@@ -1113,11 +1115,11 @@ func BuildGenerateDBPage(
 		if status.CurrentStepDisplay != nil {
 			progressStatusText.SetText(*status.CurrentStepDisplay)
 		} else {
-			progressStatusText.SetText("Updating media index...")
+			progressStatusText.SetText(i18n.T("Updating media index..."))
 		}
 		statePages.SwitchToPage(mediaManageProgressPage)
 		setProgressVisible(true)
-		frame.SetHelpText("Stop current operation")
+		frame.SetHelpText(i18n.T("Stop current operation"))
 		setProgressButtonBar(status.Paused)
 	}
 
@@ -1125,13 +1127,13 @@ func BuildGenerateDBPage(
 		setOperation(mediaManageScrape)
 		setCancelled("")
 		showScrapeProgressLayout()
-		progressTitle.SetText("Scraping metadata...")
+		progressTitle.SetText(i18n.T("Scraping metadata..."))
 		progressBar.SetProgress(scrapeOverallProgress(&status))
 		systemProgressBar.SetProgress(scrapeCurrentSystemProgress(&status))
 		progressStatusText.SetText(formatScrapeProgress(&status, ""))
 		statePages.SwitchToPage(mediaManageProgressPage)
 		setProgressVisible(true)
-		frame.SetHelpText("Stop current operation")
+		frame.SetHelpText(i18n.T("Stop current operation"))
 		setProgressButtonBar(status.Paused)
 	}
 
@@ -1139,9 +1141,10 @@ func BuildGenerateDBPage(
 		setOperation("")
 		app.QueueUpdateDraw(func() {
 			setProgressVisible(false)
-			completeText.SetText(fmt.Sprintf("Database update complete!\n\n%d files processed.", filesFound))
+			completeText.SetText(i18n.Tn("Database update complete!\n\n%d file processed.",
+				"Database update complete!\n\n%d files processed.", filesFound, filesFound))
 			statePages.SwitchToPage(mediaManageCompletePage)
-			frame.SetHelpText("Update finished successfully")
+			frame.SetHelpText(i18n.T("Update finished successfully"))
 			frame.SetButtonBar(createCompleteButtonBar())
 			frame.FocusButtonBar()
 		})
@@ -1151,14 +1154,14 @@ func BuildGenerateDBPage(
 		setOperation("")
 		app.QueueUpdateDraw(func() {
 			setProgressVisible(false)
-			completeText.SetText(fmt.Sprintf(
+			completeText.SetText(i18n.Tf(
 				"Metadata scrape complete!\n\n%d processed, %d matched, %d skipped.",
 				status.Processed,
 				status.Matched,
 				status.Skipped,
 			))
 			statePages.SwitchToPage(mediaManageCompletePage)
-			frame.SetHelpText("Scrape finished successfully")
+			frame.SetHelpText(i18n.T("Scrape finished successfully"))
 			frame.SetButtonBar(createCompleteButtonBar())
 			frame.FocusButtonBar()
 		})

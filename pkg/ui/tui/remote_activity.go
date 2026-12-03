@@ -27,6 +27,7 @@ import (
 	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 )
 
@@ -35,9 +36,9 @@ import (
 // linked account's remote commands have actually done.
 func buildRemoteActivityPage(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
 	loadSettingsPage(pages, app, PageSettingsRemoteActivity,
-		[]string{"Settings", "Online", "Activity"},
-		"Loading remote activity...",
-		"Failed to load remote activity",
+		[]string{i18n.T("Settings"), i18n.T("Online"), i18n.T("Activity")},
+		i18n.T("Loading remote activity..."),
+		i18n.T("Failed to load remote activity"),
 		tuiContext, goBack,
 		func(ctx context.Context) ([]models.RemoteActivityEntry, error) {
 			activity, err := svc.GetRemoteActivity(ctx)
@@ -61,9 +62,9 @@ func renderRemoteActivityPage(
 	entries []models.RemoteActivityEntry,
 	goBack func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Online", "Activity")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Online"), i18n.T("Activity"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	list := tview.NewList()
@@ -77,13 +78,13 @@ func renderRemoteActivityPage(
 		secondary := formatRemoteActivitySecondary(entry)
 		detail := formatRemoteActivityDetail(entry)
 		list.AddItem(mainText, secondary, 0, func() {
-			ShowInfoModal(pages, app, "Remote activity", detail, func() {
+			ShowInfoModal(pages, app, i18n.T("Remote activity"), detail, func() {
 				app.SetFocus(list)
 			})
 		})
 	}
 	if len(entries) == 0 {
-		list.AddItem("(no remote activity yet)", "Nothing has run through Remote control yet", 0, nil)
+		list.AddItem(i18n.T("(no remote activity yet)"), i18n.T("Nothing has run through Remote control yet"), 0, nil)
 	}
 
 	frame.SetContent(list)
@@ -141,16 +142,16 @@ func formatRemoteActivitySecondary(entry *models.RemoteActivityEntry) string {
 
 // formatRemoteActivityDetail renders the full detail modal body for one entry.
 func formatRemoteActivityDetail(entry *models.RemoteActivityEntry) string {
-	detail := "Operation: " + safeRemoteActivityText(entry.OperationType) +
-		"\nFrom: " + formatRemoteActivityOrigin(entry) +
-		"\nWhen: " + formatRemoteActivityTime(entry.CreatedAt)
+	detail := i18n.Tf("Operation: %s", safeRemoteActivityText(entry.OperationType)) +
+		"\n" + i18n.Tf("From: %s", formatRemoteActivityOrigin(entry)) +
+		"\n" + i18n.Tf("When: %s", formatRemoteActivityTime(entry.CreatedAt))
 	outcome := entry.Status
 	if outcome == "" {
 		outcome = entry.State
 	}
-	detail += "\nOutcome: " + safeRemoteActivityText(outcome)
+	detail += "\n" + i18n.Tf("Outcome: %s", safeRemoteActivityText(outcome))
 	if entry.ErrorCode != "" {
-		detail += "\nError: " + safeRemoteActivityText(entry.ErrorCode)
+		detail += "\n" + i18n.Tf("Error: %s", safeRemoteActivityText(entry.ErrorCode))
 	}
 	return detail
 }

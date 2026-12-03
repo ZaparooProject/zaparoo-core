@@ -260,7 +260,7 @@ func TestBuildOnlineSettingsMenu_NotLinkedDisablesFeatures_Integration(t *testin
 	// consent, so the feature rows explain that and ignore activation.
 	runner.SimulateArrowDown()
 	runner.SimulateArrowDown()
-	require.True(t, runner.WaitForText(onlineLinkFirstDesc, uiSettleTimeout))
+	require.True(t, runner.WaitForText(onlineLinkFirstDesc(), uiSettleTimeout))
 	runner.SimulateEnter()
 	runner.SimulateArrowRight()
 	require.True(t, runner.WaitForText("- [ ] Library sync", uiSettleTimeout))

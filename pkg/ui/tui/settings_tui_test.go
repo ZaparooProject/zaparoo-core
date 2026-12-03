@@ -20,8 +20,16 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	testingmocks "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,4 +136,141 @@ func TestPagesToClearOnThemeChange(t *testing.T) {
 		}
 		assert.True(t, found, "pagesToClearOnThemeChange should contain %s", page)
 	}
+}
+
+func TestLanguageDisplayNames(t *testing.T) {
+	t.Parallel()
+
+	names := languageDisplayNames(i18n.Options)
+
+	require.Len(t, names, len(i18n.Options))
+	assert.Equal(t, "English", names[0])
+	for i, option := range i18n.Options {
+		assert.Equal(t, option.Name, names[i])
+	}
+}
+
+func TestLanguageOptionIndex(t *testing.T) {
+	t.Parallel()
+
+	for i, option := range i18n.Options {
+		assert.Equal(t, i, languageOptionIndex(i18n.Options, option.Tag), "tag %s", option.Tag)
+	}
+	assert.Equal(t, 0, languageOptionIndex(i18n.Options, "xx-unknown"))
+	assert.Equal(t, 0, languageOptionIndex(i18n.Options, ""))
+
+	// A language the screen cannot draw is not offered, so a saved one
+	// shows as English.
+	latin := i18n.DrawableOptions(func(r rune) bool { return r <= 0xff })
+	assert.Equal(t, 0, languageOptionIndex(latin, "ja"))
+	assert.NotContains(t, languageDisplayNames(latin), "日本語") //nolint:gosmopolitan // a language's own name
+}
+
+func TestLanguageConfigValue(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, languageConfigValue(i18n.English), "English is stored as the empty default")
+	for _, option := range i18n.Options[1:] {
+		assert.Equal(t, option.Tag, languageConfigValue(option.Tag))
+	}
+}
+
+func TestBuildTUISettingsMenu_RebuildKeepsSelectedRow(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+
+	pages := tview.NewPages()
+	runner.Start(pages)
+	runner.Draw()
+
+	// Changing the language rebuilds the menu on the language row, the
+	// second one.
+	runner.QueueUpdateDraw(func() {
+		buildTUISettingsMenu(pages, runner.App(), testingmocks.NewMockPlatform(), nil, 1)
+	})
+
+	require.True(t, runner.WaitForText("Language of the TUI", uiSettleTimeout),
+		"help should describe the selected language row")
+	list, ok := runner.App().GetFocus().(*tview.List)
+	require.True(t, ok, "the settings list should have focus")
+	assert.Equal(t, 1, list.GetCurrentItem())
+}
+
+//nolint:paralleltest // changes the package language and the TUI config
+func TestBuildTUISettingsMenu_ChangeLanguage(t *testing.T) {
+	originalCfg := config.GetTUIConfig()
+	t.Cleanup(func() {
+		config.SetTUIConfig(originalCfg)
+		i18n.SetLanguage(i18n.English)
+	})
+	config.SetTUIConfig(config.DefaultTUIConfig())
+	i18n.SetLanguage(i18n.English)
+
+	configDir := t.TempDir()
+	mockPlatform := testingmocks.NewMockPlatform()
+	mockPlatform.On("Settings").Return(platforms.Settings{HostManagedPaths: true, ConfigDir: configDir})
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+
+	pages := tview.NewPages()
+	runner.Start(pages)
+	runner.Draw()
+	runner.QueueUpdateDraw(func() {
+		buildTUISettingsMenu(pages, runner.App(), mockPlatform, nil, 1)
+	})
+	require.True(t, runner.WaitForText("Language of the TUI", uiSettleTimeout))
+
+	// English is first and German second, so the next language is German.
+	runner.SimulateArrowRight()
+
+	require.True(t, runner.WaitForText("Sprache der TUI", uiSettleTimeout),
+		"the rebuilt page is in German with the language row still selected")
+	assert.Equal(t, "de", i18n.Language())
+	assert.Equal(t, "de", config.GetTUIConfig().Language)
+	assert.Eventually(t, func() bool {
+		return config.ReadTUILanguage(configDir) == "de"
+	}, uiSettleTimeout, 10*time.Millisecond, "the language is saved to the TUI config file")
+}
+
+//nolint:paralleltest // changes the global theme and the TUI config
+func TestBuildTUISettingsMenu_EnterCyclesTheme(t *testing.T) {
+	originalCfg := config.GetTUIConfig()
+	originalTheme := CurrentTheme().Name
+	t.Cleanup(func() {
+		config.SetTUIConfig(originalCfg)
+		SetCurrentTheme(originalTheme)
+	})
+	config.SetTUIConfig(config.DefaultTUIConfig())
+	require.True(t, SetCurrentTheme(ThemeNames[0]))
+	next := ThemeNames[1%len(ThemeNames)]
+
+	configDir := t.TempDir()
+	mockPlatform := testingmocks.NewMockPlatform()
+	mockPlatform.On("Settings").Return(platforms.Settings{HostManagedPaths: true, ConfigDir: configDir})
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+
+	pages := tview.NewPages()
+	runner.Start(pages)
+	runner.Draw()
+	runner.QueueUpdateDraw(func() {
+		buildTUISettingsMenu(pages, runner.App(), mockPlatform, nil, 0)
+	})
+	require.True(t, runner.WaitForText("Visual theme for the TUI", uiSettleTimeout))
+
+	runner.SimulateEnter()
+
+	assert.Eventually(t, func() bool {
+		return CurrentTheme().Name == next && config.GetTUIConfig().Theme == next
+	}, uiSettleTimeout, 10*time.Millisecond, "Enter moves to the next theme")
+	require.True(t, runner.WaitForText("Visual theme for the TUI", uiSettleTimeout),
+		"the rebuilt page keeps the theme row selected")
+	assert.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(configDir, config.TUIFile)) //nolint:gosec // test temp dir
+		return err == nil && strings.Contains(string(data), next)
+	}, uiSettleTimeout, 10*time.Millisecond, "the theme is saved to the TUI config file")
 }

@@ -41,6 +41,9 @@ type UIChoice struct {
 	Media *UIChoiceMedia `json:"media,omitempty"`
 	ID    string         `json:"id"`
 	Label string         `json:"label"`
+	// Key is the translation key for Label, set only on choices Core writes
+	// itself. Its placeholders come from the event's params.
+	Key string `json:"key,omitempty"`
 	// Current marks the choice standing for what is open now, such as the
 	// playing item of a playlist. Host widgets mark it; API clients get the
 	// initial selection from selectedChoiceId instead.
@@ -55,8 +58,15 @@ type UIEvent struct {
 	Title            string      `json:"title,omitempty"`
 	Message          string      `json:"message,omitempty"`
 	SelectedChoiceID string      `json:"selectedChoiceId,omitempty"`
-	Choices          []UIChoice  `json:"choices,omitempty"`
-	Dismissible      bool        `json:"dismissible"`
+	// TitleKey and MessageKey are translation keys for Title and Message,
+	// set only on events Core raises itself. Params fills their {name}
+	// placeholders and those of choice keys. Title and Message stay the
+	// English text to show when a client has no translation.
+	TitleKey    string            `json:"titleKey,omitempty"`
+	MessageKey  string            `json:"messageKey,omitempty"`
+	Params      map[string]string `json:"params,omitempty"`
+	Choices     []UIChoice        `json:"choices,omitempty"`
+	Dismissible bool              `json:"dismissible"`
 }
 
 type UIResolution struct {

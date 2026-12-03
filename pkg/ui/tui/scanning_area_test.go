@@ -22,6 +22,7 @@ package tui
 import (
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,6 +91,30 @@ func TestWrapText(t *testing.T) {
 			maxWidth: 10,
 			expected: []string{"hello ", "world"},
 		},
+		{
+			name:     "wide characters never split",
+			text:     "日本語", //nolint:gosmopolitan // wide-character test
+			maxWidth: 5,
+			expected: []string{"日本", "語"}, //nolint:gosmopolitan // wide-character test
+		},
+		{
+			name:     "wide characters wrap at space",
+			text:     "日本 語", //nolint:gosmopolitan // wide-character test
+			maxWidth: 4,
+			expected: []string{"日本", "語"}, //nolint:gosmopolitan // wide-character test
+		},
+		{
+			name:     "wide character wider than the line",
+			text:     "日本", //nolint:gosmopolitan // wide-character test
+			maxWidth: 1,
+			expected: []string{"日", "本"}, //nolint:gosmopolitan // wide-character test
+		},
+		{
+			name:     "combining mark stays with its letter",
+			text:     "Cafe\u0301 au lait",
+			maxWidth: 5,
+			expected: []string{"Cafe\u0301", "au", "lait"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -98,6 +123,76 @@ func TestWrapText(t *testing.T) {
 			result := wrapText(tt.text, tt.maxWidth)
 			assert.Equal(t, tt.expected, result)
 		})
+	}
+}
+
+func TestTruncateToWidth(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		text     string
+		expected string
+		maxWidth int
+	}{
+		{name: "fits", text: "hello", maxWidth: 5, expected: "hello"},
+		{name: "cut with ellipsis", text: "hello world", maxWidth: 8, expected: "hello..."},
+		{name: "too narrow for the ellipsis", text: "hello", maxWidth: 3, expected: "hello"},
+		{
+			name:     "wide characters counted as two",
+			text:     "日本語テキスト", //nolint:gosmopolitan // wide-character test
+			maxWidth: 8,
+			expected: "日本...", //nolint:gosmopolitan // wide-character test
+		},
+		{name: "combining mark counted as none", text: "Cafe\u0301", maxWidth: 4, expected: "Cafe\u0301"},
+		{name: "combining mark kept when cut", text: "Cafe\u0301 au lait", maxWidth: 7, expected: "Cafe\u0301..."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, truncateToWidth(tt.text, tt.maxWidth))
+		})
+	}
+}
+
+func TestDrawRunesKeepsCombiningMarks(t *testing.T) {
+	t.Parallel()
+
+	screen := NewTestScreen(t, 10, 1)
+	drawRunes(screen, 0, 0, 10, "Cafe\u0301!", tcell.StyleDefault)
+
+	str, _, _ := screen.Get(3, 0)
+	assert.Equal(t, "e\u0301", str)
+	str, _, _ = screen.Get(4, 0)
+	assert.Equal(t, "!", str)
+}
+
+func TestDrawRunesStopsBeforeSplittingWideCharacter(t *testing.T) {
+	t.Parallel()
+
+	screen := NewTestScreen(t, 10, 1)
+	drawRunes(screen, 0, 0, 3, "日本", tcell.StyleDefault) //nolint:gosmopolitan // wide-character test
+
+	str, _, width := screen.Get(0, 0)
+	assert.Equal(t, "日", str) //nolint:gosmopolitan // wide-character test
+	assert.Equal(t, 2, width)
+	str, _, _ = screen.Get(2, 0)
+	assert.Equal(t, " ", str)
+}
+
+func TestDrawScannedCapsLabelsAtPanelWidth(t *testing.T) {
+	t.Parallel()
+
+	screen := NewTestScreen(t, 10, 3)
+	info := &TokenInfo{Time: "12:00", UID: "ABCD", Value: "Game"}
+	drawScanned(screen, 0, 0, 4, 3, info, CurrentTheme())
+
+	for y := range 3 {
+		for x := 4; x < 10; x++ {
+			str, _, _ := screen.Get(x, y)
+			assert.Equal(t, " ", str, "cell %d,%d is past the panel", x, y)
+		}
 	}
 }
 
@@ -326,4 +421,20 @@ func TestScanningArea_Draw_MultipleReaders_Integration(t *testing.T) {
 
 	// Should show multiple readers message
 	assert.True(t, runner.ContainsText("3 readers"), "Should show plural readers")
+}
+
+func TestScanningArea_Draw_WrapsFooter(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 20, 12)
+	defer runner.Stop()
+
+	sa := NewScanningArea(runner.App())
+	sa.SetReaderInfo(1, "libnfc")
+
+	runner.Start(sa)
+	runner.Draw()
+
+	assert.True(t, runner.ContainsText("Media won't launch"), "footer's first line should show")
+	assert.True(t, runner.ContainsText("when TUI is open"), "footer should wrap instead of being cut off")
 }

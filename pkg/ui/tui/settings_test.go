@@ -2058,3 +2058,222 @@ func TestBackupStatusTextOmitsProtectionWhenAbsent(t *testing.T) {
 	assert.NotContains(t, text, "Recovery points")
 	assert.NotContains(t, text, "Last attempt")
 }
+
+func TestBackupStatusDescription(t *testing.T) {
+	t.Parallel()
+	success := "2026-10-20T03:00:00Z"
+	tests := []struct {
+		status *models.BackupStatusEntry
+		name   string
+		want   string
+	}{
+		{
+			name:   "unavailable",
+			status: &models.BackupStatusEntry{Availability: "unavailable", LastStatus: "success"},
+			want:   "Warp unavailable; restore remains available",
+		},
+		{
+			name:   "one warning",
+			status: &models.BackupStatusEntry{LastStatus: "partial", SkippedFiles: 1},
+			want:   "Completed with 1 warning",
+		},
+		{
+			name:   "several warnings",
+			status: &models.BackupStatusEntry{LastStatus: "partial", SkippedFiles: 3},
+			want:   "Completed with 3 warnings",
+		},
+		{name: "never", status: &models.BackupStatusEntry{LastStatus: "never"}, want: "No successful backup yet"},
+		{name: "no status", status: &models.BackupStatusEntry{}, want: "No successful backup yet"},
+		{
+			name:   "last success",
+			status: &models.BackupStatusEntry{LastStatus: "success", LastSuccessAt: &success},
+			want:   "Last success: 2026-10-20T03:00:00Z",
+		},
+		{name: "status only", status: &models.BackupStatusEntry{LastStatus: "failed"}, want: "Last status: failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, backupStatusDescription(tt.status))
+		})
+	}
+}
+
+func TestBackupStatusTextDetails(t *testing.T) {
+	t.Parallel()
+	checked := "2026-10-20T02:00:00Z"
+	text := backupStatusText(&models.BackupStatusEntry{
+		LastStatus:            "partial",
+		Schedule:              "daily",
+		Availability:          "available",
+		AvailabilityCheckedAt: &checked,
+		LastError:             "disk full",
+		SkippedFiles:          2,
+		Warnings:              []models.BackupWarning{{Path: "saves/a.sav", Reason: "too large"}},
+		Categories: map[string]models.BackupCategoryStatus{
+			"saves":    {Files: 1, Bytes: 10},
+			"settings": {Files: 4, Bytes: 200},
+		},
+	})
+	for _, want := range []string{
+		"Status: partial",
+		"Schedule: daily",
+		"Warp availability: available",
+		"Availability checked: 2026-10-20T02:00:00Z",
+		"Last error: disk full",
+		"Skipped paths: 2",
+		"Warning: saves/a.sav (too large)",
+		"settings: 4 files, 200 bytes",
+		"saves: 1 file, 10 bytes",
+	} {
+		assert.Contains(t, text, want)
+	}
+}
+
+func TestBackupStateLabels(t *testing.T) {
+	t.Parallel()
+	protection := map[string]string{
+		"never":     "Never backed up",
+		"removed":   "Backups removed",
+		"failed":    "Last backup failed",
+		"stale":     "Out of date",
+		"protected": "Protected",
+		"other":     "Unknown",
+	}
+	for state, want := range protection {
+		assert.Equal(t, want, backupProtectionStateLabel(state), state)
+	}
+	attempts := map[string]string{"failed": "Failed", "skipped": "Skipped", "other": "Unknown"}
+	for status, want := range attempts {
+		assert.Equal(t, want, backupAttemptStatusLabel(status), status)
+	}
+}
+
+func TestBuildIgnoreSystemsPage_LoadErrors_Integration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		setup func(*MockSettingsService)
+		name  string
+		want  string
+	}{
+		{
+			name: "settings",
+			setup: func(m *MockSettingsService) {
+				m.SetupGetSettingsError(errors.New("settings failed"))
+			},
+			want: "Failed to load settings",
+		},
+		{
+			name: "systems",
+			setup: func(m *MockSettingsService) {
+				m.SetupGetSettings(defaultTestSettings())
+				m.SetupGetSystemsError(errors.New("systems failed"))
+			},
+			want: "Failed to load systems list",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			runner := NewTestAppRunner(t, 80, 25)
+			defer runner.Stop()
+			pages := tview.NewPages()
+			mockSvc := NewMockSettingsService()
+			tt.setup(mockSvc)
+
+			runner.Start(pages)
+			runner.QueueUpdateDraw(func() {
+				buildIgnoreSystemsPage(mockSvc, pages, runner.App())
+			})
+			require.True(t, runner.WaitForText(tt.want, uiSettleTimeout))
+		})
+	}
+}
+
+func TestBuildIgnoreSystemsPage_CountsSelectionAndReportsSaveError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	settings := defaultTestSettings()
+	settings.ReadersScanIgnoreSystem = []string{"snes"}
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettings(settings)
+	mockSvc.SetupGetSystems(defaultTestSystems())
+	mockSvc.SetupUpdateSettingsError(errors.New("save failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildIgnoreSystemsPage(mockSvc, pages, runner.App())
+	})
+	require.True(t, runner.WaitForText("Done (1)", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("[*] Super Nintendo"))
+
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Done (2)", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("[*] Nintendo Entertainment System"))
+
+	runner.SimulateTab()
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Failed to save ignored systems", uiSettleTimeout))
+	params := mockSvc.UpdateSettingsParams()
+	require.Len(t, params, 1)
+	require.NotNil(t, params[0].ReadersScanIgnoreSystem)
+	assert.Equal(t, []string{"nes", "snes"}, *params[0].ReadersScanIgnoreSystem)
+}
+
+func TestBuildReaderListPage_LoadError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettingsError(errors.New("settings failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildReaderListPage(nil, mockSvc, pages, runner.App(), nil)
+	})
+	require.True(t, runner.WaitForText("Failed to load reader list", uiSettleTimeout))
+}
+
+func TestBuildReaderListPage_ShowsReadersAndKeepsThemOnDeleteError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	disabled := false
+	settings := defaultTestSettings()
+	settings.ReadersConnect = []models.ReaderConnection{
+		{Driver: "pn532", Path: "/dev/ttyUSB0", IDSource: "uid"},
+		{Driver: "acr122", Enabled: &disabled},
+	}
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettings(settings)
+	mockSvc.SetupUpdateSettingsError(errors.New("save failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildReaderListPage(nil, mockSvc, pages, runner.App(), nil)
+	})
+	require.True(t, runner.WaitForText("pn532:/dev/ttyUSB0", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("ID Source: uid"))
+	assert.True(t, runner.ContainsText("acr122 (disabled)"))
+
+	runner.SimulateTab()
+	runner.SimulateArrowRight()
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Delete reader pn532:/dev/ttyUSB0?", uiSettleTimeout))
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Failed to delete reader", uiSettleTimeout))
+
+	params := mockSvc.UpdateSettingsParams()
+	require.Len(t, params, 1)
+	require.NotNil(t, params[0].ReadersConnect)
+	assert.Equal(t, []models.ReaderConnection{{Driver: "acr122", Enabled: &disabled}}, *params[0].ReadersConnect)
+}

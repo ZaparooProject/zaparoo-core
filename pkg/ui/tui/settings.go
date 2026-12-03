@@ -32,6 +32,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -47,18 +48,27 @@ type remoteBackupSource struct {
 	Backups []RemoteBackupItem
 }
 
-// backupCategoryOrder and backupCategoryLabels define the display order and
-// names for backup categories across list, detail, and confirmation views.
-var (
-	backupCategoryOrder  = []string{"zaparoo", "settings", "inputs", "saves", "savestates"}
-	backupCategoryLabels = map[string]string{
-		"zaparoo":    "Zaparoo",
-		"settings":   "Settings",
-		"inputs":     "Inputs",
-		"saves":      "Saves",
-		"savestates": "Save states",
+// backupCategoryOrder defines the display order for backup categories across
+// list, detail, and confirmation views.
+var backupCategoryOrder = []string{"zaparoo", "settings", "inputs", "saves", "savestates"}
+
+// backupCategoryLabel names a backup category for display.
+func backupCategoryLabel(category string) string {
+	switch category {
+	case "zaparoo":
+		return "Zaparoo"
+	case "settings":
+		return i18n.T("Settings")
+	case "inputs":
+		return i18n.T("Inputs")
+	case "saves":
+		return i18n.T("Saves")
+	case "savestates":
+		return i18n.T("Save states")
+	default:
+		return category
 	}
-)
+}
 
 // BuildSettingsMainMenu creates the top-level settings menu: device, data and
 // connection pages in the left column, system pages in the right.
@@ -88,7 +98,7 @@ func BuildSettingsMainMenuWithService(
 ) {
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings")
+		SetTitle(i18n.T("Settings"))
 
 	goBack := func() {
 		if rebuildMainPage != nil {
@@ -101,7 +111,7 @@ func BuildSettingsMainMenuWithService(
 
 	// Create button bar
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -123,49 +133,49 @@ func BuildSettingsMainMenuWithService(
 		BuildSettingsMainMenuWithService(cfg, svc, pages, app, pl, rebuildMainPage, logDestPath, logDestName)
 	}
 
-	left.AddHeader("Device").
-		AddNavAction("Readers", "Reader connections and scanning", func() {
+	left.AddHeader(i18n.T("Device")).
+		AddNavAction(i18n.T("Readers"), i18n.T("Reader connections and scanning"), func() {
 			buildReadersSettingsMenu(cfg, svc, pages, app, pl)
 		}).
-		AddNavAction("Audio", "Sound and feedback settings", func() {
+		AddNavAction(i18n.T("Audio"), i18n.T("Sound and feedback settings"), func() {
 			buildAudioSettingsMenu(svc, pages, app)
 		}).
-		AddNavAction("Profiles", "Profile-wide launch behavior", func() {
+		AddNavAction(i18n.T("Profiles"), i18n.T("Profile-wide launch behavior"), func() {
 			buildProfilesSettingsMenu(svc, pages, app)
 		}).
-		AddNavAction("Kiosk mode", "Lock this device for kids or for public use", func() {
+		AddNavAction(i18n.T("Kiosk mode"), i18n.T("Lock this device for kids or for public use"), func() {
 			buildKioskSettingsMenu(svc, pages, app, rebuildMainPage)
 		}).
-		AddNavAction("TUI", "Theme and display preferences", func() {
-			buildTUISettingsMenu(pages, app, pl, rebuildSettingsMain)
+		AddNavAction(i18n.T("TUI"), i18n.T("Theme and display preferences"), func() {
+			buildTUISettingsMenu(pages, app, pl, rebuildSettingsMain, 0)
 		}).
-		AddHeader("Data & connections").
-		AddNavAction("Backup", "Back up and restore this device", func() {
+		AddHeader(i18n.T("Data & connections")).
+		AddNavAction(i18n.T("Backup"), i18n.T("Back up and restore this device"), func() {
 			buildBackupSettingsMenu(svc, pages, app, func() { pages.SwitchToPage(PageSettingsMain) })
 		}).
-		AddNavAction("Clients", "Pair and revoke client devices", func() {
+		AddNavAction(i18n.T("Clients"), i18n.T("Pair and revoke client devices"), func() {
 			BuildClientsPage(svc, pages, app)
 		}).
-		AddNavAction("Online", "Zaparoo Online account and cloud features", func() {
+		AddNavAction(i18n.T("Online"), i18n.T("Zaparoo Online account and cloud features"), func() {
 			buildOnlineSettingsMenu(svc, pages, app, func() { pages.SwitchToPage(PageSettingsMain) })
 		}).
-		AddNavAction("Media servers", "Link Plex, Jellyfin and RomM servers", func() {
+		AddNavAction(i18n.T("Media servers"), i18n.T("Link Plex, Jellyfin and RomM servers"), func() {
 			buildMediaServersMenu(svc, pages, app, func() { pages.SwitchToPage(PageSettingsMain) })
 		})
 
-	right.AddHeader("System").
-		AddNavAction("Advanced", "Debug and system options", func() {
+	right.AddHeader(i18n.T("System")).
+		AddNavAction(i18n.T("Advanced"), i18n.T("Debug and system options"), func() {
 			buildAdvancedSettingsMenu(svc, pages, app)
 		}).
-		AddNavAction("Logs", "View and export log files", func() {
+		AddNavAction(i18n.T("Logs"), i18n.T("View and export log files"), func() {
 			BuildExportLogModal(pages, app, pl, logDestPath, logDestName, func() {
 				pages.SwitchToPage(PageSettingsMain)
 			})
 		}).
-		AddNavAction("Credits", "Contributors and third-party software", func() {
+		AddNavAction(i18n.T("Credits"), i18n.T("Contributors and third-party software"), func() {
 			buildCreditsPage(pages, app)
 		}).
-		AddNavAction("About", "Version and license", func() {
+		AddNavAction(i18n.T("About"), i18n.T("Version and license"), func() {
 			buildAboutPage(pages, app)
 		})
 
@@ -181,7 +191,7 @@ func buildProfilesSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 	settings, err := svc.GetSettings(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load profile settings", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load profile settings"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -190,17 +200,17 @@ func buildProfilesSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 	profiles, err := svc.GetProfiles(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load profiles", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load profiles"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
 	}
 
-	frame := NewPageFrame(app).SetTitle("Settings", "Profiles")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Profiles"))
 	goBack := func() { pages.SwitchToPage(PageSettingsMain) }
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -211,8 +221,8 @@ func buildProfilesSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 			frame.SetHelpText(help)
 		})
 	menu.AddToggle(
-		"Require profile for launch",
-		"Block launches until a profile is active; switch cards still work",
+		i18n.T("Require profile for launch"),
+		i18n.T("Block launches until a profile is active; switch cards still work"),
 		&requireForLaunch,
 		func(value bool) {
 			restore := func() {
@@ -228,7 +238,7 @@ func buildProfilesSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 				cancel()
 				if err != nil {
 					restore()
-					ShowErrorModal(pages, app, "Failed to save profile settings", func() {
+					ShowErrorModal(pages, app, i18n.T("Failed to save profile settings"), func() {
 						app.SetFocus(menu.List)
 					})
 					return
@@ -251,7 +261,7 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 	settings, err := svc.GetSettings(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching settings")
-		ShowErrorModal(pages, app, "Failed to load audio settings", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load audio settings"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -259,7 +269,7 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Audio")
+		SetTitle(i18n.T("Settings"), i18n.T("Audio"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageSettingsMain)
@@ -268,7 +278,7 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 
 	// Create button bar
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -282,7 +292,8 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 			frame.SetHelpText(desc)
 		})
 
-	menu.AddToggle("Audio feedback on scan", "Play sound when token is scanned", &audioFeedback, func(value bool) {
+	audioDesc := i18n.T("Play sound when token is scanned")
+	menu.AddToggle(i18n.T("Audio feedback on scan"), audioDesc, &audioFeedback, func(value bool) {
 		ctx, cancel := tuiContext()
 		defer cancel()
 		err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{
@@ -290,7 +301,7 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating audio feedback")
-			ShowErrorModal(pages, app, "Failed to save audio settings", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save audio settings"), func() {
 				app.SetFocus(menu.List)
 			})
 		}
@@ -308,7 +319,8 @@ func buildAudioSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.
 func exitDelayLabels() []string {
 	labels := make([]string, len(ExitDelayOptions))
 	for i, opt := range ExitDelayOptions {
-		labels[i] = opt.Label
+		seconds := int(opt.Value)
+		labels[i] = i18n.Tn("%d second", "%d seconds", seconds, seconds)
 	}
 	return labels
 }
@@ -336,7 +348,7 @@ func buildReadersSettingsMenu(
 	settings, err := svc.GetSettings(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching settings")
-		ShowErrorModal(pages, app, "Failed to load reader settings", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load reader settings"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -344,7 +356,7 @@ func buildReadersSettingsMenu(
 
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Readers")
+		SetTitle(i18n.T("Settings"), i18n.T("Readers"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageSettingsMain)
@@ -353,13 +365,14 @@ func buildReadersSettingsMenu(
 
 	// Create button bar
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	autoDetect := settings.ReadersAutoDetect
 
-	scanModeOptions := []string{"Tap", "Hold"}
+	scanModeOptions := []string{i18n.T("Tap"), i18n.T("Hold")}
+	scanModeValues := []string{config.ScanModeTap, config.ScanModeHold}
 	scanModeIndex := 0
 	if settings.ReadersScanMode == config.ScanModeHold {
 		scanModeIndex = 1
@@ -375,7 +388,8 @@ func buildReadersSettingsMenu(
 			frame.SetHelpText(desc)
 		})
 
-	menu.AddToggle("Auto-detect readers", "Automatically find connected readers", &autoDetect, func(value bool) {
+	autoDetectDesc := i18n.T("Automatically find connected readers")
+	menu.AddToggle(i18n.T("Auto-detect readers"), autoDetectDesc, &autoDetect, func(value bool) {
 		ctx, cancel := tuiContext()
 		defer cancel()
 		err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{
@@ -383,16 +397,16 @@ func buildReadersSettingsMenu(
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating auto-detect")
-			ShowErrorModal(pages, app, "Failed to save auto-detect setting", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save auto-detect setting"), func() {
 				app.SetFocus(menu.List)
 			})
 		}
 	})
 
 	scanModeIdx := menu.GetItemCount()
-	scanModeDesc := "Tap: tap to launch, Hold: exits when removed"
-	menu.AddCycle("Scan mode", scanModeDesc, scanModeOptions, &scanModeIndex, func(option string, _ int) {
-		mode := strings.ToLower(option)
+	scanModeDesc := i18n.T("Tap: tap to launch, Hold: exits when removed")
+	menu.AddCycle(i18n.T("Scan mode"), scanModeDesc, scanModeOptions, &scanModeIndex, func(_ string, idx int) {
+		mode := scanModeValues[idx]
 		ctx, cancel := tuiContext()
 		defer cancel()
 		err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{
@@ -400,16 +414,16 @@ func buildReadersSettingsMenu(
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating scan mode")
-			ShowErrorModal(pages, app, "Failed to save scan mode", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save scan mode"), func() {
 				app.SetFocus(menu.List)
 			})
 		}
 	})
 
 	exitDelayIdx := menu.GetItemCount()
-	exitDelayDesc := "Time to wait before exiting in Hold mode"
+	exitDelayDesc := i18n.T("Time to wait before exiting in Hold mode")
 	exitLabels := exitDelayLabels()
-	menu.AddCycle("Exit delay", exitDelayDesc, exitLabels, &exitDelayIndex, func(_ string, idx int) {
+	menu.AddCycle(i18n.T("Exit delay"), exitDelayDesc, exitLabels, &exitDelayIndex, func(_ string, idx int) {
 		delayF := ExitDelayOptions[idx].Value
 		ctx, cancel := tuiContext()
 		defer cancel()
@@ -418,20 +432,20 @@ func buildReadersSettingsMenu(
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating exit delay")
-			ShowErrorModal(pages, app, "Failed to save exit delay", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save exit delay"), func() {
 				app.SetFocus(menu.List)
 			})
 		}
 	})
 
-	menu.AddNavAction("Manage readers", "Add, edit, or remove manual reader connections", func() {
+	menu.AddNavAction(i18n.T("Manage readers"), i18n.T("Add, edit, or remove manual reader connections"), func() {
 		buildReaderListPage(cfg, svc, pages, app, pl)
 	})
 
 	cycleIndices := map[int]func(delta int){
 		scanModeIdx: func(delta int) {
 			scanModeIndex = (scanModeIndex + delta + len(scanModeOptions)) % len(scanModeOptions)
-			mode := strings.ToLower(scanModeOptions[scanModeIndex])
+			mode := scanModeValues[scanModeIndex]
 			ctx, cancel := tuiContext()
 			defer cancel()
 			err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{
@@ -439,7 +453,7 @@ func buildReadersSettingsMenu(
 			})
 			if err != nil {
 				log.Warn().Err(err).Msg("error updating scan mode")
-				ShowErrorModal(pages, app, "Failed to save scan mode", func() {
+				ShowErrorModal(pages, app, i18n.T("Failed to save scan mode"), func() {
 					app.SetFocus(menu.List)
 				})
 			}
@@ -455,7 +469,7 @@ func buildReadersSettingsMenu(
 			})
 			if err != nil {
 				log.Warn().Err(err).Msg("error updating exit delay")
-				ShowErrorModal(pages, app, "Failed to save exit delay", func() {
+				ShowErrorModal(pages, app, i18n.T("Failed to save exit delay"), func() {
 					app.SetFocus(menu.List)
 				})
 			}
@@ -478,9 +492,9 @@ func buildReadersSettingsMenu(
 // the page returns to wherever it was opened from.
 func buildBackupSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
 	loadSettingsPage(pages, app, PageSettingsBackup,
-		[]string{"Settings", "Backup"},
-		"Loading backup status...",
-		"Failed to load backup status",
+		[]string{i18n.T("Settings"), i18n.T("Backup")},
+		i18n.T("Loading backup status..."),
+		i18n.T("Failed to load backup status"),
 		tuiContext, goBack,
 		func(ctx context.Context) (*models.BackupStatusResponse, error) {
 			status, err := svc.GetBackupStatus(ctx)
@@ -505,9 +519,9 @@ func renderBackupSettingsMenu(
 	status *models.BackupStatusResponse,
 	goBack func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Backup")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Backup"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	menu := NewSettingsList(pages, PageSettingsMain).SetRebuildPrevious(goBack)
@@ -517,47 +531,48 @@ func renderBackupSettingsMenu(
 	rebuild := func() { buildBackupSettingsMenu(svc, pages, app, goBack) }
 
 	if status.ActiveOperation != "" {
-		description := "Backup service is busy"
+		description := i18n.T("Backup service is busy")
 		if status.ActiveSince != nil {
-			description += " since " + *status.ActiveSince
+			description = i18n.Tf("Backup service is busy since %s", *status.ActiveSince)
 		}
-		menu.AddNavAction("Active operation", description, func() {
+		menu.AddNavAction(i18n.T("Active operation"), description, func() {
 			ShowInfoModal(
-				pages, app, "Backup in progress", status.ActiveOperation+" is currently running.",
+				pages, app, i18n.T("Backup in progress"), i18n.Tf("%s is currently running.", status.ActiveOperation),
 				func() { app.SetFocus(menu.List) },
 			)
 		})
 	}
 
-	menu.AddHeader("Local")
-	menu.AddNavAction("Back up now", "Create a portable local backup ZIP", func() {
+	menu.AddHeader(i18n.T("Local"))
+	menu.AddNavAction(i18n.T("Back up now"), i18n.T("Create a portable local backup ZIP"), func() {
 		runBackupAction(
 			pages,
 			app,
 			menu.List,
-			"Creating backup",
-			"Creating local backup ZIP...",
+			i18n.T("Creating backup"),
+			i18n.T("Creating local backup ZIP..."),
 			func(ctx context.Context) (string, error) {
 				name, backupErr := svc.CreateBackup(ctx)
 				if backupErr != nil {
 					return "", fmt.Errorf("create local backup: %w", backupErr)
 				}
-				return backupLabelFromName("Local backup", name), nil
+				return backupLabelFromName(name), nil
 			},
 			func(label string) {
-				ShowInfoModal(pages, app, "Backup created", label, rebuild)
+				ShowInfoModal(pages, app, i18n.T("Backup created"), label, rebuild)
 			},
 		)
 	})
-	menu.AddNavAction("View backups", backupStatusDescription(&status.Local), func() {
+	menu.AddNavAction(i18n.T("View backups"), backupStatusDescription(&status.Local), func() {
 		buildBackupListPage(svc, pages, app, rebuild)
 	})
 
-	menu.AddHeader("Cloud")
+	menu.AddHeader(i18n.T("Cloud"))
 	if status.Remote.Linked {
 		addCloudBackupItems(svc, pages, app, menu, status, rebuild)
 	} else {
-		menu.AddNavAction("Link account", "Link a Zaparoo Online account to enable cloud backup", func() {
+		linkDesc := i18n.T("Link a Zaparoo Online account to enable cloud backup")
+		menu.AddNavAction(i18n.T("Link account"), linkDesc, func() {
 			buildOnlineSettingsMenu(svc, pages, app, rebuild)
 		})
 	}
@@ -580,7 +595,7 @@ func addAutoBackupToggle(
 	refocus func(),
 ) {
 	autoBackup := status.Remote.AutoBackup == nil || *status.Remote.AutoBackup
-	menu.AddToggle("Auto Backup", description, &autoBackup, func(value bool) {
+	menu.AddToggle(i18n.T("Auto Backup"), description, &autoBackup, func(value bool) {
 		ctx, cancel := tuiContext()
 		defer cancel()
 		err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{BackupRemoteAutoBackup: &value})
@@ -588,7 +603,7 @@ func addAutoBackupToggle(
 			autoBackup = !value
 			menu.Redraw()
 			log.Warn().Err(err).Msg("error updating auto backup setting")
-			ShowErrorModal(pages, app, "Failed to save auto backup setting", refocus)
+			ShowErrorModal(pages, app, i18n.T("Failed to save auto backup setting"), refocus)
 		}
 	})
 }
@@ -605,7 +620,7 @@ func addCloudBackupItems(
 ) {
 	enabled := status.Remote.Enabled
 	menu.AddToggle(
-		"Automatic backup", "Back up this device to the cloud on a schedule", &enabled,
+		i18n.T("Automatic backup"), i18n.T("Back up this device to the cloud on a schedule"), &enabled,
 		func(value bool) {
 			ctx, cancel := tuiContext()
 			defer cancel()
@@ -615,14 +630,15 @@ func addCloudBackupItems(
 				menu.refreshAllItems(menu.GetCurrentItem())
 				log.Warn().Err(err).Msg("error updating cloud backup setting")
 				ShowErrorModal(
-					pages, app, "Failed to save cloud backup setting", func() { app.SetFocus(menu.List) },
+					pages, app, i18n.T("Failed to save cloud backup setting"), func() { app.SetFocus(menu.List) },
 				)
 			}
 		},
 	)
-	scheduleOptions := []string{"daily", "weekly", "manual"}
+	scheduleValues := []string{"daily", "weekly", "manual"}
+	scheduleOptions := []string{i18n.T("daily"), i18n.T("weekly"), i18n.T("manual")}
 	scheduleIndex := 0
-	for i, option := range scheduleOptions {
+	for i, option := range scheduleValues {
 		if option == status.Remote.Schedule {
 			scheduleIndex = i
 			break
@@ -631,11 +647,12 @@ func addCloudBackupItems(
 	savedScheduleIndex := scheduleIndex
 	autoBackupIndex := -1
 	menu.AddCycle(
-		"Schedule",
-		"How often automatic cloud backup runs",
+		i18n.T("Schedule"),
+		i18n.T("How often automatic cloud backup runs"),
 		scheduleOptions,
 		&scheduleIndex,
-		func(value string, index int) {
+		func(_ string, index int) {
+			value := scheduleValues[index]
 			ctx, cancel := tuiContext()
 			defer cancel()
 			err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{BackupRemoteSchedule: &value})
@@ -643,7 +660,7 @@ func addCloudBackupItems(
 				scheduleIndex = savedScheduleIndex
 				menu.Redraw()
 				log.Warn().Err(err).Msg("error updating cloud backup schedule")
-				ShowErrorModal(pages, app, "Failed to save cloud backup schedule", func() {
+				ShowErrorModal(pages, app, i18n.T("Failed to save cloud backup schedule"), func() {
 					app.SetFocus(menu.List)
 				})
 				return
@@ -653,22 +670,22 @@ func addCloudBackupItems(
 		},
 	)
 	autoBackupIndex = menu.GetItemCount()
-	addAutoBackupToggle(svc, pages, app, menu, status, autoBackupDescription, func() { app.SetFocus(menu.List) })
+	addAutoBackupToggle(svc, pages, app, menu, status, autoBackupDescription(), func() { app.SetFocus(menu.List) })
 	menu.SetLastItemDisabled(status.Remote.Schedule == config.BackupRemoteScheduleManual)
-	cloudUploadDescription := "Upload a backup of this device to the cloud"
+	cloudUploadDescription := i18n.T("Upload a backup of this device to the cloud")
 	if status.Remote.Availability == "unavailable" {
-		cloudUploadDescription = "Warp is required to create cloud backups"
+		cloudUploadDescription = i18n.T("Warp is required to create cloud backups")
 	}
 	// The cached availability is a display hint only: the upload itself does
 	// a fresh subscription check server-side, so a just-activated Warp
 	// subscription works immediately instead of waiting out the cache TTL.
-	menu.AddNavAction("Back up now", cloudUploadDescription, func() {
+	menu.AddNavAction(i18n.T("Back up now"), cloudUploadDescription, func() {
 		runBackupAction(
 			pages,
 			app,
 			menu.List,
-			"Creating cloud backup",
-			"Uploading backup to the cloud...",
+			i18n.T("Creating cloud backup"),
+			i18n.T("Uploading backup to the cloud..."),
 			func(ctx context.Context) (string, error) {
 				run, backupErr := svc.RunRemoteBackup(ctx)
 				if backupErr != nil {
@@ -677,15 +694,15 @@ func addCloudBackupItems(
 				return remoteBackupRunLabel(run), nil
 			},
 			func(label string) {
-				ShowInfoModal(pages, app, "Cloud backup", label, rebuild)
+				ShowInfoModal(pages, app, i18n.T("Cloud backup"), label, rebuild)
 			},
 		)
 	})
-	menu.AddNavAction("View backups", "List and restore cloud backup snapshots", func() {
+	menu.AddNavAction(i18n.T("View backups"), i18n.T("List and restore cloud backup snapshots"), func() {
 		buildRemoteBackupListPage(svc, pages, app, rebuild)
 	})
-	menu.AddNavAction("Status", backupStatusDescription(&status.Remote), func() {
-		ShowInfoModal(pages, app, "Cloud backup", backupStatusText(&status.Remote), func() {
+	menu.AddNavAction(i18n.T("Status"), backupStatusDescription(&status.Remote), func() {
+		ShowInfoModal(pages, app, i18n.T("Cloud backup"), backupStatusText(&status.Remote), func() {
 			app.SetFocus(menu.List)
 		})
 	})
@@ -704,33 +721,33 @@ func backupActionErrorText(title string, err error) string {
 	var guidance string
 	switch {
 	case strings.Contains(message, "backup operation ") && strings.Contains(message, " has been running since "):
-		guidance = "Another backup or restore is already running. Wait for it to finish, then try again."
+		guidance = i18n.T("Another backup or restore is already running. Wait for it to finish, then try again.")
 	case strings.Contains(message, "cannot restore backup while media is active"):
-		guidance = "Stop active media before restoring this backup."
+		guidance = i18n.T("Stop active media before restoring this backup.")
 	case strings.Contains(message, "zaparoo is busy with another request or a media launch"):
-		guidance = "Something else was using Zaparoo. Wait a moment, then try restoring again."
+		guidance = i18n.T("Something else was using Zaparoo. Wait a moment, then try restoring again.")
 	case strings.Contains(message, "until zaparoo restarts to finish the previous restore"):
-		guidance = "Restart Zaparoo Core before starting another backup or restore operation."
+		guidance = i18n.T("Restart Zaparoo Core before starting another backup or restore operation.")
 	case strings.Contains(message, "cannot restore backup while media is launching") ||
 		strings.Contains(message, "media launch is in progress"):
-		guidance = "Wait for media launch to finish, then try restoring again."
+		guidance = i18n.T("Wait for media launch to finish, then try restoring again.")
 	case strings.Contains(message, "remote backup is not available for this account"):
-		guidance = "Cloud backup requires an active Zaparoo Warp subscription."
+		guidance = i18n.T("Cloud backup requires an active Zaparoo Warp subscription.")
 	case strings.Contains(message, "backup restore rollback requires recovery") ||
 		strings.Contains(message, "pending backup restore transaction exists"):
-		guidance = "Restart Zaparoo Core to complete restore recovery, then try again."
+		guidance = i18n.T("Restart Zaparoo Core to complete restore recovery, then try again.")
 	case strings.Contains(message, "backup restore restart is pending"):
-		guidance = "Restart Zaparoo Core before starting another backup or restore operation."
+		guidance = i18n.T("Restart Zaparoo Core before starting another backup or restore operation.")
 	case strings.Contains(message, "remote backup rate limited"):
-		guidance = "A backup was uploaded recently. Wait a few minutes, then try again."
+		guidance = i18n.T("A backup was uploaded recently. Wait a few minutes, then try again.")
 	case strings.Contains(message, "remote backup is unlinked") || strings.Contains(message, "device not linked"):
-		guidance = "Relink this device to Zaparoo Online, then try again."
+		guidance = i18n.T("Relink this device to Zaparoo Online, then try again.")
 	case strings.Contains(message, "insufficient disk space"):
-		guidance = "Free storage space on this device, then try again."
+		guidance = i18n.T("Free storage space on this device, then try again.")
 	default:
-		guidance = "Check Core logs for details, then try again."
+		guidance = i18n.T("Check Core logs for details, then try again.")
 	}
-	return title + " failed.\n\n" + guidance
+	return i18n.Tf("%s failed.\n\n%s", title, guidance)
 }
 
 func runBackupAction(
@@ -795,7 +812,7 @@ func runBackupAction(
 }
 
 func backupProgressText(message string, started time.Time) string {
-	return fmt.Sprintf(
+	return i18n.Tf(
 		"%s\n\nElapsed: %s\n\nTime depends on save data size.",
 		message,
 		time.Since(started).Round(time.Second),
@@ -819,7 +836,7 @@ type authLinkRequest struct {
 // rebuilds the caller's menu when the flow ends, whatever the outcome.
 func startAuthLinkFlow(svc SettingsService, pages *tview.Pages, app *tview.Application, onDone func()) {
 	runAuthLinkFlow(svc, pages, app, &authLinkRequest{
-		title:      "Link with Zaparoo Online",
+		title:      i18n.T("Link with Zaparoo Online"),
 		onApproved: showLinkedDialog,
 	}, onDone)
 }
@@ -841,10 +858,10 @@ func runAuthLinkFlow(
 	// answer. These are only touched on the UI goroutine.
 	var started, dismissed bool
 	dialog := NewDialog().
-		SetText("Starting link...").
+		SetText(i18n.T("Starting link...")).
 		SetTextAlign(tview.AlignLeft).
 		SetTitle(req.title).
-		AddButtons([]string{"Cancel"})
+		AddButtons([]string{i18n.T("Cancel")})
 	dialog.SetDoneFunc(func(_ int) {
 		if dismissed {
 			return
@@ -876,9 +893,9 @@ func runAuthLinkFlow(
 				dismissed = true
 				closeModal()
 				log.Warn().Err(err).Str("provider", req.provider).Msg("error starting device link")
-				message := "Failed to start device linking"
+				message := i18n.T("Failed to start device linking")
 				if rpcErr, ok := errors.AsType[*client.RPCError](err); ok && req.provider != "" {
-					message = "Failed to start linking: " + rpcErr.Message
+					message = i18n.Tf("Failed to start linking: %s", rpcErr.Message)
 				}
 				ShowErrorModal(pages, app, message, onDone)
 				return
@@ -909,10 +926,8 @@ func authLinkMessage(verificationURL, userCode string) string {
 	accent := colorToHex(t.LabelColor)
 	dim := colorToHex(t.SecondaryTextColor)
 	displayURL := strings.TrimPrefix(strings.TrimPrefix(verificationURL, "https://"), "http://")
-	return fmt.Sprintf(
-		"On your phone or computer, open:\n  [%s::b]%s[-::-]\n\n"+
-			"and enter this code:\n  [%s::b]%s[-::-]\n\n"+
-			"[%s]Waiting for approval...[-::-]",
+	return i18n.Tf(
+		"On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]", //nolint:revive // a msgid must be a single literal
 		accent, displayURL, accent, userCode, dim,
 	)
 }
@@ -957,7 +972,7 @@ func pollAuthLinkStatus(
 		default:
 			reason := status.Error
 			if reason == "" {
-				reason = "Device linking did not complete."
+				reason = i18n.T("Device linking did not complete.")
 			}
 			app.QueueUpdateDraw(func() {
 				closeModal()
@@ -975,12 +990,9 @@ const linkedModalPage = "linked_modal"
 // people choose. "Let me choose" (or Escape) changes nothing.
 func showLinkedDialog(svc SettingsService, pages *tview.Pages, app *tview.Application, onDone func()) {
 	dialog := NewDialog().
-		SetText("This device is now linked to Zaparoo Online.\n\n" +
-			"Turn on every online feature now? Each one can be\n" +
-			"switched off on its own from the Online page.\n\n" +
-			"Existing cloud backups are under Settings > Backup.").
-		SetTitle("Device linked").
-		AddButtons([]string{"Turn on everything", "Let me choose"}).
+		SetText(i18n.T("This device is now linked to Zaparoo Online.\n\nTurn on every online feature now? Each one can be\nswitched off on its own from the Online page.\n\nExisting cloud backups are under Settings > Backup.")). //nolint:revive // a msgid must be a single literal
+		SetTitle(i18n.T("Device linked")).
+		AddButtons([]string{i18n.T("Turn on everything"), i18n.T("Let me choose")}).
 		SetDoneFunc(func(buttonIndex int) {
 			pages.HidePage(linkedModalPage)
 			pages.RemovePage(linkedModalPage)
@@ -1000,7 +1012,7 @@ func showLinkedDialog(svc SettingsService, pages *tview.Pages, app *tview.Applic
 			setAllOnlineFeatures(svc, pages, app, onlineFeatures{}, true, warp,
 				func(_ onlineFeatures, err error) {
 					if err != nil {
-						ShowErrorModal(pages, app, "Failed to turn on online features", onDone)
+						ShowErrorModal(pages, app, i18n.T("Failed to turn on online features"), onDone)
 						return
 					}
 					onDone()
@@ -1029,9 +1041,9 @@ func logAuthLinkStatusPollResult(err error, consecutiveFailures int) int {
 
 func buildBackupListPage(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
 	loadSettingsPage(pages, app, PageSettingsBackupList,
-		[]string{"Settings", "Backup", "Local"},
-		"Loading backups...",
-		"Failed to list backups",
+		[]string{i18n.T("Settings"), i18n.T("Backup"), i18n.T("Local")},
+		i18n.T("Loading backups..."),
+		i18n.T("Failed to list backups"),
 		tuiContext, goBack,
 		func(ctx context.Context) ([]map[string]any, error) {
 			backups, err := svc.ListBackups(ctx)
@@ -1053,9 +1065,9 @@ func renderBackupListPage(
 	backups []map[string]any,
 	goBack func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Backup", "Local")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Backup"), i18n.T("Local"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	list := tview.NewList()
@@ -1070,12 +1082,12 @@ func renderBackupListPage(
 		secondary := formatBackupSize(backup, "size")
 		backupName := name
 		backupInfo := backup
-		list.AddItem(backupDisplayLabel("Local backup", name, backupString(backup, "createdAt")), secondary, 0, func() {
+		list.AddItem(backupDisplayLabel(name, backupString(backup, "createdAt")), secondary, 0, func() {
 			showBackupManageModal(svc, pages, app, list, backupInfo, backupName, goBack)
 		})
 	}
 	if len(backups) == 0 {
-		list.AddItem("(no backups found)", "Create a backup first", 0, nil)
+		list.AddItem(i18n.T("(no backups found)"), i18n.T("Create a backup first"), 0, nil)
 	}
 
 	frame.SetContent(list)
@@ -1095,10 +1107,11 @@ func showBackupManageModal(
 	backupName string,
 	onRestored func(),
 ) {
-	label := backupDisplayLabel("Local backup", backupName, backupString(backup, "createdAt"))
-	showBackupModal(pages, app, "Backup details", "Loading backup manifest...", []string{"Back"}, func(_ int) {
-		app.SetFocus(focus)
-	})
+	label := backupDisplayLabel(backupName, backupString(backup, "createdAt"))
+	showBackupModal(
+		pages, app, i18n.T("Backup details"), i18n.T("Loading backup manifest..."), []string{i18n.T("Back")},
+		func(_ int) { app.SetFocus(focus) },
+	)
 
 	go func() {
 		ctx, cancel := backupContext()
@@ -1110,9 +1123,9 @@ func showBackupManageModal(
 				showBackupModal(
 					pages,
 					app,
-					"Backup details",
-					label+"\n\nUnable to read backup manifest.\n\nRestore is disabled for this backup.",
-					[]string{"Back"},
+					i18n.T("Backup details"),
+					i18n.Tf("%s\n\nUnable to read backup manifest.\n\nRestore is disabled for this backup.", label),
+					[]string{i18n.T("Back")},
 					func(_ int) { app.SetFocus(focus) },
 				)
 				return
@@ -1131,13 +1144,13 @@ func showBackupDetailsActions(
 	backupName string,
 	onRestored func(),
 ) {
-	label := backupDisplayLabel("Local backup", backupName, backupString(backup, "createdAt"))
+	label := backupDisplayLabel(backupName, backupString(backup, "createdAt"))
 	showBackupModal(
 		pages,
 		app,
-		"Backup details",
+		i18n.T("Backup details"),
 		formatBackupDetails(label, backup),
-		[]string{"Restore", "Delete", "Back"},
+		[]string{i18n.T("Restore"), i18n.T("Delete"), i18n.T("Back")},
 		func(buttonIndex int) {
 			switch buttonIndex {
 			case 0:
@@ -1182,15 +1195,15 @@ func showBackupDeleteConfirm(
 	backupName string,
 	onDeleted func(),
 ) {
-	ShowConfirmModal(pages, app, "Delete "+label+"?", func() {
+	ShowConfirmModal(pages, app, i18n.Tf("Delete %s?", label), func() {
 		ctx, cancel := tuiContext()
 		defer cancel()
 		if err := svc.DeleteBackup(ctx, backupName); err != nil {
 			log.Warn().Err(err).Msg("error deleting backup")
-			ShowErrorModal(pages, app, "Failed to delete backup", func() { app.SetFocus(focus) })
+			ShowErrorModal(pages, app, i18n.T("Failed to delete backup"), func() { app.SetFocus(focus) })
 			return
 		}
-		ShowInfoModal(pages, app, "Backup deleted", label, onDeleted)
+		ShowInfoModal(pages, app, i18n.T("Backup deleted"), label, onDeleted)
 	}, func() { app.SetFocus(focus) })
 }
 
@@ -1219,10 +1232,10 @@ func waitForCoreRestartWith(
 ) {
 	modal := tview.NewTextView().
 		SetTextAlign(tview.AlignCenter).
-		SetText("Core is restarting.\n\nWaiting for it to come back...")
+		SetText(i18n.T("Core is restarting.\n\nWaiting for it to come back..."))
 	modal.SetInputCapture(func(_ *tcell.EventKey) *tcell.EventKey { return nil })
 	modal.SetBorder(true)
-	SetBoxTitle(modal.Box, "Restore")
+	SetBoxTitle(modal.Box, i18n.T("Restore"))
 	modal.SetTitleAlign(tview.AlignCenter)
 	pages.AddPage(coreRestartModalPage, CenterWidget(45, 5, modal), true, true)
 	app.SetFocus(modal)
@@ -1257,11 +1270,11 @@ func waitForCoreRestartWith(
 			// End with a modal that requires an explicit OK: an
 			// auto-dismissing wait hands focus straight to the rebuilt
 			// menu, where a stray Enter lands on its first action.
-			message := "Core restarted successfully."
+			message := i18n.T("Core restarted successfully.")
 			if !cameBack {
-				message = "Core has not come back yet.\nCheck the service status before continuing."
+				message = i18n.T("Core has not come back yet.\nCheck the service status before continuing.")
 			}
-			ShowInfoModal(pages, app, "Restore", message, onDone)
+			ShowInfoModal(pages, app, i18n.T("Restore"), message, onDone)
 		})
 	}()
 }
@@ -1274,17 +1287,17 @@ func showBackupRestoreConfirm(
 	backupName string,
 	onRestored func(),
 ) {
-	label := backupLabelFromName("Local backup", backupName)
+	label := backupLabelFromName(backupName)
 	ShowConfirmModal(
 		pages, app,
-		"Restore "+label+"?\n\nCore will restart after restore.",
+		i18n.Tf("Restore %s?\n\nCore will restart after restore.", label),
 		func() {
 			runBackupAction(
 				pages,
 				app,
 				focus,
-				"Restoring backup",
-				"Restoring local backup...",
+				i18n.T("Restoring backup"),
+				i18n.T("Restoring local backup..."),
 				func(ctx context.Context) (string, error) {
 					if err := svc.RestoreBackup(ctx, backupName); err != nil {
 						return "", fmt.Errorf("restore local backup: %w", err)
@@ -1292,7 +1305,7 @@ func showBackupRestoreConfirm(
 					return label, nil
 				},
 				func(restoredLabel string) {
-					ShowInfoModal(pages, app, "Backup restored", restoredLabel, func() {
+					ShowInfoModal(pages, app, i18n.T("Backup restored"), restoredLabel, func() {
 						waitForCoreRestart(svc, pages, app, onRestored)
 					})
 				},
@@ -1302,9 +1315,9 @@ func showBackupRestoreConfirm(
 
 func buildRemoteBackupListPage(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
 	loadSettingsPage(pages, app, PageSettingsBackupList,
-		[]string{"Settings", "Backup", "Cloud"},
-		"Loading cloud backups...",
-		"Failed to list cloud backups",
+		[]string{i18n.T("Settings"), i18n.T("Backup"), i18n.T("Cloud")},
+		i18n.T("Loading cloud backups..."),
+		i18n.T("Failed to list cloud backups"),
 		backupContext, goBack,
 		func(ctx context.Context) ([]RemoteBackupItem, error) {
 			backups, err := svc.ListRemoteBackups(ctx)
@@ -1390,13 +1403,13 @@ func groupRemoteBackupsBySource(items []RemoteBackupItem) []remoteBackupSource {
 func remoteBackupSourceLabel(device *RemoteBackupSourceDevice) string {
 	switch {
 	case device.Current && device.Name == "":
-		return "This device"
+		return i18n.T("This device")
 	case device.Current:
-		return device.Name + " (this device)"
+		return i18n.Tf("%s (this device)", device.Name)
 	case device.Name == "":
-		return "Unnamed device"
+		return i18n.T("Unnamed device")
 	case !device.Linked:
-		return device.Name + " (unlinked)"
+		return i18n.Tf("%s (unlinked)", device.Name)
 	default:
 		return device.Name
 	}
@@ -1409,9 +1422,9 @@ func renderRemoteBackupListPage(
 	backups []RemoteBackupItem,
 	goBack func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Backup", "Cloud")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Backup"), i18n.T("Cloud"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	list := tview.NewList()
@@ -1419,11 +1432,8 @@ func renderRemoteBackupListPage(
 	list.ShowSecondaryText(true)
 	list.SetSelectedFocusOnly(true)
 	for _, source := range groupRemoteBackupsBySource(backups) {
-		count := "1 backup"
-		if len(source.Backups) != 1 {
-			count = fmt.Sprintf("%d backups", len(source.Backups))
-		}
-		secondary := count + "  Latest " + formatBackupTime(source.Backups[0].CreatedAt)
+		secondary := i18n.Tn("%d backup  Latest %s", "%d backups  Latest %s", len(source.Backups),
+			len(source.Backups), formatBackupTime(source.Backups[0].CreatedAt))
 		list.AddItem(remoteBackupSourceLabel(&source.Device), secondary, 0, func() {
 			renderRemoteBackupSnapshotsPage(svc, pages, app, &source, func() {
 				pages.SwitchToPage(PageSettingsBackupList)
@@ -1432,7 +1442,7 @@ func renderRemoteBackupListPage(
 		})
 	}
 	if len(backups) == 0 {
-		list.AddItem("(no cloud backups found)", "Create a cloud backup first", 0, nil)
+		list.AddItem(i18n.T("(no cloud backups found)"), i18n.T("Create a cloud backup first"), 0, nil)
 	}
 
 	frame.SetContent(list)
@@ -1452,9 +1462,9 @@ func renderRemoteBackupSnapshotsPage(
 	goBack func(),
 	onRestored func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Cloud", remoteBackupSourceLabel(&source.Device))
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Cloud"), remoteBackupSourceLabel(&source.Device))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	list := tview.NewList()
@@ -1465,17 +1475,16 @@ func renderRemoteBackupSnapshotsPage(
 		if backup.ID == "" {
 			continue
 		}
-		label := "Cloud backup " + formatBackupTime(backup.CreatedAt)
+		label := i18n.Tf("Cloud backup %s", formatBackupTime(backup.CreatedAt))
 		secondary := remoteBackupTypeLabel(backup.BackupType)
 		if backup.SizeBytes > 0 {
 			secondary += "  " + formatHumanBytes(backup.SizeBytes)
 		}
 		if backup.Incompatible {
 			// Committed by a newer Core: listed, but refuses to restore.
-			list.AddItem(label+" (requires newer Core)", secondary, 0, func() {
-				ShowInfoModal(pages, app, "Incompatible backup",
-					"This backup was made by a newer Core version and cannot be restored "+
-						"until this device is updated.", func() { app.SetFocus(list) })
+			list.AddItem(i18n.Tf("%s (requires newer Core)", label), secondary, 0, func() {
+				ShowInfoModal(pages, app, i18n.T("Incompatible backup"),
+					i18n.T("This backup was made by a newer Core version and cannot be restored until this device is updated."), func() { app.SetFocus(list) }) //nolint:revive // a msgid must be a single literal
 			})
 			continue
 		}
@@ -1494,21 +1503,21 @@ func renderRemoteBackupSnapshotsPage(
 func remoteBackupTypeLabel(backupType string) string {
 	switch backupType {
 	case "scheduled":
-		return "Scheduled"
+		return i18n.T("Scheduled")
 	case "manual":
-		return "Manual"
+		return i18n.T("Manual")
 	default:
-		return "Backup"
+		return i18n.T("Backup")
 	}
 }
 
 func remoteBackupRunLabel(run *RemoteBackupRun) string {
-	label := "Backed up this device."
+	label := i18n.T("Backed up this device.")
 	if run.NoChanges {
-		label = "This device is already backed up."
+		label = i18n.T("This device is already backed up.")
 	}
 	if !run.Backup.CreatedAt.IsZero() {
-		label += "\nSnapshot: " + formatBackupTime(run.Backup.CreatedAt)
+		label += "\n" + i18n.Tf("Snapshot: %s", formatBackupTime(run.Backup.CreatedAt))
 	}
 	return label
 }
@@ -1519,11 +1528,11 @@ func remoteBackupOverwriteSummary(categories map[string]RemoteBackupCategory) st
 	names := make([]string, 0, len(categories))
 	for _, category := range backupCategoryOrder {
 		if _, ok := categories[category]; ok {
-			names = append(names, backupCategoryLabels[category])
+			names = append(names, backupCategoryLabel(category))
 		}
 	}
 	if len(names) == 0 {
-		return "Backup data"
+		return i18n.T("Backup data")
 	}
 	return strings.Join(names, ", ")
 }
@@ -1541,16 +1550,11 @@ func showRemoteBackupRestoreConfirm(
 	onRestored func(),
 ) {
 	sourceName := remoteBackupSourceLabel(source)
-	message := "Restore backup from " + sourceName + "?\n\n" +
-		"Snapshot: " + formatBackupTime(backup.CreatedAt) + "\n" +
-		"Overwrites: " + remoteBackupOverwriteSummary(backup.Categories) + "\n\n" +
-		"The source backup is not changed. This device\n" +
-		"keeps its own Zaparoo Online identity. A local\n" +
-		"safety backup is created first.\n\n" +
-		"Core restarts after restore."
+	message := i18n.Tf("Restore backup from %s?\n\nSnapshot: %s\nOverwrites: %s\n\nThe source backup is not changed. This device\nkeeps its own Zaparoo Online identity. A local\nsafety backup is created first.\n\nCore restarts after restore.", //nolint:revive // a msgid must be a single literal
+		sourceName, formatBackupTime(backup.CreatedAt), remoteBackupOverwriteSummary(backup.Categories))
 	backupID := backup.ID
-	restoredLabel := "Restored backup from " + sourceName + ".\n" +
-		"Snapshot: " + formatBackupTime(backup.CreatedAt)
+	restoredLabel := i18n.Tf("Restored backup from %s.\nSnapshot: %s",
+		sourceName, formatBackupTime(backup.CreatedAt))
 	ShowConfirmModal(
 		pages, app,
 		message,
@@ -1559,8 +1563,8 @@ func showRemoteBackupRestoreConfirm(
 				pages,
 				app,
 				focus,
-				"Restoring cloud backup",
-				"Downloading and restoring cloud backup...",
+				i18n.T("Restoring cloud backup"),
+				i18n.T("Downloading and restoring cloud backup..."),
 				func(ctx context.Context) (string, error) {
 					if err := svc.RestoreRemoteBackup(ctx, backupID); err != nil {
 						return "", fmt.Errorf("restore cloud backup: %w", err)
@@ -1568,7 +1572,7 @@ func showRemoteBackupRestoreConfirm(
 					return restoredLabel, nil
 				},
 				func(label string) {
-					ShowInfoModal(pages, app, "Cloud backup restored", label, func() {
+					ShowInfoModal(pages, app, i18n.T("Cloud backup restored"), label, func() {
 						waitForCoreRestart(svc, pages, app, onRestored)
 					})
 				},
@@ -1578,50 +1582,52 @@ func showRemoteBackupRestoreConfirm(
 
 func backupStatusDescription(status *models.BackupStatusEntry) string {
 	if status.Availability == "unavailable" {
-		return "Warp unavailable; restore remains available"
+		return i18n.T("Warp unavailable; restore remains available")
 	}
 	if status.LastStatus == "partial" {
-		return fmt.Sprintf("Completed with %d warning(s)", status.SkippedFiles)
+		return i18n.Tn("Completed with %d warning", "Completed with %d warnings",
+			status.SkippedFiles, status.SkippedFiles)
 	}
 	if status.LastStatus == "" || status.LastStatus == "never" {
-		return "No successful backup yet"
+		return i18n.T("No successful backup yet")
 	}
 	if status.LastSuccessAt != nil && *status.LastSuccessAt != "" {
-		return "Last success: " + *status.LastSuccessAt
+		return i18n.Tf("Last success: %s", *status.LastSuccessAt)
 	}
-	return "Last status: " + status.LastStatus
+	return i18n.Tf("Last status: %s", status.LastStatus)
 }
 
 func backupStatusText(status *models.BackupStatusEntry) string {
-	lines := []string{"Status: " + status.LastStatus}
+	lines := []string{i18n.Tf("Status: %s", status.LastStatus)}
 	if status.Schedule != "" {
-		lines = append(lines, "Schedule: "+status.Schedule)
+		lines = append(lines, i18n.Tf("Schedule: %s", status.Schedule))
 	}
 	if status.Availability != "" {
-		lines = append(lines, "Warp availability: "+status.Availability)
+		lines = append(lines, i18n.Tf("Warp availability: %s", status.Availability))
 	}
 	if status.AvailabilityCheckedAt != nil {
-		lines = append(lines, "Availability checked: "+*status.AvailabilityCheckedAt)
+		lines = append(lines, i18n.Tf("Availability checked: %s", *status.AvailabilityCheckedAt))
 	}
 	if status.LastSuccessAt != nil {
-		lines = append(lines, "Last success: "+*status.LastSuccessAt)
+		lines = append(lines, i18n.Tf("Last success: %s", *status.LastSuccessAt))
 	}
 	if status.LastError != "" {
-		lines = append(lines, "Last error: "+status.LastError)
+		lines = append(lines, i18n.Tf("Last error: %s", status.LastError))
 	}
 	lines = append(lines, backupProtectionLines(status)...)
 	if status.SkippedFiles > 0 {
-		lines = append(lines, fmt.Sprintf("Skipped paths: %d", status.SkippedFiles))
+		lines = append(lines, i18n.Tf("Skipped paths: %d", status.SkippedFiles))
 	}
 	for _, warning := range status.Warnings {
-		lines = append(lines, "Warning: "+warning.Path+" ("+warning.Reason+")")
+		lines = append(lines, i18n.Tf("Warning: %s (%s)", warning.Path, warning.Reason))
 	}
 	for _, category := range []string{"zaparoo", "settings", "inputs", "saves", "savestates"} {
 		entry, ok := status.Categories[category]
 		if !ok {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s: %d files, %d bytes", category, entry.Files, entry.Bytes))
+		lines = append(lines, i18n.Tn("%s: %d file, %d bytes", "%s: %d files, %d bytes", int(entry.Files),
+			category, entry.Files, entry.Bytes))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1632,23 +1638,24 @@ func backupProtectionLines(status *models.BackupStatusEntry) []string {
 	var lines []string
 	if p := status.Protection; p != nil {
 		lines = append(lines,
-			"Protection: "+backupProtectionStateLabel(p.State),
-			fmt.Sprintf("Recovery points: %d", p.RecoveryPoints),
+			i18n.Tf("Protection: %s", backupProtectionStateLabel(p.State)),
+			i18n.Tf("Recovery points: %d", p.RecoveryPoints),
 		)
 		if p.LastVerifiedAt != nil {
 			if verified, ok := formatBackupTimestamp(*p.LastVerifiedAt); ok {
-				lines = append(lines, "Last verified: "+verified)
+				lines = append(lines, i18n.Tf("Last verified: %s", verified))
 			}
 		}
 	}
 	if a := status.LastAttempt; a != nil {
-		attempt := "Last attempt: " + backupAttemptStatusLabel(a.Status)
+		attempt := backupAttemptStatusLabel(a.Status)
 		if a.Reason != "" {
-			attempt += " (" + strings.ReplaceAll(a.Reason, "_", " ") + ")"
+			attempt = i18n.Tf("%s (%s)", attempt, strings.ReplaceAll(a.Reason, "_", " "))
 		}
 		if at, ok := formatBackupTimestamp(a.At); ok {
-			attempt += ", " + at
+			attempt = i18n.Tf("%s, %s", attempt, at)
 		}
+		attempt = i18n.Tf("Last attempt: %s", attempt)
 		lines = append(lines, attempt)
 	}
 	return lines
@@ -1657,51 +1664,51 @@ func backupProtectionLines(status *models.BackupStatusEntry) []string {
 func backupAttemptStatusLabel(status string) string {
 	switch status {
 	case "failed":
-		return "Failed"
+		return i18n.T("Failed")
 	case "skipped":
-		return "Skipped"
+		return i18n.T("Skipped")
 	default:
-		return "Unknown"
+		return i18n.T("Unknown")
 	}
 }
 
 func backupProtectionStateLabel(state string) string {
 	switch state {
 	case "never":
-		return "Never backed up"
+		return i18n.T("Never backed up")
 	case "removed":
-		return "Backups removed"
+		return i18n.T("Backups removed")
 	case "failed":
-		return "Last backup failed"
+		return i18n.T("Last backup failed")
 	case "stale":
-		return "Out of date"
+		return i18n.T("Out of date")
 	case "protected":
-		return "Protected"
+		return i18n.T("Protected")
 	default:
-		return "Unknown"
+		return i18n.T("Unknown")
 	}
 }
 
 func formatBackupDetails(label string, backup map[string]any) string {
 	lines := []string{label}
 	if createdAt, ok := formatBackupTimestamp(backupString(backup, "createdAt")); ok {
-		lines = append(lines, "Created: "+createdAt)
+		lines = append(lines, i18n.Tf("Created: %s", createdAt))
 	}
 	if size := formatBackupSize(backup, "size"); size != "" {
-		lines = append(lines, "Size: "+size)
+		lines = append(lines, i18n.Tf("Size: %s", size))
 	}
 	if status := backupString(backup, "status"); status != "" {
-		lines = append(lines, "Status: "+status)
+		lines = append(lines, i18n.Tf("Status: %s", status))
 	}
 	if errText := backupString(backup, "error"); errText != "" {
-		lines = append(lines, "Error: "+errText)
+		lines = append(lines, i18n.Tf("Error: %s", errText))
 	}
 	if categoryLines := formatBackupCategories(backup); len(categoryLines) > 0 {
-		lines = append(lines, "", "Manifest:")
+		lines = append(lines, "", i18n.T("Manifest:"))
 		lines = append(lines, categoryLines...)
 	}
 	if warningLines := formatBackupWarnings(backup); len(warningLines) > 0 {
-		lines = append(lines, "", "Warnings:")
+		lines = append(lines, "", i18n.T("Warnings:"))
 		lines = append(lines, warningLines...)
 	}
 	return strings.Join(lines, "\n")
@@ -1718,10 +1725,11 @@ func formatBackupCategories(backup map[string]any) []string {
 		if !ok {
 			continue
 		}
-		name := backupCategoryLabels[category]
+		name := backupCategoryLabel(category)
 		files, _ := backupAnyInt64(entry["files"])
 		bytes, _ := backupAnyInt64(entry["bytes"])
-		lines = append(lines, fmt.Sprintf("%s: %d files, %s", name, files, formatHumanBytes(bytes)))
+		lines = append(lines, i18n.Tn("%s: %d file, %s", "%s: %d files, %s", int(files),
+			name, files, formatHumanBytes(bytes)))
 	}
 	return lines
 }
@@ -1747,19 +1755,19 @@ func formatBackupWarnings(backup map[string]any) []string {
 	return lines
 }
 
-func backupDisplayLabel(prefix, name, createdAt string) string {
+func backupDisplayLabel(name, createdAt string) string {
 	if label, ok := formatBackupTimestamp(createdAt); ok {
-		return prefix + " " + label
+		return i18n.Tf("Local backup %s", label)
 	}
-	return backupLabelFromName(prefix, name)
+	return backupLabelFromName(name)
 }
 
-func backupLabelFromName(prefix, name string) string {
+func backupLabelFromName(name string) string {
 	if label, ok := timestampFromBackupName(name); ok {
-		return prefix + " " + label
+		return i18n.Tf("Local backup %s", label)
 	}
 	if name == "" {
-		return prefix
+		return i18n.T("Local backup")
 	}
 	return name
 }
@@ -1853,7 +1861,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 	settings, err := svc.GetSettings(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching settings")
-		ShowErrorModal(pages, app, "Failed to load advanced settings", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load advanced settings"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -1861,7 +1869,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Advanced")
+		SetTitle(i18n.T("Settings"), i18n.T("Advanced"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageSettingsMain)
@@ -1870,7 +1878,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 
 	// Create button bar
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -1878,10 +1886,10 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 	errorReporting := settings.ErrorReporting
 
 	// Build ignore systems label with count indicator
-	ignoreLabel := "Ignore systems"
+	ignoreLabel := i18n.T("Ignore systems")
 	ignoreCount := len(settings.ReadersScanIgnoreSystem)
 	if ignoreCount > 0 {
-		ignoreLabel = fmt.Sprintf("Ignore systems (%d selected)", ignoreCount)
+		ignoreLabel = i18n.Tn("Ignore systems (%d selected)", "Ignore systems (%d selected)", ignoreCount, ignoreCount)
 	}
 
 	menu := NewSettingsList(pages, PageSettingsMain)
@@ -1892,11 +1900,11 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 			frame.SetHelpText(desc)
 		})
 
-	menu.AddNavAction(ignoreLabel, "Systems to ignore exiting in Hold mode", func() {
+	menu.AddNavAction(ignoreLabel, i18n.T("Systems to ignore exiting in Hold mode"), func() {
 		buildIgnoreSystemsPage(svc, pages, app)
 	})
 
-	menu.AddAction("Reload Core", "Reload settings, mappings, and launcher configuration", func() {
+	menu.AddAction(i18n.T("Reload Core"), i18n.T("Reload settings, mappings, and launcher configuration"), func() {
 		reloadCtx, reloadCancel := tuiContext()
 		go func() {
 			err := svc.ReloadCore(reloadCtx)
@@ -1904,20 +1912,21 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 			app.QueueUpdateDraw(func() {
 				if err != nil {
 					log.Warn().Err(err).Msg("error reloading Core")
-					ShowErrorModal(pages, app, "Failed to reload Core", func() {
+					ShowErrorModal(pages, app, i18n.T("Failed to reload Core"), func() {
 						app.SetFocus(menu.List)
 					})
 					return
 				}
 				ShowInfoModal(
-					pages, app, "Core reloaded", "Settings, mappings, and launcher configuration reloaded.",
+					pages, app, i18n.T("Core reloaded"),
+					i18n.T("Settings, mappings, and launcher configuration reloaded."),
 					func() { app.SetFocus(menu.List) },
 				)
 			})
 		}()
 	})
 
-	menu.AddToggle("Debug logging", "Enable verbose debug output", &debugLogging, func(value bool) {
+	menu.AddToggle(i18n.T("Debug logging"), i18n.T("Enable verbose debug output"), &debugLogging, func(value bool) {
 		ctx, cancel := tuiContext()
 		defer cancel()
 		err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{
@@ -1925,14 +1934,14 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating debug logging")
-			ShowErrorModal(pages, app, "Failed to save debug logging setting", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save debug logging setting"), func() {
 				app.SetFocus(menu.List)
 			})
 		}
 	})
 
-	errorReportingDesc := "Send anonymous crash reports to help improve Zaparoo"
-	menu.AddToggle("Error reporting", errorReportingDesc, &errorReporting, func(value bool) {
+	errorReportingDesc := i18n.T("Send anonymous crash reports to help improve Zaparoo")
+	menu.AddToggle(i18n.T("Error reporting"), errorReportingDesc, &errorReporting, func(value bool) {
 		// Capture current item index before modal steals focus
 		currentIdx := menu.GetCurrentItem()
 
@@ -1943,10 +1952,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 
 			// Show confirmation before enabling
 			ShowConfirmModal(pages, app,
-				"Enable anonymous error reporting?\n\n"+
-					"Crash reports help us fix bugs faster.\n"+
-					"Reports are anonymized and sent via Sentry. "+
-					"No personal data is collected.",
+				i18n.T("Enable anonymous error reporting?\n\nCrash reports help us fix bugs faster.\nReports are anonymized and sent via Sentry. No personal data is collected."), //nolint:revive // a msgid must be a single literal
 				func() {
 					// User confirmed - now enable it
 					enabled := true
@@ -1957,7 +1963,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 					})
 					if err != nil {
 						log.Warn().Err(err).Msg("error enabling error reporting")
-						ShowErrorModal(pages, app, "Failed to save error reporting setting", func() {
+						ShowErrorModal(pages, app, i18n.T("Failed to save error reporting setting"), func() {
 							app.SetFocus(menu.List)
 						})
 						return
@@ -1982,7 +1988,7 @@ func buildAdvancedSettingsMenu(svc SettingsService, pages *tview.Pages, app *tvi
 				log.Warn().Err(err).Msg("error disabling error reporting")
 				errorReporting = true
 				menu.refreshAllItems(currentIdx)
-				ShowErrorModal(pages, app, "Failed to save error reporting setting", func() {
+				ShowErrorModal(pages, app, i18n.T("Failed to save error reporting setting"), func() {
 					app.SetFocus(menu.List)
 				})
 			}
@@ -2010,7 +2016,7 @@ func buildReaderListPage(
 	settings, err := svc.GetSettings(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching settings")
-		ShowErrorModal(pages, app, "Failed to load reader list", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load reader list"), func() {
 			pages.SwitchToPage(PageSettingsReadersMenu)
 		})
 		return
@@ -2020,8 +2026,8 @@ func buildReaderListPage(
 
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Readers", "Manage").
-		SetHelpText("Select a reader to edit, or use Add/Delete")
+		SetTitle(i18n.T("Settings"), i18n.T("Readers"), i18n.T("Manage")).
+		SetHelpText(i18n.T("Select a reader to edit, or use Add/Delete"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageSettingsReadersMenu)
@@ -2033,7 +2039,7 @@ func buildReaderListPage(
 	readerList.ShowSecondaryText(true)
 	readerList.SetSelectedFocusOnly(true)
 	readerList.SetFocusFunc(func() {
-		frame.SetHelpText("Select a reader to edit, or use Add/Delete")
+		frame.SetHelpText(i18n.T("Select a reader to edit, or use Add/Delete"))
 	})
 	readerList.SetBlurFunc(func() {
 		// Keep help text visible when moving to buttons
@@ -2048,30 +2054,30 @@ func buildReaderListPage(
 				display += ":" + reader.Path
 			}
 			if !reader.IsEnabled() {
-				display += " (disabled)"
+				display = i18n.Tf("%s (disabled)", display)
 			}
 			secondary := ""
 			if reader.IDSource != "" {
 				t := CurrentTheme()
-				secondary = fmt.Sprintf("[%s::b]ID Source:[-::-] %s", t.LabelColorName, reader.IDSource)
+				secondary = i18n.Tf("[%s::b]ID Source:[-::-] %s", t.LabelColorName, reader.IDSource)
 			}
 			readerList.AddItem(display, secondary, 0, func() {
 				buildReaderEditPage(cfg, svc, pages, app, pl, &readers, idx)
 			})
 		}
 		if len(readers) == 0 {
-			readerList.AddItem("(no readers configured)", "Press Add to create one", 0, nil)
+			readerList.AddItem(i18n.T("(no readers configured)"), i18n.T("Press Add to create one"), 0, nil)
 		}
 	}
 	refreshList()
 
 	buttonBar := NewButtonBar(app)
 
-	buttonBar.AddButtonWithHelp("Add", "Add a new reader connection", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Add"), i18n.T("Add a new reader connection"), func() {
 		buildReaderEditPage(cfg, svc, pages, app, pl, &readers, len(readers))
 	})
 
-	buttonBar.AddButtonWithHelp("Delete", "Remove the selected reader", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Delete"), i18n.T("Remove the selected reader"), func() {
 		if len(readers) == 0 {
 			return
 		}
@@ -2081,7 +2087,7 @@ func buildReaderListPage(
 			if readers[idx].Path != "" {
 				readerName += ":" + readers[idx].Path
 			}
-			ShowConfirmModal(pages, app, "Delete reader "+readerName+"?", func() {
+			ShowConfirmModal(pages, app, i18n.Tf("Delete reader %s?", readerName), func() {
 				// Create updated slice for API call without modifying original yet
 				updatedReaders := slices.Delete(slices.Clone(readers), idx, idx+1)
 				ctx, cancel := tuiContext()
@@ -2091,7 +2097,7 @@ func buildReaderListPage(
 				})
 				if err != nil {
 					log.Warn().Err(err).Msg("error deleting reader")
-					ShowErrorModal(pages, app, "Failed to delete reader", func() {
+					ShowErrorModal(pages, app, i18n.T("Failed to delete reader"), func() {
 						app.SetFocus(readerList)
 					})
 					return
@@ -2103,7 +2109,7 @@ func buildReaderListPage(
 		}
 	})
 
-	buttonBar.AddButtonWithHelp("Back", "Return to reader settings", goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Back"), i18n.T("Return to reader settings"), goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)
@@ -2142,7 +2148,7 @@ func buildReaderEditPage(
 	}
 
 	if len(availableDrivers) == 0 {
-		ShowErrorModal(pages, app, "No reader drivers available for this platform", func() {
+		ShowErrorModal(pages, app, i18n.T("No reader drivers available for this platform"), func() {
 			buildReaderListPage(cfg, svc, pages, app, pl)
 		})
 		return
@@ -2155,13 +2161,13 @@ func buildReaderEditPage(
 	// Create page frame
 	var titlePart string
 	if isNew {
-		titlePart = "Add"
+		titlePart = i18n.T("Add")
 	} else {
-		titlePart = "Edit"
+		titlePart = i18n.T("Edit")
 	}
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Readers", titlePart).
-		SetHelpText("Use ←→ to change driver, Tab to move between fields")
+		SetTitle(i18n.T("Settings"), i18n.T("Readers"), titlePart).
+		SetHelpText(i18n.T("Use ←→ to change driver, Tab to move between fields"))
 
 	frame.SetOnEscape(goBack)
 
@@ -2176,7 +2182,7 @@ func buildReaderEditPage(
 	driverDisplay := tview.NewTextView().SetDynamicColors(true)
 	updateDriverDisplay := func() {
 		t := CurrentTheme()
-		driverDisplay.SetText(fmt.Sprintf(
+		driverDisplay.SetText(i18n.Tf(
 			"[%s::b]Driver:[-::-] < %s >",
 			t.LabelColorName, availableDrivers[driverIndex],
 		))
@@ -2186,24 +2192,24 @@ func buildReaderEditPage(
 	pathInput := tview.NewInputField().
 		SetText(reader.Path).
 		SetFieldWidth(30)
-	SetInputLabel(pathInput, "Path")
+	SetInputLabel(pathInput, i18n.T("Path"))
 	setupInputFieldFocus(pathInput)
 
 	idSourceInput := tview.NewInputField().
 		SetText(reader.IDSource).
 		SetFieldWidth(20)
-	SetInputLabel(idSourceInput, "ID Source")
+	SetInputLabel(idSourceInput, i18n.T("ID Source"))
 	setupInputFieldFocus(idSourceInput)
 
 	enabledVal := reader.Enabled == nil || *reader.Enabled
 	enabledDisplay := tview.NewTextView().SetDynamicColors(true)
 	updateEnabledDisplay := func() {
 		t := CurrentTheme()
-		label := "Yes"
+		label := i18n.T("Yes")
 		if !enabledVal {
-			label = "No"
+			label = i18n.T("No")
 		}
-		enabledDisplay.SetText(fmt.Sprintf(
+		enabledDisplay.SetText(i18n.Tf(
 			"[%s::b]Enabled:[-::-] < %s >",
 			t.LabelColorName, label,
 		))
@@ -2212,7 +2218,7 @@ func buildReaderEditPage(
 
 	buttonBar := NewButtonBar(app)
 
-	buttonBar.AddButtonWithHelp("Save", "Save reader configuration", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Save"), i18n.T("Save reader configuration"), func() {
 		reader.Driver = availableDrivers[driverIndex]
 		reader.Path = pathInput.GetText()
 		reader.IDSource = idSourceInput.GetText()
@@ -2236,7 +2242,7 @@ func buildReaderEditPage(
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error saving reader")
-			ShowErrorModal(pages, app, "Failed to save reader", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save reader"), func() {
 				app.SetFocus(driverDisplay)
 			})
 			return
@@ -2244,7 +2250,7 @@ func buildReaderEditPage(
 		goBack()
 	})
 
-	buttonBar.AddButtonWithHelp("Cancel", "Discard changes and go back", goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Cancel"), i18n.T("Discard changes and go back"), goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)
@@ -2402,7 +2408,7 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 	settings, err := svc.GetSettings(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching settings")
-		ShowErrorModal(pages, app, "Failed to load settings", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load settings"), func() {
 			pages.SwitchToPage(PageSettingsAdvanced)
 		})
 		return
@@ -2411,7 +2417,7 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 	systems, err := svc.GetSystems(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching systems")
-		ShowErrorModal(pages, app, "Failed to load systems list", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load systems list"), func() {
 			pages.SwitchToPage(PageSettingsAdvanced)
 		})
 		return
@@ -2429,8 +2435,8 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 
 	// Create page frame
 	frame := NewPageFrame(app).
-		SetTitle("Settings", "Advanced", "Ignore Systems").
-		SetHelpText("Select systems to ignore during media scanning")
+		SetTitle(i18n.T("Settings"), i18n.T("Advanced"), i18n.T("Ignore Systems")).
+		SetHelpText(i18n.T("Select systems to ignore during media scanning"))
 
 	goBack := func() {
 		buildAdvancedSettingsMenu(svc, pages, app)
@@ -2449,9 +2455,9 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 			// Update button label when selection changes
 			count := systemSelector.GetSelectedCount()
 			if count > 0 {
-				buttonBar.UpdateButtonLabel(0, fmt.Sprintf("Done (%d)", count))
+				buttonBar.UpdateButtonLabel(0, i18n.Tf("Done (%d)", count))
 			} else {
-				buttonBar.UpdateButtonLabel(0, "Done")
+				buttonBar.UpdateButtonLabel(0, i18n.T("Done"))
 			}
 		},
 	})
@@ -2465,7 +2471,7 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 		})
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating ignored systems")
-			ShowErrorModal(pages, app, "Failed to save ignored systems", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save ignored systems"), func() {
 				app.SetFocus(systemSelector)
 			})
 			return
@@ -2475,13 +2481,13 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 
 	// Update initial button label if items are selected
 	count := systemSelector.GetSelectedCount()
-	initialLabel := "Done"
+	initialLabel := i18n.T("Done")
 	if count > 0 {
-		initialLabel = fmt.Sprintf("Done (%d)", count)
+		initialLabel = i18n.Tf("Done (%d)", count)
 	}
 
-	buttonBar.AddButtonWithHelp(initialLabel, "Save ignored systems and return", saveAndExit).
-		AddButtonWithHelp("Back", "Discard changes and return", goBack).
+	buttonBar.AddButtonWithHelp(initialLabel, i18n.T("Save ignored systems and return"), saveAndExit).
+		AddButtonWithHelp(i18n.T("Back"), i18n.T("Discard changes and return"), goBack).
 		SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)
@@ -2527,7 +2533,7 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 // buildAboutPage creates the About page with version and license.
 func buildAboutPage(pages *tview.Pages, app *tview.Application) {
 	frame := NewPageFrame(app).
-		SetTitle("About")
+		SetTitle(i18n.T("About"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageSettingsMain)
@@ -2535,7 +2541,7 @@ func buildAboutPage(pages *tview.Pages, app *tview.Application) {
 	frame.SetOnEscape(goBack)
 
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -2545,7 +2551,7 @@ func buildAboutPage(pages *tview.Pages, app *tview.Application) {
 		SetDynamicColors(true).
 		SetScrollable(false)
 
-	aboutText := fmt.Sprintf(`[%s::b]Zaparoo Core[-::-]
+	aboutText := i18n.Tf(`[%s::b]Zaparoo Core[-::-]
 Version %s
 
 [%s::b]Copyright[-::-]

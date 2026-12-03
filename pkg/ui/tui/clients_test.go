@@ -35,6 +35,12 @@ func TestPairingDisplayFormatting(t *testing.T) {
 
 	assert.Equal(t, "123 456", formatPairingPIN("123456"))
 	assert.Equal(t, "Admin", formatPairingRole("admin"))
+	assert.Equal(t, "Member", formatPairingRole("member"))
+	assert.Equal(t, "Guest", formatPairingRole("guest"))
+	assert.Empty(t, formatPairingRole(""))
+	assert.Equal(t, "admin", pairedRoleText("admin"))
+	assert.Equal(t, "member", pairedRoleText("member"))
+	assert.Equal(t, "guest", pairedRoleText("guest"))
 	now := time.Date(2026, time.July, 15, 12, 0, 0, 0, time.UTC)
 	assert.Equal(t, "1:05", formatPairingCountdown(now.Add(65*time.Second), now))
 	assert.Equal(t, "0:00", formatPairingCountdown(now, now))

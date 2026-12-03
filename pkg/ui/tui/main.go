@@ -32,13 +32,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
 
-const mainAppFooterText = "Connect with the Zaparoo App (iOS/Android): " +
-	"[::bu:https://zaparoo.app/]https://zaparoo.app/[::BU:-]"
+func mainAppFooterText() string {
+	return i18n.T("Connect with the Zaparoo App (iOS/Android):") +
+		" [::bu:https://zaparoo.app/]https://zaparoo.app/[::BU:-]"
+}
 
 const (
 	PageMain                   = "main"
@@ -525,7 +528,7 @@ func BuildMainPage(
 		SetTitleAlign(tview.AlignCenter)
 
 	introText := tview.NewTextView().
-		SetText("Visit [::bu:https://zaparoo.org]zaparoo.org[::BU:-] for guides and support.\n").
+		SetText(i18n.T("Visit [::bu:https://zaparoo.org]zaparoo.org[::BU:-] for guides and support.") + "\n").
 		SetDynamicColors(true).
 		SetWordWrap(true)
 
@@ -535,7 +538,7 @@ func BuildMainPage(
 	ip := helpers.GetLocalIP()
 	var ipDisplay string
 	if ip == "" {
-		ipDisplay = "Unknown"
+		ipDisplay = i18n.T("Unknown")
 	} else {
 		ipDisplay = ip
 	}
@@ -544,10 +547,10 @@ func BuildMainPage(
 
 	statusText.SetText(fmt.Sprintf(
 		"%s %s\n%s %s\n%s %s\n%s\n[:::%s]%s[:::-]",
-		FormatLabel("Service"), svcStatus,
-		FormatLabel("Address"), ipDisplay,
-		FormatLabel("Version"), updateStatusLine(cfg),
-		FormatLabel("Web UI"),
+		FormatLabel(i18n.T("Service")), svcStatus,
+		FormatLabel(i18n.T("Address")), ipDisplay,
+		FormatLabel(i18n.T("Version")), updateStatusLine(cfg),
+		FormatLabel(i18n.T("Web UI")),
 		webUI, webUI,
 	))
 
@@ -701,15 +704,15 @@ func BuildMainPage(
 		session.SetMainMenuFocus(row, col)
 	}
 
-	searchButton := tview.NewButton("Search media").SetSelectedFunc(func() {
+	searchButton := tview.NewButton(i18n.T("Search media")).SetSelectedFunc(func() {
 		saveFocus()
 		BuildSearchMedia(svc, pages, app, session)
 	})
-	writeButton := tview.NewButton("Custom write").SetSelectedFunc(func() {
+	writeButton := tview.NewButton(i18n.T("Custom write")).SetSelectedFunc(func() {
 		saveFocus()
 		BuildTagsWriteMenu(svc, pages, app, session)
 	})
-	updateDBButton := tview.NewButton("Manage media").SetSelectedFunc(func() {
+	updateDBButton := tview.NewButton(i18n.T("Manage media")).SetSelectedFunc(func() {
 		saveFocus()
 		BuildGenerateDBPage(cfg, pages, app)
 	})
@@ -717,23 +720,23 @@ func BuildMainPage(
 	// is the one thing inside it anybody needs — so the slot becomes that page
 	// rather than a dead button. This is the state where a user has to get
 	// their log to somebody, and Settings was the only door to it.
-	settingsButton := tview.NewButton("Settings").SetSelectedFunc(func() {
+	settingsButton := tview.NewButton(i18n.T("Settings")).SetSelectedFunc(func() {
 		saveFocus()
 		BuildSettingsMainMenu(cfg, pages, app, pl, rebuildMainPage, logDestPath, logDestName)
 	})
-	settingsHelp := "Manage settings for Core service"
+	settingsHelp := i18n.T("Manage settings for Core service")
 	if !svcRunning {
-		settingsButton = tview.NewButton("Logs").SetSelectedFunc(func() {
+		settingsButton = tview.NewButton(i18n.T("Logs")).SetSelectedFunc(func() {
 			saveFocus()
 			BuildExportLogModal(pages, app, pl, logDestPath, logDestName, rebuildMainPage)
 		})
-		settingsHelp = "View and upload log files to report a problem"
+		settingsHelp = i18n.T("View and upload log files to report a problem")
 	}
-	profilesButton := tview.NewButton("Profiles").SetSelectedFunc(func() {
+	profilesButton := tview.NewButton(i18n.T("Profiles")).SetSelectedFunc(func() {
 		saveFocus()
 		BuildProfilesPage(svc, pages, app)
 	})
-	exitButton := tview.NewButton("Exit").SetSelectedFunc(func() {
+	exitButton := tview.NewButton(i18n.T("Exit")).SetSelectedFunc(func() {
 		notifyCancel()
 		app.Stop()
 	})
@@ -755,15 +758,15 @@ func BuildMainPage(
 	locked := kioskLocked(kioskState)
 	if locked {
 		canUnlock := kioskState.Settings != nil && kioskState.Settings.DeviceUnlock
-		settingsButton = tview.NewButton("Unlock").SetSelectedFunc(func() {
+		settingsButton = tview.NewButton(i18n.T("Unlock")).SetSelectedFunc(func() {
 			saveFocus()
 			promptKioskUnlock(svc, pages, app, rebuildMainPage, rebuildMainPage)
 		})
-		settingsHelp = "This device is locked. Enter an administrator PIN to unlock it"
+		settingsHelp = i18n.T("This device is locked. Enter an administrator PIN to unlock it")
 		if !canUnlock {
-			settingsButton = tview.NewButton("Locked")
+			settingsButton = tview.NewButton(i18n.T("Locked"))
 			settingsButton.SetDisabled(true)
-			settingsHelp = "This device is locked. Unlock it from an app paired as administrator"
+			settingsHelp = i18n.T("This device is locked. Unlock it from an app paired as administrator")
 		}
 	}
 
@@ -775,19 +778,19 @@ func BuildMainPage(
 		profilesButton.SetDisabled(true)
 	}
 
-	exitHelpText := "Exit TUI app"
+	exitHelpText := i18n.T("Exit TUI app")
 	if svcRunning {
-		exitHelpText = "Exit TUI app (service will continue running)"
+		exitHelpText = i18n.T("Exit TUI app (service will continue running)")
 	}
 
 	buttonGrid.AddRow(
-		&ButtonGridItem{searchButton, "Search for media and write to a token", disableRow1},
-		&ButtonGridItem{updateDBButton, "Update media index and scrape metadata", disableRow1},
-		&ButtonGridItem{writeButton, "Write custom ZapScript to a token", disableRow1},
+		&ButtonGridItem{searchButton, i18n.T("Search for media and write to a token"), disableRow1},
+		&ButtonGridItem{updateDBButton, i18n.T("Update media index and scrape metadata"), disableRow1},
+		&ButtonGridItem{writeButton, i18n.T("Write custom ZapScript to a token"), disableRow1},
 	)
 	buttonGrid.AddRow(
 		&ButtonGridItem{settingsButton, settingsHelp, false},
-		&ButtonGridItem{profilesButton, "Manage device profiles and write switch cards", disableRow1},
+		&ButtonGridItem{profilesButton, i18n.T("Manage device profiles and write switch cards"), disableRow1},
 		&ButtonGridItem{exitButton, exitHelpText, false},
 	)
 	buttonGrid.SetOnHelp(func(text string) {
@@ -801,7 +804,7 @@ func BuildMainPage(
 	buttonGrid.SetFocus(focusRow, focusCol)
 
 	appFooterText := tview.NewTextView().
-		SetText(mainAppFooterText).
+		SetText(mainAppFooterText()).
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter)
 
@@ -824,6 +827,8 @@ func BuildMain(
 ) (*tview.Application, error) {
 	if err := config.LoadTUIConfig(helpers.ConfigDir(pl), pl.ID()); err != nil {
 		log.Warn().Err(err).Msg("failed to load TUI config, using defaults")
+	} else {
+		i18n.SetLanguage(i18n.DrawableLanguage(config.GetTUIConfig().Language, screenGlyphs()))
 	}
 
 	tuiCfg := config.GetTUIConfig()
@@ -896,7 +901,8 @@ func BuildMain(
 						})
 						if err != nil {
 							log.Warn().Err(err).Msg("error enabling error reporting")
-							ShowErrorModal(pages, app, "Failed to enable error reporting", showSecureDevicePrompt)
+							ShowErrorModal(pages, app, i18n.T("Failed to enable error reporting"),
+								showSecureDevicePrompt)
 							return
 						}
 						markPrompted()
