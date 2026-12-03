@@ -20,11 +20,11 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	libzapscript "github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -40,25 +40,27 @@ func validateZapScript(text string) (valid bool, message string) {
 	reader := zapscript.NewParser(text)
 	script, err := reader.ParseScript()
 	if err != nil {
-		return false, fmt.Sprintf("[%s]Error: %s[-]", t.ErrorColorName, err.Error())
+		return false, "[" + t.ErrorColorName + "]" + i18n.Tf("Error: %s", err.Error()) + "[-]"
 	}
 
 	if len(script.Cmds) == 0 {
-		return false, fmt.Sprintf("[%s]No commands found[-]", t.WarningColorName)
+		return false, "[" + t.WarningColorName + "]" + i18n.T("No commands found") + "[-]"
 	}
 
 	// Validate all command names are known
 	for _, cmd := range script.Cmds {
 		if !libzapscript.IsValidCommand(cmd.Name) {
-			return false, fmt.Sprintf("[%s]Unknown command: %s[-]", t.ErrorColorName, cmd.Name)
+			return false, "[" + t.ErrorColorName + "]" + i18n.Tf("Unknown command: %s", cmd.Name) + "[-]"
 		}
 	}
 
 	if len(script.Cmds) == 1 {
-		return true, fmt.Sprintf("[%s]Valid: %s[-]", t.SuccessColorName, script.Cmds[0].Name)
+		return true, "[" + t.SuccessColorName + "]" + i18n.Tf("Valid: %s", script.Cmds[0].Name) + "[-]"
 	}
 
-	return true, fmt.Sprintf("[%s]Valid: %d commands[-]", t.SuccessColorName, len(script.Cmds))
+	count := len(script.Cmds)
+	return true, "[" + t.SuccessColorName + "]" +
+		i18n.Tn("Valid: %d command", "Valid: %d commands", count, count) + "[-]"
 }
 
 // BuildTagsWriteMenu creates the tag write menu.
@@ -68,8 +70,8 @@ func BuildTagsWriteMenu(svc SettingsService, pages *tview.Pages, app *tview.Appl
 		session = defaultSession
 	}
 	frame := NewPageFrame(app).
-		SetTitle("Write Token").
-		SetHelpText("Enter ZapScript and press Write button")
+		SetTitle(i18n.T("Write Token")).
+		SetHelpText(i18n.T("Enter ZapScript and press Write button"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageMain)
@@ -102,14 +104,14 @@ func BuildTagsWriteMenu(svc SettingsService, pages *tview.Pages, app *tview.Appl
 	doWrite := func() {
 		text := strings.TrimSpace(zapScriptInput.GetText())
 		if text == "" {
-			ShowErrorModal(pages, app, "Please enter ZapScript before writing", func() {
+			ShowErrorModal(pages, app, i18n.T("Please enter ZapScript before writing"), func() {
 				app.SetFocus(zapScriptInput)
 			})
 			return
 		}
 		valid, _ := validateZapScript(text)
 		if !valid {
-			ShowErrorModal(pages, app, "Please fix ZapScript errors before writing", func() {
+			ShowErrorModal(pages, app, i18n.T("Please fix ZapScript errors before writing"), func() {
 				app.SetFocus(zapScriptInput)
 			})
 			return
@@ -127,9 +129,9 @@ func BuildTagsWriteMenu(svc SettingsService, pages *tview.Pages, app *tview.Appl
 	}
 
 	buttonBar := NewButtonBar(app)
-	buttonBar.AddButton("Write", doWrite).
-		AddButton("Clear", doClear).
-		AddButton("Back", goBack).
+	buttonBar.AddButton(i18n.T("Write"), doWrite).
+		AddButton(i18n.T("Clear"), doClear).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 

@@ -22,6 +22,7 @@ package tui
 import (
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,5 +128,42 @@ func TestPagesToClearOnThemeChange(t *testing.T) {
 			}
 		}
 		assert.True(t, found, "pagesToClearOnThemeChange should contain %s", page)
+	}
+}
+
+func TestLanguageDisplayNames(t *testing.T) {
+	t.Parallel()
+
+	names := languageDisplayNames(i18n.Options)
+
+	require.Len(t, names, len(i18n.Options))
+	assert.Equal(t, "English", names[0])
+	for i, option := range i18n.Options {
+		assert.Equal(t, option.Name, names[i])
+	}
+}
+
+func TestLanguageOptionIndex(t *testing.T) {
+	t.Parallel()
+
+	for i, option := range i18n.Options {
+		assert.Equal(t, i, languageOptionIndex(i18n.Options, option.Tag), "tag %s", option.Tag)
+	}
+	assert.Equal(t, 0, languageOptionIndex(i18n.Options, "xx-unknown"))
+	assert.Equal(t, 0, languageOptionIndex(i18n.Options, ""))
+
+	// A language the screen cannot draw is not offered, so a saved one
+	// shows as English.
+	latin := i18n.DrawableOptions(func(r rune) bool { return r <= 0xff })
+	assert.Equal(t, 0, languageOptionIndex(latin, "ja"))
+	assert.NotContains(t, languageDisplayNames(latin), "日本語") //nolint:gosmopolitan // a language's own name
+}
+
+func TestLanguageConfigValue(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, languageConfigValue(i18n.English), "English is stored as the empty default")
+	for _, option := range i18n.Options[1:] {
+		assert.Equal(t, option.Tag, languageConfigValue(option.Tag))
 	}
 }

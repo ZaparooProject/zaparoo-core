@@ -735,7 +735,8 @@ func readerManager(
 		} else {
 			timeout := time.Duration(svc.Config.LaunchGuardTimeout() * float32(time.Second))
 			handle, openErr := svc.UI.Open(svc.State.GetContext(), &uievents.Request{
-				Kind: models.UIEventKindConfirm, Title: "Change game?", Message: message,
+				Kind: models.UIEventKindConfirm, Title: "Change game?", TitleKey: models.UIKeyChangeGameTitle,
+				Message: message,
 				Timeout: timeout, Dismissible: true, SkipHostRenderer: true,
 			})
 			if openErr != nil {

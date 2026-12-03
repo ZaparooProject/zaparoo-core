@@ -20,21 +20,20 @@
 package tui
 
 import (
-	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 )
 
 // mediaServer is one server Core can link to and index.
 type mediaServer struct {
 	message   func(serverURL string, link *models.AuthLinkStatusResponse) string
+	urlHelp   func() string
 	provider  string
 	name      string
-	urlHelp   string
 	urlNeeded bool
 }
 
@@ -42,19 +41,25 @@ var mediaServers = []mediaServer{
 	{
 		provider: models.AuthLinkProviderPlex,
 		name:     "Plex",
-		urlHelp:  "Leave blank to use the only server on your Plex account.",
+		urlHelp: func() string {
+			return i18n.T("Leave blank to use the only server on your Plex account.")
+		},
 	},
 	{
-		provider:  models.AuthLinkProviderJellyfin,
-		name:      "Jellyfin",
-		urlHelp:   "The Jellyfin server address, like http://192.168.1.10:8096, without /web",
+		provider: models.AuthLinkProviderJellyfin,
+		name:     "Jellyfin",
+		urlHelp: func() string {
+			return i18n.T("The Jellyfin server address, like http://192.168.1.10:8096, without /web")
+		},
 		urlNeeded: true,
 		message:   jellyfinLinkMessage,
 	},
 	{
-		provider:  models.AuthLinkProviderRomM,
-		name:      "RomM",
-		urlHelp:   "The address you open RomM at, like http://192.168.1.10:8080",
+		provider: models.AuthLinkProviderRomM,
+		name:     "RomM",
+		urlHelp: func() string {
+			return i18n.T("The address you open RomM at, like http://192.168.1.10:8080")
+		},
 		urlNeeded: true,
 	},
 }
@@ -62,10 +67,10 @@ var mediaServers = []mediaServer{
 // buildMediaServersMenu lists the media servers Core can link to. Each takes
 // a server address and a link action that runs the server's own sign-in.
 func buildMediaServersMenu(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Media servers")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Media servers"))
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -82,28 +87,30 @@ func buildMediaServersMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 	for i := range mediaServers {
 		server := &mediaServers[i]
 		serverURL := ""
+		urlHelp := server.urlHelp()
 		menu.AddHeader(server.name).
-			AddTextEdit("Server address", server.urlHelp, &serverURL, &SettingsTextEditOptions{
+			AddTextEdit(i18n.T("Server address"), urlHelp, &serverURL, &SettingsTextEditOptions{
 				App:          app,
-				Title:        server.name + " server address",
-				HelpText:     server.urlHelp,
+				Title:        i18n.Tf("%s server address", server.name),
+				HelpText:     urlHelp,
 				Placeholder:  "http://",
 				EmptyDisplay: emptyServerDisplay(server),
 				FieldWidth:   48,
 				Validate:     validateServerURL,
 			}, nil).
-			AddAction("Link "+server.name, "Sign in to "+server.name+" and let Core use its library", func() {
-				address, err := normalizeServerURL(serverURL)
-				if err != nil {
-					ShowErrorModal(pages, app, err.Error(), rebuild)
-					return
-				}
-				if server.urlNeeded && address == "" {
-					ShowErrorModal(pages, app, "Enter the "+server.name+" server address first.", rebuild)
-					return
-				}
-				runAuthLinkFlow(svc, pages, app, mediaServerLinkRequest(server, address), rebuild)
-			})
+			AddAction(i18n.Tf("Link %s", server.name),
+				i18n.Tf("Sign in to %s and let Core use its library", server.name), func() {
+					address, err := normalizeServerURL(serverURL)
+					if err != nil {
+						ShowErrorModal(pages, app, err.Error(), rebuild)
+						return
+					}
+					if server.urlNeeded && address == "" {
+						ShowErrorModal(pages, app, i18n.Tf("Enter the %s server address first.", server.name), rebuild)
+						return
+					}
+					runAuthLinkFlow(svc, pages, app, mediaServerLinkRequest(server, address), rebuild)
+				})
 	}
 
 	frame.SetContent(menu.List)
@@ -114,20 +121,20 @@ func buildMediaServersMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 
 func emptyServerDisplay(server *mediaServer) string {
 	if server.urlNeeded {
-		return "Not set"
+		return i18n.T("Not set")
 	}
-	return "Automatic"
+	return i18n.T("Automatic")
 }
 
 func mediaServerLinkRequest(server *mediaServer, serverURL string) *authLinkRequest {
 	req := &authLinkRequest{
 		provider:  server.provider,
 		serverURL: serverURL,
-		title:     "Link " + server.name,
+		title:     i18n.Tf("Link %s", server.name),
 		onApproved: func(_ SettingsService, pages *tview.Pages, app *tview.Application, onDone func()) {
-			ShowInfoModal(pages, app, server.name+" linked",
-				server.name+" is linked. Update the media index from\n"+
-					"Manage media to add its library.", onDone)
+			ShowInfoModal(pages, app, i18n.Tf("%s linked", server.name),
+				i18n.Tf("%s is linked. Update the media index from\nManage media to add its library.", server.name),
+				onDone)
 		},
 	}
 	if server.message != nil {
@@ -144,18 +151,27 @@ func jellyfinLinkMessage(serverURL string, link *models.AuthLinkStatusResponse) 
 	t := CurrentTheme()
 	accent := colorToHex(t.LabelColor)
 	dim := colorToHex(t.SecondaryTextColor)
-	return fmt.Sprintf(
-		"Sign in to Jellyfin at [%s::b]%s[-::-], open\n  [%s::b]Settings > Quick Connect[-::-]\n\n"+
-			"and enter this code:\n  [%s::b]%s[-::-]\n\n"+
-			"[%s]Waiting for approval...[-::-]",
+	return i18n.Tf(
+		"Sign in to Jellyfin at [%s::b]%s[-::-], open\n  [%s::b]Settings > Quick Connect[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]", //nolint:revive // a msgid must be a single literal
 		accent, serverURL, accent, accent, link.UserCode, dim,
 	)
 }
 
-var (
-	errServerURL      = errors.New("enter an http:// or https:// address, like http://192.168.1.10:8096")
-	errServerURLParts = errors.New("enter the server address only, without a login, ? or #")
+// serverURLError is a server address the link flows cannot use. Its text is
+// translated when it is shown, not when the error is declared.
+type serverURLError int
+
+const (
+	errServerURL serverURLError = iota
+	errServerURLParts
 )
+
+func (e serverURLError) Error() string {
+	if e == errServerURLParts {
+		return i18n.T("enter the server address only, without a login, ? or #")
+	}
+	return i18n.T("enter an http:// or https:// address, like http://192.168.1.10:8096")
+}
 
 func validateServerURL(text string) error {
 	_, err := normalizeServerURL(text)

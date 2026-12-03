@@ -327,3 +327,19 @@ func TestScanningArea_Draw_MultipleReaders_Integration(t *testing.T) {
 	// Should show multiple readers message
 	assert.True(t, runner.ContainsText("3 readers"), "Should show plural readers")
 }
+
+func TestScanningArea_Draw_WrapsFooter(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 20, 12)
+	defer runner.Stop()
+
+	sa := NewScanningArea(runner.App())
+	sa.SetReaderInfo(1, "libnfc")
+
+	runner.Start(sa)
+	runner.Draw()
+
+	assert.True(t, runner.ContainsText("Media won't launch"), "footer's first line should show")
+	assert.True(t, runner.ContainsText("when TUI is open"), "footer should wrap instead of being cut off")
+}

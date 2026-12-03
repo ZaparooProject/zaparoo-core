@@ -33,6 +33,9 @@ import (
 
 // TUIConfig holds TUI-specific configuration.
 type TUIConfig struct {
+	// Language is the BCP 47 tag of the language the TUI and the on-device
+	// widgets draw in, such as "de" or "ja". Empty means English.
+	Language               string `toml:"language,omitempty"`
 	Theme                  string `toml:"theme"`
 	WriteFormat            string `toml:"write_format"`
 	Mouse                  bool   `toml:"mouse"`
@@ -45,6 +48,7 @@ type TUIConfig struct {
 // tuiConfigRaw is used for TOML unmarshalling with pointer fields
 // to distinguish between missing values and explicit false/empty.
 type tuiConfigRaw struct {
+	Language               *string `toml:"language"`
 	Theme                  *string `toml:"theme"`
 	WriteFormat            *string `toml:"write_format"`
 	Mouse                  *bool   `toml:"mouse"`
@@ -99,6 +103,9 @@ func applyTUIDefaults(raw tuiConfigRaw, platformID string) TUIConfig {
 		cfg.OnScreenKeyboard = true
 	}
 
+	if raw.Language != nil {
+		cfg.Language = *raw.Language
+	}
 	if raw.Theme != nil {
 		cfg.Theme = *raw.Theme
 	}
@@ -172,6 +179,30 @@ func LoadTUIConfig(configDir, platformID string) error {
 	cfg := applyTUIDefaults(raw, platformID)
 	tuiCfg.Store(cfg)
 	return nil
+}
+
+// ReadTUILanguage returns the language set in the TUI config file in
+// configDir, or "" for English. Unlike LoadTUIConfig it never creates the
+// file and leaves the in-memory TUI config alone, so processes other than the
+// TUI, such as the service and the on-device widgets, can read it.
+func ReadTUILanguage(configDir string) string {
+	tuiPath := filepath.Clean(filepath.Join(configDir, TUIFile))
+	data, err := os.ReadFile(tuiPath) //nolint:gosec // path is constructed from trusted config dir
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Warn().Err(err).Str("path", tuiPath).Msg("failed to read TUI config language")
+		}
+		return ""
+	}
+	var raw tuiConfigRaw
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		log.Warn().Err(err).Str("path", tuiPath).Msg("failed to parse TUI config language")
+		return ""
+	}
+	if raw.Language == nil {
+		return ""
+	}
+	return *raw.Language
 }
 
 // SaveTUIConfig saves the current TUI configuration to disk.

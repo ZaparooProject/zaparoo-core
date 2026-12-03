@@ -412,7 +412,7 @@ func InstallRemoteMedia(
 	}
 
 	log.Info().Msgf("downloading remote media: %s", media.URL)
-	hideLoader := showLoader(ctx, ui, fmt.Sprintf("Downloading %s...", names.display))
+	hideLoader := showLoader(ctx, ui, names.display)
 
 	if media.Archive {
 		launchPath, err = downloadArchive(ctx, cfg, media, localPath, downloader)
@@ -478,13 +478,16 @@ func checkFreeSpace(dir string, media *RemoteMedia) error {
 	return nil
 }
 
-func showLoader(ctx context.Context, ui *uievents.Service, text string) func() error {
+// showLoader opens a loader that says name is downloading.
+func showLoader(ctx context.Context, ui *uievents.Service, name string) func() error {
 	if ui == nil {
 		return func() error { return nil }
 	}
 	handle, err := ui.Open(ctx, &uievents.Request{
-		Kind:    models.UIEventKindLoader,
-		Message: text,
+		Kind:       models.UIEventKindLoader,
+		Message:    fmt.Sprintf("Downloading %s...", name),
+		MessageKey: models.UIKeyDownloadingMessage,
+		Params:     map[string]string{"name": name},
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("error opening loading event")

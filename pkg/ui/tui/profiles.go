@@ -21,20 +21,19 @@ package tui
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
 
 const (
-	profileListHelp          = "Select profile to edit; use New to create or Switch to activate"
 	profileSwitchModalPage   = "profile_switch_modal"
 	profilePINModalPage      = "profile_pin_modal"
 	profilePINEditModalPage  = "profile_pin_edit_modal"
@@ -48,12 +47,16 @@ func profileCardZapScript(switchID string) string {
 	return "**" + zapscript.ZapScriptCmdProfile + ":" + switchID
 }
 
+func profileListHelp() string {
+	return i18n.T("Select profile to edit; use New to create or Switch to activate")
+}
+
 func profileRoleLabel(role string) string {
 	switch role {
 	case "admin":
-		return "Admin"
+		return i18n.T("Admin")
 	case "member":
-		return "Member"
+		return i18n.T("Member")
 	default:
 		return role
 	}
@@ -61,7 +64,7 @@ func profileRoleLabel(role string) string {
 
 func formatProfileLastUsed(lastUsedAt *int64, now time.Time) string {
 	if lastUsedAt == nil {
-		return "Never used"
+		return i18n.T("Never used")
 	}
 	used := time.Unix(*lastUsedAt, 0)
 	elapsed := now.Sub(used)
@@ -70,15 +73,18 @@ func formatProfileLastUsed(lastUsedAt *int64, now time.Time) string {
 	}
 	switch {
 	case elapsed < time.Minute:
-		return "Last used just now"
+		return i18n.T("Last used just now")
 	case elapsed < time.Hour:
-		return fmt.Sprintf("Last used %dm ago", int(elapsed.Minutes()))
+		minutes := int(elapsed.Minutes())
+		return i18n.Tn("Last used %dm ago", "Last used %dm ago", minutes, minutes)
 	case elapsed < 24*time.Hour:
-		return fmt.Sprintf("Last used %dh ago", int(elapsed.Hours()))
+		hours := int(elapsed.Hours())
+		return i18n.Tn("Last used %dh ago", "Last used %dh ago", hours, hours)
 	case elapsed < 7*24*time.Hour:
-		return fmt.Sprintf("Last used %dd ago", int(elapsed.Hours()/24))
+		days := int(elapsed.Hours() / 24)
+		return i18n.Tn("Last used %dd ago", "Last used %dd ago", days, days)
 	default:
-		return "Last used " + used.In(now.Location()).Format("Jan 2, 2006")
+		return i18n.Tf("Last used %s", used.In(now.Location()).Format("Jan 2, 2006"))
 	}
 }
 
@@ -115,7 +121,7 @@ func showProfilePINModal(
 		SetFieldWidth(8).
 		SetMaskCharacter('*').
 		SetAcceptanceFunc(numericPINAcceptance)
-	SetInputLabel(pinInput, "PIN")
+	SetInputLabel(pinInput, i18n.T("PIN"))
 	setupInputFieldFocus(pinInput)
 
 	cleanup := func() {
@@ -125,7 +131,7 @@ func showProfilePINModal(
 	submit := func() {
 		pin := pinInput.GetText()
 		if !validPIN(pin, true) {
-			ShowErrorModal(pages, app, "PIN must be 4 to 8 digits", func() {
+			ShowErrorModal(pages, app, i18n.T("PIN must be 4 to 8 digits"), func() {
 				app.SetFocus(pinInput)
 			})
 			return
@@ -163,11 +169,11 @@ func showProfilePINModal(
 	})
 
 	content := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(tview.NewTextView().SetText("Enter PIN for "+profileName), 1, 0, false).
+		AddItem(tview.NewTextView().SetText(i18n.Tf("Enter PIN for %s", profileName)), 1, 0, false).
 		AddItem(pinInput, 1, 0, true).
-		AddItem(tview.NewTextView().SetText("Enter to switch · Esc to cancel"), 1, 0, false)
+		AddItem(tview.NewTextView().SetText(i18n.T("Enter to switch · Esc to cancel")), 1, 0, false)
 	content.SetBorder(true)
-	SetBoxTitle(content.Box, "Profile PIN")
+	SetBoxTitle(content.Box, i18n.T("Profile PIN"))
 	pages.AddPage(profilePINModalPage, CenterWidget(38, 5, content), true, true)
 	app.SetFocus(pinInput)
 }
@@ -184,8 +190,8 @@ func showProfilePINEditModal(
 		SetFieldWidth(8).
 		SetMaskCharacter('*').
 		SetAcceptanceFunc(numericPINAcceptance).
-		SetPlaceholder("new PIN")
-	SetInputLabel(input, "New PIN")
+		SetPlaceholder(i18n.T("new PIN"))
+	SetInputLabel(input, i18n.T("New PIN"))
 	setupInputFieldFocus(input)
 
 	cleanup := func() {
@@ -201,7 +207,7 @@ func showProfilePINEditModal(
 	submit := func() {
 		pin := input.GetText()
 		if !validPIN(pin, true) {
-			ShowErrorModal(pages, app, "PIN must be 4 to 8 digits", func() {
+			ShowErrorModal(pages, app, i18n.T("PIN must be 4 to 8 digits"), func() {
 				app.SetFocus(input)
 			})
 			return
@@ -211,10 +217,10 @@ func showProfilePINEditModal(
 	}
 
 	buttons := NewButtonBar(app)
-	buttons.AddButton("Set PIN", submit)
+	buttons.AddButton(i18n.T("Set PIN"), submit)
 	if allowClear {
-		buttons.AddButton("Clear PIN", func() {
-			ShowConfirmModal(pages, app, "Clear this profile PIN?", func() {
+		buttons.AddButton(i18n.T("Clear PIN"), func() {
+			ShowConfirmModal(pages, app, i18n.T("Clear this profile PIN?"), func() {
 				cleanup()
 				onClear()
 			}, func() {
@@ -222,7 +228,7 @@ func showProfilePINEditModal(
 			})
 		})
 	}
-	buttons.AddButton("Cancel", cancel)
+	buttons.AddButton(i18n.T("Cancel"), cancel)
 	buttons.SetupNavigation(cancel).
 		SetOnUp(func() { app.SetFocus(input) }).
 		SetOnWrap(func() { app.SetFocus(input) })
@@ -253,13 +259,13 @@ func showProfilePINEditModal(
 	})
 
 	guidance := tview.NewTextView().
-		SetText("Enter a new 4 to 8 digit PIN.")
+		SetText(i18n.T("Enter a new 4 to 8 digit PIN."))
 	content := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(guidance, 2, 0, false).
 		AddItem(input, 1, 0, true).
 		AddItem(buttons, 1, 0, false)
 	content.SetBorder(true)
-	SetBoxTitle(content.Box, "Profile PIN")
+	SetBoxTitle(content.Box, i18n.T("Profile PIN"))
 	pages.AddPage(profilePINEditModalPage, CenterWidget(54, 6, content), true, true)
 	app.SetFocus(input)
 }
@@ -272,9 +278,9 @@ func showProfileSwitchIDModal(
 	onCancel func(),
 ) {
 	dialog := NewDialog().
-		SetText("Switch ID:\n" + switchID + "\n\nResetting invalidates existing switch cards.").
-		SetTitle("Switch ID").
-		AddButtons([]string{"Reset", "Cancel"}).
+		SetText(i18n.Tf("Switch ID:\n%s\n\nResetting invalidates existing switch cards.", switchID)).
+		SetTitle(i18n.T("Switch ID")).
+		AddButtons([]string{i18n.T("Reset"), i18n.T("Cancel")}).
 		SetDoneFunc(func(buttonIndex int) {
 			pages.HidePage(profileSwitchIDModalPage)
 			pages.RemovePage(profileSwitchIDModalPage)
@@ -317,7 +323,7 @@ func promptProfileManagement(
 		}
 	}
 	if len(admins) == 0 {
-		ShowErrorModal(pages, app, "No administrator profile exists. Create one to finish setup.", onCancel)
+		ShowErrorModal(pages, app, i18n.T("No administrator profile exists. Create one to finish setup."), onCancel)
 		return
 	}
 	if len(admins) == 1 {
@@ -327,7 +333,7 @@ func promptProfileManagement(
 			err := svc.VerifyProfileManagement(ctx, admin.ProfileID, pin)
 			cancel()
 			if err != nil {
-				ShowErrorModal(pages, app, "Administrator PIN was not accepted", func() {
+				ShowErrorModal(pages, app, i18n.T("Administrator PIN was not accepted"), func() {
 					promptProfileManagement(svc, pages, app, profiles, onAuthorized, onCancel)
 				})
 				return
@@ -357,7 +363,7 @@ func promptProfileManagement(
 				err := svc.VerifyProfileManagement(ctx, admin.ProfileID, pin)
 				cancel()
 				if err != nil {
-					ShowErrorModal(pages, app, "Administrator PIN was not accepted", func() {
+					ShowErrorModal(pages, app, i18n.T("Administrator PIN was not accepted"), func() {
 						app.SetFocus(menu.List)
 					})
 					return
@@ -370,7 +376,7 @@ func promptProfileManagement(
 		})
 	}
 	menu.SetBorder(true)
-	SetBoxTitle(menu.Box, "Administrator")
+	SetBoxTitle(menu.Box, i18n.T("Administrator"))
 	pages.AddPage(profileSwitchModalPage, CenterWidget(36, min(len(admins)+2, 12), menu.List), true, true)
 	app.SetFocus(menu.List)
 }
@@ -434,7 +440,7 @@ func showProfileSwitchModal(
 		defer cancel()
 		if err := svc.SwitchProfile(ctx, params); err != nil {
 			log.Warn().Err(err).Msg("error switching profile")
-			ShowErrorModal(pages, app, "Failed to switch profile", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to switch profile"), func() {
 				onDone(false)
 			})
 			return
@@ -442,9 +448,9 @@ func showProfileSwitchModal(
 		onDone(true)
 	}
 
-	sharedLabel := "Shared profile"
+	sharedLabel := i18n.T("Shared profile")
 	if activeID == "" {
-		sharedLabel += " (active)"
+		sharedLabel = i18n.Tf("%s (active)", sharedLabel)
 	}
 	menu.AddAction(sharedLabel, "", func() {
 		doSwitch(nil)
@@ -454,13 +460,13 @@ func showProfileSwitchModal(
 		p := profiles[i]
 		label := p.Name
 		if p.ProfileID == activeID {
-			label += " (active)"
+			label = i18n.Tf("%s (active)", label)
 		}
 		menu.AddAction(label, "", func() {
 			switchProfileFromList(svc, pages, app, &p, func(err error) {
 				if err != nil {
 					log.Warn().Err(err).Msg("error switching profile")
-					ShowErrorModal(pages, app, "Failed to switch profile", func() {
+					ShowErrorModal(pages, app, i18n.T("Failed to switch profile"), func() {
 						app.SetFocus(menu.List)
 					})
 					return
@@ -474,7 +480,7 @@ func showProfileSwitchModal(
 	}
 
 	menu.SetBorder(true)
-	SetBoxTitle(menu.Box, "Switch Profile")
+	SetBoxTitle(menu.Box, i18n.T("Switch Profile"))
 
 	height := len(profiles) + 1 + 2
 	if height > 12 {
@@ -493,7 +499,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 	cancel()
 	if err != nil {
 		log.Warn().Err(err).Msg("error fetching profiles")
-		ShowErrorModal(pages, app, "Failed to load profiles", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load profiles"), func() {
 			pages.SwitchToPage(PageMain)
 		})
 		return
@@ -512,7 +518,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 	}
 
 	frame := NewPageFrame(app).
-		SetTitle("Profiles")
+		SetTitle(i18n.T("Profiles"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageMain)
@@ -527,7 +533,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 
 	buttonBar := NewButtonBar(app)
 	hasAdmin := hasAdminProfile(profiles)
-	buttonBar.AddButtonWithHelp("New", "Create a new profile", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("New"), i18n.T("Create a new profile"), func() {
 		if !hasAdmin {
 			buildProfileEditPage(svc, pages, app, nil)
 			return
@@ -538,7 +544,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 			app.SetFocus(buttonBar)
 		})
 	})
-	buttonBar.AddButtonWithHelp("Switch", "Quickly switch the active profile", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Switch"), i18n.T("Quickly switch the active profile"), func() {
 		showProfileSwitchModal(svc, pages, app, profiles, activeID, func(switched bool) {
 			if switched {
 				BuildProfilesPage(svc, pages, app)
@@ -547,7 +553,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 			app.SetFocus(buttonBar)
 		})
 	})
-	buttonBar.AddButtonWithHelp("Back", "Return to main menu", goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Back"), i18n.T("Return to main menu"), goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)
@@ -558,10 +564,10 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 		p := profiles[i]
 		label := p.Name
 		if p.ProfileID == activeID {
-			label += " (active)"
+			label = i18n.Tf("%s (active)", label)
 		}
 		label += " · " + profileRoleLabel(p.Role) + " · " + formatProfileLastUsed(p.LastUsedAt, time.Now())
-		menu.AddNavAction(label, profileListHelp, func() {
+		menu.AddNavAction(label, profileListHelp(), func() {
 			if !hasAdmin {
 				buildProfileEditPage(svc, pages, app, &p)
 				return
@@ -574,7 +580,7 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 		})
 	}
 	if len(profiles) == 0 {
-		menu.AddAction("(no profiles)", profileListHelp, func() {})
+		menu.AddAction(i18n.T("(no profiles)"), profileListHelp(), func() {})
 	}
 
 	frame.SetContent(menu.List)
@@ -586,10 +592,17 @@ func BuildProfilesPage(svc SettingsService, pages *tview.Pages, app *tview.Appli
 
 // limitsEnabledStates are the tri-state options for the limits override:
 // inherit the global setting, force on, or force off.
-var (
-	limitsEnabledStates = []string{"Inherit", "On", "Off"}
-	profileRoleStates   = []string{"Admin", "Member"}
-)
+func limitsEnabledStates() []string {
+	return []string{i18n.T("Inherit"), i18n.T("On"), i18n.T("Off")}
+}
+
+// profileRoleIDs are the stored role values, in the order the role cycle
+// shows them.
+var profileRoleIDs = []string{"admin", "member"}
+
+func profileRoleStates() []string {
+	return []string{i18n.T("Admin"), i18n.T("Member")}
+}
 
 // validDuration reports whether the text is empty (inherit) or a valid
 // duration string ("0" means unlimited).
@@ -616,7 +629,7 @@ func buildProfileEditPage(
 	profilesResp, profilesErr := svc.GetProfiles(ctx)
 	cancel()
 	if profilesErr != nil {
-		ShowErrorModal(pages, app, "Failed to load profiles", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load profiles"), func() {
 			BuildProfilesPage(svc, pages, app)
 		})
 		return
@@ -627,13 +640,13 @@ func buildProfileEditPage(
 		BuildProfilesPage(svc, pages, app)
 	}
 
-	titleParts := []string{"Profiles", "New"}
+	titleParts := []string{i18n.T("Profiles"), i18n.T("New")}
 	if !isNew {
-		titleParts = []string{"Profiles", profile.Name, "Edit"}
+		titleParts = []string{i18n.T("Profiles"), profile.Name, i18n.T("Edit")}
 	}
 	frame := NewPageFrame(app).
 		SetTitle(titleParts...).
-		SetHelpText("Tab between fields, Save when done")
+		SetHelpText(i18n.T("Tab between fields, Save when done"))
 	frame.SetOnEscape(goBack)
 
 	name := ""
@@ -685,25 +698,25 @@ func buildProfileEditPage(
 		SetHelpCallback(func(help string) {
 			frame.SetHelpText(help)
 		})
-	menu.AddTextEdit("Name", "Profile display name", &name, &SettingsTextEditOptions{
+	menu.AddTextEdit(i18n.T("Name"), i18n.T("Profile display name"), &name, &SettingsTextEditOptions{
 		App:        app,
 		FieldWidth: 30,
-		HelpText:   "Enter the name shown in profile menus.",
+		HelpText:   i18n.T("Enter the name shown in profile menus."),
 		Validate: func(text string) error {
 			if strings.TrimSpace(text) == "" {
-				return errors.New("name is required")
+				return errors.New(i18n.T("name is required"))
 			}
 			return nil
 		},
 	}, nil)
-	menu.AddValueAction("PIN", "Set, replace, or clear the profile PIN", func() string {
+	menu.AddValueAction(i18n.T("PIN"), i18n.T("Set, replace, or clear the profile PIN"), func() string {
 		switch {
 		case clearPIN:
-			return "Will be cleared"
+			return i18n.T("Will be cleared")
 		case pin != "" || hasPIN:
 			return "******"
 		default:
-			return "Not set"
+			return i18n.T("Not set")
 		}
 	}, func() {
 		allowClear := roleState != 0 && (pin != "" || (!isNew && hasPIN))
@@ -722,7 +735,7 @@ func buildProfileEditPage(
 		})
 	})
 	if !isNew {
-		menu.AddValueAction("Switch ID", "Reveal or reset the switch-card identifier", func() string {
+		menu.AddValueAction(i18n.T("Switch ID"), i18n.T("Reveal or reset the switch-card identifier"), func() string {
 			return "******"
 		}, func() {
 			showProfileSwitchIDModal(pages, app, profile.SwitchID, func() {
@@ -734,13 +747,13 @@ func buildProfileEditPage(
 					})
 					cancel()
 					if err != nil {
-						ShowErrorModal(pages, app, "Failed to reset switch ID", func() {
+						ShowErrorModal(pages, app, i18n.T("Failed to reset switch ID"), func() {
 							app.SetFocus(menu.List)
 						})
 						return
 					}
 					profile.SwitchID = updated.SwitchID
-					ShowInfoModal(pages, app, "Switch ID", "New switch ID issued.", func() {
+					ShowInfoModal(pages, app, i18n.T("Switch ID"), i18n.T("New switch ID issued."), func() {
 						app.SetFocus(menu.List)
 					})
 				}
@@ -757,12 +770,12 @@ func buildProfileEditPage(
 		})
 	}
 	if !adminSetup {
-		menu.AddCycle("Role", "Administrator or member profile", profileRoleStates, &roleState, nil)
+		menu.AddCycle(i18n.T("Role"), i18n.T("Administrator or member profile"), profileRoleStates(), &roleState, nil)
 	}
-	menu.AddCycle("Limits", "Override global playtime limits", limitsEnabledStates, &limitsState, nil)
+	menu.AddCycle(i18n.T("Limits"), i18n.T("Override global playtime limits"), limitsEnabledStates(), &limitsState, nil)
 	durationValidator := func(text string) error {
 		if !validDuration(strings.TrimSpace(text)) {
-			return errors.New("duration must look like 2h30m; use 0 for unlimited")
+			return errors.New(i18n.T("duration must look like 2h30m; use 0 for unlimited"))
 		}
 		return nil
 	}
@@ -770,31 +783,33 @@ func buildProfileEditPage(
 		return &SettingsTextEditOptions{
 			App:          app,
 			FieldWidth:   12,
-			EmptyDisplay: "Inherit",
-			HelpText:     "Examples: 30m, 2h30m. Empty inherits; 0 means unlimited.",
+			EmptyDisplay: i18n.T("Inherit"),
+			HelpText:     i18n.T("Examples: 30m, 2h30m. Empty inherits; 0 means unlimited."),
 			Validate:     durationValidator,
 		}
 	}
-	menu.AddTextEdit("Daily limit", "Empty inherits global; 0 means unlimited", &daily, limitEditOptions(), nil)
-	menu.AddTextEdit("Session limit", "Empty inherits global; 0 means unlimited", &session, limitEditOptions(), nil)
+	menu.AddTextEdit(i18n.T("Daily limit"), i18n.T("Empty inherits global; 0 means unlimited"),
+		&daily, limitEditOptions(), nil)
+	menu.AddTextEdit(i18n.T("Session limit"), i18n.T("Empty inherits global; 0 means unlimited"),
+		&session, limitEditOptions(), nil)
 
 	doSave := func() {
 		nameVal := strings.TrimSpace(name)
 		if nameVal == "" {
-			ShowErrorModal(pages, app, "Name is required", func() {
+			ShowErrorModal(pages, app, i18n.T("Name is required"), func() {
 				app.SetFocus(menu.List)
 			})
 			return
 		}
 		pinVal := strings.TrimSpace(pin)
 		if roleState == 0 && pinVal == "" && (isNew || !hasPIN || clearPIN) {
-			ShowErrorModal(pages, app, "Administrator profiles require a PIN", func() {
+			ShowErrorModal(pages, app, i18n.T("Administrator profiles require a PIN"), func() {
 				app.SetFocus(menu.List)
 			})
 			return
 		}
 		if !validPIN(pinVal, false) {
-			ShowErrorModal(pages, app, "PIN must be 4 to 8 digits", func() {
+			ShowErrorModal(pages, app, i18n.T("PIN must be 4 to 8 digits"), func() {
 				app.SetFocus(menu.List)
 			})
 			return
@@ -802,7 +817,7 @@ func buildProfileEditPage(
 		dailyVal := strings.TrimSpace(daily)
 		sessionVal := strings.TrimSpace(session)
 		if !validDuration(dailyVal) || !validDuration(sessionVal) {
-			ShowErrorModal(pages, app, "Limits must be durations like 2h30m (0 = unlimited)", func() {
+			ShowErrorModal(pages, app, i18n.T("Limits must be durations like 2h30m (0 = unlimited)"), func() {
 				app.SetFocus(menu.List)
 			})
 			return
@@ -825,7 +840,7 @@ func buildProfileEditPage(
 			sessionPtr = &sessionVal
 		}
 
-		role := strings.ToLower(profileRoleStates[roleState])
+		role := profileRoleIDs[roleState]
 		if isNew {
 			params := &models.NewProfileParams{
 				Name:          nameVal,
@@ -842,7 +857,7 @@ func buildProfileEditPage(
 			cancel()
 			if err != nil {
 				log.Warn().Err(err).Msg("error creating profile")
-				ShowErrorModal(pages, app, "Failed to create profile: "+err.Error(), func() {
+				ShowErrorModal(pages, app, i18n.Tf("Failed to create profile: %s", err.Error()), func() {
 					app.SetFocus(menu.List)
 				})
 				return
@@ -872,7 +887,7 @@ func buildProfileEditPage(
 		cancel()
 		if err != nil {
 			log.Warn().Err(err).Msg("error updating profile")
-			ShowErrorModal(pages, app, "Failed to update profile: "+err.Error(), func() {
+			ShowErrorModal(pages, app, i18n.Tf("Failed to update profile: %s", err.Error()), func() {
 				app.SetFocus(menu.List)
 			})
 			return
@@ -881,27 +896,27 @@ func buildProfileEditPage(
 		BuildProfilesPage(svc, pages, app)
 	}
 
-	buttonBar.AddButtonWithHelp("Save", "Save the profile", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Save"), i18n.T("Save the profile"), func() {
 		requestAdmin(func() {
 			doSave()
 		})
 	})
 	if !isNew {
-		buttonBar.AddButtonWithHelp("Write Card", "Write a switch card for this profile", func() {
+		buttonBar.AddButtonWithHelp(i18n.T("Write Card"), i18n.T("Write a switch card for this profile"), func() {
 			requestAdmin(func() {
 				WriteTagWithModal(pages, app, svc, profileCardZapScript(profile.SwitchID), func(_ bool) {
 					app.SetFocus(buttonBar)
 				})
 			})
 		})
-		buttonBar.AddButtonWithHelp("Delete", "Delete profile; saved data remains on disk", func() {
+		buttonBar.AddButtonWithHelp(i18n.T("Delete"), i18n.T("Delete profile; saved data remains on disk"), func() {
 			requestAdmin(func() {
-				ShowConfirmModal(pages, app, "Delete profile "+profile.Name+"?", func() {
+				ShowConfirmModal(pages, app, i18n.Tf("Delete profile %s?", profile.Name), func() {
 					ctx, cancel := tuiContext()
 					err := svc.DeleteProfile(ctx, profile.ProfileID)
 					cancel()
 					if err != nil {
-						ShowErrorModal(pages, app, "Failed to delete profile: "+err.Error(), nil)
+						ShowErrorModal(pages, app, i18n.Tf("Failed to delete profile: %s", err.Error()), nil)
 						return
 					}
 					BuildProfilesPage(svc, pages, app)
@@ -909,7 +924,7 @@ func buildProfileEditPage(
 			})
 		})
 	}
-	buttonBar.AddButtonWithHelp("Back", "Discard changes and return to profiles", goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Back"), i18n.T("Discard changes and return to profiles"), goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)

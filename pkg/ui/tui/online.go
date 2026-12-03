@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
@@ -70,9 +71,9 @@ func onlineServerHost(settings *models.SettingsResponse) string {
 // the Zaparoo Online settings page. goBack runs when the page is dismissed.
 func buildOnlineSettingsMenu(svc SettingsService, pages *tview.Pages, app *tview.Application, goBack func()) {
 	loadSettingsPage(pages, app, PageSettingsOnline,
-		[]string{"Settings", "Online"},
-		"Loading online status...",
-		"Failed to load online status",
+		[]string{i18n.T("Settings"), i18n.T("Online")},
+		i18n.T("Loading online status..."),
+		i18n.T("Failed to load online status"),
 		tuiContext, goBack,
 		func(ctx context.Context) (*onlinePageData, error) {
 			online, err := svc.GetOnlineStatus(ctx)
@@ -129,15 +130,19 @@ const (
 	warpCheckInterval = time.Second
 )
 
-const onlineLinkFirstDesc = "Link your Zaparoo Online account first"
+func onlineLinkFirstDesc() string {
+	return i18n.T("Link your Zaparoo Online account first")
+}
 
-const autoBackupDescription = "Backs up your saves every time you finish playing"
+func autoBackupDescription() string {
+	return i18n.T("Backs up your saves every time you finish playing")
+}
 
 // warpUnknownBackupSkipped tells the user why turning every feature on left
 // cloud backup off.
-const warpUnknownBackupSkipped = "Cloud backup wasn't turned on because your\n" +
-	"Zaparoo Warp status couldn't be checked.\n\n" +
-	"You can turn it on in Settings > Online."
+func warpUnknownBackupSkipped() string {
+	return i18n.T("Cloud backup wasn't turned on because your\nZaparoo Warp status couldn't be checked.\n\nYou can turn it on in Settings > Online.") //nolint:revive // a msgid must be a single literal
+}
 
 // onlineFeatures holds the per-feature consent settings grouped by the
 // "All online features" row.
@@ -271,7 +276,7 @@ func setAllOnlineFeatures(
 
 	ctx, cancel := context.WithTimeout(context.Background(), warpCheckAttempts*warpCheckInterval+TUIRequestTimeout)
 	cancelled := false
-	closeWaiting := ShowWaitingModal(pages, app, "Checking Zaparoo Warp...", func() {
+	closeWaiting := ShowWaitingModal(pages, app, i18n.T("Checking Zaparoo Warp..."), func() {
 		cancelled = true
 		cancel()
 		onDone(current, nil)
@@ -310,7 +315,7 @@ func applyAllOnlineFeatures(
 		return
 	}
 	if on && warp != warpAvailable && warp != warpUnavailable {
-		ShowInfoModal(pages, app, "Cloud backup", warpUnknownBackupSkipped, func() {
+		ShowInfoModal(pages, app, i18n.T("Cloud backup"), warpUnknownBackupSkipped(), func() {
 			onDone(next, nil)
 		})
 		return
@@ -330,9 +335,9 @@ func renderOnlineSettingsMenu(
 	data *onlinePageData,
 	goBack func(),
 ) {
-	frame := NewPageFrame(app).SetTitle("Settings", "Online")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Online"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	newColumn := func() *SettingsList {
@@ -350,34 +355,32 @@ func renderOnlineSettingsMenu(
 	linked := data.online.Linked
 	serverHost := onlineServerHost(data.settings)
 	if serverHost != "" {
-		frame.SetInfoText(fmt.Sprintf(
-			"[%s]Custom server: %s. All online features use it.[-]",
-			CurrentTheme().WarningColorName, serverHost,
-		))
+		frame.SetInfoText("[" + CurrentTheme().WarningColorName + "]" +
+			i18n.Tf("Custom server: %s. All online features use it.", serverHost) + "[-]")
 	}
 	features := onlineFeaturesFromSettings(data.settings, status)
 	warp := warpFromOnline(data.online)
 
-	left.AddHeader("Account")
+	left.AddHeader(i18n.T("Account"))
 	if linked {
 		addOnlineAccountItems(pages, app, left, data.online, serverHost, refocus)
 	} else {
-		left.AddValueAction("Status",
-			"Link a Zaparoo Online account to use online features",
-			func() string { return "Not linked" }, nil)
-		linkDesc := "Connect this device to your Zaparoo Online account"
+		left.AddValueAction(i18n.T("Status"),
+			i18n.T("Link a Zaparoo Online account to use online features"),
+			func() string { return i18n.T("Not linked") }, nil)
+		linkDesc := i18n.T("Connect this device to your Zaparoo Online account")
 		if serverHost != "" {
-			linkDesc = "Connect this device to " + serverHost
+			linkDesc = i18n.Tf("Connect this device to %s", serverHost)
 		}
-		left.AddNavAction("Link account", linkDesc, func() {
+		left.AddNavAction(i18n.T("Link account"), linkDesc, func() {
 			startAuthLinkFlow(svc, pages, app, rebuild)
 		})
 	}
-	allDesc := "Turn every online feature on or off. Each can still be changed on its own"
+	allDesc := i18n.T("Turn every online feature on or off. Each can still be changed on its own")
 	if !linked {
-		allDesc = onlineLinkFirstDesc
+		allDesc = onlineLinkFirstDesc()
 	}
-	left.AddTriState("All online features", allDesc,
+	left.AddTriState(i18n.T("All online features"), allDesc,
 		func() TriState { return features.triState(warp) },
 		func(on bool) {
 			setAllOnlineFeatures(svc, pages, app, features, on, warp, func(next onlineFeatures, err error) {
@@ -385,7 +388,7 @@ func renderOnlineSettingsMenu(
 				left.Redraw()
 				right.Redraw()
 				if err != nil {
-					ShowErrorModal(pages, app, "Failed to save online features", refocus)
+					ShowErrorModal(pages, app, i18n.T("Failed to save online features"), refocus)
 					return
 				}
 				refocus()
@@ -395,46 +398,51 @@ func renderOnlineSettingsMenu(
 		addOnlineUnlinkItem(svc, pages, app, left, rebuild, refocus)
 	}
 
-	left.AddHeader("Backup")
+	left.AddHeader(i18n.T("Backup"))
+	// The cycle shows translated names; the setting stores the schedule ID at
+	// the same index.
 	scheduleOptions := []string{"daily", "weekly", "manual"}
+	scheduleLabels := []string{i18n.T("daily"), i18n.T("weekly"), i18n.T("manual")}
 	scheduleIndex := max(slices.Index(scheduleOptions, status.Remote.Schedule), 0)
 	savedScheduleIndex := scheduleIndex
-	scheduleDesc := "How often automatic cloud backup runs"
+	scheduleDesc := i18n.T("How often automatic cloud backup runs")
 	if !linked {
-		scheduleDesc = onlineLinkFirstDesc
+		scheduleDesc = onlineLinkFirstDesc()
 	}
 	autoBackupIndex := -1
-	left.AddCycle("Schedule", scheduleDesc, scheduleOptions, &scheduleIndex, func(value string, index int) {
+	left.AddCycle(i18n.T("Schedule"), scheduleDesc, scheduleLabels, &scheduleIndex, func(_ string, index int) {
+		value := scheduleOptions[index]
 		ctx, cancel := tuiContext()
 		defer cancel()
 		if err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{BackupRemoteSchedule: &value}); err != nil {
 			scheduleIndex = savedScheduleIndex
 			left.Redraw()
 			log.Warn().Err(err).Msg("error updating cloud backup schedule")
-			ShowErrorModal(pages, app, "Failed to save cloud backup schedule", refocus)
+			ShowErrorModal(pages, app, i18n.T("Failed to save cloud backup schedule"), refocus)
 			return
 		}
 		savedScheduleIndex = index
 		left.SetItemDisabled(autoBackupIndex, value == config.BackupRemoteScheduleManual)
 	}).SetLastItemDisabled(!linked)
 	autoBackupIndex = left.GetItemCount()
-	autoBackupDesc := autoBackupDescription
+	autoBackupDesc := autoBackupDescription()
 	if !linked {
-		autoBackupDesc = onlineLinkFirstDesc
+		autoBackupDesc = onlineLinkFirstDesc()
 	}
 	addAutoBackupToggle(svc, pages, app, left, status, autoBackupDesc, refocus)
 	left.SetLastItemDisabled(!linked || status.Remote.Schedule == config.BackupRemoteScheduleManual)
-	left.AddNavAction("Manage backups", "Back up now, view and restore local and cloud backups", func() {
-		buildBackupSettingsMenu(svc, pages, app, rebuild)
-	})
+	left.AddNavAction(i18n.T("Manage backups"),
+		i18n.T("Back up now, view and restore local and cloud backups"), func() {
+			buildBackupSettingsMenu(svc, pages, app, rebuild)
+		})
 
 	featureToggle := func(
-		label, description, logName string,
+		label, description, logName, failedMsg string,
 		value *bool,
 		params func(*bool) *models.UpdateSettingsParams,
 	) {
 		if !linked {
-			description = onlineLinkFirstDesc
+			description = onlineLinkFirstDesc()
 		}
 		right.AddToggle(label, description, value, func(next bool) {
 			ctx, cancel := tuiContext()
@@ -443,48 +451,48 @@ func renderOnlineSettingsMenu(
 				*value = !next
 				right.Redraw()
 				log.Warn().Err(err).Msgf("error updating %s setting", logName)
-				ShowErrorModal(pages, app, "Failed to save "+logName+" setting", refocus)
+				ShowErrorModal(pages, app, failedMsg, refocus)
 			}
 			left.Redraw()
 		}).SetLastItemDisabled(!linked)
 	}
 
-	right.AddHeader("Features")
-	featureToggle("Remote control",
-		"Allow your linked Zaparoo Online account to send approved commands to this device",
-		"remote control", &features.remoteControl,
+	right.AddHeader(i18n.T("Features"))
+	featureToggle(i18n.T("Remote control"),
+		i18n.T("Allow your linked Zaparoo Online account to send approved commands to this device"),
+		"remote control", i18n.T("Failed to save remote control setting"), &features.remoteControl,
 		func(v *bool) *models.UpdateSettingsParams {
 			return &models.UpdateSettingsParams{RemoteControlEnabled: v}
 		})
-	featureToggle("Play history sync",
-		"Upload play history to your linked Zaparoo Online account",
-		"play history sync", &features.playHistory,
+	featureToggle(i18n.T("Play history sync"),
+		i18n.T("Upload play history to your linked Zaparoo Online account"),
+		"play history sync", i18n.T("Failed to save play history sync setting"), &features.playHistory,
 		func(v *bool) *models.UpdateSettingsParams {
 			return &models.UpdateSettingsParams{PlaytimeSyncEnabled: v}
 		})
-	featureToggle("Library sync",
-		"Sync your game list, favorites, likes and decks with your linked Zaparoo Online account",
-		"library sync", &features.library,
+	featureToggle(i18n.T("Library sync"),
+		i18n.T("Sync your game list, favorites, likes and decks with your linked Zaparoo Online account"),
+		"library sync", i18n.T("Failed to save library sync setting"), &features.library,
 		func(v *bool) *models.UpdateSettingsParams { return &models.UpdateSettingsParams{LibrarySyncEnabled: v} })
-	cloudBackupDesc := "Back up this device to the cloud on a schedule"
+	cloudBackupDesc := i18n.T("Back up this device to the cloud on a schedule")
 	if warp == warpUnavailable {
-		cloudBackupDesc = "Back up this device to the cloud on a schedule. Requires Zaparoo Warp"
+		cloudBackupDesc = i18n.T("Back up this device to the cloud on a schedule. Requires Zaparoo Warp")
 	}
-	featureToggle("Cloud backup", cloudBackupDesc,
-		"cloud backup", &features.cloudBackup,
+	featureToggle(i18n.T("Cloud backup"), cloudBackupDesc,
+		"cloud backup", i18n.T("Failed to save cloud backup setting"), &features.cloudBackup,
 		func(v *bool) *models.UpdateSettingsParams {
 			return &models.UpdateSettingsParams{BackupRemoteEnabled: v}
 		})
 
-	right.AddHeader("Remote")
-	right.AddValueAction("Status",
-		"Whether Zaparoo Online can currently send commands to this device",
+	right.AddHeader(i18n.T("Remote"))
+	right.AddValueAction(i18n.T("Status"),
+		i18n.T("Whether Zaparoo Online can currently send commands to this device"),
 		func() string { return remoteStatusValue(data.activity) },
 		func() {
-			ShowInfoModal(pages, app, "Remote control", remoteStatusDetail(data.activity), refocus)
+			ShowInfoModal(pages, app, i18n.T("Remote control"), remoteStatusDetail(data.activity), refocus)
 		})
-	right.AddNavAction("Activity",
-		"See what a linked account's remote commands have done on this device", func() {
+	right.AddNavAction(i18n.T("Activity"),
+		i18n.T("See what a linked account's remote commands have done on this device"), func() {
 			buildRemoteActivityPage(svc, pages, app, rebuild)
 		})
 
@@ -508,20 +516,21 @@ func addOnlineAccountItems(
 	if online.DeviceName != nil {
 		deviceName = *online.DeviceName
 	}
-	accountLabel, accountValue := "Status", "Linked"
+	accountLabel, accountValue := i18n.T("Status"), i18n.T("Linked")
 	if deviceName != "" {
-		accountLabel, accountValue = "Linked as", deviceName
+		accountLabel, accountValue = i18n.T("Linked as"), deviceName
 	}
-	accountDesc := "This device is linked to Zaparoo Online"
+	accountDesc := i18n.T("This device is linked to Zaparoo Online")
+	accountDetail := i18n.T("This device is linked to Zaparoo Online.")
 	if serverHost != "" {
-		accountDesc = "This device is linked to " + serverHost
+		accountDesc = i18n.Tf("This device is linked to %s", serverHost)
+		accountDetail = i18n.Tf("This device is linked to %s.", serverHost)
 	}
-	accountDetail := accountDesc + "."
 	if deviceName != "" {
-		accountDetail += "\n\nDevice name: " + deviceName
+		accountDetail += "\n\n" + i18n.Tf("Device name: %s", deviceName)
 	}
 	if since := formatLinkedSince(online.LinkedAt); since != "" {
-		accountDetail += "\nLinked since: " + since
+		accountDetail += "\n" + i18n.Tf("Linked since: %s", since)
 	}
 	menu.AddValueAction(accountLabel, accountDesc, func() string { return accountValue }, func() {
 		ShowInfoModal(pages, app, "Zaparoo Online", accountDetail, refocus)
@@ -530,19 +539,16 @@ func addOnlineAccountItems(
 	var warpValue, warpDetail string
 	switch warpFromOnline(online) {
 	case warpAvailable:
-		warpValue = "Active"
-		warpDetail = "Your Zaparoo Warp subscription is active.\n\n" +
-			"Cloud backup and other premium features are enabled."
+		warpValue = i18n.T("Active")
+		warpDetail = i18n.T("Your Zaparoo Warp subscription is active.\n\nCloud backup and other premium features are enabled.") //nolint:revive // a msgid must be a single literal
 	case warpUnavailable:
-		warpValue = "Not active"
-		warpDetail = "Cloud backup uploads require an active\nZaparoo Warp subscription.\n\n" +
-			"Existing cloud backups can still be restored."
+		warpValue = i18n.T("Not active")
+		warpDetail = i18n.T("Cloud backup uploads require an active\nZaparoo Warp subscription.\n\nExisting cloud backups can still be restored.") //nolint:revive // a msgid must be a single literal
 	default:
-		warpValue = "Checking..."
-		warpDetail = "Warp subscription status is being checked.\n\n" +
-			"It refreshes automatically in the background."
+		warpValue = i18n.T("Checking...")
+		warpDetail = i18n.T("Warp subscription status is being checked.\n\nIt refreshes automatically in the background.") //nolint:revive // a msgid must be a single literal
 	}
-	menu.AddValueAction("Warp", "Premium subscription powering cloud features",
+	menu.AddValueAction("Warp", i18n.T("Premium subscription powering cloud features"),
 		func() string { return warpValue }, func() {
 			ShowInfoModal(pages, app, "Zaparoo Warp", warpDetail, refocus)
 		})
@@ -557,21 +563,20 @@ func addOnlineUnlinkItem(
 	rebuild func(),
 	refocus func(),
 ) {
-	menu.AddNavAction("Unlink account", "Remove this device's Zaparoo Online credentials", func() {
+	menu.AddNavAction(i18n.T("Unlink account"), i18n.T("Remove this device's Zaparoo Online credentials"), func() {
 		ShowConfirmModal(pages, app,
-			"Unlink from Zaparoo Online?\n\nThis turns off remote control, play history\n"+
-				"sync, library sync and cloud backup on this device.\nTurn them back on after linking again.",
+			i18n.T("Unlink from Zaparoo Online?\n\nThis turns off remote control, play history\nsync, library sync and cloud backup on this device.\nTurn them back on after linking again."), //nolint:revive // a msgid must be a single literal
 			func() {
 				ctx, cancel := tuiContext()
 				err := svc.Unlink(ctx)
 				cancel()
 				if err != nil {
 					log.Warn().Err(err).Msg("error unlinking from Zaparoo Online")
-					ShowErrorModal(pages, app, "Failed to unlink", refocus)
+					ShowErrorModal(pages, app, i18n.T("Failed to unlink"), refocus)
 					return
 				}
-				ShowInfoModal(pages, app, "Unlinked",
-					"This device's Zaparoo Online\ncredentials were removed.", rebuild)
+				ShowInfoModal(pages, app, i18n.T("Unlinked"),
+					i18n.T("This device's Zaparoo Online\ncredentials were removed."), rebuild)
 			},
 			refocus,
 		)
@@ -582,27 +587,27 @@ func addOnlineUnlinkItem(
 // value shown on the Remote status menu line.
 func remoteStatusValue(activity *models.RemoteActivityResponse) string {
 	if activity == nil {
-		return "Unknown"
+		return i18n.T("Unknown")
 	}
 	switch activity.Status.State {
 	case state.RemoteStateDisabled:
-		return "Off"
+		return i18n.T("Off")
 	case state.RemoteStateUnlinked:
-		return "Not linked"
+		return i18n.T("Not linked")
 	case state.RemoteStateConnecting:
-		return "Connecting"
+		return i18n.T("Connecting")
 	case state.RemoteStateWaiting:
-		return "Waiting for commands"
+		return i18n.T("Waiting for commands")
 	case state.RemoteStateNotRemoteDevice:
-		return "Not the remote device"
+		return i18n.T("Not the remote device")
 	case state.RemoteStateUnavailable:
-		return "Not available"
+		return i18n.T("Not available")
 	case state.RemoteStateCredentialRejected:
-		return "Link rejected"
+		return i18n.T("Link rejected")
 	case state.RemoteStateError:
-		return "Server unreachable"
+		return i18n.T("Server unreachable")
 	default:
-		return "Unknown"
+		return i18n.T("Unknown")
 	}
 }
 
@@ -610,35 +615,34 @@ func remoteStatusValue(activity *models.RemoteActivityResponse) string {
 // line is selected: what the state means and what, if anything, to do.
 func remoteStatusDetail(activity *models.RemoteActivityResponse) string {
 	if activity == nil {
-		return "The remote control status could not be loaded."
+		return i18n.T("The remote control status could not be loaded.")
 	}
 	var detail string
 	switch activity.Status.State {
 	case state.RemoteStateDisabled:
-		detail = "Remote control is switched off on this device."
+		detail = i18n.T("Remote control is switched off on this device.")
 	case state.RemoteStateUnlinked:
-		detail = "Link this device to a Zaparoo Online account\nto use remote control."
+		detail = i18n.T("Link this device to a Zaparoo Online account\nto use remote control.")
 	case state.RemoteStateConnecting:
-		detail = "Connecting to Zaparoo Online."
+		detail = i18n.T("Connecting to Zaparoo Online.")
 	case state.RemoteStateWaiting:
-		detail = "Zaparoo Online can send commands to this device."
+		detail = i18n.T("Zaparoo Online can send commands to this device.")
 	case state.RemoteStateNotRemoteDevice:
-		detail = "Only one device per account can use remote control\nwithout Zaparoo Warp.\n\n" +
-			"Choose this device for remote access on Zaparoo Online.\nIt can take a few minutes to connect afterwards."
+		detail = i18n.T("Only one device per account can use remote control\nwithout Zaparoo Warp.\n\nChoose this device for remote access on Zaparoo Online.\nIt can take a few minutes to connect afterwards.") //nolint:revive // a msgid must be a single literal
 	case state.RemoteStateUnavailable:
-		detail = "Zaparoo Online reports remote control as unavailable.\nTry again later."
+		detail = i18n.T("Zaparoo Online reports remote control as unavailable.\nTry again later.")
 	case state.RemoteStateCredentialRejected:
-		detail = "Zaparoo Online rejected this device's credentials.\nUnlink the account and link it again."
+		detail = i18n.T("Zaparoo Online rejected this device's credentials.\nUnlink the account and link it again.")
 	case state.RemoteStateError:
-		detail = "Zaparoo Online could not be reached.\nCheck the network connection; the device retries on its own."
+		detail = i18n.T("Zaparoo Online could not be reached.\nCheck the network connection; the device retries on its own.") //nolint:revive // a msgid must be a single literal
 	default:
-		detail = "Remote control has not reported a status yet."
+		detail = i18n.T("Remote control has not reported a status yet.")
 	}
 	if activity.Status.LastErrorCode != "" {
-		detail += "\n\nLast error: " + activity.Status.LastErrorCode
+		detail += "\n\n" + i18n.Tf("Last error: %s", activity.Status.LastErrorCode)
 	}
 	if activity.Status.LastContactAt != "" {
-		detail += "\nLast contact: " + formatRemoteActivityTime(activity.Status.LastContactAt)
+		detail += "\n" + i18n.Tf("Last contact: %s", formatRemoteActivityTime(activity.Status.LastContactAt))
 	}
 	return detail
 }

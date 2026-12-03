@@ -85,7 +85,7 @@ func TestKioskModeCycleRoundTrips(t *testing.T) {
 	for _, mode := range []string{"", database.ContentModeAll, database.ContentModeAllowed} {
 		assert.Equal(t, mode, kioskModeValue(kioskModeIndex(mode)))
 	}
-	assert.Len(t, kioskModeOptions, 3)
+	assert.Len(t, kioskModeOptions(), 3)
 }
 
 func TestWithAllowedSystemsKeepsEntriesItDoesNotEdit(t *testing.T) {

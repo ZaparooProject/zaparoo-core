@@ -298,8 +298,11 @@ None.
 | :-------------- | :-------- | :------- | :---------- |
 | id              | string    | Yes      | Opaque event ID required by `ui.respond`. |
 | kind            | string    | Yes      | `notice`, `loader`, `picker`, or `confirm`. |
-| title           | string    | No       | Optional heading. |
-| message         | string    | No       | Optional body text. |
+| title           | string    | No       | Optional heading, in English for events Core raises. |
+| titleKey        | string    | No       | Translation key for `title`, set only on events Core raises itself. See [UI event keys](#ui-event-keys). |
+| message         | string    | No       | Optional body text, in English for events Core raises. |
+| messageKey      | string    | No       | Translation key for `message`, set only on events Core raises itself. |
+| params          | object    | No       | String values for the `{name}` placeholders in the translations of `titleKey`, `messageKey` and every choice `key`. |
 | choices         | [UI choice](#ui-choice-object)[] | No | Picker choices. |
 | selectedChoiceId | string   | No       | Initially selected picker choice. |
 | dismissible     | boolean   | Yes      | Whether `dismiss` is accepted. |
@@ -311,10 +314,35 @@ None.
 | Key   | Type   | Required | Description |
 | :---- | :----- | :------- | :---------- |
 | id    | string | Yes      | Opaque choice ID used by `ui.respond`. |
-| label | string | Yes      | Display label. |
+| label | string | Yes      | Display label, in English for choices Core writes. |
+| key   | string | No       | Translation key for `label`, set only on choices Core writes itself. Its placeholders take values from the event's `params`. |
 | media | object | No       | The local game the choice launches: `system` (system ID), `path` and `name`. Pass `system` and `path` to [`media.image`](#mediaimage) for its art. Present for playlist and deck items that resolve to an indexed game on this device when the lookup finishes in time, and for any other choice that is a game. |
 
 Choice IDs are presentation-safe. Executable ZapScript and private choice values remain inside Core.
+
+##### UI event keys
+
+Keys let a client show Core's own prompts in the user's language. A client translates from the key, fills `{name}` placeholders from `params`, and shows the English `title`, `message` or `label` when it has no translation for a key or does not know it. Keys never appear on text a ZapScript author wrote. A published key keeps its meaning; new prompts add new keys.
+
+| Key | English | Params |
+| :-- | :------ | :----- |
+| `launch_guard.change_game.title` | Change game? | |
+| `installer.downloading.message` | Downloading {name}... | `name` |
+| `playlist.up_next.title` | Up next: {item} | `item` |
+| `playlist.switching_to.title` | Switching to {item} | `item` |
+| `playlist.paused.title` | Playlist paused | |
+| `playlist.start_failed.title` | Couldn't start {item} | `item` |
+| `playlist.up_next.notice` | Up next: {item} in {seconds}s | `item`, `seconds` |
+| `playlist.paused.notice` | Playlist paused. Scan the card again to continue | |
+| `playlist.stop.choice` | Stop playlist | |
+| `playlist.play_now.choice` | Play now | |
+| `playlist.play_next.choice` | Play next: {next} | `next` |
+| `playlist.try_again.choice` | Try again | |
+| `playlist.skip.choice` | Skip | |
+| `playlist.stay.choice` | Stay on this | |
+| `playlist.stop_rotating.choice` | Stop rotating | |
+
+The two `notice` keys are the text Core's on-device widgets show in place of a picker where the screen cannot show one. When Core draws an event itself, it translates these keys into the language set in the TUI config.
 
 On MiSTer, Main_MiSTer records in `/tmp/zaparoo/frontend_status.json` whether the Zaparoo frontend runs in place of the stock menu. While it does, Core shows no UI event through its own menu widgets and leaves every event to API clients, including at the menu before the frontend has started, as when a game has just exited and Main is still loading the menu: such an event stays open for at least 60 seconds for the frontend to start and show it, or for its own timeout when that is longer. An event raised while a game runs, which the widgets would have ended the game to show, instead returns to the menu so Main starts the frontend, and stays open for at least 60 seconds from then, or for its own timeout when that is longer. Events the widgets never show over a running game, such as the auto-advance switch countdown, are unchanged. Main starts a new process on every core load and names it in the file shortly after, so when the file names a Main process that is no longer running, Core rereads it for up to 5 seconds before deciding. If it still names that process (a stock Main started in its place), Core shows events as before, without waiting again until the file changes. When the file is missing, unreadable or reports the frontend inactive, Core shows events as before.
 

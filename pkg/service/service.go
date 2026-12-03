@@ -67,6 +67,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/updater"
 	uievents "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/events"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/google/uuid"
 	"github.com/jonboulle/clockwork"
@@ -109,6 +110,23 @@ func uiRendererFor(pl platforms.Platform, opts *EmbeddedOptions) uievents.Render
 		return renderer
 	}
 	return nil
+}
+
+// hostLocalizer returns the language the host renderer draws events in: the
+// language picked in the TUI config in configDir, or English when glyphs says
+// the renderer's font cannot draw it. It is read for every event, so a
+// language picked in the TUI applies without a restart.
+func hostLocalizer(configDir string, glyphs func() i18n.CanDraw) func() *i18n.Localizer {
+	return func() *i18n.Localizer {
+		tag := config.ReadTUILanguage(configDir)
+		if tag == "" {
+			return nil
+		}
+		if glyphs != nil {
+			tag = i18n.DrawableLanguage(tag, glyphs())
+		}
+		return i18n.LoadOrEnglish(tag)
+	}
 }
 
 func resumeAndScheduleStartupMediaWork(
@@ -554,9 +572,11 @@ func startServiceWithOptions(
 	deviceMonitor := newDeviceMonitor(pl, cfg, notifBroker.Publish, bleManager.SetAdvertisingPaused)
 	st.SetDeviceMonitor(deviceMonitor)
 
-	uiEvents := uievents.New(clockwork.NewRealClock(), uiRendererFor(pl, opts), func(payload models.UIStateResponse) {
+	uiRenderer := uiRendererFor(pl, opts)
+	uiEvents := uievents.New(clockwork.NewRealClock(), uiRenderer, func(payload models.UIStateResponse) {
 		notifications.UIChanged(notifBroker.Publish, payload)
 	})
+	uiEvents.SetHostLocalizer(hostLocalizer(helpers.ConfigDir(pl), uievents.RendererGlyphs(uiRenderer)))
 	st.SetUIEvents(uiEvents)
 	cleanupOwned := false
 	preStarted := false

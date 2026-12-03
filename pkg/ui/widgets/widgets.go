@@ -37,7 +37,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/client"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/tui"
 	widgetmodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/widgets/models"
 	"github.com/gdamore/tcell/v2"
@@ -274,7 +277,7 @@ func buildNoticeUI(
 	}
 
 	if noticeArgs.Text == "" && loader {
-		noticeArgs.Text = "Loading..."
+		noticeArgs.Text = i18n.T("Loading...")
 	}
 
 	app := tview.NewApplication()
@@ -329,6 +332,7 @@ func buildNoticeUI(
 
 // NoticeUI displays a message with an optional loading spinner.
 func NoticeUI(cfg *config.Instance, pl platforms.Platform, argsPath string, loader bool) error {
+	setWidgetLanguage(pl)
 	return runNoticeUI(cfg, pl, argsPath, loader, tui.BuildWidgetAndRetry)
 }
 
@@ -553,7 +557,7 @@ func buildPickerUI(
 	}
 
 	if pickerArgs.EventID == "" || pickerArgs.Dismissible {
-		list.AddItem("Cancel", "", 0, dismiss)
+		list.AddItem(i18n.T("Cancel"), "", 0, dismiss)
 	}
 
 	timer, cto := handleTimeout(pickerArgs.Timeout, cancelWatch)
@@ -576,6 +580,7 @@ func buildPickerUI(
 
 // PickerUI displays a list picker of ZapScript commands to run.
 func PickerUI(cfg *config.Instance, pl platforms.Platform, argsPath string) error {
+	setWidgetLanguage(pl)
 	return runPickerUI(cfg, pl, argsPath, tui.BuildWidgetAndRetry)
 }
 
@@ -633,4 +638,12 @@ func runPickerUI(
 		return fmt.Errorf("failed to build and run picker UI: %w", err)
 	}
 	return nil
+}
+
+// setWidgetLanguage draws the widget in the language picked in the TUI config.
+// The widget runs in its own process, so it reads the file itself. A language
+// the console font cannot draw falls back to English.
+func setWidgetLanguage(pl platforms.Platform) {
+	canDraw, _ := consolefont.Glyphs(os.Stdin)
+	i18n.SetLanguage(i18n.DrawableLanguage(config.ReadTUILanguage(helpers.ConfigDir(pl)), canDraw))
 }

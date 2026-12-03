@@ -55,6 +55,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/tty2oled"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	widgetmodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/widgets/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
@@ -131,6 +133,9 @@ type Platform struct {
 	launchCoreAtRBF     func(cores.RBFInfo) error
 	launchSystemCore    func(*config.Instance, platforms.Platform, *cores.Core) error
 	closeConsole        func() error
+	// consoleGlyphs caches what the widget console's font can draw, once
+	// it has been read.
+	consoleGlyphs i18n.CanDraw
 	// uiReturnToMenu ends running media so the frontend can draw a UI
 	// event; nil stops the active launcher for the menu.
 	uiReturnToMenu func() error
@@ -148,6 +153,7 @@ type Platform struct {
 	stopIntent       platforms.StopIntent
 	processMu        syncutil.RWMutex
 	platformMu       syncutil.Mutex
+	consoleGlyphsMu  syncutil.Mutex
 	// uiAbandonedPID is the orphaned status file pid HandOffUI last gave up
 	// waiting on.
 	uiAbandonedPID      atomic.Int64
@@ -2054,6 +2060,20 @@ func (*Platform) RendersUIKind(kind models.UIEventKind) bool {
 	}
 }
 
+// Glyphs returns which characters the console the widgets draw on can show.
+// Its font has no glyphs for Chinese, Japanese or Korean, so events in those
+// languages are drawn in English. It is nil when the console cannot be read.
+func (p *Platform) Glyphs() i18n.CanDraw {
+	p.consoleGlyphsMu.Lock()
+	defer p.consoleGlyphsMu.Unlock()
+	if p.consoleGlyphs == nil {
+		if canDraw, ok := consolefont.DeviceGlyphs("/dev/tty" + frontendConsoleVT); ok {
+			p.consoleGlyphs = canDraw
+		}
+	}
+	return p.consoleGlyphs
+}
+
 // RendersOverMedia is false: the MiSTer menu widget replaces the running core,
 // so an event shown while a game runs ends that game.
 func (*Platform) RendersOverMedia() bool { return false }
@@ -2108,7 +2128,8 @@ func (p *Platform) PresentUI(
 		selected := -1
 		if event.Kind == models.UIEventKindConfirm {
 			items = append(items, widgetmodels.PickerItem{
-				Name:   "Confirm",
+				Name: i18n.LoadOrEnglish(i18n.DrawableLanguage(
+					config.ReadTUILanguage(helpers.ConfigDir(p)), p.Glyphs())).T("Confirm"),
 				Action: models.UIResponseActionConfirm,
 			})
 			selected = 0
