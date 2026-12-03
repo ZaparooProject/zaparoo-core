@@ -27,6 +27,7 @@ import (
 	"time"
 
 	gozapscript "github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets"
@@ -145,6 +146,48 @@ func startDelayedRemovalHook(
 		token:      tokenCopy,
 		generation: generation,
 	}
+}
+
+// readerTracksOnly reports whether readerID is connected in track scan mode.
+func readerTracksOnly(svc *ServiceContext, readerID string) bool {
+	return methods.ReaderTracksOnly(svc.Config, svc.State, readerID)
+}
+
+// handleTrackedScan records a scan or removal from a track reader. The card
+// resting on the reader is kept in state, which reports it through
+// readers.tokens and the tokens and readers methods. A next-card write still
+// reaches a card placed on it, and a card written in place is recorded with
+// its new contents, so a cartridge can be programmed in its slot.
+func handleTrackedScan(
+	svc *ServiceContext,
+	proc *scanPreprocessor,
+	readerID string,
+	scan *tokens.Token,
+	readerError bool,
+	writtenTagRemoved bool,
+	player audio.Player,
+) {
+	if writtenTagRemoved {
+		svc.State.MarkWrittenTagRemoved(readerID)
+		svc.State.ReleaseReaderToken(readerID, time.Now(), false)
+		proc.Forget(readerID)
+		return
+	}
+	if scan != nil && svc.State.ReaderWriteActive(readerID) {
+		log.Info().Str("readerID", readerID).Msg("suppressing token scan during reader write")
+		return
+	}
+	if processScan(svc.State, proc, readerID, scan, readerError) != scanNewToken {
+		return
+	}
+	log.Info().Str("readerID", readerID).Str("uid", scan.UID).Msg("card placed on track reader")
+	if err := zapscript.ValidateScriptLength(scan.Text); err != nil {
+		// Still on the reader, so still reported; anything that runs it
+		// later is bounded again then.
+		log.Warn().Err(err).Str("readerID", readerID).Msg("tracked card script exceeds maximum length")
+	}
+	svc.State.SetWroteTokenForReader(readerID, nil)
+	handlePendingWrite(svc, scan, player)
 }
 
 // connectedReaderIDs lists the IDs of the readers currently in state.
@@ -861,6 +904,7 @@ preprocessing:
 		var scanProperties []readers.ScanProperty
 		var reinsertedDuringRemovalHook bool
 		var writtenTagRemoved bool
+		var trackOnly bool
 
 		select {
 		case <-svc.State.GetContext().Done():
@@ -905,8 +949,12 @@ preprocessing:
 			scanReaderID = proc.ResolveReaderID(scanReaderID)
 			scanProperties = t.Properties
 			writtenTagRemoved = t.WrittenTagRemoved
-			// A scan or a removal is a person at the device.
-			svc.AutoAdvance.NoteUserActivity()
+			trackOnly = readerTracksOnly(svc, scanReaderID)
+			// A scan or a removal is a person at the device. A card going on or
+			// off a track reader is a cartridge being swapped, not play.
+			if !trackOnly {
+				svc.AutoAdvance.NoteUserActivity()
+			}
 		case hookResult := <-removalHookResults:
 			if activeRemovalHook == nil || hookResult.generation != activeRemovalHook.generation {
 				continue preprocessing
@@ -1031,6 +1079,14 @@ preprocessing:
 			})
 			path, enabled := svc.Config.ReadySoundPath(helpers.DataDir(svc.Platform))
 			helpers.PlayConfiguredSound(player, path, enabled, assets.ReadySound, "ready")
+			continue preprocessing
+		}
+
+		// A track reader's cards are recorded and reported and nothing else:
+		// they never run, never become the active card and never start or
+		// stop a hold.
+		if trackOnly {
+			handleTrackedScan(svc, proc, scanReaderID, scan, readerError, writtenTagRemoved, player)
 			continue preprocessing
 		}
 

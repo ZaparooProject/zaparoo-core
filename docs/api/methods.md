@@ -4371,7 +4371,8 @@ Some settings are only set in the config file, because changing them from the ne
 | path     | string | Yes      | Path or address for the reader connection.       |
 | idSource | string | No       | Source for the reader ID.                        |
 | enabled  | bool   | No       | Whether the connection is enabled. Defaults to true if omitted. |
-| scanMode | string | No       | Scan mode for this reader (`"tap"` or `"hold"`), overriding the driver's and the global `readers.scan.mode`. Empty means inherit. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
+| scanMode | string | No       | Scan mode for this reader (`"tap"`, `"hold"` or `"track"`), overriding the driver's and the global `readers.scan.mode`. `"track"` is only valid here: a track reader records the card resting on it and runs nothing, see [track mode](../scan-behavior.md#track-mode). Empty means inherit. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
+| name     | string | No       | A name for this reader, such as `"slot1"`, that a `readers://` playlist source can list instead of its reader ID. Letters, digits, `-`, `_` and `.`, up to 64 characters, unique regardless of case. Omitted keeps the name the entry already has; an empty string clears it. |
 | features | string[] | No     | Reader features for this reader, replacing the driver's `[readers.drivers.<id>] features`. Omitted means inherit; an empty list turns them all off. The only feature is `"felica"`, which makes a PN532 reader poll for FeliCa cards too. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
 
 ##### System default object
@@ -6681,7 +6682,9 @@ None.
 | readerId     | string   | Yes      | Stable reader ID, deterministic across restarts. Format: `{driver}-{hash}`. |
 | driver       | string   | Yes      | Driver type for the reader (e.g., `"pn532"`, `"ccid"`, `"file"`).       |
 | info         | string   | Yes      | Human-readable information about the reader.  |
-| scanMode     | string   | Yes      | Effective scan mode for this reader (`"tap"` or `"hold"`), resolving its `[[readers.connect]]` entry, then its `[readers.drivers.<id>]` entry, then the global `readers.scan.mode`. |
+| scanMode     | string   | Yes      | Effective scan mode for this reader (`"tap"`, `"hold"` or `"track"`), resolving its `[[readers.connect]]` entry, then its `[readers.drivers.<id>]` entry, then the global `readers.scan.mode`. Only a `[[readers.connect]]` entry can set `"track"`. |
+| name         | string   | No       | The `name` its `[[readers.connect]]` entry gives it, if any. |
+| token        | object   | No       | The card resting on the reader, in the shape of `tokens.added`, for a reader that reports removal. Token contents are redacted as in the `tokens` method. Absent when the reader is empty. |
 | path         | string   | Yes      | Port, device or address the reader is on.     |
 | source       | string   | Yes      | `connect` for a `[[readers.connect]]` entry, `auto` for a reader auto-detect found. |
 | error        | string   | No       | Why a `[[readers.connect]]` entry is not connected. |

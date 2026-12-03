@@ -546,7 +546,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		return nil, fmt.Errorf("invalid advanced arguments: %w", err)
 	}
 
-	coll, isCollection, collErr := resolveCollection(pl, &env, env.Cmd.Args[0])
+	coll, isCollection, collErr := resolveCollection(pl, &env, collectionSource(env.Cmd.Args))
 	if collErr != nil {
 		return nil, collErr
 	}
@@ -641,6 +641,7 @@ func collectionPlaylist(
 	pls.DeckID = coll.deckID
 	pls.Unsafe = coll.unsafe
 	pls.Ephemeral = coll.ephemeral
+	pls.Readers = slices.Clone(coll.readers)
 	pls.AllowedCommands = env.AllowedCommands
 	if err := applyPlaylistArgs(pl, env, pls, args); err != nil {
 		return nil, err

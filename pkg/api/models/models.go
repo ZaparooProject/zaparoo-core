@@ -27,6 +27,7 @@ import (
 const (
 	NotificationReadersConnected     = "readers.added"
 	NotificationReadersDisconnected  = "readers.removed"
+	NotificationReadersTokens        = "readers.tokens" //nolint:gosec // not a credential
 	NotificationRunning              = "running"
 	NotificationTokensAdded          = "tokens.added"
 	NotificationTokensRemoved        = "tokens.removed"

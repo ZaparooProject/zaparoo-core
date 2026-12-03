@@ -564,6 +564,7 @@ func executeTokenZapScript(
 				RefreshOwnedDeck:  svc.State.RefreshLibraryDeck,
 				BackgroundMedia:   svc.State.BackgroundMedia,
 				ActiveMedia:       svc.State.ActiveMedia,
+				ReaderCardText:    readerCardText(svc),
 				Library:           zapScriptLibrary(svc),
 				PlaylistMemory:    playlistMemoryFor(svc),
 				ScanCtx:           scanContextFrom(runCtx),
@@ -1288,6 +1289,17 @@ func handlePlaylist(
 		return
 	}
 
+	if pls != nil && pls.Playing && len(pls.Items) == 0 && len(pls.Readers) > 0 {
+		// A readers playlist with no card placed has nothing to launch. It
+		// waits instead: armed when it rotates on idle, paused otherwise, and
+		// the first card placed fills it.
+		if pls.Idle > 0 {
+			pls = playlists.Rearm(*pls)
+		} else {
+			pls = playlists.Pause(*pls)
+		}
+	}
+
 	switch {
 	case pls == nil && slot == mediaslot.Primary && activePlaylist != nil && activePlaylist.Idle > 0:
 		// A nil update means primary media was changed by something that is
@@ -1332,8 +1344,25 @@ func handlePlaylist(
 		// The content of the active playlist changed underneath it, such as a
 		// deck edited elsewhere: swap the items in and keep the position and
 		// playback as they are.
-		if activePlaylist == nil || activePlaylist.ID != pls.ID || activePlaylist.DeckID != pls.DeckID {
+		if activePlaylist == nil || activePlaylist.ID != pls.ID || activePlaylist.DeckID != pls.DeckID ||
+			!slices.Equal(activePlaylist.Readers, pls.Readers) {
 			log.Debug().Str("id", pls.ID).Msg("playlist refresh ignored; it is not the active playlist")
+			return
+		}
+		if len(pls.Items) == 0 && len(activePlaylist.Readers) > 0 {
+			// Every card was lifted from the readers the playlist follows. It
+			// stays open, empty, so the next card placed fills it again; the
+			// media running keeps running.
+			emptied := *activePlaylist
+			emptied.Name = pls.Name
+			emptied.Items = nil
+			emptied.Original = nil
+			emptied.Index = 0
+			log.Info().Any("pls", playlistForLog(&emptied)).Msg("refreshing readers playlist; no cards present")
+			if len(activePlaylist.Items) > 0 {
+				svc.AutoAdvance.ItemRemoved(slot, activePlaylist.ID, activePlaylist.Index)
+			}
+			storePlaylistInPlace(svc, slot, &emptied)
 			return
 		}
 		if len(pls.Items) == 0 {
@@ -1346,7 +1375,7 @@ func handlePlaylist(
 		}
 		refreshed, currentKept := refreshedPlaylist(activePlaylist, pls)
 		log.Info().Any("pls", playlistForLog(refreshed)).Msg("refreshing playlist in place")
-		if activePlaylist.Shuffled {
+		if activePlaylist.Shuffled || len(activePlaylist.Readers) > 0 {
 			if currentKept {
 				svc.AutoAdvance.ItemMoved(slot, activePlaylist.ID, activePlaylist.Index, refreshed.Index)
 			} else {
@@ -1479,6 +1508,30 @@ func refreshedPlaylist(active, update *playlists.Playlist) (refreshed *playlists
 	next := *active
 	next.Name = update.Name
 	next.Items = update.Items
+	if len(active.Items) == 0 {
+		// An emptied readers playlist has no current item to keep; it starts
+		// again from the first card.
+		next.Index = 0
+		if active.Shuffled {
+			next.Shuffled = false
+			next.Original = nil
+			return playlists.SetShuffle(&next, true), false
+		}
+		return &next, false
+	}
+	if !active.Shuffled && len(active.Readers) > 0 {
+		// Cards come and go from any slot, so the current item is followed by
+		// what it is rather than where it sat. When its card was lifted, the
+		// index stays put and now names the card after it.
+		current := active.Current()
+		idx := playlists.LocateItem(update.Items, current.ZapScript, -1)
+		if idx >= 0 {
+			next.Index = idx
+			return &next, true
+		}
+		next.Index = min(max(active.Index, 0), len(next.Items)-1)
+		return &next, false
+	}
 	if !active.Shuffled {
 		next.Index = min(max(next.Index, 0), len(next.Items)-1)
 		return &next, true

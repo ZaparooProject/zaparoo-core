@@ -155,6 +155,7 @@ var configKeyAPI = map[string]any{
 	"readers.connect.enabled":                   settingsField("readersConnect"),
 	"readers.connect.features":                  settingsField("readersConnect"),
 	"readers.connect.id_source":                 settingsField("readersConnect"),
+	"readers.connect.name":                      settingsField("readersConnect"),
 	"readers.connect.path":                      settingsField("readersConnect"),
 	"readers.connect.scan_mode":                 settingsField("readersConnect"),
 	"readers.drivers.audio_cd_launcher":         adminField("readersDrivers"),

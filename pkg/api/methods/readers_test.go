@@ -738,6 +738,77 @@ scan_mode = "hold"
 		assert.Equal(t, config.ScanModeHold, resp.Readers[2].ScanMode)
 	})
 
+	t.Run("reports a track reader's mode, name and card", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, st := readersEnv(t, `
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+name = "slot1"
+`)
+		empty := newReader("pn532", "/dev/ttyUSB0", "pn532-aaaaaaaa")
+		slot := newReader("pn532", "/dev/ttyUSB1", "pn532-bbbbbbbb")
+		st.SetReader(empty)
+		st.SetReader(slot)
+		st.SetReaderToken("pn532-bbbbbbbb", &tokens.Token{
+			UID:      "cart-uid",
+			Text:     "**launch:/games/mslug.zip",
+			ReaderID: "pn532-bbbbbbbb",
+		}, time.Now())
+
+		result, err := methods.HandleReaders(cfg, st, []readers.Reader{empty, slot})
+		require.NoError(t, err)
+		resp, ok := result.(models.ReadersResponse)
+		require.True(t, ok)
+		require.Len(t, resp.Readers, 2)
+
+		assert.Empty(t, resp.Readers[0].Name)
+		assert.Nil(t, resp.Readers[0].Token)
+
+		assert.Equal(t, config.ScanModeTrack, resp.Readers[1].ScanMode)
+		assert.Equal(t, "slot1", resp.Readers[1].Name)
+		require.NotNil(t, resp.Readers[1].Token)
+		assert.Equal(t, "cart-uid", resp.Readers[1].Token.UID)
+		assert.Equal(t, "pn532-bbbbbbbb", resp.Readers[1].Token.ReaderID)
+		assert.Equal(t, "**launch:/games/mslug.zip", resp.Readers[1].Token.Text)
+	})
+
+	t.Run("a write on a track reader records the card's new contents", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, st := readersEnv(t, `
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+`)
+		plain := newReader("pn532", "/dev/ttyUSB0", "pn532-aaaaaaaa")
+		slot := newReader("pn532", "/dev/ttyUSB1", "pn532-bbbbbbbb")
+		st.SetReader(plain)
+		st.SetReader(slot)
+		for _, id := range []string{"pn532-aaaaaaaa", "pn532-bbbbbbbb"} {
+			st.SetReaderToken(id, &tokens.Token{
+				UID: id + "-uid", Text: "**launch:/games/old.zip", ReaderID: id,
+			}, time.Now())
+		}
+
+		for _, id := range []string{"pn532-aaaaaaaa", "pn532-bbbbbbbb"} {
+			methods.RecordWrittenToken(cfg, st, &tokens.Token{
+				UID: id + "-uid", Text: "**launch:/games/new.zip", ReaderID: id,
+			})
+			assert.Equal(t, "**launch:/games/new.zip", st.GetWroteToken(id).Text)
+		}
+
+		got, ok := st.ReaderToken("pn532-bbbbbbbb")
+		require.True(t, ok)
+		assert.Equal(t, "**launch:/games/new.zip", got.Text, "a slot follows what was written to its card")
+		got, ok = st.ReaderToken("pn532-aaaaaaaa")
+		require.True(t, ok)
+		assert.Equal(t, "**launch:/games/old.zip", got.Text, "other modes keep the card as it was scanned")
+	})
+
 	t.Run("no hold owner", func(t *testing.T) {
 		t.Parallel()
 

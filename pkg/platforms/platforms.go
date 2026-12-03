@@ -396,6 +396,11 @@ type CmdEnv struct {
 	// ActiveMedia returns the media playing in the primary slot, nil when
 	// there is none. Nil when no state is attached.
 	ActiveMedia func() *models.ActiveMedia
+	// ReaderCardText returns the text of the card resting on a reader, named
+	// by its readers.connect name or reader ID, for a readers:// playlist.
+	// False when the reader is empty or unknown. Nil when no state is
+	// attached.
+	ReaderCardText func(reader string) (string, bool)
 	// Library reads and edits the lists the API serves. Nil when no API is
 	// attached.
 	Library         MediaLibrary

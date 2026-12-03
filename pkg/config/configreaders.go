@@ -90,6 +90,10 @@ type ReadersConnect struct {
 	Path     string    `toml:"path,omitempty"`
 	IDSource string    `toml:"id_source,omitempty"`
 	ScanMode string    `toml:"scan_mode,omitempty"`
+	// Name is an optional label for the reader, such as "slot1". A
+	// readers:// playlist lists its readers by name, so slot order survives
+	// a reconnect that changes the reader's ID.
+	Name string `toml:"name,omitempty"`
 }
 
 // DriverInfo contains driver metadata needed for enabled/auto-detect checks.
@@ -194,6 +198,15 @@ func NormalizeScanMode(mode string) string {
 	}
 }
 
+// NormalizeConnectScanMode is NormalizeScanMode for a [[readers.connect]]
+// entry, which can also be "track". Driver tables and the global mode cannot.
+func NormalizeConnectScanMode(mode string) string {
+	if strings.EqualFold(strings.TrimSpace(mode), ScanModeTrack) {
+		return ScanModeTrack
+	}
+	return NormalizeScanMode(mode)
+}
+
 // matchesAnyDriverID reports whether a config entry's driver names one of the
 // IDs a reader answers to. Drivers accept several spellings of their name and
 // open under whichever one the config used, so the entry has to be matched
@@ -220,7 +233,7 @@ func (c *Instance) scanModeForReaderLocked(driverIDs []string, path string) stri
 		if !matchesAnyDriverID(driverIDs, conn.Driver) || conn.Path != path {
 			continue
 		}
-		if mode := NormalizeScanMode(conn.ScanMode); mode != "" {
+		if mode := NormalizeConnectScanMode(conn.ScanMode); mode != "" {
 			return mode
 		}
 	}
@@ -388,6 +401,65 @@ func warnUnknownReaderFeatures(readers *Readers) {
 			warn(conn.Driver+":"+conn.Path, *conn.Features)
 		}
 	}
+}
+
+// maxReaderNameLen bounds a reader name, which ZapScript carries in a
+// readers:// playlist source.
+const maxReaderNameLen = 64
+
+// ValidReaderName reports whether name can label a reader: letters, digits,
+// '-', '_' and '.', so it can be listed in a readers:// source unescaped.
+func ValidReaderName(name string) bool {
+	if name == "" || len(name) > maxReaderNameLen {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// TrackModeForReader reports whether a connected reader only tracks the
+// cards on it, set by scan_mode = "track" on its [[readers.connect]] entry.
+func (c *Instance) TrackModeForReader(driverIDs []string, path string) bool {
+	if !c.HasTrackReaders() {
+		return false
+	}
+	return c.ScanModeForReader(driverIDs, path) == ScanModeTrack
+}
+
+// HasTrackReaders reports whether any [[readers.connect]] entry sets track
+// scan mode, so the per-scan check can skip resolving the reader's driver.
+func (c *Instance) HasTrackReaders() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, conn := range c.vals.Readers.Connect {
+		if NormalizeConnectScanMode(conn.ScanMode) == ScanModeTrack {
+			return true
+		}
+	}
+	return false
+}
+
+// ReaderName returns the name of the [[readers.connect]] entry for a
+// reader, or "" when it has none.
+func (c *Instance) ReaderName(driverIDs []string, path string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, conn := range c.vals.Readers.Connect {
+		if !matchesAnyDriverID(driverIDs, conn.Driver) || conn.Path != path {
+			continue
+		}
+		if name := strings.TrimSpace(conn.Name); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // HoldModeEnabledForReader reports whether a connected reader holds by default.

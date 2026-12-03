@@ -2244,7 +2244,7 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 		Readers: config.Readers{
 			Connect: []config.ReadersConnect{
 				{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeHold},
-				{Driver: "libnfc", Path: "/dev/ttyUSB1"},
+				{Driver: "libnfc", Path: "/dev/ttyUSB1", ScanMode: config.ScanModeTrack, Name: "slot2"},
 			},
 		},
 	})
@@ -2267,7 +2267,10 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, resp.ReadersConnect, 2)
 	assert.Equal(t, config.ScanModeHold, resp.ReadersConnect[0].ScanMode)
-	assert.Empty(t, resp.ReadersConnect[1].ScanMode)
+	assert.Nil(t, resp.ReadersConnect[0].Name)
+	assert.Equal(t, config.ScanModeTrack, resp.ReadersConnect[1].ScanMode)
+	require.NotNil(t, resp.ReadersConnect[1].Name)
+	assert.Equal(t, "slot2", *resp.ReadersConnect[1].Name)
 
 	// Write the response straight back, as a client editing any other setting
 	// on the same screen would.
@@ -2289,7 +2292,8 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 	stored := cfg.Readers().Connect
 	require.Len(t, stored, 2)
 	assert.Equal(t, config.ScanModeHold, stored[0].ScanMode)
-	assert.Empty(t, stored[1].ScanMode)
+	assert.Equal(t, config.ScanModeTrack, stored[1].ScanMode)
+	assert.Equal(t, "slot2", stored[1].Name)
 	assert.Equal(t, config.ScanModeHold, cfg.ScanModeForReader([]string{"pn532"}, "/dev/ttyUSB0"))
 }
 
@@ -2396,6 +2400,64 @@ func TestHandleSettingsUpdate_ReaderConnectionScanModeValidation(t *testing.T) {
 		stored := cfg.Readers().Connect
 		require.Len(t, stored, 1)
 		assert.Empty(t, stored[0].ScanMode)
+	})
+
+	t.Run("accepts track and names", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		slot := "slot1"
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: "Track", Name: &slot},
+		}))
+		stored := cfg.Readers().Connect
+		require.Len(t, stored, 1)
+		assert.Equal(t, config.ScanModeTrack, stored[0].ScanMode)
+		assert.Equal(t, "slot1", stored[0].Name)
+	})
+
+	// A client that predates names sends none; the names in the file stay.
+	t.Run("a missing name keeps the stored one and an empty name clears it", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		slot := "slot1"
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &slot},
+		}))
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeTrack},
+		}))
+		assert.Equal(t, "slot1", cfg.Readers().Connect[0].Name)
+
+		cleared := ""
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &cleared},
+		}))
+		assert.Empty(t, cfg.Readers().Connect[0].Name)
+	})
+
+	t.Run("rejects an invalid name", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		bad := "slot,1"
+		err := update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &bad},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "slot,1")
+		assert.Empty(t, cfg.Readers().Connect)
+	})
+
+	// A readers playlist finds a slot by name, so two slots cannot share one.
+	t.Run("rejects a name used twice", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		a, b := "slot1", "SLOT1"
+		err := update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &a},
+			{Driver: "pn532", Path: "/dev/ttyUSB1", Name: &b},
+		})
+		require.Error(t, err)
+		assert.Empty(t, cfg.Readers().Connect)
 	})
 }
 

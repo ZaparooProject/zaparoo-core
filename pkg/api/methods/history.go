@@ -59,30 +59,13 @@ func HandleTokens(env requests.RequestEnv) (any, error) { //nolint:gocritic // s
 		})
 	}
 	for i := range listed {
-		text, data := zapscript.RedactToken(listed[i].Text, listed[i].Data)
-		resp.Active = append(resp.Active, models.TokenResponse{
-			Type:     listed[i].Type,
-			UID:      listed[i].UID,
-			Text:     text,
-			Data:     data,
-			ScanTime: listed[i].ScanTime,
-			ReaderID: listed[i].ReaderID,
-			Traits:   listed[i].ReaderTraits,
-		})
+		resp.Active = append(resp.Active, redactedTokenResponse(&listed[i]))
 	}
 
 	last := env.State.GetLastScanned()
 	if !last.ScanTime.IsZero() {
-		text, data := zapscript.RedactToken(last.Text, last.Data)
-		resp.Last = &models.TokenResponse{
-			Type:     last.Type,
-			UID:      last.UID,
-			Text:     text,
-			Data:     data,
-			ScanTime: last.ScanTime,
-			ReaderID: last.ReaderID,
-			Traits:   last.ReaderTraits,
-		}
+		lastResp := redactedTokenResponse(&last)
+		resp.Last = &lastResp
 	}
 
 	return resp, nil
@@ -116,4 +99,19 @@ func HandleHistory(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	}
 
 	return resp, nil
+}
+
+// redactedTokenResponse reports t to an API client with any credentials in
+// its text and data redacted.
+func redactedTokenResponse(t *tokens.Token) models.TokenResponse {
+	text, data := zapscript.RedactToken(t.Text, t.Data)
+	return models.TokenResponse{
+		Type:     t.Type,
+		UID:      t.UID,
+		Text:     text,
+		Data:     data,
+		ScanTime: t.ScanTime,
+		ReaderID: t.ReaderID,
+		Traits:   t.ReaderTraits,
+	}
 }

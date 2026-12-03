@@ -27,7 +27,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 )
 
@@ -172,16 +171,22 @@ func (s *State) SetReaderToken(readerID string, token *tokens.Token, now time.Ti
 		s.readerTokens = make(map[string]tokens.Token)
 	}
 	changed := false
-	if previous, ok := s.readerTokens[readerID]; ok && !helpers.TokensEqual(&previous, token) {
+	previous, had := s.readerTokens[readerID]
+	if had && !helpers.TokensEqual(&previous, token) {
 		changed = s.releaseReaderModifiersLocked(readerID, now, true)
 	}
 	s.readerTokens[readerID] = *token
+	var tokenChange *readerTokenChange
+	if !had || !helpers.TokensEqual(&previous, token) {
+		tokenChange = s.readerTokenChangeLocked(readerID, token)
+	}
 	var payload models.LaunchModifiersParams
 	if changed {
 		payload = s.launchModifiersPayloadLocked(now)
 	}
 	s.mu.Unlock()
 
+	tokenChange.send(s.Notifications)
 	if changed {
 		notifications.TokensModifiers(s.Notifications, payload)
 	}
@@ -195,14 +200,18 @@ func (s *State) KeepReaderToken(readerID string, token *tokens.Token) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, ok := s.readerTokens[readerID]; ok {
+		s.mu.Unlock()
 		return
 	}
 	if s.readerTokens == nil {
 		s.readerTokens = make(map[string]tokens.Token)
 	}
 	s.readerTokens[readerID] = *token
+	tokenChange := s.readerTokenChangeLocked(readerID, token)
+	s.mu.Unlock()
+
+	tokenChange.send(s.Notifications)
 }
 
 // ReleaseReaderToken records that the card on readerID left it. When the
@@ -214,6 +223,10 @@ func (s *State) ReleaseReaderToken(readerID string, now time.Time, readerError b
 		return
 	}
 	s.mu.Lock()
+	var tokenChange *readerTokenChange
+	if _, had := s.readerTokens[readerID]; had {
+		tokenChange = s.readerTokenChangeLocked(readerID, nil)
+	}
 	delete(s.readerTokens, readerID)
 	changed := s.releaseReaderModifiersLocked(readerID, now, !readerError)
 	var payload models.LaunchModifiersParams
@@ -222,6 +235,7 @@ func (s *State) ReleaseReaderToken(readerID string, now time.Time, readerError b
 	}
 	s.mu.Unlock()
 
+	tokenChange.send(s.Notifications)
 	if changed {
 		notifications.TokensModifiers(s.Notifications, payload)
 	}
@@ -235,8 +249,7 @@ func (s *State) ReaderTokens() []tokens.Token {
 	defer s.mu.RUnlock()
 	out := make([]tokens.Token, 0, len(s.readerTokens))
 	for readerID := range s.readerTokens {
-		r, ok := s.readers[readerID]
-		if !ok || r == nil || !slices.Contains(r.Capabilities(), readers.CapabilityRemovable) {
+		if !s.reportsRemovalLocked(readerID) {
 			continue
 		}
 		out = append(out, s.readerTokens[readerID])
