@@ -68,10 +68,14 @@ var ErrTooManyKeyboardHolds = errors.New("too many held key combinations")
 // hold is a list of keys pressed together, such as Shift and a letter, and is
 // identified by that list. keyboard counts how many of the session's holds
 // need each key, so a shared modifier stays down until the last one lets go.
+// autoGamepad records which target each automatic gamepad press went to, so
+// its automatic release ends that press even if the session also holds the
+// same button on another target.
 type heldInputState struct {
 	keyboardHolds map[string][]int
 	keyboard      map[int]int
 	gamepad       map[gamepadKey]struct{}
+	autoGamepad   map[int]gamepadKey
 }
 
 // keyboardHoldID names a hold by the keys it needs, whatever order the token
@@ -222,6 +226,7 @@ func (l *InputManager) sessionStateLocked(session *inputSession) *heldInputState
 			keyboardHolds: make(map[string][]int),
 			keyboard:      make(map[int]int),
 			gamepad:       make(map[gamepadKey]struct{}),
+			autoGamepad:   make(map[int]gamepadKey),
 		}
 		l.inputSessions[session] = state
 	}
@@ -408,7 +413,7 @@ func (l *InputManager) sessionGamepadDownLocked(
 		return errors.New("input session is closed")
 	}
 	state := l.sessionStateLocked(session)
-	if _, ok := heldGamepadKey(state.gamepad, target, code); ok {
+	if _, ok := sessionHeldGamepadKey(state, target, code); ok {
 		return nil
 	}
 	key, pressed, err := l.gamepadTargetDownLocked(target, code)
@@ -418,6 +423,9 @@ func (l *InputManager) sessionGamepadDownLocked(
 	}
 	if pressed {
 		state.gamepad[key] = struct{}{}
+		if target == platforms.GamepadAuto {
+			state.autoGamepad[code] = key
+		}
 	} else {
 		l.removeEmptySessionStateLocked(session, state)
 	}
@@ -436,7 +444,7 @@ func (l *InputManager) sessionGamepadUpLocked(
 	if !ok {
 		return nil
 	}
-	key, ok := heldGamepadKey(state.gamepad, target, code)
+	key, ok := sessionHeldGamepadKey(state, target, code)
 	if !ok {
 		return nil
 	}
@@ -444,8 +452,25 @@ func (l *InputManager) sessionGamepadUpLocked(
 		return err
 	}
 	delete(state.gamepad, key)
+	if auto, ok := state.autoGamepad[code]; ok && auto == key {
+		delete(state.autoGamepad, code)
+	}
 	l.removeEmptySessionStateLocked(session, state)
 	return nil
+}
+
+// sessionHeldGamepadKey finds the press a session holds that a press or
+// release for target refers to. An automatic one first looks for the target
+// its own automatic press went to.
+func sessionHeldGamepadKey(state *heldInputState, target platforms.GamepadTarget, code int) (gamepadKey, bool) {
+	if target == platforms.GamepadAuto {
+		if key, ok := state.autoGamepad[code]; ok {
+			if _, held := state.gamepad[key]; held {
+				return key, true
+			}
+		}
+	}
+	return heldGamepadKey(state.gamepad, target, code)
 }
 
 func (l *InputManager) removeEmptySessionStateLocked(session *inputSession, state *heldInputState) {
@@ -475,6 +500,9 @@ func (l *InputManager) releaseInputSessionLocked(session *inputSession) error {
 			continue
 		}
 		delete(state.gamepad, key)
+	}
+	if len(state.gamepad) == 0 {
+		clear(state.autoGamepad)
 	}
 	l.removeEmptySessionStateLocked(session, state)
 	return cleanupErr

@@ -123,6 +123,8 @@ func TestInitDevices_GamepadDisabledByDefault(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, gamepadCreated, "gamepad factory should not be called when disabled by default")
+	assert.Equal(t, DefaultInputDelay, input.gamepadDelay,
+		"player input presses gamepad buttons without the virtual gamepad")
 }
 
 // TestInitDevices_KeyboardError tests error handling when keyboard creation fails

@@ -119,6 +119,9 @@ func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault
 	}
 	l.kbd = kbd
 	l.keyboardDelay = DefaultInputDelay
+	// Player input presses gamepad buttons without the virtual gamepad, so
+	// the hold length cannot depend on it.
+	l.gamepadDelay = DefaultInputDelay
 
 	l.gamepadErr = nil
 	gamepadEnabled := cfg.VirtualGamepadEnabled(gamepadEnabledByDefault)
@@ -134,7 +137,6 @@ func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault
 			log.Warn().Err(err).Msg("virtual gamepad unavailable")
 		} else {
 			l.gpd = gpd
-			l.gamepadDelay = DefaultInputDelay
 		}
 	}
 

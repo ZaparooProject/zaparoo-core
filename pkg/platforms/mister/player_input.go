@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/linuxinput/gamepadmap"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -85,11 +86,16 @@ var mainPlayerButtons = map[int]string{
 // to that player's input like any controller assigned to the player, so no
 // player slot is taken from a real controller. It implements
 // shared.PlayerGamepad.
+//
+// Main answers every command in the one state file, so mu keeps one command
+// between sending and reading its reply at a time; another command's reply
+// would otherwise replace it before it is read.
 type mainPlayerInput struct {
 	fs           afero.Fs
 	main         *mainCommands
 	newNonce     func() (string, error)
 	statePath    string
+	mu           syncutil.Mutex
 	pollInterval time.Duration
 	replyTimeout time.Duration
 }
@@ -155,10 +161,18 @@ func (p *mainPlayerInput) ReleaseAll() error {
 	if err != nil {
 		return err
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.main.send(mainCommandInput, nonce, "release")
 }
 
 func (p *mainPlayerInput) post(player int, action, button string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.postLocked(player, action, button)
+}
+
+func (p *mainPlayerInput) postLocked(player int, action, button string) error {
 	nonce, err := p.newNonce()
 	if err != nil {
 		return err
@@ -177,6 +191,14 @@ func (p *mainPlayerInput) request(ctx context.Context, player int, action, butto
 	if err != nil {
 		return err
 	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A caller that has already given up, such as a launcher that stopped,
+	// must not press anything.
+	if err = ctx.Err(); err != nil {
+		return fmt.Errorf("player %d %s %s: %w", player, action, button, err)
+	}
 	if err = p.main.send(mainCommandInput, nonce, strconv.Itoa(player), action, button); err != nil {
 		if errors.Is(err, errMainCommandUnsupported) {
 			return fmt.Errorf("%w: %w", platforms.ErrPlayerInputUnsupported, err)
@@ -191,7 +213,7 @@ func (p *mainPlayerInput) request(ctx context.Context, player int, action, butto
 		// Main may still act on the press after Core gave up on it, so a
 		// press must not be left behind holding the button.
 		if action == "down" {
-			if upErr := p.post(player, "up", button); upErr != nil {
+			if upErr := p.postLocked(player, "up", button); upErr != nil {
 				log.Warn().Err(upErr).Msg("release unconfirmed player input")
 			}
 		}

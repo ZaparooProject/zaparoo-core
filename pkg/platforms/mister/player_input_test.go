@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,6 +190,43 @@ func TestMainPlayerInput_IgnoresReplyToAnotherCommand(t *testing.T) {
 
 	err := p.ButtonDown(1, gamepadmap.ButtonEast)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestMainPlayerInput_CanceledRequestSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	p, fs := newTestPlayerInput(t, inputCapabilities(testMainPID), "ok")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, p.Tap(ctx, 1, playerInputCoin), context.Canceled)
+	assert.Empty(t, sentMainCommand(t, p.main, fs))
+}
+
+// Main answers every command in one file, so a command sent while another
+// waits for its reply would replace that reply. It waits its turn instead.
+func TestMainPlayerInput_OneCommandAwaitsItsReplyAtATime(t *testing.T) {
+	t.Parallel()
+
+	p, fs := newTestPlayerInput(t, inputCapabilities(testMainPID), "")
+	p.replyTimeout = 200 * time.Millisecond
+	var count atomic.Int32
+	p.newNonce = func() (string, error) {
+		return fmt.Sprintf("n%d", count.Add(1)), nil
+	}
+
+	down := make(chan error, 1)
+	go func() { down <- p.ButtonDown(1, gamepadmap.ButtonStart) }()
+	require.Eventually(t, func() bool {
+		contents, err := afero.ReadFile(fs, p.main.commandPath)
+		return err == nil && strings.HasPrefix(string(contents), "zaparoo_input n1 1 down start")
+	}, 5*time.Second, time.Millisecond)
+
+	// The press gets no reply and releases start when it gives up. The
+	// release of select, asked for meanwhile, is sent only after that.
+	require.NoError(t, p.ButtonUp(1, gamepadmap.ButtonSelect))
+	require.ErrorIs(t, <-down, context.DeadlineExceeded)
+	assert.Equal(t, "zaparoo_input n3 1 up select", sentLine(t, p, fs))
 }
 
 func TestMainPlayerInput_RejectsBadRequests(t *testing.T) {

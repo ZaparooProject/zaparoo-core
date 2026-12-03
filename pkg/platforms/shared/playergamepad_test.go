@@ -261,6 +261,30 @@ func TestInputSession_AutoReleaseFindsVirtualFallbackPress(t *testing.T) {
 	}, gamepad.events)
 }
 
+// An automatic release ends the press its automatic press made, even when the
+// session also holds the button as player 1.
+func TestInputSession_AutoReleaseEndsItsOwnPress(t *testing.T) {
+	t.Parallel()
+
+	input, player, gamepad := newPlayerInputDevices()
+	player.unavailable = true
+	session := input.NewInputSession()
+
+	require.NoError(t, session.GamepadPressSequence(t.Context(), platforms.GamepadAuto, []string{"{press:a}"}, 0))
+	player.unavailable = false
+	require.NoError(t, session.GamepadPressSequence(t.Context(), 1, []string{"{press:a}"}, 0))
+	require.NoError(t, session.GamepadPressSequence(t.Context(), platforms.GamepadAuto, []string{"{release:a}"}, 0))
+
+	assert.Equal(t, []keyEvent{
+		{kind: "down", code: gamepadmap.ButtonEast},
+		{kind: "up", code: gamepadmap.ButtonEast},
+	}, gamepad.events)
+	assert.Equal(t, []playerEvent{{kind: "down", player: 1, code: gamepadmap.ButtonEast}}, player.events)
+
+	require.NoError(t, session.GamepadPressSequence(t.Context(), 1, []string{"{release:a}"}, 0))
+	assert.Equal(t, tapped(1, gamepadmap.ButtonEast), player.events)
+}
+
 func TestCloseDevices_ReleasesHeldPlayerButtons(t *testing.T) {
 	t.Parallel()
 
