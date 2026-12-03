@@ -76,7 +76,7 @@ func TestHandleMediaLookupCandidatesInvalidParams(t *testing.T) {
 	t.Parallel()
 	for _, params := range []string{
 		`{}`, `null`, `[]`, `{"name":"Mario"}`, `{"system":"NES"}`,
-		`{"system":"","name":"Mario"}`, `{"system":"bad-system","name":"Mario"}`,
+		`{"system":"","name":"Mario"}`,
 		`{"system":["NES","SNES"],"name":"Mario"}`, `{"systems":["NES"],"name":"Mario"}`,
 		`{"system":"NES","name":"  "}`, `{"system":"NES","name":"!!!"}`,
 		`{"system":"NES","name":"Mario","maxResults":0}`, `{"system":"NES","name":"Mario","maxResults":6}`,
@@ -184,4 +184,12 @@ func FuzzHandleMediaLookupCandidates(f *testing.F) {
 		var clientErr *models.ClientError
 		assert.True(t, errors.Is(err, context.Canceled) || errors.As(err, &clientErr))
 	})
+}
+
+func TestHandleMediaLookupCandidatesUnknownSystemIsNotFound(t *testing.T) {
+	t.Parallel()
+	_, err := HandleMediaLookupCandidates(requests.RequestEnv{
+		Context: context.Background(), Params: json.RawMessage(`{"system":"bad-system","name":"Mario"}`),
+	})
+	assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
 }
