@@ -1000,7 +1000,8 @@ func BuildGenerateDBPage(
 		scrapeState.skipImages = false
 		scrapeState.selected = nil
 		scrapeState.allSystems = make([]SystemItem, 0, len(systems.Systems))
-		for _, system := range systems.Systems {
+		for i := range systems.Systems {
+			system := &systems.Systems[i]
 			if system.ID == "" {
 				continue
 			}

@@ -131,8 +131,8 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 			return systems[i].Name < systems[j].Name
 		})
 		systemItems = make([]SystemItem, len(systems))
-		for i, v := range systems {
-			systemItems[i] = SystemItem{ID: v.ID, Name: v.Name}
+		for i := range systems {
+			systemItems[i] = SystemItem{ID: systems[i].ID, Name: systems[i].Name}
 		}
 	}
 
