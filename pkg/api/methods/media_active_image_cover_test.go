@@ -151,23 +151,24 @@ func TestHandleMediaActiveImage_DriveCoverRejected(t *testing.T) {
 		name     string
 		cover    string
 		contains string
+		category string
 		data     []byte
 	}{
 		{
 			name: "not an image", cover: "cover.png", data: []byte("not an image at all"),
-			contains: "not a PNG or JPEG",
+			contains: "not a PNG or JPEG", category: models.ErrorCategoryUnsupported,
 		},
 		{
 			name: "unsupported format", cover: "cover.png", data: []byte("GIF89a\x01\x00\x01\x00"),
-			contains: "not a PNG or JPEG",
+			contains: "not a PNG or JPEG", category: models.ErrorCategoryUnsupported,
 		},
 		{
 			name: "truncated PNG", cover: "cover.png", data: []byte("\x89PNG\r\n\x1a\n"),
-			contains: "not a PNG or JPEG",
+			contains: "not a PNG or JPEG", category: models.ErrorCategoryUnsupported,
 		},
 		{
 			name: "oversized dimensions", cover: "cover.jpg", data: hugeJPEG(t),
-			contains: "cover art is too large",
+			contains: "cover art is too large", category: models.ErrorCategoryTooLarge,
 		},
 	}
 	for _, tt := range tests {
@@ -175,7 +176,7 @@ func TestHandleMediaActiveImage_DriveCoverRejected(t *testing.T) {
 			t.Parallel()
 			env, _ := coverEnv(t, tt.cover, tt.data, ``)
 			_, err := HandleMediaActiveImage(env)
-			requireClientError(t, err, tt.contains)
+			requireCategorizedClientError(t, err, tt.category, tt.contains)
 		})
 	}
 }
@@ -186,7 +187,7 @@ func TestHandleMediaActiveImage_DriveCoverGone(t *testing.T) {
 	require.NoError(t, os.Remove(coverPath))
 
 	_, err := HandleMediaActiveImage(env)
-	requireClientError(t, err, "no cover art")
+	requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no cover art")
 }
 
 func TestHandleMediaActiveImage_DriveCoverSwappedForLink(t *testing.T) {
@@ -201,7 +202,7 @@ func TestHandleMediaActiveImage_DriveCoverSwappedForLink(t *testing.T) {
 	require.NoError(t, os.Symlink(outside, coverPath))
 
 	_, err := HandleMediaActiveImage(env)
-	requireClientError(t, err, "no cover art")
+	requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no cover art")
 }
 
 // A folder on the cover's path swapped for a link off the drive after the
@@ -222,7 +223,7 @@ func TestHandleMediaActiveImage_DriveCoverFolderSwappedForLink(t *testing.T) {
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "art")))
 
 	_, err = HandleMediaActiveImage(env)
-	requireClientError(t, err, "no cover art")
+	requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no cover art")
 }
 
 func TestHandleMediaActiveImage_DriveCoverTooManyBytes(t *testing.T) {
@@ -237,7 +238,7 @@ func TestHandleMediaActiveImage_DriveCoverTooManyBytes(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = readActiveCover(root, "cover.png", info, int64(len(data)-1))
-	requireClientError(t, err, "cover art is too large")
+	requireCategorizedClientError(t, err, models.ErrorCategoryTooLarge, "cover art is too large")
 }
 
 func TestHandleMediaActiveImage_BackgroundSlotIgnoresDriveCover(t *testing.T) {
@@ -245,5 +246,5 @@ func TestHandleMediaActiveImage_BackgroundSlotIgnoresDriveCover(t *testing.T) {
 	env, _ := coverEnv(t, "cover.png", testPNG(t, 8), `{"slot":"background"}`)
 
 	_, err := HandleMediaActiveImage(env)
-	requireClientError(t, err, "no image for the active media")
+	requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no image for the active media")
 }

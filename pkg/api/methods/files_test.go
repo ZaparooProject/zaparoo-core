@@ -144,6 +144,22 @@ func TestHandleFilesImage_ReturnsTheImage(t *testing.T) {
 		require.Errorf(t, err, "%s", name)
 		assert.Truef(t, isClientErr(err), "%s: want a client error, got %v", name, err)
 	}
+
+	// Browse refusals carry the category of the hostfiles error behind them.
+	for path, category := range map[string]string{
+		"covers":                models.ErrorCategoryInvalidParams,
+		"../private/secret.png": models.ErrorCategoryInvalidParams,
+		"covers/missing.png":    models.ErrorCategoryNotFound,
+	} {
+		_, err = HandleFilesImage(withParams(&e.env, fmt.Sprintf(`{"root":%q,"path":%q}`, rootID, path)))
+		var clientErr *models.ClientError
+		require.ErrorAsf(t, err, &clientErr, "%s", path)
+		assert.Equalf(t, category, clientErr.Category, "%s", path)
+	}
+	_, err = HandleFilesImage(withParams(&e.env, `{"root":"no-such-root","path":"covers/zelda.png"}`))
+	var unknownRootErr *models.ClientError
+	require.ErrorAs(t, err, &unknownRootErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, unknownRootErr.Category)
 }
 
 func TestHandleMediaMetaUpdate_ImageFromBrowse(t *testing.T) {

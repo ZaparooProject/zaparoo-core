@@ -26,6 +26,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
 	"github.com/rs/zerolog/log"
 )
 
@@ -38,7 +39,7 @@ var ErrLocalhostOnly = errors.New("method is only available from localhost")
 //nolint:gocritic // single-use parameter in API handler
 func HandleClients(env requests.RequestEnv) (any, error) {
 	if !env.IsLocal {
-		return nil, models.ClientErrf("%w", ErrLocalhostOnly)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrLocalhostOnly)
 	}
 
 	log.Info().Msg("received clients list request")
@@ -97,7 +98,7 @@ func HandleClientsCurrent(env requests.RequestEnv) (any, error) {
 //nolint:gocritic // single-use parameter in API handler
 func HandleClientsDelete(env requests.RequestEnv) (any, error) {
 	if !env.IsLocal {
-		return nil, models.ClientErrf("%w", ErrLocalhostOnly)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrLocalhostOnly)
 	}
 
 	log.Info().Msg("received clients delete request")
@@ -105,17 +106,21 @@ func HandleClientsDelete(env requests.RequestEnv) (any, error) {
 	var params models.ClientsDeleteParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.ClientID == "" {
-		return nil, models.ClientErrf("clientId is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "clientId is required")
 	}
 	if err := requireProfileManagement(&env); err != nil {
 		return nil, err
 	}
 
 	if err := env.Database.UserDB.DeleteClient(params.ClientID); err != nil {
-		return nil, models.ClientErrf("failed to delete client: %w", err)
+		category := models.ErrorCategoryNotFound
+		if errors.Is(err, userdb.ErrLastClientAdmin) {
+			category = models.ErrorCategoryConflict
+		}
+		return nil, models.ClientErrf(category, "failed to delete client: %w", err)
 	}
 	return NoContent{}, nil
 }

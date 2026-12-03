@@ -92,7 +92,8 @@ func createTestPostHandler(t *testing.T) (http.HandlerFunc, *MethodMap, *fakeReq
 	require.NoError(t, err)
 
 	err = methodMap.AddMethod("test.expectederror", func(_ requests.RequestEnv) (any, error) {
-		return nil, models.ClientErrf("test-launcher: %w", zapscript.ErrNoControlCapabilities)
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported,
+			"test-launcher: %w", zapscript.ErrNoControlCapabilities)
 	}, true)
 	require.NoError(t, err)
 

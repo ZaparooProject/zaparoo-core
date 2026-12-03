@@ -35,6 +35,7 @@ type Error struct {
 type FieldError struct {
 	Field   string
 	Tag     string
+	Param   string
 	Value   any
 	Message string
 }
@@ -59,6 +60,7 @@ func NewError(errs validator.ValidationErrors) *Error {
 		ve.Fields[i] = FieldError{
 			Field:   fe.Field(),
 			Tag:     fe.Tag(),
+			Param:   fe.Param(),
 			Value:   fe.Value(),
 			Message: formatValidationError(fe),
 		}

@@ -427,27 +427,40 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 	tests := []struct {
 		err      error
 		contains string
+		category string
 	}{
-		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active"},
-		{err: backupsvc.ErrRestoreLaunchInProgress, contains: "media is launching or restart is pending"},
+		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active", category: models.ErrorCategoryBusy},
+		{
+			err:      backupsvc.ErrRestoreLaunchInProgress,
+			contains: "media is launching or restart is pending",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			// Both arrive wrapped the way Manager.beginRestoreGate wraps them,
 			// and each has to survive as its own message.
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreRestartRequired),
 			contains: "until Zaparoo restarts to finish the previous restore",
+			category: models.ErrorCategoryBusy,
 		},
 		{
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreGateBusy),
 			contains: "busy with another request or a media launch",
+			category: models.ErrorCategoryBusy,
 		},
-		{err: &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload}, contains: "busy with remote-upload"},
+		{
+			err:      &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload},
+			contains: "busy with remote-upload",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			err:      fmt.Errorf("%w: zzz-probe", backupsvc.ErrInvalidBackupName),
 			contains: "invalid backup name: zzz-probe",
+			category: models.ErrorCategoryInvalidParams,
 		},
 		{
 			err:      fmt.Errorf("%w: zaparoo-backup.zip", backupsvc.ErrBackupNotFound),
 			contains: "backup not found",
+			category: models.ErrorCategoryNotFound,
 		},
 	}
 	for _, tt := range tests {
@@ -457,6 +470,7 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
 			assert.Contains(t, err.Error(), tt.contains)
+			assert.Equal(t, tt.category, clientErr.Category)
 		})
 	}
 }

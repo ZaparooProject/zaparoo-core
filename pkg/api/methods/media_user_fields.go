@@ -314,7 +314,7 @@ func readMediaImageSource(env *requests.RequestEnv, input *models.MediaImageInpu
 		data, err = readBrowsedMediaImage(env, input)
 	case !isLocalOrAdmin(env):
 		// A file image reads any image on the Core host.
-		return nil, models.ClientErrf("%w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	default:
 		data, err = readHostMediaImage(input.Path)
 	}
@@ -322,7 +322,7 @@ func readMediaImageSource(env *requests.RequestEnv, input *models.MediaImageInpu
 		return nil, err
 	}
 	if err = checkMediaUserImage(data); err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	return data, nil
 }
@@ -347,7 +347,7 @@ func readBrowsedMediaImage(env *requests.RequestEnv, input *models.MediaImageInp
 func readHostMediaImage(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, models.ClientErrf("image file not found: %s", path)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "image file not found: %s", path)
 	}
 	data, err := readMediaBinaryFile(afero.NewOsFs(), path, imagefiles.MaxBytes)
 	return data, mediaImageSourceReadError(err)
@@ -360,9 +360,9 @@ func mediaImageSourceReadError(err error) error {
 	}
 	var tooLarge *mediaBinaryTooLargeError
 	if errors.As(err, &tooLarge) {
-		return models.ClientErr(imagefiles.ErrTooLarge)
+		return models.ClientErr(models.ErrorCategoryTooLarge, imagefiles.ErrTooLarge)
 	}
-	return models.ClientErrf("image file cannot be read: %w", err)
+	return models.ClientErrf(models.ErrorCategoryExecutionFailed, "image file cannot be read: %w", err)
 }
 
 // storeMediaUserImage stores the image an edit names in the user images
@@ -403,8 +403,11 @@ func storeMediaUserImage(env *requests.RequestEnv, edit *mediaFieldEdit, commit 
 	}
 	name, err := store.Save(mediaUserImagePrefix, edit.imageData)
 	if err != nil {
-		if errors.Is(err, imagefiles.ErrNotImage) || errors.Is(err, imagefiles.ErrTooLarge) {
-			return models.ClientErr(err)
+		if errors.Is(err, imagefiles.ErrNotImage) {
+			return models.ClientErr(models.ErrorCategoryInvalidParams, err)
+		}
+		if errors.Is(err, imagefiles.ErrTooLarge) {
+			return models.ClientErr(models.ErrorCategoryTooLarge, err)
 		}
 		return fmt.Errorf("failed to store image: %w", err)
 	}
@@ -719,15 +722,31 @@ func takeUserEditedFields(props map[string]models.MediaMetaPropertyItem) []strin
 // uploadClientError turns an upload service error a client caused into a
 // client error.
 func uploadClientError(err error) error {
-	for _, clientErr := range []error{
-		uploads.ErrUnknownPurpose, uploads.ErrTooLarge, uploads.ErrInvalidSize, uploads.ErrInvalidHash,
-		uploads.ErrTooManySessions, uploads.ErrNotFound, uploads.ErrWrongOffset, uploads.ErrChunkTooLarge,
-		uploads.ErrEmptyChunk, uploads.ErrOverrun, uploads.ErrIncomplete, uploads.ErrHashMismatch,
-		uploads.ErrFinished, uploads.ErrNotFinished, uploads.ErrWrongPurpose,
-		imagefiles.ErrNotImage, imagefiles.ErrTooLarge,
-	} {
-		if errors.Is(err, clientErr) {
-			return models.ClientErr(err)
+	categories := []struct {
+		err      error
+		category string
+	}{
+		{uploads.ErrUnknownPurpose, models.ErrorCategoryInvalidParams},
+		{uploads.ErrTooLarge, models.ErrorCategoryTooLarge},
+		{uploads.ErrInvalidSize, models.ErrorCategoryInvalidParams},
+		{uploads.ErrInvalidHash, models.ErrorCategoryInvalidParams},
+		{uploads.ErrTooManySessions, models.ErrorCategoryBusy},
+		{uploads.ErrNotFound, models.ErrorCategoryNotFound},
+		{uploads.ErrWrongOffset, models.ErrorCategoryConflict},
+		{uploads.ErrChunkTooLarge, models.ErrorCategoryTooLarge},
+		{uploads.ErrEmptyChunk, models.ErrorCategoryInvalidParams},
+		{uploads.ErrOverrun, models.ErrorCategoryTooLarge},
+		{uploads.ErrIncomplete, models.ErrorCategoryConflict},
+		{uploads.ErrHashMismatch, models.ErrorCategoryInvalidParams},
+		{uploads.ErrFinished, models.ErrorCategoryConflict},
+		{uploads.ErrNotFinished, models.ErrorCategoryConflict},
+		{uploads.ErrWrongPurpose, models.ErrorCategoryInvalidParams},
+		{imagefiles.ErrNotImage, models.ErrorCategoryInvalidParams},
+		{imagefiles.ErrTooLarge, models.ErrorCategoryTooLarge},
+	}
+	for _, c := range categories {
+		if errors.Is(err, c.err) {
+			return models.ClientErr(c.category, err)
 		}
 	}
 	return err

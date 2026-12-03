@@ -632,7 +632,7 @@ func IsScrapingRunning() bool {
 func HandleMediaScrape(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
 	var params models.MediaScrapeParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	return startMediaScrape(&env, params)
@@ -663,7 +663,7 @@ func startMediaScrapeOperation(
 ) (any, error) {
 	operation := *request
 	if err := operation.Validate(); err != nil {
-		return nil, models.ClientErrf("invalid scraping operation options: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid scraping operation options: %w", err)
 	}
 	params := models.MediaScrapeParams{
 		Scope: requestedScope, ScraperID: operation.ScraperID, Systems: operation.Systems, Force: operation.Force,
@@ -677,13 +677,13 @@ func startMediaScrapeOperation(
 	var startErr error
 	switch {
 	case !ok:
-		startErr = models.ClientErrf("unknown scraper: %s", params.ScraperID)
+		startErr = models.ClientErrf(models.ErrorCategoryNotFound, "unknown scraper: %s", params.ScraperID)
 	case s.Scrape == nil:
 		startErr = fmt.Errorf("scraper %q has no Scrape function", s.ID)
 	case operation.FillMissing && !s.SupportsFillMissing:
-		startErr = models.ClientErrf("scraper %q does not support fill-missing", s.ID)
+		startErr = models.ClientErrf(models.ErrorCategoryUnsupported, "scraper %q does not support fill-missing", s.ID)
 	case operation.SkipImages && !s.SupportsSkipImages:
-		startErr = models.ClientErrf("scraper %q does not support skipImages", s.ID)
+		startErr = models.ClientErrf(models.ErrorCategoryUnsupported, "scraper %q does not support skipImages", s.ID)
 	}
 	if startErr != nil && len(operation.Pending) == 0 && !resume {
 		return nil, startErr
@@ -710,7 +710,7 @@ func startMediaScrapeOperation(
 			var rows []database.MediaFullRow
 			rows, err = env.Database.MediaDB.GetScrapeMedia(env.Context, *scope)
 			if err == nil && len(rows) != 1 {
-				err = models.ClientErrf("stored scrape media no longer exists")
+				err = models.ClientErrf(models.ErrorCategoryMediaNotFound, "stored scrape media no longer exists")
 			}
 		}
 	}

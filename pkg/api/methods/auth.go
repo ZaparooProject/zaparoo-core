@@ -96,11 +96,11 @@ func HandleSettingsAuthStatus(env requests.RequestEnv) (any, error) {
 	var params models.SettingsAuthStatusParams
 	if len(env.Params) > 0 {
 		if err := json.Unmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if params.URL == "" {
-		return nil, models.ClientErrf("invalid params: url is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: url is required")
 	}
 	if !authStatusProbeAllowed(params.URL, env.Config.OnlineBaseURL()) {
 		return models.SettingsAuthStatusResponse{Linked: false}, nil
@@ -139,7 +139,7 @@ func authStatusProbeAllowed(rawURL, configuredOnlineURL string) bool {
 //nolint:gocritic // single-use parameter in API handler
 func HandleSettingsAuthUnlink(env requests.RequestEnv) (any, error) {
 	if !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("unlink requires a local or admin client")
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "unlink requires a local or admin client")
 	}
 
 	backupManager := backupsvc.NewManager(env.Config, env.Platform, env.Database)
@@ -195,7 +195,7 @@ func HandleSettingsAuthUnlink(env requests.RequestEnv) (any, error) {
 func HandleSettingsAuthClaim(env requests.RequestEnv, fetchWK wellKnownFetcher) (any, error) {
 	var params models.SettingsAuthClaimParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	var backupCoordinator *backupsvc.Coordinator
@@ -230,14 +230,15 @@ func performClaim(
 	// Extract root domain (scheme + host) from the claim URL
 	claimURL, err := url.Parse(rawClaimURL)
 	if err != nil {
-		return nil, models.ClientErr(remoteRequestError("invalid claim URL", err))
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, remoteRequestError("invalid claim URL", err))
 	}
 	// HTTPS only, with the same private/localhost HTTP allowance the online
 	// base URL gets — for developing against a locally-run API.
 	if claimURL.Scheme != "https" {
 		rootURL := claimURL.Scheme + "://" + claimURL.Host
 		if validateErr := config.ValidateOnlineBaseURL(rootURL); validateErr != nil {
-			return nil, models.ClientErr(remoteRequestError("claim URL must use HTTPS", validateErr))
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams,
+				remoteRequestError("claim URL must use HTTPS", validateErr))
 		}
 	}
 	rootDomain := claimURL.Scheme + "://" + claimURL.Host
@@ -248,10 +249,12 @@ func performClaim(
 	// window between the well-known check and the claim redemption.
 	wk, err := fetchWK(rootDomain)
 	if err != nil {
-		return nil, models.ClientErrf("failed to fetch well-known for %s: %w", rootDomain, err)
+		return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
+			"failed to fetch well-known for %s: %w", rootDomain, err)
 	}
 	if wk.Auth != 1 {
-		return nil, models.ClientErrf("domain %s does not support auth (auth=%d)", rootDomain, wk.Auth)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"domain %s does not support auth (auth=%d)", rootDomain, wk.Auth)
 	}
 
 	// Update ZapLink cache for root domain

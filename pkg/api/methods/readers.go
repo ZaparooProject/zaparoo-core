@@ -49,7 +49,7 @@ func HandleReaderWrite(
 ) (any, error) {
 	var p models.ReaderWriteParams
 	if err := validation.ValidateAndUnmarshal(params, &p); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	var writeActivity func(string, bool)
@@ -72,9 +72,11 @@ func HandleReaderWrite(
 	}
 	if err != nil {
 		if errors.Is(err, readers.ErrNoWritableReader) {
-			return nil, fmt.Errorf("failed to select writer: %w", models.QuietClientErr(err))
+			return nil, fmt.Errorf("failed to select writer: %w", models.QuietClientErr(
+				models.ErrorCategoryNotFound, err,
+			))
 		}
-		return nil, models.ClientErrf("failed to select writer: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "failed to select writer: %w", err)
 	}
 	readerID := r.ReaderID()
 	if writeActivity != nil {
@@ -96,7 +98,11 @@ func HandleReaderWrite(
 		default:
 			log.Error().Err(err).Msg("error writing to reader")
 		}
-		return nil, fmt.Errorf("%w", models.QuietClientErr(errors.New("error writing to reader")))
+		category := models.ErrorCategoryExecutionFailed
+		if errors.Is(err, context.Canceled) {
+			category = models.ErrorCategoryCancelled
+		}
+		return nil, fmt.Errorf("%w", models.QuietClientErr(category, errors.New("error writing to reader")))
 	}
 
 	if t != nil {
@@ -116,14 +122,14 @@ func HandleReaderWriteCancel(
 	var p models.ReaderWriteCancelParams
 	if len(params) > 0 && !bytes.Equal(bytes.TrimSpace(params), []byte("null")) {
 		if err := validation.ValidateAndUnmarshal(params, &p); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
 	if p.ReaderID != nil && *p.ReaderID != "" {
 		r, err := readers.SelectWriterStrict(allReaders, *p.ReaderID)
 		if err != nil {
-			return nil, models.ClientErrf("failed to select reader: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "failed to select reader: %w", err)
 		}
 		r.CancelWrite()
 	} else {
@@ -281,7 +287,7 @@ func HandleReadersPorts(env requests.RequestEnv) (any, error) {
 	var params models.ReadersPortsParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	want := readers.NormalizeDriverID(params.Driver)
 
@@ -298,7 +304,7 @@ func HandleReadersPorts(env requests.RequestEnv) (any, error) {
 		ports, err = listReaderPorts(r)
 	})
 	if !found {
-		return nil, models.ClientErrf("unknown driver: %s", params.Driver)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown driver: %s", params.Driver)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list ports for %s: %w", params.Driver, err)

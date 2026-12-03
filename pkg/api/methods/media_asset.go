@@ -128,10 +128,10 @@ func HandleMediaAsset(env requests.RequestEnv) (any, error) {
 
 	etag := mediaAssetETag(row, params.definition.typeTag, property.Text, info.Size(), info.ModTime().UnixNano())
 	if params.etag != "" && params.etag != etag {
-		return nil, models.ClientErrf("media.asset: asset changed; restart from offset 0")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict, "media.asset: asset changed; restart from offset 0")
 	}
 	if params.offset > info.Size() {
-		return nil, models.ClientErrf("media.asset: offset exceeds asset size")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "media.asset: offset exceeds asset size")
 	}
 	if contextErr := env.Context.Err(); contextErr != nil {
 		return nil, contextErr
@@ -156,7 +156,7 @@ func HandleMediaAsset(env requests.RequestEnv) (any, error) {
 		return nil, fmt.Errorf("media.asset: restat asset: %w", err)
 	}
 	if afterInfo.Size() != info.Size() || afterInfo.ModTime().UnixNano() != info.ModTime().UnixNano() {
-		return nil, models.ClientErrf("media.asset: asset changed; restart from offset 0")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict, "media.asset: asset changed; restart from offset 0")
 	}
 
 	next := params.offset + readLength
@@ -186,19 +186,27 @@ func parseMediaAssetRequest(raw json.RawMessage) (parsedMediaAssetRequest, error
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return parsedMediaAssetRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: %w", err,
+		)
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		return parsedMediaAssetRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: %w", err,
+		)
 	}
 
 	definition, ok := mediaAssetDefinitions[params.AssetType]
 	if !ok {
-		return parsedMediaAssetRequest{}, models.ClientErrf("media.asset: unsupported assetType %q", params.AssetType)
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "media.asset: unsupported assetType %q", params.AssetType,
+		)
 	}
 	ref := mediaRefParam{MediaID: params.MediaID, System: params.System, Path: params.Path}
 	if err := validateMediaRef(ref); err != nil {
-		return parsedMediaAssetRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: %w", err,
+		)
 	}
 
 	offset := int64(0)
@@ -206,7 +214,9 @@ func parseMediaAssetRequest(raw json.RawMessage) (parsedMediaAssetRequest, error
 		offset = *params.Offset
 	}
 	if offset < 0 {
-		return parsedMediaAssetRequest{}, models.ClientErrf("invalid params: offset must be non-negative")
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: offset must be non-negative",
+		)
 	}
 	length := mediaAssetMaxChunkBytes
 	if params.Length != nil {
@@ -214,11 +224,14 @@ func parseMediaAssetRequest(raw json.RawMessage) (parsedMediaAssetRequest, error
 	}
 	if length <= 0 || length > mediaAssetMaxChunkBytes {
 		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams,
 			"invalid params: length must be between 1 and %d", mediaAssetMaxChunkBytes,
 		)
 	}
 	if offset > 0 && params.ETag == "" {
-		return parsedMediaAssetRequest{}, models.ClientErrf("invalid params: etag is required when offset is non-zero")
+		return parsedMediaAssetRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: etag is required when offset is non-zero",
+		)
 	}
 
 	return parsedMediaAssetRequest{
@@ -288,7 +301,7 @@ func findMediaAssetProperty(props []database.MediaProperty, typeTag string) *dat
 
 func mediaAssetNotFoundError(assetType string) error {
 	//nolint:wrapcheck // QuietClientError is the intentional API boundary error.
-	return models.QuietClientErrf("media.asset: no %s asset found", assetType)
+	return models.QuietClientErrf(models.ErrorCategoryNotFound, "media.asset: no %s asset found", assetType)
 }
 
 func validatePDFAsset(file *os.File, size int64) error {

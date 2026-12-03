@@ -64,7 +64,9 @@ func decodeGroupedSearchCursor(cursor, sortOrder string) (*database.SearchCursor
 		return nil, err
 	}
 	if data.Version != groupedSearchCursorVersion || data.Sort != sortOrder {
-		return nil, models.ClientErrf("cursor does not match grouped search sort %q", sortOrder)
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "cursor does not match grouped search sort %q", sortOrder,
+		)
 	}
 	return &database.SearchCursor{
 		SortValue: data.SortValue,

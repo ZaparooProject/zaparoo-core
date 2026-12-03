@@ -83,7 +83,7 @@ func HandleMappings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 	if len(env.Params) > 0 {
 		if err := json.Unmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -116,7 +116,7 @@ func HandleAddMapping(env requests.RequestEnv) (any, error) { //nolint:gocritic 
 	var params models.AddMappingParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	// convert old type names
@@ -132,18 +132,18 @@ func HandleAddMapping(env requests.RequestEnv) (any, error) { //nolint:gocritic 
 	switch {
 	case params.Type == userdb.MappingTypeTraits:
 		if _, err := userdb.ParseTraitsPattern(params.Pattern); err != nil {
-			return nil, models.ClientErrf("invalid pattern: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid pattern: %w", err)
 		}
 	case params.Match == userdb.MatchTypeRegex:
 		if err := validation.ValidateRegexPattern(params.Pattern); err != nil {
-			return nil, models.ClientErrf("invalid pattern: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid pattern: %w", err)
 		}
 	}
 
 	// An override replaces the token's text after the token's own length was
 	// checked, so it is the one script the queue's bound never sees.
 	if err := zapscript.ValidateScriptLength(params.Override); err != nil {
-		return nil, models.ClientErrf("invalid override: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid override: %w", err)
 	}
 
 	m := database.Mapping{
@@ -170,7 +170,7 @@ func HandleDeleteMapping(env requests.RequestEnv) (any, error) {
 	var params models.DeleteMappingParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	err := env.Database.UserDB.DeleteMapping(int64(params.ID))
@@ -184,7 +184,7 @@ func HandleDeleteMapping(env requests.RequestEnv) (any, error) {
 func validateUpdateMappingHasFields(params *models.UpdateMappingParams) error {
 	if params.Label == nil && params.Enabled == nil && params.Type == nil &&
 		params.Match == nil && params.Pattern == nil && params.Override == nil {
-		return models.ClientErrf("at least one field must be provided")
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "at least one field must be provided")
 	}
 	return nil
 }
@@ -196,7 +196,7 @@ func HandleUpdateMapping(env requests.RequestEnv) (any, error) {
 	var params models.UpdateMappingParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	// check at least one field is provided
@@ -243,7 +243,7 @@ func HandleUpdateMapping(env requests.RequestEnv) (any, error) {
 
 	if params.Override != nil {
 		if lenErr := zapscript.ValidateScriptLength(*params.Override); lenErr != nil {
-			return nil, models.ClientErrf("invalid override: %w", lenErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid override: %w", lenErr)
 		}
 		newMapping.Override = *params.Override
 	}
@@ -254,14 +254,14 @@ func HandleUpdateMapping(env requests.RequestEnv) (any, error) {
 	switch {
 	case newMapping.Type == userdb.MappingTypeTraits:
 		if _, traitsErr := userdb.ParseTraitsPattern(newMapping.Pattern); traitsErr != nil {
-			return nil, models.ClientErrf("invalid pattern: %w", traitsErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid pattern: %w", traitsErr)
 		}
 	case params.Match != nil && *params.Match == userdb.MatchTypeRegex:
 		if params.Pattern == nil {
-			return nil, models.ClientErrf("pattern is required for regex match")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "pattern is required for regex match")
 		}
 		if regexErr := validation.ValidateRegexPattern(*params.Pattern); regexErr != nil {
-			return nil, models.ClientErrf("invalid pattern: %w", regexErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid pattern: %w", regexErr)
 		}
 	}
 

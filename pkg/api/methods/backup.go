@@ -35,7 +35,7 @@ func requireBackupAccess(env *requests.RequestEnv) error {
 		return errors.New("database is not available")
 	}
 	if !isLocalOrAdmin(env) {
-		return models.ClientErrf("backup actions require a local or admin client")
+		return models.ClientErrf(models.ErrorCategoryForbidden, "backup actions require a local or admin client")
 	}
 	if env.Config == nil || env.Platform == nil {
 		return errors.New("backup runtime is not available")
@@ -52,29 +52,39 @@ func requireBackupRuntime(env *requests.RequestEnv) error {
 
 func backupMethodError(action string, err error) error {
 	if errors.Is(err, backupsvc.ErrRestoreMediaActive) {
-		return models.ClientErrf("cannot restore backup while media is active")
+		return models.ClientErrf(models.ErrorCategoryBusy, "cannot restore backup while media is active")
 	}
 	// These two arrive wrapped in ErrRestoreLaunchInProgress and used to share
 	// one message, which told a user their media was launching when in fact
 	// the previous restore was waiting on a restart, or something unrelated
 	// was mid-request. Report the condition that actually fired.
 	if errors.Is(err, state.ErrRestoreRestartRequired) {
-		return models.ClientErrf("cannot restore backup until Zaparoo restarts to finish the previous restore")
+		return models.ClientErrf(
+			models.ErrorCategoryBusy, "cannot restore backup until Zaparoo restarts to finish the previous restore",
+		)
 	}
 	if errors.Is(err, state.ErrRestoreGateBusy) {
-		return models.ClientErrf("cannot restore backup while Zaparoo is busy with another request or a media launch")
+		return models.ClientErrf(
+			models.ErrorCategoryBusy,
+			"cannot restore backup while Zaparoo is busy with another request or a media launch",
+		)
 	}
 	if errors.Is(err, backupsvc.ErrRestoreLaunchInProgress) {
-		return models.ClientErrf("cannot restore backup while media is launching or restart is pending")
+		return models.ClientErrf(
+			models.ErrorCategoryBusy, "cannot restore backup while media is launching or restart is pending",
+		)
 	}
 	var busy *backupsvc.BusyError
 	if errors.As(err, &busy) {
-		return models.ClientErrf("backup is busy with %s", busy.Kind)
+		return models.ClientErrf(models.ErrorCategoryBusy, "backup is busy with %s", busy.Kind)
 	}
 	// A name the client sent that is malformed, or names a backup that has
 	// since been deleted, is the client's request, not a backup failure.
-	if errors.Is(err, backupsvc.ErrInvalidBackupName) || errors.Is(err, backupsvc.ErrBackupNotFound) {
-		return models.ClientErrf("failed to %s: %w", action, err)
+	if errors.Is(err, backupsvc.ErrInvalidBackupName) {
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to %s: %w", action, err)
+	}
+	if errors.Is(err, backupsvc.ErrBackupNotFound) {
+		return models.ClientErrf(models.ErrorCategoryNotFound, "failed to %s: %w", action, err)
 	}
 	return fmt.Errorf("failed to %s: %w", action, err)
 }
@@ -139,10 +149,10 @@ func HandleBackupInspect(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupNameParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
 	backup, err := newBackupManager(&env).Inspect(env.Context, params.Name)
 	if err != nil {
@@ -158,10 +168,10 @@ func HandleBackupDelete(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupNameParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
 	if err := newBackupManager(&env).Delete(env.Context, params.Name); err != nil {
 		return nil, backupMethodError("delete backup", err)
@@ -207,10 +217,10 @@ func HandleBackupRestore(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupNameParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
 	restore, err := newBackupManager(&env).Restore(env.Context, params.Name)
 	if err != nil {
@@ -261,10 +271,10 @@ func HandleBackupRemoteRestore(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupRemoteRestoreParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.ID == "" {
-		return nil, models.ClientErrf("invalid params: id is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is required")
 	}
 	restore, err := newBackupManager(&env).RestoreRemote(env.Context, params.ID)
 	if err != nil {

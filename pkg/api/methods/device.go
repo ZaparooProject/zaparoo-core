@@ -123,7 +123,7 @@ func HandleDevicePower(action hoststatus.PowerAction) func(requests.RequestEnv) 
 			return nil, models.CategorizedErr(
 				models.ErrorCategoryBusy,
 				"a backup or restore is running",
-				models.ClientErrf("device is busy with %s", kind),
+				models.ClientErrf(models.ErrorCategoryBusy, "device is busy with %s", kind),
 			)
 		}
 
@@ -188,27 +188,27 @@ func bluetoothError(err error) error {
 		return models.CategorizedErr(
 			models.ErrorCategoryUnsupported,
 			"bluetooth is not supported on this device",
-			models.ClientErr(err),
+			models.ClientErr(models.ErrorCategoryUnsupported, err),
 		)
 	case errors.Is(err, hoststatus.ErrBluetoothNoAdapter):
 		return models.CategorizedErr(
 			models.ErrorCategoryUnsupported,
 			"this device has no bluetooth adapter",
-			models.ClientErr(err),
+			models.ClientErr(models.ErrorCategoryUnsupported, err),
 		)
 	case errors.Is(err, hoststatus.ErrBluetoothNotPowered):
 		return models.CategorizedErr(
 			models.ErrorCategoryUnavailable,
 			"bluetooth adapter is powered off",
-			models.ClientErr(err),
+			models.ClientErr(models.ErrorCategoryUnavailable, err),
 		)
 	case errors.Is(err, hoststatus.ErrBluetoothNotFound):
-		return models.ClientErrf("bluetooth device not found")
+		return models.ClientErrf(models.ErrorCategoryNotFound, "bluetooth device not found")
 	case errors.Is(err, device.ErrBluetoothBusy):
 		return models.CategorizedErr(
 			models.ErrorCategoryBusy,
 			"a bluetooth pairing attempt is already running",
-			models.ClientErr(err),
+			models.ClientErr(models.ErrorCategoryBusy, err),
 		)
 	default:
 		return models.CategorizedErr(
@@ -223,11 +223,11 @@ func bluetoothError(err error) error {
 func bluetoothDeviceID(env *requests.RequestEnv) (string, error) {
 	var params models.DeviceBluetoothDeviceParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return "", models.ClientErrf("invalid params: %w", err)
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	address, ok := hoststatus.NormalizeBluetoothAddress(params.ID)
 	if !ok {
-		return "", models.ClientErrf("invalid params: id is not a bluetooth address")
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is not a bluetooth address")
 	}
 	return address, nil
 }
@@ -260,7 +260,7 @@ func HandleDeviceBluetoothScanStart(env requests.RequestEnv) (any, error) {
 	var params models.DeviceBluetoothScanParams
 	if len(env.Params) > 0 && !bytes.Equal(bytes.TrimSpace(env.Params), []byte("null")) {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if capErr := requireCapability(&env, permissions.CapDeviceBluetooth); capErr != nil {

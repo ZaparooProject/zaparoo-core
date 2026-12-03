@@ -537,3 +537,21 @@ func TestErrorEmptyFields(t *testing.T) {
 	err := &Error{Fields: []FieldError{}}
 	assert.Equal(t, "validation failed", err.Error())
 }
+
+func TestFieldErrorNamesJSONKey(t *testing.T) {
+	t.Parallel()
+
+	type testStruct struct {
+		Untagged   string `validate:"required"`
+		MaxResults int    `json:"maxResults,omitempty" validate:"max=10"`
+	}
+
+	err := NewValidator().Validate(&testStruct{MaxResults: 20})
+	var vErr *Error
+	require.ErrorAs(t, err, &vErr)
+	require.Len(t, vErr.Fields, 2)
+	assert.Equal(t, "Untagged", vErr.Fields[0].Field)
+	assert.Equal(t, "maxResults", vErr.Fields[1].Field)
+	assert.Equal(t, "10", vErr.Fields[1].Param)
+	assert.Equal(t, "maxresults must be at most 10", vErr.Fields[1].Message)
+}

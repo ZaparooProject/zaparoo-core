@@ -2756,7 +2756,8 @@ func TestDecodeBrowseCursor_RejectsInvalidPhase(t *testing.T) {
 	require.Error(t, decErr)
 	assert.Nil(t, cursor)
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, decErr, &clientErr, "expected a client error for an invalid phase")
+	require.ErrorAs(t, decErr, &clientErr, "expected a client error for an invalid phase")
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestDecodeBrowseCursor_AcceptsValidPhases(t *testing.T) {
@@ -3168,6 +3169,7 @@ func TestHandleMediaBrowse_UnknownVirtualScheme(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleMediaBrowse_VirtualGrouping(t *testing.T) {
@@ -3426,6 +3428,7 @@ func TestHandleMediaBrowseCancelledIsQuiet(t *testing.T) {
 	// Sentry) and still unwraps to context.Canceled for the JSON-RPC response.
 	var quietErr *models.QuietClientError
 	require.ErrorAs(t, err, &quietErr)
+	assert.Equal(t, models.ErrorCategoryCancelled, quietErr.Category)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -3948,6 +3951,7 @@ func TestHandleMediaBrowse_RelativePathNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "relative path not found: SNES/Gone")
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 	mockMediaDB.AssertNotCalled(t, "BrowseDirectories", mock.Anything, mock.Anything)
 }
 

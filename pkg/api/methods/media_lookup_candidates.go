@@ -33,17 +33,18 @@ import (
 func HandleMediaLookupCandidates(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler signature
 	var params models.MediaLookupCandidatesParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if !database.ValidTitleCandidateName(params.Name) {
-		return nil, models.ClientErrf("invalid name: expected 1–256 Unicode characters")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid name: expected 1–256 Unicode characters")
 	}
 	system, err := resolveSystem(strings.TrimSpace(params.System), params.FuzzySystem != nil && *params.FuzzySystem)
 	if err != nil {
-		return nil, models.ClientErrf("invalid system: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid system: %w", err)
 	}
 	if slugs.Slugify(system.GetMediaType(), params.Name) == "" {
-		return nil, models.ClientErrf("invalid name: normalizes to empty")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid name: normalizes to empty")
 	}
 	limit := database.TitleCandidateLimit
 	if params.MaxResults != nil {

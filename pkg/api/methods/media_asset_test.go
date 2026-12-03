@@ -372,6 +372,7 @@ func TestParseMediaAssetRequest_Validation(t *testing.T) {
 			require.Error(t, err)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 		})
 	}
 }
@@ -384,12 +385,13 @@ func TestHandleMediaAsset_RejectsChangedETagAndPastEOF(t *testing.T) {
 	row := makeMediaFullRow(46, 460)
 
 	for _, tt := range []struct {
-		name   string
-		etag   string
-		offset int
+		name     string
+		etag     string
+		category string
+		offset   int
 	}{
-		{name: "changed etag", offset: 1, etag: "stale"},
-		{name: "past eof", offset: len(manual) + 1, etag: "current"},
+		{name: "changed etag", offset: 1, etag: "stale", category: models.ErrorCategoryConflict},
+		{name: "past eof", offset: len(manual) + 1, etag: "current", category: models.ErrorCategoryInvalidParams},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mockDB := testhelpers.NewMockMediaDBI()
@@ -410,6 +412,7 @@ func TestHandleMediaAsset_RejectsChangedETagAndPastEOF(t *testing.T) {
 			require.Error(t, err)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
+			assert.Equal(t, tt.category, clientErr.Category)
 			mockDB.AssertExpectations(t)
 		})
 	}
@@ -459,6 +462,7 @@ func TestHandleMediaAsset_RejectsUnsafeOrInvalidFiles(t *testing.T) {
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
 			assert.Equal(t, "media.asset: no manual asset found", err.Error())
+			assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 			mockDB.AssertExpectations(t)
 		})
 	}

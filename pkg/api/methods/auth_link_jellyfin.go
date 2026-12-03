@@ -74,14 +74,18 @@ var jellyfinLinkClock = clockwork.NewRealClock()
 // indexes and plays, so only a local or admin client may start it.
 func startJellyfinAuthLink(env *requests.RequestEnv, serverURL string) (any, error) {
 	if !isLocalOrAdmin(env) {
-		return nil, models.ClientErrf("linking a Jellyfin server requires a local or admin client")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryForbidden, "linking a Jellyfin server requires a local or admin client",
+		)
 	}
 	if strings.TrimSpace(serverURL) == "" {
-		return nil, models.ClientErrf("url is required to link a Jellyfin server")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "url is required to link a Jellyfin server")
 	}
 	client, err := newJellyfinLinkClient(serverURL, jellyfin.DeviceID(env.Config))
 	if err != nil {
-		return nil, models.ClientErr(remoteRequestError("invalid Jellyfin server URL", err))
+		return nil, models.ClientErr(
+			models.ErrorCategoryInvalidParams, remoteRequestError("invalid Jellyfin server URL", err),
+		)
 	}
 
 	if startErr := beginAuthLinkStart(); startErr != nil {
@@ -97,7 +101,7 @@ func startJellyfinAuthLink(env *requests.RequestEnv, serverURL string) (any, err
 	}
 	if errors.Is(err, jellyfin.ErrQuickConnectDisabled) {
 		finishAuthLinkStart(nil)
-		return nil, models.ClientErrf("%s", quickConnectDisabledMsg)
+		return nil, models.ClientErrf(models.ErrorCategoryDisabled, "%s", quickConnectDisabledMsg)
 	}
 	if err != nil {
 		finishAuthLinkStart(nil)

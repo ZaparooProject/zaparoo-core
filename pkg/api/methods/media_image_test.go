@@ -2117,6 +2117,7 @@ func TestHandleMediaImage_NoImagePathCacheSkipsMediaDB(t *testing.T) {
 
 	var quietErr *models.QuietClientError
 	require.ErrorAs(t, err, &quietErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, quietErr.Category)
 	var noImage *mediaImageNotFoundError
 	require.ErrorAs(t, err, &noImage)
 }
@@ -2184,6 +2185,7 @@ func TestHandleMediaImage_NoImageCacheRecheckedAfterSemaphore(t *testing.T) {
 		require.Error(t, err)
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryNotFound, quietErr.Category)
 		var noImage *mediaImageNotFoundError
 		require.ErrorAs(t, err, &noImage)
 	case <-time.After(time.Second):
@@ -2345,6 +2347,7 @@ func TestHandleMediaImage_FileReadError_IgnoresStaleProperty(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr, "expected ClientError after exhausting all preferences")
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 	mockDB.AssertExpectations(t)
 }
 
@@ -2476,6 +2479,7 @@ func TestHandleMediaImage_OversizedFileReturnsClientError(t *testing.T) {
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
 	assert.Contains(t, err.Error(), "image file too large")
+	assert.Equal(t, models.ErrorCategoryTooLarge, clientErr.Category)
 	mockDB.AssertExpectations(t)
 }
 
@@ -2503,6 +2507,7 @@ func TestHandleMediaImage_OversizedBlobReturnsClientError(t *testing.T) {
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
 	assert.Contains(t, err.Error(), "image blob too large")
+	assert.Equal(t, models.ErrorCategoryTooLarge, clientErr.Category)
 	mockDB.AssertExpectations(t)
 }
 

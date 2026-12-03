@@ -529,7 +529,8 @@ func TestHandlePlaytimeExtend_RejectsBadParams(t *testing.T) {
 			// Caller fault, not server fault: these must not read as an
 			// internal error to the client.
 			var clientErr *models.ClientError
-			assert.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			require.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 		})
 	}
 }
@@ -550,7 +551,8 @@ func TestHandlePlaytimeExtend_RejectsWhenNoSession(t *testing.T) {
 	require.ErrorIs(t, err, playtime.ErrGrantNoSession)
 
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, err, &clientErr)
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryConflict, clientErr.Category)
 }
 
 func TestHandlePlaytimeExtend_NoLimitsManager(t *testing.T) {

@@ -39,12 +39,12 @@ import (
 func HandleMediaControl(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
 	var params models.MediaControlParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	slot, err := mediaslot.Normalize(params.Slot)
 	if err != nil {
-		return nil, models.ClientErrf("invalid slot: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid slot: %w", err)
 	}
 
 	media := env.State.ActiveMedia()
@@ -52,11 +52,11 @@ func HandleMediaControl(env requests.RequestEnv) (any, error) { //nolint:gocriti
 		media = env.State.BackgroundMedia()
 	}
 	if media == nil {
-		return nil, models.ClientErrf("no active media")
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "no active media")
 	}
 
 	if env.LauncherCache == nil || media.LauncherID == "" {
-		return nil, models.ClientErrf("no launcher associated with active media")
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "no launcher associated with active media")
 	}
 
 	launcher := env.LauncherCache.GetLauncherByID(media.LauncherID)
@@ -65,12 +65,14 @@ func HandleMediaControl(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	}
 
 	if len(launcher.Controls) == 0 {
-		return nil, models.ClientErrf("launcher %s: %w", media.LauncherID, zapscript.ErrNoControlCapabilities)
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported,
+			"launcher %s: %w", media.LauncherID, zapscript.ErrNoControlCapabilities)
 	}
 
 	control, ok := launcher.Controls[params.Action]
 	if !ok {
-		return nil, models.ClientErrf("action %q not supported by launcher %s", params.Action, media.LauncherID)
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported,
+			"action %q not supported by launcher %s", params.Action, media.LauncherID)
 	}
 
 	log.Info().Str("action", params.Action).Str("launcher", media.LauncherID).Msg("executing media control action")
@@ -110,7 +112,8 @@ func HandleMediaControl(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	if err != nil {
 		cancelStop()
 		if errors.Is(err, platforms.ErrInvalidControlArg) {
-			return nil, models.ClientErrf("control action %q failed: %w", params.Action, err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"control action %q failed: %w", params.Action, err)
 		}
 		return nil, fmt.Errorf("control action %q failed: %w", params.Action, err)
 	}
