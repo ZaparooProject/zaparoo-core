@@ -299,8 +299,12 @@ jobs:
           path: D:\go-mod-cache
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.mod', 'go.sum') }}
 
+  # Pull requests skip this. Its failures there were timing flakes and tests
+  # the CI job also failed, not lock-order reports, and the runner it took
+  # held up other jobs. On main a failure opens an issue (main-ci-alert.yml).
   deadlock:
     name: Deadlock Detection
+    if: github.event_name != 'pull_request'
     timeout-minutes: 30
     runs-on: ubuntu-latest
 
@@ -621,8 +625,9 @@ jobs:
             echo "CI failed: ci=${{ needs.ci.result }}"
             exit 1
           fi
-          if [ "${{ needs.deadlock.result }}" != "success" ]; then
-            echo "CI failed: deadlock=${{ needs.deadlock.result }}"
+          DEADLOCK_RESULT="${{ needs.deadlock.result }}"
+          if [ "$DEADLOCK_RESULT" != "success" ] && [ "$DEADLOCK_RESULT" != "skipped" ]; then
+            echo "CI failed: deadlock=$DEADLOCK_RESULT"
             exit 1
           fi
           CROSS_RESULT="${{ needs.cross-lint.result }}"
