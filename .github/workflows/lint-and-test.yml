@@ -116,7 +116,7 @@ jobs:
         include: >-
           ${{
             github.event_name == 'pull_request'
-              && fromJSON('[{"os":"ubuntu","runner":"ubicloud-standard-4"}]')
+              && fromJSON('[{"os":"ubuntu","runner":"ubuntu-latest"}]')
               || fromJSON('[
                    {"os":"ubuntu","runner":"ubuntu-latest"},
                    {"os":"macos","runner":"macos-latest"},
@@ -205,14 +205,14 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Pay for fast PR feedback, not post-merge validation. Non-PR runs use
-      # GitHub-hosted runners, which also preserve SignPath's requirement that
-      # every job upstream of a signed release artifact use that runner group.
+      # PRs test Linux only for fast feedback; non-PR runs cover every OS.
+      # SignPath requires every job upstream of a signed release artifact to
+      # use GitHub-hosted runners.
       matrix:
         include: >-
           ${{
             github.event_name == 'pull_request'
-              && fromJSON('[{"os":"ubuntu","runner":"ubicloud-standard-4"}]')
+              && fromJSON('[{"os":"ubuntu","runner":"ubuntu-latest"}]')
               || fromJSON('[
                    {"os":"ubuntu","runner":"ubuntu-latest"},
                    {"os":"macos","runner":"macos-latest"},
@@ -302,7 +302,7 @@ jobs:
   deadlock:
     name: Deadlock Detection
     timeout-minutes: 30
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubicloud-standard-4' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
@@ -364,7 +364,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [windows, darwin]
-        runner: [ubicloud-standard-4]
+        runner: [ubuntu-latest]
 
     steps:
       - name: Checkout code
@@ -473,7 +473,7 @@ jobs:
             -e CGO_LDFLAGS="${TARGET_CGO_LDFLAGS}" \
             -e GOLANGCI_LINT_VERSION \
             ${{ env.ZIGCC_IMAGE }} \
-            bash -c 'curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b /home/build/bin "$GOLANGCI_LINT_VERSION" 2>&1 | tail -1 && PATH="/home/build/bin:$PATH" golangci-lint run --timeout=5m'
+            bash -c 'curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b /home/build/bin "$GOLANGCI_LINT_VERSION" 2>&1 | tail -1 && PATH="/home/build/bin:$PATH" golangci-lint run --timeout=12m'
 
   native-pr-tests:
     name: Native PR Tests
