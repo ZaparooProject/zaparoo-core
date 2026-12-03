@@ -148,6 +148,7 @@ type Platform struct {
 	uiReloadWait *time.Duration
 	coreLoads    coreLoadStops
 	lastLauncher platforms.Launcher
+	platforms.MenuReturn
 	shared.InputManager
 	playerInput      *mainPlayerInput
 	arcadeCardLaunch arcadeCardLaunchCache
@@ -837,6 +838,13 @@ func BackupDefinitions(settings platforms.Settings) []platforms.BackupDefinition
 			Include:     []platforms.BackupPattern{{All: true}},
 		},
 	}
+}
+
+// AtMenu reports whether the menu core is running and no core Core launched
+// is still loading, which a core launched without a game never reports
+// through active media.
+func (p *Platform) AtMenu() bool {
+	return p.tracker == nil || p.tracker.AtMenu()
 }
 
 func (p *Platform) clearTrackedActiveGame() {

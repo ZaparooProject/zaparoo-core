@@ -1,0 +1,69 @@
+# Background music pauses while a game runs, and stays paused when a card
+# switches straight to another game: stopping the game being replaced must not
+# resume it. It resumes once no game is running, including when the game it
+# was switching to fails to launch or quits straight away.
+
+sim-start
+rom -size 10586352 Audio/album.bin
+cp album.cue $ROMS/Audio/album.cue
+rom snes/Alpha.sfc nes/Beta.nes simblocking/Crash.sim
+
+tap -uid 01 **launch:$ROMS/Audio/album.cue/2?slot=background
+notification media.playback slot=background playbackState=playing
+remove
+
+mark
+tap -uid 02 $ROMS/snes/Alpha.sfc
+notification -peek media.playback slot=background playbackState=paused
+notification media.started systemId=SNES
+
+mark
+tap -uid 03 $ROMS/nes/Beta.nes
+notification -peek media.started systemId=NES
+launch-idle
+! notification -timeout 1s media.playback slot=background playbackState=playing
+
+mark
+api stop
+notification media.stopped systemId=NES
+notification media.playback slot=background playbackState=playing
+
+# The switch stops the running game, then the new one fails to launch.
+mark
+tap -uid 04 $ROMS/snes/Alpha.sfc
+notification -peek media.playback slot=background playbackState=paused
+notification media.started systemId=SNES
+fault {"launcher":"SimNES","failLaunches":1}
+mark
+tap -uid 05 $ROMS/nes/Beta.nes
+event fault launcher=SimNES
+notification media.stopped systemId=SNES
+notification media.playback slot=background playbackState=playing
+fault clear
+
+# The game switched to quits on its own just after it started.
+mark
+tap -uid 06 $ROMS/snes/Alpha.sfc
+notification -peek media.playback slot=background playbackState=paused
+notification media.started systemId=SNES
+fault {"launcher":"SimBlocking","crashAfterMs":200}
+mark
+tap -uid 07 $ROMS/simblocking/Crash.sim
+notification media.started mediaPath=$ROMS/simblocking/Crash.sim
+notification media.stopped launcherId=SimBlocking
+notification media.playback slot=background playbackState=playing
+fault clear
+
+-- album.cue --
+TITLE "Sim Album"
+PERFORMER "Sim Band"
+FILE "album.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Second"
+    INDEX 00 00:00:00
+    INDEX 01 00:00:01
+  TRACK 03 AUDIO
+    TITLE "Third"
+    INDEX 01 00:30:01

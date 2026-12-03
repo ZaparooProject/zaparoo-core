@@ -111,12 +111,15 @@ type State struct {
 	activeMediaReadyGen    uint64
 	// neverStartedGen is the generation ExitNeverStartedMedia cleared, so its
 	// end is reported as a launch that never started.
-	neverStartedGen       uint64
-	stopSeq               uint64
-	userStopSeq           uint64
-	stopsDone             uint64
-	stopsInProgress       int
-	zapScriptHolds        int
+	neverStartedGen uint64
+	stopSeq         uint64
+	userStopSeq     uint64
+	stopsDone       uint64
+	stopsInProgress int
+	zapScriptHolds  int
+	// primaryLaunches counts primary media launches in progress. While one
+	// runs, stopping the media it replaces must not resume paused music.
+	primaryLaunches       int
 	activeMediaPublishMu  syncutil.RWMutex
 	remoteStatusMu        syncutil.RWMutex
 	mediaRestoreMu        syncutil.RWMutex
@@ -130,6 +133,9 @@ type State struct {
 	restorePendingRestart bool
 	runZapScript          bool
 	backgroundAutoPaused  bool
+	// launchPublished is set once media starts during a primary launch, after
+	// which a stop ends that media rather than the one it replaced.
+	launchPublished       bool
 	mediaDBRecoveryActive bool
 	stopService           bool
 }
@@ -465,6 +471,33 @@ func (s *State) SetBackgroundAutoPaused(v bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.backgroundAutoPaused = v
+}
+
+// BeginPrimaryLaunch marks a primary media launch as in progress until the
+// returned end is called. The media it replaces is stopped on the way, and
+// music paused for that media stays paused for the one taking its place.
+func (s *State) BeginPrimaryLaunch() (end func()) {
+	s.mu.Lock()
+	s.primaryLaunches++
+	s.launchPublished = false
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			s.primaryLaunches--
+			s.mu.Unlock()
+		})
+	}
+}
+
+// ReplacingForLaunch reports whether a primary media launch is between
+// BeginPrimaryLaunch and its end and has not started media of its own yet, so
+// media stopping now is media the launch replaces.
+func (s *State) ReplacingForLaunch() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.primaryLaunches > 0 && !s.launchPublished
 }
 
 // GetReader returns the Reader for a given ReaderID.
@@ -1321,6 +1354,7 @@ func (s *State) updateActiveMediaStateAs(
 		s.activeMediaReady = false
 		s.activeMediaPublishedAt = time.Now()
 		s.publishedSinceLaunch = true
+		s.launchPublished = true
 		s.activeMediaReadyGen++
 		gen := s.activeMediaReadyGen
 		s.activeMediaReadyCh = make(chan struct{})
@@ -1355,6 +1389,7 @@ func (s *State) updateActiveMediaStateAs(
 		s.activeMediaReady = false
 		s.activeMediaPublishedAt = time.Now()
 		s.publishedSinceLaunch = true
+		s.launchPublished = true
 		s.activeMediaReadyGen++
 		gen := s.activeMediaReadyGen
 		s.activeMediaReadyCh = make(chan struct{})

@@ -671,3 +671,32 @@ func TestZapScriptHold(t *testing.T) {
 		assert.True(t, st.RunZapScriptEnabled())
 	})
 }
+
+func TestReplacingForLaunch(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	st, _ := NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(st.StopService)
+
+	assert.False(t, st.ReplacingForLaunch(), "no launch in progress")
+
+	st.SetActiveMedia(models.NewActiveMedia("NES", "NES", "a.nes", "A", "test-launcher"))
+	end := st.BeginPrimaryLaunch()
+	assert.True(t, st.ReplacingForLaunch(), "media stopped now is what the launch replaces")
+
+	st.SetActiveMedia(nil)
+	assert.True(t, st.ReplacingForLaunch())
+
+	st.SetActiveMedia(models.NewActiveMedia("SNES", "SNES", "b.sfc", "B", "test-launcher"))
+	assert.False(t, st.ReplacingForLaunch(), "once the launch's media starts, a stop ends that media")
+
+	end()
+	end()
+	assert.False(t, st.ReplacingForLaunch())
+
+	end = st.BeginPrimaryLaunch()
+	assert.True(t, st.ReplacingForLaunch(), "a new launch starts replacing again")
+	end()
+	assert.False(t, st.ReplacingForLaunch())
+}

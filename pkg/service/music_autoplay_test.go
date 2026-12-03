@@ -23,11 +23,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/jonboulle/clockwork"
@@ -311,4 +313,164 @@ func TestMusicAutoplay_MissingTrackReadsTheLaunchPath(t *testing.T) {
 	})
 	_, missing, _ := f.autoplay.missingTrack(pls)
 	assert.False(t, missing)
+}
+
+func TestMusicAutoplay_WaitsForALaunchUnderWay(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	restoredBackgroundPlaylist(f.svc)
+	lm := f.svc.State.LauncherManager()
+	require.NoError(t, lm.TryStartLaunch())
+
+	f.runAutoplay(t)
+	require.NoError(t, f.clock.BlockUntilContext(t.Context(), 1))
+	expectNothingQueued(t, f.svc)
+
+	// The launch failed or started nothing: the music plays once it is over.
+	lm.EndLaunch()
+	f.clock.Advance(musicAutoplayLaunchPoll)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+}
+
+func TestMusicAutoplay_LaunchUnderWayThatStartsAGameKeepsMusicPending(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	restoredBackgroundPlaylist(f.svc)
+	lm := f.svc.State.LauncherManager()
+	require.NoError(t, lm.TryStartLaunch())
+
+	done := f.runAutoplay(t)
+	require.NoError(t, f.clock.BlockUntilContext(t.Context(), 1))
+
+	f.svc.State.SetActiveMedia(models.NewActiveMedia("SNES", "SNES", "game.sfc", "Game", "core"))
+	lm.EndLaunch()
+	f.clock.Advance(musicAutoplayLaunchPoll)
+	<-done
+	expectNothingQueued(t, f.svc)
+	assert.True(t, f.autoplay.pending.Load(), "the music waits for the game the launch started")
+}
+
+func TestMusicAutoplay_RefusedPlayIsTriedAgainAfterTheLaunch(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	restoredBackgroundPlaylist(f.svc)
+	lm := f.svc.State.LauncherManager()
+
+	<-f.runAutoplay(t)
+	req := expectQueued(t, f.svc)
+
+	// A card launch begins between autoplay queueing the music and the
+	// playlist queue taking it.
+	require.NoError(t, lm.TryStartLaunch())
+	handlePlaylist(f.svc, req, nil)
+	require.False(t, f.svc.State.GetBackgroundPlaylist().Playing, "the refused play is not installed")
+
+	require.NoError(t, f.clock.BlockUntilContext(t.Context(), 1))
+	expectNothingQueued(t, f.svc)
+	lm.EndLaunch()
+	f.clock.Advance(musicAutoplayLaunchPoll)
+	retried := expectQueued(t, f.svc)
+	assert.True(t, retried.Playing)
+	assert.Equal(t, req.ID, retried.ID)
+}
+
+func TestMusicAutoplay_RefusedPlayFromElsewhereIsNotRetried(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	restored := restoredBackgroundPlaylist(f.svc)
+	lm := f.svc.State.LauncherManager()
+	require.NoError(t, lm.TryStartLaunch())
+	t.Cleanup(lm.EndLaunch)
+
+	handlePlaylist(f.svc, playlists.Play(*restored), nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	require.Error(t, f.clock.BlockUntilContext(ctx, 1), "nothing waits to retry a play autoplay did not send")
+	expectNothingQueued(t, f.svc)
+}
+
+// menuPlatform is a platform that reports whether it is at its menu.
+type menuPlatform struct {
+	platforms.Platform
+	platforms.MenuReturn
+	atMenu atomic.Bool
+}
+
+func (p *menuPlatform) AtMenu() bool { return p.atMenu.Load() }
+
+// A card on the reader at boot can open a core with no game, which publishes
+// no media. The music waits for the menu instead of playing over the core.
+func TestMusicAutoplay_CoreRunningStartsMusicAtTheMenu(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	pl := &menuPlatform{Platform: f.svc.Platform}
+	f.svc.Platform = pl
+	restoredBackgroundPlaylist(f.svc)
+
+	<-f.runAutoplay(t)
+	expectNothingQueued(t, f.svc)
+	assert.True(t, f.autoplay.pending.Load(), "the music waits for the core")
+
+	pl.atMenu.Store(true)
+	resumeBackgroundAtMenu(f.svc)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, f.clock.BlockUntilContext(ctx, 1), "the menu starts the pending music")
+	f.clock.Advance(musicAutoplaySettle)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+	assert.False(t, f.autoplay.pending.Load())
+}
+
+func TestMusicAutoplay_CoreRunningWithoutPauseOnLaunchPlaysNow(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	f.svc.Platform = &menuPlatform{Platform: f.svc.Platform}
+	cfg := &config.Instance{}
+	cfg.SetAudioPauseOnLaunch(false)
+	f.svc.Config = cfg
+	restoredBackgroundPlaylist(f.svc)
+
+	<-f.runAutoplay(t)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+	assert.False(t, f.autoplay.pending.Load())
+}
+
+func TestMusicAutoplay_AtTheMenuPlaysNow(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	pl := &menuPlatform{Platform: f.svc.Platform}
+	pl.atMenu.Store(true)
+	f.svc.Platform = pl
+	restoredBackgroundPlaylist(f.svc)
+
+	<-f.runAutoplay(t)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+}
+
+// menuAfterFirstLook is at its menu from the second time it is asked.
+type menuAfterFirstLook struct {
+	platforms.Platform
+	platforms.MenuReturn
+	looks atomic.Int32
+}
+
+func (p *menuAfterFirstLook) AtMenu() bool { return p.looks.Add(1) > 1 }
+
+// The menu can come back after autoplay sees the core but before it marks the
+// music pending. The menu's hook finds nothing pending then, so autoplay
+// itself has to start the music.
+func TestMusicAutoplay_MenuBackBeforePendingIsSetStartsMusic(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	f.svc.Platform = &menuAfterFirstLook{Platform: f.svc.Platform}
+	restoredBackgroundPlaylist(f.svc)
+
+	<-f.runAutoplay(t)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+	assert.False(t, f.autoplay.pending.Load())
 }
