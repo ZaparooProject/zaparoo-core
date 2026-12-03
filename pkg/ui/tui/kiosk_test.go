@@ -72,10 +72,14 @@ func TestKioskSealTextSaysWhatIsNotLocked(t *testing.T) {
 	assert.Contains(t, kioskSealText(&models.KioskSeal{Sealed: true}), "Sealed")
 
 	text := kioskSealText(&models.KioskSeal{Unsealed: []string{
-		platforms.KioskUnsealedHostMenus, platforms.KioskUnsealedIdleReset, "somethingNew",
+		platforms.KioskUnsealedHostMenus, platforms.KioskUnsealedMainLock, platforms.KioskUnsealedMainControls,
+		platforms.KioskUnsealedFrontend, platforms.KioskUnsealedIdleReset, "somethingNew",
 	}})
 	assert.Contains(t, text, "Zaparoo is locked, but")
 	assert.Contains(t, text, "this device's own menus are not locked")
+	assert.Contains(t, text, "this MiSTer's menu cannot be locked")
+	assert.Contains(t, text, "keyboard and button shortcuts can still leave a game")
+	assert.Contains(t, text, "the frontend still shows its settings")
 	assert.Contains(t, text, "idle reset is not supported here")
 	assert.Contains(t, text, "somethingNew", "a reason this build does not know is still shown")
 }

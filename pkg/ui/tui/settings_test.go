@@ -2058,3 +2058,93 @@ func TestBackupStatusTextOmitsProtectionWhenAbsent(t *testing.T) {
 	assert.NotContains(t, text, "Recovery points")
 	assert.NotContains(t, text, "Last attempt")
 }
+
+func TestBackupStatusDescription(t *testing.T) {
+	t.Parallel()
+	success := "2026-10-20T03:00:00Z"
+	tests := []struct {
+		status *models.BackupStatusEntry
+		name   string
+		want   string
+	}{
+		{
+			name:   "unavailable",
+			status: &models.BackupStatusEntry{Availability: "unavailable", LastStatus: "success"},
+			want:   "Warp unavailable; restore remains available",
+		},
+		{
+			name:   "one warning",
+			status: &models.BackupStatusEntry{LastStatus: "partial", SkippedFiles: 1},
+			want:   "Completed with 1 warning",
+		},
+		{
+			name:   "several warnings",
+			status: &models.BackupStatusEntry{LastStatus: "partial", SkippedFiles: 3},
+			want:   "Completed with 3 warnings",
+		},
+		{name: "never", status: &models.BackupStatusEntry{LastStatus: "never"}, want: "No successful backup yet"},
+		{name: "no status", status: &models.BackupStatusEntry{}, want: "No successful backup yet"},
+		{
+			name:   "last success",
+			status: &models.BackupStatusEntry{LastStatus: "success", LastSuccessAt: &success},
+			want:   "Last success: 2026-10-20T03:00:00Z",
+		},
+		{name: "status only", status: &models.BackupStatusEntry{LastStatus: "failed"}, want: "Last status: failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, backupStatusDescription(tt.status))
+		})
+	}
+}
+
+func TestBackupStatusTextDetails(t *testing.T) {
+	t.Parallel()
+	checked := "2026-10-20T02:00:00Z"
+	text := backupStatusText(&models.BackupStatusEntry{
+		LastStatus:            "partial",
+		Schedule:              "daily",
+		Availability:          "available",
+		AvailabilityCheckedAt: &checked,
+		LastError:             "disk full",
+		SkippedFiles:          2,
+		Warnings:              []models.BackupWarning{{Path: "saves/a.sav", Reason: "too large"}},
+		Categories: map[string]models.BackupCategoryStatus{
+			"saves":    {Files: 1, Bytes: 10},
+			"settings": {Files: 4, Bytes: 200},
+		},
+	})
+	for _, want := range []string{
+		"Status: partial",
+		"Schedule: daily",
+		"Warp availability: available",
+		"Availability checked: 2026-10-20T02:00:00Z",
+		"Last error: disk full",
+		"Skipped paths: 2",
+		"Warning: saves/a.sav (too large)",
+		"settings: 4 files, 200 bytes",
+		"saves: 1 file, 10 bytes",
+	} {
+		assert.Contains(t, text, want)
+	}
+}
+
+func TestBackupStateLabels(t *testing.T) {
+	t.Parallel()
+	protection := map[string]string{
+		"never":     "Never backed up",
+		"removed":   "Backups removed",
+		"failed":    "Last backup failed",
+		"stale":     "Out of date",
+		"protected": "Protected",
+		"other":     "Unknown",
+	}
+	for state, want := range protection {
+		assert.Equal(t, want, backupProtectionStateLabel(state), state)
+	}
+	attempts := map[string]string{"failed": "Failed", "skipped": "Skipped", "other": "Unknown"}
+	for status, want := range attempts {
+		assert.Equal(t, want, backupAttemptStatusLabel(status), status)
+	}
+}

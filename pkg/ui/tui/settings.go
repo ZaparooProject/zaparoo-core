@@ -147,7 +147,7 @@ func BuildSettingsMainMenuWithService(
 			buildKioskSettingsMenu(svc, pages, app, rebuildMainPage)
 		}).
 		AddNavAction(i18n.T("TUI"), i18n.T("Theme and display preferences"), func() {
-			buildTUISettingsMenu(pages, app, pl, rebuildSettingsMain)
+			buildTUISettingsMenu(pages, app, pl, rebuildSettingsMain, 0)
 		}).
 		AddHeader(i18n.T("Data & connections")).
 		AddNavAction(i18n.T("Backup"), i18n.T("Back up and restore this device"), func() {

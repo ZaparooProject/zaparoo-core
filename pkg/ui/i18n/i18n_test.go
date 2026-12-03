@@ -97,6 +97,20 @@ func TestLocalizerTn(t *testing.T) {
 	ja := testLocalizer(t, "ja", `{"%d file": {"other": "%d 個のファイル"}}`) //nolint:gosmopolitan // test catalog
 	assert.Equal(t, "1 個のファイル", ja.Tn("%d file", "%d files", 1, 1))     //nolint:gosmopolitan // test catalog
 
+	otherOnly := testLocalizer(t, "de", `{"%d file": {"other": "%d Dateien"}}`)
+	assert.Equal(t, "1 Dateien", otherOnly.Tn("%d file", "%d files", 1, 1),
+		"a missing form uses the other form")
+
+	// Arabic uses every CLDR category.
+	ar := testLocalizer(t, "ar", `{"%d file": {
+		"zero": "zero %d", "one": "one %d", "two": "two %d",
+		"few": "few %d", "many": "many %d", "other": "other %d"}}`)
+	for n, want := range map[int]string{
+		0: "zero 0", 1: "one 1", 2: "two 2", 3: "few 3", 11: "many 11", 100: "other 100", -2: "two -2",
+	} {
+		assert.Equal(t, want, ar.Tn("%d file", "%d files", n, n), "n=%d", n)
+	}
+
 	missing := testLocalizer(t, "de", `{"%d file": {"one": "%d Datei"}}`)
 	assert.Equal(t, "4 files", missing.Tn("%d file", "%d files", 4, 4),
 		"a missing form without other falls back to English")
@@ -109,6 +123,8 @@ func TestLocalizerKey(t *testing.T) {
 		l.Key("playlist.up_next.title", map[string]string{"item": "Zelda"}, "Up next: Zelda"))
 	assert.Equal(t, "Up next: Zelda", l.Key("unknown.key", nil, "Up next: Zelda"))
 	assert.Equal(t, "fallback", l.Key("", nil, "fallback"))
+	assert.Equal(t, "Als Nächstes: {item}", l.Key("playlist.up_next.title", nil, "Up next"),
+		"no params leaves placeholders as they are")
 	assert.Equal(t, "Als Nächstes: {other}",
 		l.Key("playlist.up_next.title", map[string]string{"item": "{other}", "other": "x"}, ""),
 		"a parameter value is never substituted again")
@@ -128,4 +144,5 @@ func TestSetLanguage(t *testing.T) {
 	SetLanguage("")
 	assert.Equal(t, English, Language())
 	assert.Equal(t, "Cancel", T("Cancel"))
+	assert.Equal(t, "fallback", Key("unknown.key", nil, "fallback"))
 }

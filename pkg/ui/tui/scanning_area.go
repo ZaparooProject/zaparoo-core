@@ -26,6 +26,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 )
 
 // ScanState represents the current state of the scanning area.
@@ -320,6 +321,8 @@ func drawScanned(
 	for _, label := range []string{timeLabel, uidLabel, valueLabel} {
 		labelWidth = max(labelWidth, textWidth(label)+2)
 	}
+	// A label wider than a narrow panel is cut at its edge.
+	labelWidth = min(labelWidth, width)
 	maxValueWidth := width - labelWidth
 
 	// Draw Time
@@ -372,19 +375,19 @@ func drawValue(screen tcell.Screen, x, y int, value string, maxWidth int, style 
 	drawRunes(screen, x, y, x+maxWidth, truncateToWidth(value, maxWidth), style)
 }
 
-// runeWidth is how many screen columns r takes: two for wide (CJK)
-// characters, so translated text lines up.
-func runeWidth(r rune) int {
-	return tview.TaggedStringWidth(string(r))
+// textWidth is how many screen columns text takes: two for wide (CJK)
+// characters, none for combining marks, so translated text lines up.
+func textWidth(text string) int {
+	return uniseg.StringWidth(text)
 }
 
-// textWidth is how many screen columns text takes.
-func textWidth(text string) int {
-	width := 0
-	for _, r := range text {
-		width += runeWidth(r)
-	}
-	return width
+// nextCluster splits the first grapheme cluster (a character and any
+// combining marks) off text, with the screen columns it takes. state carries
+// the segmenter state between calls and starts at -1.
+func nextCluster(text string, state *int) (cluster, rest string, width int) {
+	cluster, rest, boundaries, newState := uniseg.StepString(text, *state)
+	*state = newState
+	return cluster, rest, boundaries >> uniseg.ShiftWidth
 }
 
 // truncateToWidth shortens text to fit maxWidth columns, ending it with
@@ -394,69 +397,82 @@ func truncateToWidth(text string, maxWidth int) string {
 	if textWidth(text) <= maxWidth || maxWidth <= 3 {
 		return text
 	}
-	var out strings.Builder
-	width := 0
-	for _, r := range text {
-		w := runeWidth(r)
+	rest, width, state := text, 0, -1
+	for rest != "" {
+		next := state
+		_, after, w := nextCluster(rest, &next)
 		if width+w > maxWidth-3 {
 			break
 		}
-		_, _ = out.WriteRune(r)
-		width += w
+		rest, width, state = after, width+w, next
 	}
-	return out.String() + "..."
+	return text[:len(text)-len(rest)] + "..."
 }
 
-// drawRunes draws text from column x, stopping before column maxX.
+// drawRunes draws text from column x, stopping before column maxX. Each
+// grapheme cluster takes one cell, with its combining marks kept.
 func drawRunes(screen tcell.Screen, x, y, maxX int, text string, style tcell.Style) {
-	col := x
-	for _, r := range text {
-		w := runeWidth(r)
+	col, state := x, -1
+	for text != "" {
+		var cluster string
+		var w int
+		cluster, text, w = nextCluster(text, &state)
 		if w == 0 {
 			continue
 		}
 		if col+w > maxX {
 			return
 		}
-		screen.SetContent(col, y, r, nil, style)
+		runes := []rune(cluster)
+		screen.SetContent(col, y, runes[0], runes[1:], style)
 		col += w
 	}
 }
 
-// wrapText wraps text to fit within maxWidth, breaking on spaces when possible.
+// wrapText wraps text to fit within maxWidth columns, breaking on spaces
+// when possible and never inside a character.
 func wrapText(text string, maxWidth int) []string {
 	if maxWidth <= 0 {
 		return nil
 	}
-	if len(text) <= maxWidth {
+	if textWidth(text) <= maxWidth {
 		return []string{text}
 	}
 
-	// Estimate number of lines needed
-	lines := make([]string, 0, (len(text)/maxWidth)+1)
-	remaining := text
-
-	for remaining != "" {
-		if len(remaining) <= maxWidth {
-			lines = append(lines, remaining)
+	var lines []string
+	for text != "" {
+		if textWidth(text) <= maxWidth {
+			lines = append(lines, text)
 			break
 		}
 
-		// Find a good break point (last space within maxWidth)
-		breakAt := maxWidth
-		for i := maxWidth - 1; i > 0; i-- {
-			if remaining[i] == ' ' {
-				breakAt = i
+		// Take as many clusters as fit, remembering the last space among
+		// them as the preferred break point.
+		rest, width, state, lastSpace := text, 0, -1, 0
+		for rest != "" {
+			next := state
+			cluster, after, w := nextCluster(rest, &next)
+			if width+w > maxWidth {
 				break
 			}
+			if cluster == " " && len(rest) < len(text) {
+				lastSpace = len(text) - len(rest)
+			}
+			rest, width, state = after, width+w, next
+		}
+		breakAt := len(text) - len(rest)
+		if lastSpace > 0 {
+			breakAt = lastSpace
+		}
+		if breakAt == 0 {
+			// One cluster wider than the line still has to go somewhere.
+			state := -1
+			_, after, _ := nextCluster(text, &state)
+			breakAt = len(text) - len(after)
 		}
 
-		lines = append(lines, remaining[:breakAt])
-		remaining = remaining[breakAt:]
-		// Skip leading space on next line
-		for remaining != "" && remaining[0] == ' ' {
-			remaining = remaining[1:]
-		}
+		lines = append(lines, text[:breakAt])
+		text = strings.TrimLeft(text[breakAt:], " ")
 	}
 
 	return lines

@@ -20,13 +20,11 @@
 package tui
 
 import (
-	"os"
 	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -39,6 +37,7 @@ func buildTUISettingsMenu(
 	app *tview.Application,
 	pl platforms.Platform,
 	rebuildPrevious func(),
+	selected int,
 ) {
 	currentThemeName := CurrentTheme().Name
 	themeIndex := 0
@@ -83,7 +82,7 @@ func buildTUISettingsMenu(
 	themeIdx := menu.GetItemCount()
 
 	applyTheme := func() {
-		applyAndSaveTheme(ThemeNames[themeIndex], pages, app, pl, rebuildPrevious)
+		applyAndSaveTheme(ThemeNames[themeIndex], pages, app, pl, rebuildPrevious, themeIdx)
 	}
 
 	menu.AddCycle(i18n.T("Theme"), i18n.T("Visual theme for the TUI"), themeDisplayNames(), &themeIndex,
@@ -95,7 +94,7 @@ func buildTUISettingsMenu(
 	languages := i18n.DrawableOptions(screenGlyphs())
 	languageIndex := languageOptionIndex(languages, i18n.Language())
 	applyLanguage := func() {
-		applyAndSaveLanguage(languages[languageIndex].Tag, pages, app, pl, rebuildPrevious)
+		applyAndSaveLanguage(languages[languageIndex].Tag, pages, app, pl, rebuildPrevious, languageIdx)
 	}
 	menu.AddCycle(languageLabel(), i18n.T("Language of the TUI"), languageDisplayNames(languages), &languageIndex,
 		func(_ string, _ int) {
@@ -192,6 +191,7 @@ func buildTUISettingsMenu(
 
 	// Set content and trigger initial help
 	frame.SetContent(menu.List)
+	menu.SetCurrentItem(selected)
 	menu.TriggerInitialHelp()
 	frame.SetupContentToButtonNavigation()
 
@@ -218,16 +218,8 @@ func languageLabel() string {
 	return label
 }
 
-// screenGlyphs says which characters the TUI's screen can draw. It is nil,
-// meaning unknown, unless the TUI runs on a Linux text console, as it does on
-// MiSTer, whose font has no glyphs for Chinese, Japanese or Korean.
-var screenGlyphs = sync.OnceValue(func() i18n.CanDraw {
-	canDraw, ok := consolefont.Glyphs(os.Stdin)
-	if !ok {
-		return nil
-	}
-	return canDraw
-})
+// screenGlyphs says which characters the TUI's screen can draw, probed once.
+var screenGlyphs = sync.OnceValue(ScreenGlyphs)
 
 // languageDisplayNames returns each language's own name.
 func languageDisplayNames(options []i18n.Option) []string {
@@ -298,13 +290,14 @@ func applyAndSaveTheme(
 	app *tview.Application,
 	pl platforms.Platform,
 	rebuildPrevious func(),
+	selected int,
 ) {
 	tuiCfg := config.GetTUIConfig()
 	tuiCfg.Theme = themeName
 	config.SetTUIConfig(tuiCfg)
 	SetCurrentTheme(themeName)
 
-	rebuildPagesAndSaveTUIConfig(pages, app, pl, rebuildPrevious)
+	rebuildPagesAndSaveTUIConfig(pages, app, pl, rebuildPrevious, selected)
 }
 
 func applyAndSaveLanguage(
@@ -313,26 +306,29 @@ func applyAndSaveLanguage(
 	app *tview.Application,
 	pl platforms.Platform,
 	rebuildPrevious func(),
+	selected int,
 ) {
 	tuiCfg := config.GetTUIConfig()
 	tuiCfg.Language = languageConfigValue(tag)
 	config.SetTUIConfig(tuiCfg)
 	i18n.SetLanguage(tag)
 
-	rebuildPagesAndSaveTUIConfig(pages, app, pl, rebuildPrevious)
+	rebuildPagesAndSaveTUIConfig(pages, app, pl, rebuildPrevious, selected)
 }
 
 // rebuildPagesAndSaveTUIConfig drops every cached page so each one is drawn
 // again with the new theme or language, reopens the TUI settings page, and
-// saves the TUI config.
+// saves the TUI config. The rebuilt page keeps the row that was changed
+// selected, so the next key press changes the same setting.
 func rebuildPagesAndSaveTUIConfig(
 	pages *tview.Pages,
 	app *tview.Application,
 	pl platforms.Platform,
 	rebuildPrevious func(),
+	selected int,
 ) {
 	clearPagesForThemeChange(pages, "")
-	buildTUISettingsMenu(pages, app, pl, rebuildPrevious)
+	buildTUISettingsMenu(pages, app, pl, rebuildPrevious, selected)
 
 	go func() {
 		if err := config.SaveTUIConfig(helpers.ConfigDir(pl)); err != nil {

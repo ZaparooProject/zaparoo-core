@@ -39,7 +39,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/tui"
 	widgetmodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/widgets/models"
@@ -644,6 +643,5 @@ func runPickerUI(
 // The widget runs in its own process, so it reads the file itself. A language
 // the console font cannot draw falls back to English.
 func setWidgetLanguage(pl platforms.Platform) {
-	canDraw, _ := consolefont.Glyphs(os.Stdin)
-	i18n.SetLanguage(i18n.DrawableLanguage(config.ReadTUILanguage(helpers.ConfigDir(pl)), canDraw))
+	i18n.SetLanguage(i18n.DrawableLanguage(config.ReadTUILanguage(helpers.ConfigDir(pl)), tui.ScreenGlyphs()))
 }

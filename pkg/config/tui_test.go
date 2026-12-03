@@ -53,8 +53,10 @@ func TestApplyTUIDefaults_AllSet(t *testing.T) {
 	osk := true
 	errorReportingPrompted := false
 	encryptionPrompted := true
+	lang := "de"
 
 	raw := tuiConfigRaw{
+		Language:               &lang,
 		Theme:                  &theme,
 		WriteFormat:            &writeFormat,
 		Mouse:                  &mouse,
@@ -66,6 +68,7 @@ func TestApplyTUIDefaults_AllSet(t *testing.T) {
 
 	cfg := applyTUIDefaults(raw, "generic")
 
+	assert.Equal(t, "de", cfg.Language)
 	assert.Equal(t, "dark", cfg.Theme)
 	assert.Equal(t, "uid", cfg.WriteFormat)
 	assert.False(t, cfg.Mouse)
@@ -226,4 +229,32 @@ error_reporting_prompted = true
 		loaded := GetTUIConfig()
 		assert.Equal(t, original, loaded)
 	})
+}
+
+func TestReadTUILanguage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		contents string
+		want     string
+		write    bool
+	}{
+		{name: "language set", contents: "language = \"de\"\n", want: "de", write: true},
+		{name: "no language key", contents: "theme = \"dark\"\n", want: "", write: true},
+		{name: "unparsable file", contents: "language = [", want: "", write: true},
+		{name: "no file", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if tt.write {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, TUIFile), []byte(tt.contents), 0o600))
+			}
+			assert.Equal(t, tt.want, ReadTUILanguage(dir))
+			_, err := os.Stat(filepath.Join(dir, TUIFile))
+			assert.Equal(t, tt.write, err == nil, "ReadTUILanguage never creates the file")
+		})
+	}
 }
