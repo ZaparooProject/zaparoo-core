@@ -123,6 +123,7 @@ func TestResolveMediaBySystemAndPath_RelativeFallbackAmbiguous(t *testing.T) {
 	require.Error(t, err)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 	assert.Contains(t, err.Error(), "ambiguous relative path")
 	mockDB.AssertExpectations(t)
 	pl.AssertExpectations(t)

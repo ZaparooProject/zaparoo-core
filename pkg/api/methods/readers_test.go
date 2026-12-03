@@ -104,6 +104,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.EqualError(t, err, "failed to select writer: no readers with write capability connected")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryNotFound, quietErr.Category)
 	})
 
 	t.Run("strict mode - reader not found", func(t *testing.T) {
@@ -300,6 +301,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryExecutionFailed, quietErr.Category)
 		assert.Equal(t, []bool{true, false}, writeActivity)
 		m.AssertExpectations(t)
 	})
@@ -318,6 +320,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryCancelled, quietErr.Category)
 		m.AssertExpectations(t)
 	})
 

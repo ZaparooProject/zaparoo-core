@@ -349,6 +349,7 @@ func TestSettingsAuthLinkPlex_RequiresLocalOrAdmin(t *testing.T) {
 	_, err := HandleSettingsAuthLink(env, nil)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryForbidden, clientErr.Category)
 	assert.Nil(t, activeAuthLink, "a refused start leaves no session")
 
 	env.ClientRole = string(permissions.RoleAdmin)
@@ -368,6 +369,7 @@ func TestSettingsAuthLinkPlex_InvalidURL(t *testing.T) {
 		_, err := HandleSettingsAuthLink(env, nil)
 		var clientErr *models.ClientError
 		require.ErrorAs(t, err, &clientErr, u)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category, u)
 	}
 	assert.Nil(t, activeAuthLink)
 }

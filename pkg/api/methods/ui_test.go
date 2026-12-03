@@ -161,4 +161,5 @@ func TestHandleUIShownRejectsStaleEvent(t *testing.T) {
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
 	assert.Contains(t, err.Error(), "no active UI event")
+	assert.Equal(t, models.ErrorCategoryConflict, clientErr.Category)
 }

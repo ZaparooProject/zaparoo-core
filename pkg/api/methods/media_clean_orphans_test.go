@@ -106,6 +106,7 @@ func TestHandleMediaCleanOrphans_IndexingInProgress(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr, "expected ClientError for indexing-in-progress guard")
+	assert.Equal(t, models.ErrorCategoryBusy, clientErr.Category)
 	mockMediaDB.AssertExpectations(t)
 }
 
@@ -125,6 +126,7 @@ func TestHandleMediaCleanOrphans_OptimizationInProgress(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr, "expected ClientError for optimization-in-progress guard")
+	assert.Equal(t, models.ErrorCategoryBusy, clientErr.Category)
 	mockMediaDB.AssertExpectations(t)
 }
 
@@ -144,6 +146,7 @@ func TestHandleMediaCleanOrphans_TransactionActive(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr, "expected ClientError for transaction-active guard")
+	assert.Equal(t, models.ErrorCategoryBusy, clientErr.Category)
 	mockMediaDB.AssertExpectations(t)
 }
 

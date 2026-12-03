@@ -91,7 +91,8 @@ func TestHandleMediaLookupCandidatesInvalidParams(t *testing.T) {
 			})
 			require.Error(t, err)
 			var clientErr *models.ClientError
-			assert.ErrorAs(t, err, &clientErr)
+			require.ErrorAs(t, err, &clientErr)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 		})
 	}
 }
