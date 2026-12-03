@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/linuxinput/gamepadmap"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/linuxinput/keyboardmap"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/rs/zerolog/log"
 )
 
@@ -66,11 +67,14 @@ const DefaultInterKeyDelay = 100 * time.Millisecond
 // The backend constructors default to the platform's native implementation and
 // exist so tests can inject recording devices.
 type InputManager struct {
-	NewKeyboard   func() (KeyboardDevice, error)
-	NewGamepad    func() (GamepadDevice, error)
+	NewKeyboard func() (KeyboardDevice, error)
+	NewGamepad  func() (GamepadDevice, error)
+	// PlayerGamepad, when set, presses gamepad buttons as a player of the
+	// running game. Automatic gamepad input prefers it to the virtual gamepad.
+	PlayerGamepad PlayerGamepad
 	inputSessions map[*inputSession]*heldInputState
 	keyboardRefs  map[int]int
-	gamepadRefs   map[int]int
+	gamepadRefs   map[gamepadKey]int
 	kbd           KeyboardDevice
 	gpd           GamepadDevice
 	gamepadErr    error
@@ -115,6 +119,9 @@ func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault
 	}
 	l.kbd = kbd
 	l.keyboardDelay = DefaultInputDelay
+	// Player input presses gamepad buttons without the virtual gamepad, so
+	// the hold length cannot depend on it.
+	l.gamepadDelay = DefaultInputDelay
 
 	l.gamepadErr = nil
 	gamepadEnabled := cfg.VirtualGamepadEnabled(gamepadEnabledByDefault)
@@ -130,7 +137,6 @@ func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault
 			log.Warn().Err(err).Msg("virtual gamepad unavailable")
 		} else {
 			l.gpd = gpd
-			l.gamepadDelay = DefaultInputDelay
 		}
 	}
 
@@ -201,13 +207,18 @@ func (l *InputManager) KeyboardPressSequence(args []string, interKeyDelay time.D
 	return l.pressKeyboardSequence(args, interKeyDelay)
 }
 
-// GamepadPress sends a gamepad button press.
+// GamepadPress sends a gamepad button press as player 1 where possible, and
+// on the virtual gamepad otherwise.
 func (l *InputManager) GamepadPress(name string) error {
 	return l.pressGamepadToken(name)
 }
 
-// GamepadPressSequence sends a request-scoped gamepad sequence. Explicit press
-// tokens are always released before this method returns.
-func (l *InputManager) GamepadPressSequence(args []string, interKeyDelay time.Duration) error {
-	return l.pressGamepadSequence(args, interKeyDelay)
+// GamepadPressSequence sends a request-scoped gamepad sequence to target.
+// Explicit press tokens are always released before this method returns.
+func (l *InputManager) GamepadPressSequence(
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
+	return l.pressGamepadSequence(target, args, interKeyDelay)
 }

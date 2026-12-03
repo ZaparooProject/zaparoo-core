@@ -81,3 +81,44 @@ func TestSlotArg(t *testing.T) {
 		})
 	}
 }
+
+func TestPlayerArg(t *testing.T) {
+	t.Parallel()
+
+	player, err := PlayerArg(ControlParams{}, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 1, player)
+
+	player, err = PlayerArg(ControlParams{Args: map[string]string{ControlArgPlayer: "4"}}, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 4, player)
+
+	for _, raw := range []string{"0", "5", "-1", "one"} {
+		_, err = PlayerArg(ControlParams{Args: map[string]string{ControlArgPlayer: raw}}, 4)
+		require.ErrorIs(t, err, ErrInvalidControlArg, raw)
+	}
+}
+
+func TestParseGamepadTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		value string
+		want  GamepadTarget
+	}{
+		{value: "", want: GamepadAuto},
+		{value: " 1 ", want: 1},
+		{value: "6", want: 6},
+		{value: "virtual", want: GamepadVirtual},
+		{value: "VIRTUAL", want: GamepadVirtual},
+	} {
+		got, err := ParseGamepadTarget(tc.value)
+		require.NoError(t, err, tc.value)
+		assert.Equal(t, tc.want, got, tc.value)
+	}
+
+	for _, value := range []string{"0", "7", "-1", "p1", "1.5", "auto"} {
+		_, err := ParseGamepadTarget(value)
+		require.ErrorIs(t, err, ErrInvalidGamepadPlayer, value)
+	}
+}

@@ -22,6 +22,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/ZaparooProject/go-zapscript"
 )
@@ -737,7 +738,28 @@ type InputKeyboardParams struct {
 }
 
 type InputGamepadParams struct {
-	Buttons string `json:"buttons" validate:"required,min=1"`
+	// Player is the player the buttons are pressed as, a number from 1 or
+	// "virtual" for the virtual gamepad. Empty presses as player 1 where the
+	// platform can, and on the virtual gamepad otherwise.
+	Player  GamepadPlayer `json:"player,omitempty"`
+	Buttons string        `json:"buttons" validate:"required,min=1"`
+}
+
+// GamepadPlayer is a player argument given as a JSON number or string.
+type GamepadPlayer string
+
+func (p *GamepadPlayer) UnmarshalJSON(data []byte) error {
+	var number json.Number
+	if err := json.Unmarshal(data, &number); err == nil {
+		*p = GamepadPlayer(number.String())
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return fmt.Errorf("player must be a number or a string: %w", err)
+	}
+	*p = GamepadPlayer(text)
+	return nil
 }
 
 type MediaTitleParseParams struct {

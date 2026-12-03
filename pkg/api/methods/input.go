@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/inputmacro"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
@@ -133,24 +134,38 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 		return nil, err
 	}
 
-	if err := checkInputTokens(&env, args); err != nil {
+	if err = checkInputTokens(&env, args); err != nil {
 		return nil, err
 	}
 
-	log.Info().Int("button_count", len(args)).Msg("gamepad input via API")
+	target, err := platforms.ParseGamepadTarget(string(params.Player))
+	if err != nil {
+		return nil, models.ClientErrf("invalid params: %w", err)
+	}
+
+	log.Info().Int("button_count", len(args)).Int("target", int(target)).Msg("gamepad input via API")
 
 	if env.InputSession != nil {
-		if err := env.InputSession.GamepadPressSequence(env.Context, args, 0); err != nil {
-			return nil, fmt.Errorf("gamepad press failed: %w", err)
+		if err := env.InputSession.GamepadPressSequence(env.Context, target, args, 0); err != nil {
+			return nil, gamepadPressError(err)
 		}
 	} else {
 		if hasPersistentInputTokens(args) {
 			return nil, models.ClientErrf("persistent gamepad input requires a supported WebSocket session")
 		}
-		if err := zapscript.PressGamepadSequence(env.Platform, args, 0); err != nil {
-			return nil, fmt.Errorf("gamepad press failed: %w", err)
+		if err := zapscript.PressGamepadSequence(env.Platform, target, args, 0); err != nil {
+			return nil, gamepadPressError(err)
 		}
 	}
 
 	return NoContent{}, nil
+}
+
+// gamepadPressError makes asking for a player on a device that cannot press
+// as one the client's error.
+func gamepadPressError(err error) error {
+	if errors.Is(err, platforms.ErrPlayerInputUnsupported) {
+		return models.ClientErrf("gamepad press failed: %w", err)
+	}
+	return fmt.Errorf("gamepad press failed: %w", err)
 }

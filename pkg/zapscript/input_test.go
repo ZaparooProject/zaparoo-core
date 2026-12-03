@@ -44,6 +44,7 @@ type sequenceRecorder struct {
 	sequenceErr   error
 	sequenceArgs  []string
 	sequenceDelay time.Duration
+	gamepadTarget platforms.GamepadTarget
 }
 
 type sequenceMockPlatform struct {
@@ -76,7 +77,12 @@ func newGamepadSequenceMockPlatform() *gamepadSequenceMockPlatform {
 	}
 }
 
-func (p *gamepadSequenceMockPlatform) GamepadPressSequence(args []string, interKeyDelay time.Duration) error {
+func (p *gamepadSequenceMockPlatform) GamepadPressSequence(
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
+	p.recorder.gamepadTarget = target
 	p.recorder.sequenceArgs = append([]string(nil), args...)
 	p.recorder.sequenceDelay = interKeyDelay
 	return p.recorder.sequenceErr
@@ -467,7 +473,7 @@ func TestInsertCoinAmount(t *testing.T) {
 				},
 			}
 
-			_, err := insertCoin(mockPlatform, env, "5")
+			_, err := insertCoin(mockPlatform, env, 1, "5")
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 			} else {
@@ -608,7 +614,7 @@ func TestPressGamepadSequence_UsesPlatformSequencer(t *testing.T) {
 	mockPlatform := newGamepadSequenceMockPlatform()
 	args := []string{"{press:up}", "{release:up}"}
 
-	err := PressGamepadSequence(mockPlatform, args, 7*time.Millisecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, args, 7*time.Millisecond)
 
 	require.NoError(t, err)
 	assert.Equal(t, args, mockPlatform.recorder.sequenceArgs)
@@ -621,7 +627,7 @@ func TestPressGamepadSequence_SequencerErrorIsWrapped(t *testing.T) {
 	mockPlatform := newGamepadSequenceMockPlatform()
 	mockPlatform.recorder.sequenceErr = errors.New("device failed")
 
-	err := PressGamepadSequence(mockPlatform, []string{"a"}, time.Nanosecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, []string{"a"}, time.Nanosecond)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gamepad sequence")
@@ -635,7 +641,7 @@ func TestPressGamepadSequence_PressesButtons(t *testing.T) {
 	mockPlatform.On("GamepadPress", "a").Return(nil).Once()
 	mockPlatform.On("GamepadPress", "start").Return(nil).Once()
 
-	err := PressGamepadSequence(mockPlatform, []string{"a", "start"}, time.Nanosecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, []string{"a", "start"}, time.Nanosecond)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "start"}, mockPlatform.GetGamepadPresses())

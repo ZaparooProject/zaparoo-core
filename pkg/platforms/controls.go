@@ -20,6 +20,7 @@
 package platforms
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -37,6 +38,16 @@ const (
 	ControlArgName = "name"
 	ControlArgMode = "mode"
 )
+
+// ControlArgPlayer is the optional argument of insert_coin naming the player
+// the coin is for. It defaults to player 1.
+const ControlArgPlayer = "player"
+
+// CoinInserter is implemented by platforms with their own way to insert a coin
+// in the running game, used when the launcher defines no insert_coin control.
+type CoinInserter interface {
+	InsertCoin(ctx context.Context, player int) error
+}
 
 var (
 	// ErrControlUnavailable reports a control the launcher defines but the
@@ -82,4 +93,21 @@ func SlotArg(params ControlParams, minSlot, maxSlot int) (int, error) {
 		return 0, fmt.Errorf("%w: slot %d must be between %d and %d", ErrInvalidControlArg, slot, minSlot, maxSlot)
 	}
 	return slot, nil
+}
+
+// PlayerArg reads the optional "player" argument of params as a number in
+// [1, maxPlayer]. An absent or empty argument selects player 1.
+func PlayerArg(params ControlParams, maxPlayer int) (int, error) {
+	raw := params.Args[ControlArgPlayer]
+	if raw == "" {
+		return 1, nil
+	}
+	player, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%w: player %q must be a number", ErrInvalidControlArg, raw)
+	}
+	if player < 1 || player > maxPlayer {
+		return 0, fmt.Errorf("%w: player %d must be between 1 and %d", ErrInvalidControlArg, player, maxPlayer)
+	}
+	return player, nil
 }
