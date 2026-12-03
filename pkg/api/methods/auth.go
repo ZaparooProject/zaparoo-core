@@ -99,6 +99,13 @@ func HandleSettingsAuthStatus(env requests.RequestEnv) (any, error) {
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
+	switch params.Provider {
+	case "":
+	case models.AuthLinkProviderScreenScraper:
+		return screenScraperAuthStatus(&env)
+	default:
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unsupported provider")
+	}
 	if params.URL == "" {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: url is required")
 	}
@@ -138,6 +145,19 @@ func authStatusProbeAllowed(rawURL, configuredOnlineURL string) bool {
 //
 //nolint:gocritic // single-use parameter in API handler
 func HandleSettingsAuthUnlink(env requests.RequestEnv) (any, error) {
+	var params models.SettingsAuthUnlinkParams
+	if len(env.Params) > 0 && string(env.Params) != "null" {
+		if err := json.Unmarshal(env.Params, &params); err != nil {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
+		}
+	}
+	switch params.Provider {
+	case "", models.AuthLinkProviderZaparoo:
+	case models.AuthLinkProviderScreenScraper:
+		return unlinkScreenScraper(&env)
+	default:
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unsupported provider")
+	}
 	if !isLocalOrAdmin(&env) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "unlink requires a local or admin client")
 	}

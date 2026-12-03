@@ -105,6 +105,8 @@ const (
 	TagPlayersAlt  TagValue = "alt"
 	// Simultaneous play, as distinct from alternating turns
 	TagPlayersSimultaneous TagValue = "simultaneous"
+	// Several players on one screen split into views
+	TagPlayersSplitscreen TagValue = "splitscreen"
 )
 
 // Game genre tag values
@@ -2134,6 +2136,17 @@ const (
 	TagPropertyGameID           TagValue = "hash-gameid"       // go-gameid disc identity
 	TagPropertyLauncherOverride TagValue = "launcher-override" // Per-media launcher override (launcher ID)
 	TagPropertyMAMESetName      TagValue = "mame-setname"      // MAME/MRA romset identity
+	TagPropertyImageBezel       TagValue = "image-bezel"       // Bezel overlay framing the screen (filesystem path)
+	TagPropertyImageMix         TagValue = "image-mix"         // Box, screenshot and logo composite (filesystem path)
+	TagPropertyImagePhysical    TagValue = "image-physical"    // Cartridge, disc or tape label art (filesystem path)
+	// File hashes, lowercase hex, computed during a scrape that matches by
+	// hash. TagPropertyHashStat records the file size and modification time
+	// they were computed for ("size:unixnano"), so an unchanged file is not
+	// hashed again.
+	TagPropertyHashCRC32 TagValue = "hash-crc32"
+	TagPropertyHashMD5   TagValue = "hash-md5"
+	TagPropertyHashSHA1  TagValue = "hash-sha1"
+	TagPropertyHashStat  TagValue = "hash-stat"
 	// TagPropertyUserFields records, on a title or a file, which of its
 	// fields hold a value the user edited (JSON). Internal: never a client's
 	// property.
@@ -2144,6 +2157,7 @@ const (
 const (
 	TagPropertyGameDatabaseID       TagValue = "gamedatabase-id"       // GameDataBase title identity
 	TagPropertyGameDatabaseContains TagValue = "gamedatabase-contains" // JSON array of raw compilation member IDs
+	TagPropertyScreenScraperID      TagValue = "screenscraper-id"      // ScreenScraper game ID
 )
 
 // Patch labels, the canonical names for the patch families ROM-hack

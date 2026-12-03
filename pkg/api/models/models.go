@@ -238,6 +238,7 @@ const (
 	MethodSettingsAuthLink            = "settings.auth.link"
 	MethodSettingsAuthLinkStatus      = "settings.auth.link.status"
 	MethodSettingsAuthLinkCancel      = "settings.auth.link.cancel"
+	MethodSettingsAuthLogin           = "settings.auth.login"
 	MethodUpdateCheck                 = "update.check"
 	MethodUpdateStatus                = "update.status"
 	MethodUpdateApply                 = "update.apply"

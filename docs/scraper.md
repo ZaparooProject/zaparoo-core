@@ -9,6 +9,7 @@ Current scraper implementations:
 - `mister-docs` imports locally installed MiSTer Downloader artwork, screenshots, title screens, manuals, game metadata, and English synopses from `docs/<system>/` directories. It is registered only on MiSTer and never downloads source assets itself.
 - `mister-arcade` imports the MiSTer arcade catalog's metadata onto indexed `.mra` rows, keyed by the MAME set name declared inside each descriptor. It is registered on MiSTer and MiSTeX, reads the catalog those platforms already cache and embed, and runs automatically after arcade indexing.
 - `libretro-thumbnails` downloads box art, screenshots and title screens from the libretro thumbnail server (`https://thumbnails.libretro.com`, or a mirror set with `[scraper.libretro_thumbnails] base_url`), the source RetroArch uses, for systems with a libretro playlist. A file matches its thumbnail by name, after libretro's rule of replacing ``&*/:`<>?\|`` with `_`: an arcade set archive by the game MAME names it (`dkong.zip` by "Donkey Kong (US set 1)", from `pkg/database/arcadenames`) and then its own name, a ScummVM launch file by ScummVM's title for its game ID (`pkg/database/scummvmnames`) and then its own name, any other file by its own name. Failing that it matches by its indexed title slug, ranked by shared region, then clean No-Intro names over dump flags, pre-release builds and TOSEC dates. Images and each playlist's name index (refreshed weekly) are kept in the image folder (`[media] image_dir`, `images` under Core's data directory by default) as `libretro/<playlist>/<kind>/`, and recorded as `image-boxart`, `image-screenshot` and `image-titleshot` media properties holding a path relative to that folder, `images://libretro/<playlist>/<kind>/<name>.png`, so the folder can be moved by changing the setting. Core never copies or moves images when the setting changes: copy the folder yourself, or let a fill-missing run download what is absent. A PNG dropped into a `<kind>` folder is matched like a downloaded one. Before each download the run checks the image folder's free space and stops, reporting the reason in the scrape status, when less than 500 MB would be left. Older versions kept these files in `libretro-thumbnails/` under the data directory; Core moves that folder into the image folder once on startup when the two share a filesystem, and leaves it in place otherwise. It downloads from a public server, so it never runs automatically after indexing. It is registered on every platform.
+- `screenscraper` fetches game metadata, images, videos and manuals from [ScreenScraper](https://www.screenscraper.fr) for every system it covers. It needs developer credentials built into Core and a ScreenScraper account saved with `settings.auth.login`; see [ScreenScraper Behavior](#screenscraper-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
@@ -23,6 +24,7 @@ Current scraper implementations:
 | `pkg/database/scraper/localmedia/` | EmulationStation `media/` folder image-path importer |
 | `pkg/database/scraper/misterdocs/` | MiSTer installed artwork/manual database discovery, parsing, matching, and importing |
 | `pkg/database/scraper/libretrothumbs/` | libretro thumbnail server index, name matching, and image downloader |
+| `pkg/database/scraper/screenscraper/` | ScreenScraper client, quota pacing, match ladder, field mapping and media downloader |
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
@@ -168,11 +170,13 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 | Strict format | `year`, `builddate`, `rating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
 | Free text | `developer`, `publisher`, `credit` only | a company name in the form `NormalizeCompanyName` produces: lower-case words joined by single dashes |
 
+Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
+
 Company names are the only free text because they are the only values that cannot be listed. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyCompanyNames` exists to make that visible.
 
 What this means for a scraper:
 
-- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
+- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`) and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
 - **Map or drop.** A scraper maps its source's wording onto an existing canonical value, through a table in its package or a shared lookup (`tags.LookupRegionWord`, `LookupLanguageWord`, `LookupArcadeBoard`, `LookupFranchise`). A source value with no mapping is dropped, never stored as it was written. Genres follow the GameDataBase taxonomy (`shmup:v`, `action:platformer`, `parlor:pinball`), series are `search:franchise:<name>`, and boards are `arcadeboard:<vendor>:<board>`.
 - **Say what was dropped.** Record each dropped value with `scraper.UnmappedValues.Note` and call `LogSummary` once at the end of a run. The summary is logged at info with counts and examples per tag type, so the mapping tables can be grown from what real sources contain.
 - **No labels on shared values.** A closed or format value is one row shared by every title that carries it, so it has no per-source display name. Only free-text tags keep the source's spelling as a label (`t-and-e-soft` labelled `T&E Soft`).
@@ -719,3 +723,80 @@ A server that cannot be reached, or refuses the stored token, ends the run with 
 | first of `merged_screenshots` | `MediaProperties: image-screenshot` | Downloaded |
 
 Images are kept in the image folder as `romm/<server>/<ROM ID>/cover.<ext>` and `screenshot.<ext>`, where `<server>` is a digest of the server URL, since ROM IDs are only unique on one server, and recorded as `images://romm/...` paths. Only PNG, JPEG, WebP and GIF files are kept, judged by their content, and each is at most 16 MiB. A stored image is reused unless the scrape is forced. Before each download the run checks the image folder's free space; once less than 500 MB would be left it stops downloading images for the rest of the run, and keeps writing the text fields.
+
+## ScreenScraper Behavior
+
+`screenscraper` is a manual, downloading scraper. It supports fill-missing and metadata-only runs.
+
+### Credentials
+
+Every request carries Core's developer ID and password, injected at build time from CI secrets (`-X` ldflags on `devID`/`devPassword`). A build from source has none: the scraper refuses to start with `ErrNoDevCredentials`. The user's own account is saved with `settings.auth.login` (provider `screenscraper`), which checks it against the server first; it is stored in `auth.toml` under the base URL and cleared with `settings.auth.unlink`. Without an account the scraper still runs, with one thread at the default pace.
+
+The server echoes every credential in its replies and in each media link. Core never stores, logs or returns a ScreenScraper URL: errors name the endpoint only, and media links are rebuilt (see Media).
+
+`[scraper.screenscraper] base_url` points the scraper at another server, such as a test fake. It must be `http` or `https`; the login is looked up under it.
+
+### Pacing And Quota
+
+The run starts with `ssuserInfos`, which reports the account's threads, requests per minute and daily allowance. Rows are worked by that many threads (at most 16), and every counted request waits its turn so the per-minute limit holds. Each lookup reply refreshes the allowance. When the day's requests or the day's unrecognised-file allowance is used up, the run stops and says so; both reset at midnight in France. Rate-limited and busy replies are retried three times with a growing backoff. A refused login, refused developer credentials, a closed API and a refused Core version end the run. The last quota and error are kept for `settings.auth.status`.
+
+Media downloads are not counted against the per-minute pace; they run inside the same bounded threads.
+
+### Matching
+
+Each row walks a ladder and stops at the first hit:
+
+1. A stored `property:screenscraper-id`, then a gamelist `property:xml-game-id`, looked up by game ID.
+2. The file itself: name, size, type (`rom`, or `dossier` for a directory) and system, with CRC32, MD5 and SHA1 when Core hashed it.
+3. A disc serial from `property:hash-gameid`, with the file name.
+4. A title search on the system, taking a result only when exactly one game on that system has the row's title slug.
+
+Files are hashed during the scrape, never during indexing, and only up to 128 MB. Hashes are stored as properties and reused while the file's size and modification time match. Resource-constrained platforms (MiSTer) skip hashing and match by name and size.
+
+A row with no match is marked done, so later runs do not spend the daily unrecognised-file allowance on it again; a forced run retries it. A row that fails for any other reason stays pending.
+
+### Field Mapping
+
+| Source | Stored as | Notes |
+|---|---|---|
+| `dates` | `year` | Earliest year |
+| `developpeur`, `editeur` | `developer`, `publisher` | `NormalizeCompanyName` |
+| `genres` | `genre`, `theme` | Through `ssgenre`; a genre with no genre mapping is tried as a theme |
+| `styles`, `themes` | `theme` | By English name |
+| `joueurs`, `modes` | `players` | Highest player count; co-op, versus, split screen, simultaneous and MMO from modes |
+| `note` (out of 20) | `rating` | ×5 |
+| `classifications` | `agerating` | Last rating per board; ScreenScraper's own `SS` and SEGA codes are not mapped |
+| `familles` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted families are dropped |
+| `rotation` 90 / 270 | `search:tate:cw` / `search:tate:ccw` | |
+| `rom.romregions`, `rom.romlangues` | media `region`, `lang` | Only when the file itself matched |
+| `synopsis` | `property:description` | Preferred language, 4000 characters at most |
+| `id` | `property:screenscraper-id` | Media level |
+
+Region and language preference is the file name's own tags, then `[media] default_regions` / `default_langs`, then world, the server's default, US, Europe, Japan, and English.
+
+### Media
+
+`[scraper] media` (or `[scraper.screenscraper] media`) lists what is downloaded; the default is box art, screenshot, title screen and wheel. Images are scaled by the server to `[scraper] max_image_size` (1280 pixels by default).
+
+| Kind | ScreenScraper types, best first | Property |
+|---|---|---|
+| `boxart` | `box-2D` | `image-boxart` |
+| `boxart3d` | `box-3D` | `image-boxart3d` |
+| `boxartback` | `box-2D-back` | `image-boxartback` |
+| `boxartside` | `box-2D-side` | `image-boxartside` |
+| `screenshot` | `ss` | `image-screenshot` |
+| `titleshot` | `sstitle` | `image-titleshot` |
+| `wheel` | `wheel-hd`, `wheel` | `image-wheel` |
+| `marquee` | `screenmarquee` | `image-marquee` |
+| `fanart` | `fanart` | `image-fanart` |
+| `map` | `maps` | `image-map` |
+| `physical` | `support-2D` | `image-physical` |
+| `bezel` | `bezel-16-9`, `bezel-4-3` | `image-bezel` |
+| `mix` | `mixrbv2`, `mixrbv1` | `image-mix` |
+| `video` | `video-normalized`, `video` | `video` |
+| `manual` | `manuel` | `manual` |
+
+Within a type the preferred region wins, and disc art prefers the first disc. The server's media link is never fetched as sent: Core keeps only its endpoint (one of the three media endpoints) and its system, game and media selectors, and sends the request to the configured server with its own credentials. A reply shorter than 64 bytes (`NOMEDIA`, `CRCOK`) or of an unexpected file type is skipped. Images are capped at 16 MB, videos and manuals at 256 MB.
+
+Files are stored under the image folder as `screenscraper/<system ID>/<game ID>/<kind>-<digest>.<ext>`, named after the server's MD5 for the file, and recorded as `images://screenscraper/...`. A file already on disk is reused unless the run is forced, and a new download of a kind removes that kind's older files. Downloads stop when the image folder would drop below 500 MB free. `media.asset` serves `images://` manuals from the image folder only.
+

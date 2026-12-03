@@ -18,6 +18,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -409,9 +410,11 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	// classification, so every descriptor it indexes is an Arcade row.
 	arcade := mister.NewArcadeScraper(p, []string{systemdefs.SystemArcade})
 	thumbnails := libretrothumbs.NewPlatformScraper()
+	screenScraper := screenscraper.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(gamedatabase.SetNameCache(mister.NewArcadeSetNameCache(p)))
 	return map[string]platforms.Scraper{
-		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails, catalog.ID: catalog,
+		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails,
+		screenScraper.ID: screenScraper, catalog.ID: catalog,
 		rommServer.ID: rommServer,
 	}
 }

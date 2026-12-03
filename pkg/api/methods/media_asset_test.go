@@ -30,6 +30,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -463,6 +464,56 @@ func TestHandleMediaAsset_RejectsUnsafeOrInvalidFiles(t *testing.T) {
 			require.ErrorAs(t, err, &clientErr)
 			assert.Equal(t, "media.asset: no manual asset found", err.Error())
 			assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
+			mockDB.AssertExpectations(t)
+		})
+	}
+}
+
+func TestHandleMediaAsset_ImageFolderManual(t *testing.T) {
+	t.Parallel()
+
+	imageDir := t.TempDir()
+	manualDir := filepath.Join(imageDir, "screenscraper", "1", "5")
+	require.NoError(t, os.MkdirAll(manualDir, 0o700))
+	_, manual := writeTestPDF(t, manualDir, "manual-0123456789ab.pdf", []byte("manual contents"))
+	outside, _ := writeTestPDF(t, t.TempDir(), "outside.pdf", []byte("secret"))
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+	cfg.SetImageDir(imageDir)
+
+	tests := []struct {
+		name string
+		text string
+		ok   bool
+	}{
+		{name: "under the image folder", text: "images://screenscraper/1/5/manual-0123456789ab.pdf", ok: true},
+		{name: "escapes the image folder", text: "images://../" + filepath.Base(outside), ok: false},
+		{name: "missing", text: "images://screenscraper/1/5/missing.pdf", ok: false},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			row := makeMediaFullRow(int64(300+i), int64(400+i))
+			mockDB := testhelpers.NewMockMediaDBI()
+			expectAssetResolveByID(mockDB, row)
+			expectAssetProperties(mockDB, row, []database.MediaProperty{{
+				TypeTag: "property:manual", Text: tt.text,
+			}}, nil)
+			// The media roots never hold the file: only the image folder does.
+			env := makeMediaAssetEnv(t, mockDB, t.TempDir(), json.RawMessage(fmt.Sprintf(
+				`{"mediaId":%d,"assetType":"manual"}`, row.DBID,
+			)))
+			env.Config = cfg
+			result, err := HandleMediaAsset(env)
+			if !tt.ok {
+				require.Error(t, err)
+				assert.Equal(t, "media.asset: no manual asset found", err.Error())
+				return
+			}
+			require.NoError(t, err)
+			decoded, err := base64.StdEncoding.DecodeString(requireMediaAssetResponse(t, result).Data)
+			require.NoError(t, err)
+			assert.Equal(t, manual, decoded)
 			mockDB.AssertExpectations(t)
 		})
 	}

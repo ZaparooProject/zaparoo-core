@@ -372,7 +372,7 @@ var allTagMappings = map[string][]CanonicalTag{
 	"gb-compatible": {{Type: TagTypeCompatibility, Value: TagCompatibilityGameboy}},
 	"sgb-enhanced":  {{Type: TagTypeCompatibility, Value: TagCompatibilityGameboySGB}},
 	"sg-enhanced":   {{Type: TagTypeCompatibility, Value: TagCompatibilityPCEngineSupergrafx}},
-	"cgb+sgb-enhanced": {
+	"cgbplussgb-enhanced": {
 		{Type: TagTypeCompatibility, Value: TagCompatibilityGameboyColor},
 		{Type: TagTypeCompatibility, Value: TagCompatibilityGameboySGB},
 	},
@@ -381,8 +381,8 @@ var allTagMappings = map[string][]CanonicalTag{
 		{Type: TagTypeCompatibility, Value: TagCompatibilityGameboy},
 	},
 	// Apple II systems
-	"ii+": {{Type: TagTypeCompatibility, Value: TagCompatibilityApple2Plus}},
-	"iie": {{Type: TagTypeCompatibility, Value: TagCompatibilityApple2E}},
+	"iiplus": {{Type: TagTypeCompatibility, Value: TagCompatibilityApple2Plus}},
+	"iie":    {{Type: TagTypeCompatibility, Value: TagCompatibilityApple2E}},
 	// Memory requirements
 	"3k":        {{Type: TagTypeCompatibility, Value: TagCompatibilityMemory3K}},
 	"4k":        {{Type: TagTypeCompatibility, Value: TagCompatibilityMemory4K}},
@@ -406,9 +406,9 @@ var allTagMappings = map[string][]CanonicalTag{
 	"type-in":   {{Type: TagTypeDistribution, Value: TagDistributionTypeIn}},          // Magazine type-in
 	"multipart": {{Type: TagTypeMedia, Value: TagMediaPart}},                          // Multi-part file
 	// Amiga systems
-	"+2":                     {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus2}},
-	"+2a":                    {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus2A}},
-	"+3":                     {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus3}},
+	"plus2":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus2}},
+	"plus2a":                 {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus2A}},
+	"plus3":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaPlus3}},
 	"130xe":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAtari130XE}},
 	"a1000":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA1000}},
 	"a1200":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA1200}},
@@ -421,7 +421,7 @@ var allTagMappings = map[string][]CanonicalTag{
 	"a4000":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA4000}},
 	"a4000t":                 {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA4000T}},
 	"a500":                   {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500}},
-	"a500+":                  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500Plus}},
+	"a500plus":               {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500Plus}},
 	"a500-a1000-a2000":       {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500A1000A2000}},
 	"a500-a1000-a2000-cdtv":  {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500A1000A2000CDTV}},
 	"a500-a1200":             {{Type: TagTypeCompatibility, Value: TagCompatibilityAmigaA500A1200}},

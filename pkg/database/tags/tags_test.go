@@ -340,7 +340,10 @@ func TestSpecificTagTypeRules(t *testing.T) {
 		// "simultaneous" is the arcade counterpart of "alt": a catalog states
 		// that both players are on the cabinet at once without saying whether
 		// they cooperate or compete, so neither coop nor vs can stand in.
-		modes := map[string]bool{"mmo": true, "vs": true, "coop": true, "alt": true, "simultaneous": true}
+		modes := map[string]bool{
+			"mmo": true, "vs": true, "coop": true, "alt": true, "simultaneous": true,
+			"splitscreen": true,
+		}
 
 		for _, tag := range tags {
 			tagStr := string(tag)

@@ -602,6 +602,7 @@ func NewMethodMap() *MethodMap {
 		},
 		models.MethodSettingsAuthLinkStatus: methods.HandleSettingsAuthLinkStatus,
 		models.MethodSettingsAuthLinkCancel: methods.HandleSettingsAuthLinkCancel,
+		models.MethodSettingsAuthLogin:      methods.HandleSettingsAuthLogin,
 		models.MethodRemoteActivity:         methods.HandleRemoteActivity,
 		models.MethodOnlineStatus:           methods.HandleOnlineStatus,
 		// update

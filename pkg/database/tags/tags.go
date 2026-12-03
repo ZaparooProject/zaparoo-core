@@ -160,6 +160,8 @@ const (
 	TagTypeRelease       TagType = "release"       // Distribution/release status (homebrew, unreleased, reissue, etc.)
 	TagTypeProperty      TagType = "property"      // Static content property (description, artwork paths, video paths)
 	TagTypeRating        TagType = "rating"        // Numeric rating (scraped, stored as integer 0-100)
+	TagTypeAgeRating     TagType = "agerating"     // Content rating board and level (esrb:t, pegi:12)
+	TagTypeTheme         TagType = "theme"         // Subject (sports:golf, horror); parent written with child
 	TagTypeUser          TagType = "user"
 )
 
@@ -302,6 +304,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPlayersCoop,         // Cooperative
 		TagPlayersAlt,          // Alternating turns
 		TagPlayersSimultaneous, // Simultaneous play
+		TagPlayersSplitscreen,  // Split screen
 	},
 
 	TagTypeGenre: {
@@ -1317,10 +1320,25 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyGameDatabaseID,
 		TagPropertyGameDatabaseContains,
 		TagPropertyGameID,
+		TagPropertyScreenScraperID,
+		TagPropertyHashCRC32,
+		TagPropertyHashMD5,
+		TagPropertyHashSHA1,
+		TagPropertyHashStat,
+		TagPropertyImageBezel,
+		TagPropertyImageMix,
+		TagPropertyImagePhysical,
 		TagPropertyLauncherOverride,
 		TagPropertyMAMESetName,
 		TagPropertyUserFields,
 	},
+
+	// Age ratings: board:level, no parent value. A source's newer rating from
+	// one board replaces its older one.
+	TagTypeAgeRating: ageRatingValues,
+
+	// Themes: two levels like genre; see themeTree.
+	TagTypeTheme: themeValues,
 
 	// Types with a format rule and no list. Listed so seeding creates them.
 	TagTypeRating:  {},

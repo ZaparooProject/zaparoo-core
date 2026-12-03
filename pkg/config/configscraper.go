@@ -21,6 +21,7 @@ package config
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -28,8 +29,24 @@ import (
 
 // Scraper configures metadata scraper behavior.
 type Scraper struct {
+	// Media lists the image and file kinds downloading scrapers fetch. Nil
+	// means DefaultScraperMedia; an empty list downloads nothing.
+	Media              *[]string                 `toml:"media,omitempty"`
 	LibretroThumbnails ScraperLibretroThumbnails `toml:"libretro_thumbnails,omitempty"`
 	GamelistXML        ScraperGamelistXML        `toml:"gamelist_xml,omitempty"`
+	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
+	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
+	// 0 means DefaultScraperMaxImageSize.
+	MaxImageSize int `toml:"max_image_size,omitempty"`
+}
+
+// ScraperScreenScraper is [scraper.screenscraper]. The account login lives in
+// auth.toml under the base URL, never here.
+type ScraperScreenScraper struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the API address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
 }
 
 // DefaultLibretroThumbnailsBaseURL is the libretro thumbnail server RetroArch
@@ -67,18 +84,32 @@ func (c *Instance) ScraperLibretroThumbnailsBaseURL() string {
 		return DefaultLibretroThumbnailsBaseURL
 	}
 	c.mu.RLock()
-	raw := strings.TrimSpace(c.vals.Scraper.LibretroThumbnails.BaseURL)
+	raw := c.vals.Scraper.LibretroThumbnails.BaseURL
 	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultLibretroThumbnailsBaseURL, "scraper.libretro_thumbnails")
+}
+
+// scraperBaseURL returns raw without a trailing slash, or def when raw is
+// empty or not a plain http(s) address.
+func scraperBaseURL(raw, def, section string) string {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return DefaultLibretroThumbnailsBaseURL
+		return def
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		strings.ContainsAny(raw, "?#") {
-		log.Warn().Str("base_url", raw).Msg("ignoring invalid scraper.libretro_thumbnails base_url")
-		return DefaultLibretroThumbnailsBaseURL
+	if !ValidScraperBaseURL(raw) {
+		log.Warn().Str("section", section).Msg("ignoring invalid scraper base_url")
+		return def
 	}
 	return strings.TrimRight(raw, "/")
+}
+
+// ValidScraperBaseURL reports whether raw is a plain http(s) address with a
+// host and no credentials, query or fragment.
+func ValidScraperBaseURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.User == nil && !strings.ContainsAny(raw, "?#")
 }
 
 // SetScraperLibretroThumbnailsBaseURL sets the thumbnail server the libretro
@@ -87,4 +118,211 @@ func (c *Instance) SetScraperLibretroThumbnailsBaseURL(baseURL string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.vals.Scraper.LibretroThumbnails.BaseURL = baseURL
+}
+
+// DefaultScreenScraperBaseURL is the ScreenScraper API.
+const DefaultScreenScraperBaseURL = "https://api.screenscraper.fr/api2"
+
+// ScraperScreenScraperBaseURL is [scraper.screenscraper] base_url, or the
+// public API when unset or invalid.
+func (c *Instance) ScraperScreenScraperBaseURL() string {
+	if c == nil {
+		return DefaultScreenScraperBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.ScreenScraper.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultScreenScraperBaseURL, "scraper.screenscraper")
+}
+
+// ScraperScreenScraperBaseURLSetting is base_url as written, "" when unset.
+func (c *Instance) ScraperScreenScraperBaseURLSetting() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Scraper.ScreenScraper.BaseURL
+}
+
+// SetScraperScreenScraperBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperScreenScraperBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.ScreenScraper.BaseURL = baseURL
+}
+
+// Media kinds a downloading scraper can fetch.
+const (
+	ScraperMediaBoxart     = "boxart"
+	ScraperMediaBoxart3D   = "boxart3d"
+	ScraperMediaBoxartBack = "boxartback"
+	ScraperMediaBoxartSide = "boxartside"
+	ScraperMediaScreenshot = "screenshot"
+	ScraperMediaTitleshot  = "titleshot"
+	ScraperMediaWheel      = "wheel"
+	ScraperMediaMarquee    = "marquee"
+	ScraperMediaFanart     = "fanart"
+	ScraperMediaMap        = "map"
+	ScraperMediaPhysical   = "physical"
+	ScraperMediaBezel      = "bezel"
+	ScraperMediaMix        = "mix"
+	ScraperMediaVideo      = "video"
+	ScraperMediaManual     = "manual"
+)
+
+// ScraperMediaKinds is every valid [scraper] media value.
+var ScraperMediaKinds = []string{
+	ScraperMediaBoxart, ScraperMediaBoxart3D, ScraperMediaBoxartBack, ScraperMediaBoxartSide,
+	ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel, ScraperMediaMarquee,
+	ScraperMediaFanart, ScraperMediaMap, ScraperMediaPhysical, ScraperMediaBezel,
+	ScraperMediaMix, ScraperMediaVideo, ScraperMediaManual,
+}
+
+// DefaultScraperMedia is what downloading scrapers fetch when [scraper]
+// media is unset. Video and manuals are large, so they are opt-in.
+var DefaultScraperMedia = []string{
+	ScraperMediaBoxart, ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel,
+}
+
+// IsScraperMediaKind reports whether kind is a valid media value.
+func IsScraperMediaKind(kind string) bool {
+	return slices.Contains(ScraperMediaKinds, kind)
+}
+
+const (
+	// DefaultScraperMaxImageSize is the longest image side, in pixels,
+	// downloaded when [scraper] max_image_size is unset.
+	DefaultScraperMaxImageSize = 1280
+	// MinScraperMaxImageSize and MaxScraperMaxImageSize bound the setting.
+	MinScraperMaxImageSize = 64
+	MaxScraperMaxImageSize = 4096
+)
+
+// ScraperMedia returns the media kinds scraperID downloads: its own
+// [scraper.<id>] media when set, else [scraper] media, else
+// DefaultScraperMedia. Unknown kinds are dropped. The result is a copy.
+func (c *Instance) ScraperMedia(scraperID string) []string {
+	if c == nil {
+		return slices.Clone(DefaultScraperMedia)
+	}
+	c.mu.RLock()
+	var raw *[]string
+	section := "scraper"
+	if override := c.scraperMediaOverride(scraperID); override != nil {
+		raw = override
+		section = "scraper." + scraperID
+	} else {
+		raw = c.vals.Scraper.Media
+	}
+	var list []string
+	if raw != nil {
+		list = slices.Clone(*raw)
+	}
+	c.mu.RUnlock()
+	if raw == nil {
+		return slices.Clone(DefaultScraperMedia)
+	}
+	return cleanScraperMedia(list, section)
+}
+
+// scraperMediaOverride is the per-scraper media list. Callers hold c.mu.
+func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
+	switch scraperID {
+	case "screenscraper":
+		return c.vals.Scraper.ScreenScraper.Media
+	default:
+		return nil
+	}
+}
+
+func cleanScraperMedia(list []string, section string) []string {
+	out := make([]string, 0, len(list))
+	for _, kind := range list {
+		kind = strings.ToLower(strings.TrimSpace(kind))
+		if !IsScraperMediaKind(kind) {
+			log.Warn().Str("section", section).Str("kind", kind).Msg("ignoring unknown scraper media kind")
+			continue
+		}
+		if !slices.Contains(out, kind) {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
+// ScraperMediaSetting returns [scraper] media as written, nil when unset.
+func (c *Instance) ScraperMediaSetting() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.vals.Scraper.Media == nil {
+		return nil
+	}
+	return slices.Clone(*c.vals.Scraper.Media)
+}
+
+// SetScraperMedia sets [scraper] media; nil restores the default.
+func (c *Instance) SetScraperMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.Media = &v
+}
+
+// ScraperScreenScraperMediaSetting returns [scraper.screenscraper] media as
+// written, nil when unset.
+func (c *Instance) ScraperScreenScraperMediaSetting() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.vals.Scraper.ScreenScraper.Media == nil {
+		return nil
+	}
+	return slices.Clone(*c.vals.Scraper.ScreenScraper.Media)
+}
+
+// SetScraperScreenScraperMedia sets [scraper.screenscraper] media; nil
+// removes the override.
+func (c *Instance) SetScraperScreenScraperMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.ScreenScraper.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.ScreenScraper.Media = &v
+}
+
+// ScraperMaxImageSize is [scraper] max_image_size, or the default when unset
+// or out of bounds.
+func (c *Instance) ScraperMaxImageSize() int {
+	if c == nil {
+		return DefaultScraperMaxImageSize
+	}
+	c.mu.RLock()
+	size := c.vals.Scraper.MaxImageSize
+	c.mu.RUnlock()
+	if size == 0 {
+		return DefaultScraperMaxImageSize
+	}
+	if size < MinScraperMaxImageSize || size > MaxScraperMaxImageSize {
+		log.Warn().Int("max_image_size", size).Msg("ignoring out of range scraper max_image_size")
+		return DefaultScraperMaxImageSize
+	}
+	return size
+}
+
+// ScraperMaxImageSizeSetting is max_image_size as written, 0 when unset.
+func (c *Instance) ScraperMaxImageSizeSetting() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Scraper.MaxImageSize
+}
+
+// SetScraperMaxImageSize sets max_image_size; 0 restores the default.
+func (c *Instance) SetScraperMaxImageSize(size int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.MaxImageSize = size
 }

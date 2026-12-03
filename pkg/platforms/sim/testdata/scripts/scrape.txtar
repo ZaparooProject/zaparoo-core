@@ -22,3 +22,11 @@ notification -timeout 60s media.scraping scraperId=romm done=true
 api media.scrape.status
 stdout '"scraperId": "romm"'
 stdout '"matched": [1-9]'
+
+# ScreenScraper is listed, but a build without developer credentials refuses
+# to start it.
+api scrapers
+stdout 'screenscraper'
+idle
+api media.scrape {"scraperId":"screenscraper","systems":["SNES"]}
+notification -timeout 60s media.scraping scraperId=screenscraper state=failed done=true 'error=failed to start media scrape'

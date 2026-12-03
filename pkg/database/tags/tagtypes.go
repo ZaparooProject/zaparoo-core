@@ -85,7 +85,7 @@ func IsUserOwnedType(t TagType) bool {
 func IsScannerOwnedType(t TagType) bool {
 	switch t {
 	case TagTypeUser, TagTypeProperty, TagTypeRating, TagTypeGenre,
-		TagTypeMameParent:
+		TagTypeMameParent, TagTypeAgeRating, TagTypeTheme:
 		return false
 	default:
 	}

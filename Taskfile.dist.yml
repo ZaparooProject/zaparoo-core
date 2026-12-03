@@ -64,6 +64,8 @@ tasks:
       - >-
         go build -trimpath
         -ldflags "-X 'github.com/ZaparooProject/zaparoo-core/v2/pkg/config.AppVersion=${APP_VERSION}'
+        -X 'github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper.devID=${SCREENSCRAPER_DEV_ID}'
+        -X 'github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper.devPassword=${SCREENSCRAPER_DEV_PASSWORD}'
         -linkmode external -extldflags
         '{{if not .NO_LIBNFC}}${CGO_LDFLAGS}{{end}}
         {{if not .NO_STATIC}}-static{{end}}'

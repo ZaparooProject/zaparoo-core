@@ -144,3 +144,170 @@ func TestScraperLibretroThumbnailsBaseURL_SetSaveLoad(t *testing.T) {
 	reloaded.SetScraperLibretroThumbnailsBaseURL("")
 	assert.Equal(t, DefaultLibretroThumbnailsBaseURL, reloaded.ScraperLibretroThumbnailsBaseURL())
 }
+
+func TestScraperScreenScraperBaseURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{name: "unset", want: DefaultScreenScraperBaseURL},
+		{
+			name: "test server", want: "http://127.0.0.1:8080/api2",
+			toml: "[scraper.screenscraper]\nbase_url = \"http://127.0.0.1:8080/api2/\"\n",
+		},
+		{
+			name: "query", want: DefaultScreenScraperBaseURL,
+			toml: "[scraper.screenscraper]\nbase_url = \"https://example.test/api2?devid=x\"\n",
+		},
+		{
+			name: "userinfo", want: DefaultScreenScraperBaseURL,
+			toml: "[scraper.screenscraper]\nbase_url = \"https://user:pass@example.test/api2\"\n",
+		},
+		{
+			name: "not http", want: DefaultScreenScraperBaseURL,
+			toml: "[scraper.screenscraper]\nbase_url = \"file:///tmp\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.want, cfg.ScraperScreenScraperBaseURL())
+		})
+	}
+	assert.Equal(t, DefaultScreenScraperBaseURL, (*Instance)(nil).ScraperScreenScraperBaseURL())
+}
+
+func TestScraperMedia(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		toml string
+		want []string
+	}{
+		{name: "unset", want: DefaultScraperMedia},
+		{
+			name: "global list", want: []string{"boxart", "video"},
+			toml: "[scraper]\nmedia = [\"boxart\", \"Video\", \"boxart\"]\n",
+		},
+		{
+			name: "global empty downloads nothing", want: []string{},
+			toml: "[scraper]\nmedia = []\n",
+		},
+		{
+			name: "unknown kinds dropped", want: []string{"wheel"},
+			toml: "[scraper]\nmedia = [\"wheel\", \"hologram\"]\n",
+		},
+		{
+			name: "override wins", want: []string{"bezel", "mix"},
+			toml: "[scraper]\nmedia = [\"boxart\"]\n[scraper.screenscraper]\nmedia = [\"bezel\", \"mix\"]\n",
+		},
+		{
+			name: "empty override wins", want: []string{},
+			toml: "[scraper]\nmedia = [\"boxart\"]\n[scraper.screenscraper]\nmedia = []\n",
+		},
+		{
+			name: "override unset falls back to global", want: []string{"fanart"},
+			toml: "[scraper]\nmedia = [\"fanart\"]\n[scraper.screenscraper]\nbase_url = \"http://127.0.0.1:1\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.want, cfg.ScraperMedia("screenscraper"))
+		})
+	}
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML("[scraper.screenscraper]\nmedia = [\"bezel\"]\n"))
+	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("libretrothumbs"), "an override is per scraper")
+
+	got := cfg.ScraperMedia("other")
+	got[0] = "changed"
+	assert.Equal(t, ScraperMediaBoxart, DefaultScraperMedia[0], "the result is a copy")
+	assert.Equal(t, DefaultScraperMedia, (*Instance)(nil).ScraperMedia("screenscraper"))
+}
+
+func TestScraperMaxImageSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		toml string
+		want int
+	}{
+		{name: "unset", want: DefaultScraperMaxImageSize},
+		{name: "set", toml: "[scraper]\nmax_image_size = 640\n", want: 640},
+		{name: "too small", toml: "[scraper]\nmax_image_size = 10\n", want: DefaultScraperMaxImageSize},
+		{name: "too large", toml: "[scraper]\nmax_image_size = 99999\n", want: DefaultScraperMaxImageSize},
+		{name: "negative", toml: "[scraper]\nmax_image_size = -5\n", want: DefaultScraperMaxImageSize},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.want, cfg.ScraperMaxImageSize())
+		})
+	}
+	assert.Equal(t, DefaultScraperMaxImageSize, (*Instance)(nil).ScraperMaxImageSize())
+}
+
+func TestScraperMediaSettings_SetSaveLoad(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	require.NoError(t, cfg.Save())
+	contents, err := afero.ReadFile(cfg.getFs(), cfg.cfgPath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(contents), "[scraper", "defaults are not written out")
+	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("screenscraper"))
+	assert.Equal(t, DefaultScraperMaxImageSize, cfg.ScraperMaxImageSize())
+
+	cfg.SetScraperMedia([]string{"boxart", "manual"})
+	cfg.SetScraperScreenScraperMedia([]string{})
+	cfg.SetScraperMaxImageSize(800)
+	cfg.SetScraperScreenScraperBaseURL("http://127.0.0.1:9000/api2")
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"boxart", "manual"}, reloaded.ScraperMedia("other"))
+	assert.Equal(t, []string{}, reloaded.ScraperMedia("screenscraper"), "an empty override survives a save")
+	assert.Equal(t, []string{}, reloaded.ScraperScreenScraperMediaSetting())
+	assert.Equal(t, 800, reloaded.ScraperMaxImageSize())
+	assert.Equal(t, "http://127.0.0.1:9000/api2", reloaded.ScraperScreenScraperBaseURL())
+
+	reloaded.SetScraperMedia(nil)
+	reloaded.SetScraperScreenScraperMedia(nil)
+	reloaded.SetScraperMaxImageSize(0)
+	assert.Nil(t, reloaded.ScraperMediaSetting())
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("screenscraper"))
+	assert.Equal(t, DefaultScraperMaxImageSize, reloaded.ScraperMaxImageSize())
+}
+
+func TestScraperConfig_ExistingInstallUnchanged(t *testing.T) {
+	t.Parallel()
+
+	// A config written before these keys existed keeps loading and keeps
+	// its other scraper settings.
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper.libretro_thumbnails]\nbase_url = \"http://127.0.0.1:8080\"\n"+
+			"[scraper.gamelist_xml]\ncustom_path = \"/x\"\n",
+	))
+	assert.Equal(t, "http://127.0.0.1:8080", cfg.ScraperLibretroThumbnailsBaseURL())
+	assert.Equal(t, "/x", cfg.ScraperGamelistXMLCustomPath())
+	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("screenscraper"))
+	assert.Equal(t, DefaultScraperMaxImageSize, cfg.ScraperMaxImageSize())
+	assert.Equal(t, DefaultScreenScraperBaseURL, cfg.ScraperScreenScraperBaseURL())
+}

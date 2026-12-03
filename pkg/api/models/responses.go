@@ -286,14 +286,20 @@ type BrowseIndexResults struct {
 type SettingsResponse struct {
 	// AdminSettings is set for a local or admin client only.
 	*AdminSettings
-	BackupRemoteEnabled     *bool              `json:"backupRemoteEnabled,omitempty"`
-	BackupRemoteAutoBackup  *bool              `json:"backupRemoteAutoBackup,omitempty"`
-	PlaytimeSyncEnabled     *bool              `json:"playtimeSyncEnabled,omitempty"`
-	LibrarySyncEnabled      *bool              `json:"librarySyncEnabled,omitempty"`
-	RemoteControlEnabled    *bool              `json:"remoteControlEnabled,omitempty"`
-	BackupRemoteSchedule    *string            `json:"backupRemoteSchedule,omitempty"`
-	OnlineBaseURL           *string            `json:"onlineBaseUrl,omitempty"`
-	MediaImageDir           *string            `json:"mediaImageDir,omitempty"`
+	BackupRemoteEnabled    *bool   `json:"backupRemoteEnabled,omitempty"`
+	BackupRemoteAutoBackup *bool   `json:"backupRemoteAutoBackup,omitempty"`
+	PlaytimeSyncEnabled    *bool   `json:"playtimeSyncEnabled,omitempty"`
+	LibrarySyncEnabled     *bool   `json:"librarySyncEnabled,omitempty"`
+	RemoteControlEnabled   *bool   `json:"remoteControlEnabled,omitempty"`
+	BackupRemoteSchedule   *string `json:"backupRemoteSchedule,omitempty"`
+	OnlineBaseURL          *string `json:"onlineBaseUrl,omitempty"`
+	MediaImageDir          *string `json:"mediaImageDir,omitempty"`
+	// ScreenScraperBaseURL is the configured API address; local or admin
+	// clients only.
+	ScreenScraperBaseURL *string `json:"screenScraperBaseUrl,omitempty"`
+	// ScreenScraperMedia is the ScreenScraper media override, omitted when
+	// it follows scraperMedia.
+	ScreenScraperMedia      *[]string          `json:"screenScraperMedia,omitempty"`
 	UpdateChannel           string             `json:"updateChannel"`
 	AudioMidiSoundFont      string             `json:"audioMidiSoundFont"`
 	ReadersScanMode         string             `json:"readersScanMode"`
@@ -303,29 +309,35 @@ type SettingsResponse struct {
 	LauncherPreference      []string           `json:"launcherPreference"`
 	// RestartRequired names the fields whose value waits for Core to
 	// restart. Empty after a restart.
-	RestartRequired           []string `json:"restartRequired"`
-	AudioVolume               int      `json:"audioVolume"`
-	AudioMusicVolume          int      `json:"audioMusicVolume"`
-	MediaThumbCacheMaxMB      int      `json:"mediaThumbCacheMaxMb"`
-	LaunchGuardTimeout        float32  `json:"launchGuardTimeout"`
-	LaunchGuardDelay          float32  `json:"launchGuardDelay"`
-	ReadersScanExitDelay      float32  `json:"readersScanExitDelay"`
-	RunZapScript              bool     `json:"runZapScript"`
-	DebugLogging              bool     `json:"debugLogging"`
-	AudioScanFeedback         bool     `json:"audioScanFeedback"`
-	AudioMusicAutoplay        bool     `json:"audioMusicAutoplay"`
-	AudioNormalize            bool     `json:"audioNormalize"`
-	AudioMusicPauseOnLaunch   bool     `json:"audioMusicPauseOnLaunch"`
-	ReadersAutoDetect         bool     `json:"readersAutoDetect"`
-	ErrorReporting            bool     `json:"errorReporting"`
-	Encryption                bool     `json:"encryption"`
-	BLEEnabled                bool     `json:"bleEnabled"`
-	LaunchGuardEnabled        bool     `json:"launchGuardEnabled"`
-	LaunchGuardRequireConfirm bool     `json:"launchGuardRequireConfirm"`
-	ProfilesRequireForLaunch  bool     `json:"profilesRequireForLaunch"`
-	ProfilesSwapData          bool     `json:"profilesSwapData"`
-	UpdateCheck               bool     `json:"updateCheck"`
-	UpdateInstall             bool     `json:"updateInstall"`
+	RestartRequired []string `json:"restartRequired"`
+	// ScraperMedia is the effective [scraper] media list.
+	ScraperMedia []string `json:"scraperMedia"`
+	// ScraperMediaKinds lists every value scraperMedia accepts.
+	ScraperMediaKinds    []string `json:"scraperMediaKinds"`
+	AudioVolume          int      `json:"audioVolume"`
+	AudioMusicVolume     int      `json:"audioMusicVolume"`
+	MediaThumbCacheMaxMB int      `json:"mediaThumbCacheMaxMb"`
+	// ScraperMaxImageSize is the effective [scraper] max_image_size.
+	ScraperMaxImageSize       int     `json:"scraperMaxImageSize"`
+	LaunchGuardTimeout        float32 `json:"launchGuardTimeout"`
+	LaunchGuardDelay          float32 `json:"launchGuardDelay"`
+	ReadersScanExitDelay      float32 `json:"readersScanExitDelay"`
+	RunZapScript              bool    `json:"runZapScript"`
+	DebugLogging              bool    `json:"debugLogging"`
+	AudioScanFeedback         bool    `json:"audioScanFeedback"`
+	AudioMusicAutoplay        bool    `json:"audioMusicAutoplay"`
+	AudioNormalize            bool    `json:"audioNormalize"`
+	AudioMusicPauseOnLaunch   bool    `json:"audioMusicPauseOnLaunch"`
+	ReadersAutoDetect         bool    `json:"readersAutoDetect"`
+	ErrorReporting            bool    `json:"errorReporting"`
+	Encryption                bool    `json:"encryption"`
+	BLEEnabled                bool    `json:"bleEnabled"`
+	LaunchGuardEnabled        bool    `json:"launchGuardEnabled"`
+	LaunchGuardRequireConfirm bool    `json:"launchGuardRequireConfirm"`
+	ProfilesRequireForLaunch  bool    `json:"profilesRequireForLaunch"`
+	ProfilesSwapData          bool    `json:"profilesSwapData"`
+	UpdateCheck               bool    `json:"updateCheck"`
+	UpdateInstall             bool    `json:"updateInstall"`
 }
 
 type PlaytimeLimitsResponse struct {
@@ -1508,7 +1520,44 @@ type SettingsAuthClaimResponse struct {
 }
 
 type SettingsAuthStatusResponse struct {
-	Linked bool `json:"linked"`
+	// ScreenScraper is set when the request named that provider.
+	ScreenScraper *ScreenScraperAuthStatus `json:"screenscraper,omitempty"`
+	Linked        bool                     `json:"linked"`
+}
+
+// ScreenScraperQuota is the request allowance ScreenScraper reported.
+type ScreenScraperQuota struct {
+	Level             int `json:"level"`
+	MaxThreads        int `json:"maxThreads"`
+	MaxRequestsPerMin int `json:"maxRequestsPerMin"`
+	MaxRequestsPerDay int `json:"maxRequestsPerDay"`
+	RequestsToday     int `json:"requestsToday"`
+	MaxFailedPerDay   int `json:"maxFailedPerDay"`
+	FailedToday       int `json:"failedToday"`
+}
+
+// ScreenScraperAuthStatus is the saved ScreenScraper login and what the
+// server last said about it. It never carries the password.
+type ScreenScraperAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until
+	// a login check or a scrape has run since Core started.
+	CheckedAt *string             `json:"checkedAt,omitempty"`
+	Quota     *ScreenScraperQuota `json:"quota,omitempty"`
+	Username  string              `json:"username,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether a login is saved.
+	Set bool `json:"set"`
+	// DevCredentials reports whether this build can reach ScreenScraper
+	// at all.
+	DevCredentials bool `json:"devCredentials"`
+}
+
+// SettingsAuthLoginResponse confirms a saved login.
+type SettingsAuthLoginResponse struct {
+	Quota    *ScreenScraperQuota `json:"quota,omitempty"`
+	Provider string              `json:"provider"`
+	Username string              `json:"username"`
 }
 
 // OnlineFeatureCloudBackup is the account feature that allows remote
@@ -1539,6 +1588,9 @@ const (
 	AuthLinkProviderRomM     = "romm"
 	AuthLinkProviderPlex     = "plex"
 	AuthLinkProviderJellyfin = "jellyfin"
+	// AuthLinkProviderScreenScraper is a username and password login
+	// (settings.auth.login), not a link flow.
+	AuthLinkProviderScreenScraper = "screenscraper"
 )
 
 // Auth link session statuses (settings.auth.link).
