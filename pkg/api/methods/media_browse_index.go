@@ -89,7 +89,7 @@ func HandleMediaBrowseIndex(env requests.RequestEnv) (any, error) { //nolint:goc
 	if err != nil && errors.Is(err, context.Canceled) {
 		// The client navigated away mid-request. Expected and high-volume, so
 		// keep it out of Sentry (mirrors HandleMediaBrowse).
-		return nil, fmt.Errorf("%w", models.QuietClientErr(err))
+		return nil, fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryCancelled, err))
 	}
 	return result, err
 }
@@ -110,7 +110,7 @@ func browseMediaIndex(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid browse index params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -165,7 +165,8 @@ func browseMediaIndexRequest(
 			return emptyBrowseIndex(), nil
 		}
 		if len(systems) != 1 {
-			return nil, models.ClientErrf("rootView contents requires exactly one system")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"rootView contents requires exactly one system")
 		}
 		rootEntries, rootErr := resolveSystemRootEntries(env, systems)
 		if rootErr != nil {
@@ -244,18 +245,18 @@ func resolveBrowseIndexPrefix(env *requests.RequestEnv, path string) (string, er
 	}
 	if strings.Contains(path, "://") {
 		if !isKnownVirtualScheme(env, path) {
-			return "", models.ClientErrf("unknown virtual scheme: %s", path)
+			return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown virtual scheme: %s", path)
 		}
 		return path, nil
 	}
 
 	cleaned := filepath.ToSlash(filepath.Clean(path))
 	if cleaned != filepath.ToSlash(path) && cleaned+"/" != filepath.ToSlash(path) {
-		return "", models.ClientErrf("invalid path: contains disallowed components")
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid path: contains disallowed components")
 	}
 
 	if !isPathUnderRoots(cleaned, browseRootDirs(env)) {
-		return "", models.ClientErrf("path is not within an allowed root directory")
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "path is not within an allowed root directory")
 	}
 
 	prefix := cleaned
@@ -274,7 +275,7 @@ func resolveSourceIndexPrefix(env *requests.RequestEnv, path string) (string, er
 	// id to validate.
 	if path == platforms.SourceScheme+"://" {
 		if _, ok := env.Platform.(platforms.SourceRootReader); !ok {
-			return "", models.ClientErrf("platform does not support source root paths")
+			return "", models.ClientErrf(models.ErrorCategoryUnsupported, "platform does not support source root paths")
 		}
 		return path, nil
 	}
@@ -284,18 +285,18 @@ func resolveSourceIndexPrefix(env *requests.RequestEnv, path string) (string, er
 	trimmed := strings.TrimSuffix(path, "/")
 	id, _, err := platforms.SourceLocation(trimmed)
 	if err != nil {
-		return "", models.ClientErrf("invalid source path: %w", err)
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid source path: %w", err)
 	}
 	reader, ok := env.Platform.(platforms.SourceRootReader)
 	if !ok {
-		return "", models.ClientErrf("platform does not support source root paths")
+		return "", models.ClientErrf(models.ErrorCategoryUnsupported, "platform does not support source root paths")
 	}
 	roots, err := reader.SourceRoots(env.Context)
 	if err != nil {
 		return "", fmt.Errorf("error listing source roots: %w", err)
 	}
 	if !slices.Contains(roots, platforms.SourceScheme+"://"+id) {
-		return "", models.ClientErrf("source root is no longer granted")
+		return "", models.ClientErrf(models.ErrorCategoryConflict, "source root is no longer granted")
 	}
 	return trimmed + "/", nil
 }

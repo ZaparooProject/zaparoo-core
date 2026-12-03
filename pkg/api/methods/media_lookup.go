@@ -35,13 +35,13 @@ import (
 func HandleMediaLookup(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
 	var params models.MediaLookupParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
 	system, err := resolveSystem(params.System, fuzzy)
 	if err != nil {
-		return nil, err
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", err)
 	}
 
 	var launchers []platforms.Launcher

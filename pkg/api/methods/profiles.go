@@ -76,13 +76,16 @@ func profileError(err error) error {
 	case errors.Is(err, profiles.ErrPINRequired),
 		errors.Is(err, profiles.ErrPINIncorrect),
 		errors.Is(err, profiles.ErrPINRateLimited),
-		errors.Is(err, profiles.ErrInvalidPINFormat),
+		errors.Is(err, profiles.ErrKioskLocked):
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", err)
+	case errors.Is(err, profiles.ErrInvalidPINFormat),
 		errors.Is(err, profiles.ErrAdminPINRequired),
-		errors.Is(err, profiles.ErrInvalidRole),
-		errors.Is(err, profiles.ErrLastAdmin),
-		errors.Is(err, profiles.ErrKioskLocked),
-		errors.Is(err, profiles.ErrNotFound):
-		return models.ClientErrf("%w", err)
+		errors.Is(err, profiles.ErrInvalidRole):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%w", err)
+	case errors.Is(err, profiles.ErrLastAdmin):
+		return models.ClientErrf(models.ErrorCategoryConflict, "%w", err)
+	case errors.Is(err, profiles.ErrNotFound):
+		return models.ClientErrf(models.ErrorCategoryNotFound, "%w", err)
 	default:
 		return err
 	}
@@ -125,7 +128,7 @@ func HandleProfilesNew(env requests.RequestEnv) (any, error) {
 	var params models.NewProfileParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireProfileManagement(&env); err != nil {
 		return nil, err
@@ -150,7 +153,7 @@ func HandleProfilesUpdate(env requests.RequestEnv) (any, error) {
 	var params models.UpdateProfileParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireProfileManagement(&env); err != nil {
 		return nil, err
@@ -175,7 +178,7 @@ func HandleProfilesDelete(env requests.RequestEnv) (any, error) {
 	var params models.DeleteProfileParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	if err := requireProfileManagement(&env); err != nil {
@@ -216,7 +219,7 @@ func HandleProfilesVerify(env requests.RequestEnv) (any, error) {
 	var params models.VerifyProfileParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	pin := ""
@@ -231,23 +234,27 @@ func HandleProfilesVerify(env requests.RequestEnv) (any, error) {
 	var err error
 	switch {
 	case params.Scan && (hasProfileID || hasSwitchID):
-		return nil, models.ClientErrf("provide exactly one of profileId, switchId or scan")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "provide exactly one of profileId, switchId or scan",
+		)
 	case params.Scan:
 		// A scan holds the request open until a card is read, and legacy
 		// clients cannot reach profiles.verify.cancel to end it, so the
 		// newer scan form stays closed to them.
 		if requestGrant(&env).Access() == permissions.AccessLegacy {
-			return nil, models.ClientErrf("%w", ErrForbidden)
+			return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 		}
 		p, err = verifyProfileByScan(&env)
 	case hasProfileID && hasSwitchID:
-		return nil, models.ClientErrf("provide exactly one of profileId or switchId")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "provide exactly one of profileId or switchId")
 	case hasProfileID:
 		p, err = env.Profiles.VerifyByID(*params.ProfileID, pin)
 	case hasSwitchID:
 		p, err = env.Profiles.VerifyBySwitchID(*params.SwitchID)
 	default:
-		return nil, models.ClientErrf("one of profileId, switchId or scan is required")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "one of profileId, switchId or scan is required",
+		)
 	}
 	if err != nil {
 		return nil, profileError(err)
@@ -280,7 +287,7 @@ func HandleProfilesSwitch(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -292,7 +299,7 @@ func HandleProfilesSwitch(env requests.RequestEnv) (any, error) {
 	switch {
 	case params.ProfileID != nil && *params.ProfileID != "" &&
 		params.SwitchID != nil && *params.SwitchID != "":
-		return nil, models.ClientErrf("provide exactly one of profileId or switchId")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "provide exactly one of profileId or switchId")
 	case params.ProfileID != nil && *params.ProfileID != "":
 		active, err := env.Profiles.ActivateByID(*params.ProfileID, pin)
 		if err != nil {
@@ -329,18 +336,20 @@ func verifyProfileByScan(env *requests.RequestEnv) (*database.Profile, error) {
 	case scanned, ok := <-claim.Scans():
 		if !ok {
 			//nolint:wrapcheck // QuietClientError is the intentional API boundary error.
-			return nil, models.QuietClientErrf("scan cancelled")
+			return nil, models.QuietClientErrf(models.ErrorCategoryCancelled, "scan cancelled")
 		}
 		t = scanned
 	case <-env.Context.Done():
 		//nolint:wrapcheck // QuietClientError is the intentional API boundary error.
-		return nil, models.QuietClientErrf("no card scanned: %w", env.Context.Err())
+		return nil, models.QuietClientErrf(
+			contextErrorCategory(env.Context.Err()), "no card scanned: %w", env.Context.Err(),
+		)
 	}
 
 	script, _ := resolveTokenScript(env, &t)
 	switchID, ok := profileSwitchID(script)
 	if !ok {
-		return nil, models.ClientErr(errNotSwitchCard)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, errNotSwitchCard)
 	}
 	p, err := env.Profiles.VerifyBySwitchID(switchID)
 	if err != nil {
@@ -374,7 +383,7 @@ func HandleProfilesVerifyCancel(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received profiles verify cancel request")
 	if env.State.CancelScanClaims(env.ClientID) == 0 {
 		//nolint:wrapcheck // QuietClientError is the intentional API boundary error.
-		return nil, models.QuietClientErrf("no scan in progress")
+		return nil, models.QuietClientErrf(models.ErrorCategoryConflict, "no scan in progress")
 	}
 	return NoContent{}, nil
 }

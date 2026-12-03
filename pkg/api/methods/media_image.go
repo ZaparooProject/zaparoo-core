@@ -1328,11 +1328,11 @@ func mediaImageNoImageError(row *database.MediaFullRow, fileBackedCandidatesChec
 		path:                        row.Path,
 		fileBackedCandidatesChecked: fileBackedCandidatesChecked,
 	}
-	return fmt.Errorf("%w", models.QuietClientErr(noImage))
+	return fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryNotFound, noImage))
 }
 
 func cachedMediaImageNoImageError(err error) error {
-	return fmt.Errorf("%w", models.QuietClientErr(err))
+	return fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryNotFound, err))
 }
 
 func isCacheableMediaImageNoImageError(err error) bool {
@@ -1460,11 +1460,13 @@ func validateMediaImageDelivery(delivery string, ref mediaRefParam) error {
 		return nil
 	case mediaImageDeliveryPath:
 		if ref.MaxSize == nil || *ref.MaxSize <= 0 {
-			return models.ClientErrf("media.image: localPath delivery requires a positive maxSize")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "media.image: localPath delivery requires a positive maxSize",
+			)
 		}
 		return nil
 	default:
-		return models.ClientErrf("media.image: unsupported delivery %q", delivery)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "media.image: unsupported delivery %q", delivery)
 	}
 }
 
@@ -1850,20 +1852,22 @@ func parseMediaImageRequest(raw json.RawMessage) (mediaRefParam, string, error) 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	ref := mediaRefParam{
 		MediaID: params.MediaID, MaxSize: params.MaxSize, System: params.System,
 		Path: params.Path, ImageTypes: params.ImageTypes,
 	}
 	if err := validateDirectoryMediaRef(ref); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validateImageTypes(ref.ImageTypes); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if ref.MaxSize != nil && (*ref.MaxSize <= 0 || *ref.MaxSize > 8192) {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: maxSize must be between 1 and 8192")
+		return mediaRefParam{}, "", models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: maxSize must be between 1 and 8192",
+		)
 	}
 	return ref, params.Delivery, nil
 }
@@ -1878,7 +1882,7 @@ func loadRawMediaImageSinglePath(
 	db := env.Database.MediaDB
 	system, err := db.FindSystemBySystemID(ref.System)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, models.ClientErrf("system not found: %s", ref.System)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "system not found: %s", ref.System)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve system: %w", err)
@@ -2120,13 +2124,16 @@ func readOpenedMediaFile(file *os.File, info os.FileInfo, maxBytes int64) ([]byt
 func mediaImageReadError(path string, err error) error {
 	var tooLarge *mediaBinaryTooLargeError
 	if errors.As(err, &tooLarge) {
-		return models.ClientErrf("media.image: image file too large: %s", tooLarge.Error())
+		return models.ClientErrf(
+			models.ErrorCategoryTooLarge, "media.image: image file too large: %s", tooLarge.Error(),
+		)
 	}
 	return fmt.Errorf("media.image: read image file %q: %w", path, err)
 }
 
 func mediaImageBlobTooLargeError(prop *database.MediaProperty, maxBytes int64) error {
 	return models.ClientErrf(
+		models.ErrorCategoryTooLarge,
 		"media.image: image blob too large for %s: %d bytes exceeds %d byte limit",
 		prop.TypeTag, prop.BlobSize, maxBytes,
 	)
@@ -2252,7 +2259,9 @@ func loadRawMediaImageProperty(
 		sourceKey = dataThumbSourceKey(contentType, binary)
 	case prop.BlobDBID != nil:
 		if prop.BlobSize <= 0 {
-			return nil, false, models.ClientErrf("media.image: image blob has unknown size for %s", prop.TypeTag)
+			return nil, false, models.ClientErrf(
+				models.ErrorCategoryInternal, "media.image: image blob has unknown size for %s", prop.TypeTag,
+			)
 		}
 		if prop.BlobSize > maxBytes {
 			return nil, false, mediaImageBlobTooLargeError(prop, maxBytes)

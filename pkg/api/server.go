@@ -168,13 +168,6 @@ var JSONRPCErrorPairingFailed = models.ErrorObject{
 	Message: "pairing failed",
 }
 
-func makeJSONRPCError(code int, message string) models.ErrorObject {
-	return models.ErrorObject{
-		Code:    code,
-		Message: message,
-	}
-}
-
 func newWebSocketSession() *melody.Melody {
 	session := melody.New()
 	session.Config.MaxMessageSize = websocketMaxMessageSize
@@ -761,21 +754,20 @@ func handleRequest(
 		legacyAllowed := permissions.LegacyEnabled(env.PlatformID) && definition.legacyAllowed &&
 			!env.Kiosk.Active()
 		if !bootstrapAllowed && !legacyAllowed {
-			rpcError := makeJSONRPCError(1, methods.ErrForbidden.Error())
-			return nil, &rpcError
+			return nil, categorizedErrorObject(methods.ErrForbidden.Error(),
+				models.ErrorCategoryForbidden, models.ErrorReasonRole)
 		}
 	}
 	if grant.Capped() && !kioskAllowedMethods[strings.ToLower(req.Method)] {
-		rpcError := makeJSONRPCError(1, methods.ErrKioskLocked.Error())
-		return nil, &rpcError
+		return nil, categorizedErrorObject(methods.ErrKioskLocked.Error(),
+			models.ErrorCategoryForbidden, models.ErrorReasonKioskLocked)
 	}
 
 	if env.State != nil && !apiMethodManagesRestoreAccess(req.Method) {
 		release, accessErr := env.State.TryAcquireRestoreAccess()
 		if accessErr != nil {
 			log.Warn().Err(accessErr).Str("method", req.Method).Msg("API request rejected during backup restore")
-			rpcError := makeJSONRPCError(1, accessErr.Error())
-			return nil, &rpcError
+			return nil, restoreAccessErrorObject(accessErr)
 		}
 		defer release()
 	}
@@ -824,11 +816,80 @@ func handleRequest(
 			log.WithLevel(database.UnavailableLevel(err)).Err(err).Str("method", req.Method).
 				Msg("error handling request")
 		}
-		// TODO: return error object from methods
-		rpcError := makeJSONRPCError(1, err.Error())
-		return nil, &rpcError
+		return nil, &models.ErrorObject{
+			Code:    1,
+			Message: err.Error(),
+			Data:    uncategorizedErrorData(err, contextFailure),
+		}
 	}
 	return resp, nil
+}
+
+func categorizedErrorObject(message, category, reason string) *models.ErrorObject {
+	return &models.ErrorObject{
+		Code:    1,
+		Message: message,
+		Data:    models.ErrorData{Category: category, Reason: reason},
+	}
+}
+
+func restoreAccessErrorObject(err error) *models.ErrorObject {
+	if errors.Is(err, state.ErrRestoreRestartRequired) {
+		return categorizedErrorObject(err.Error(), models.ErrorCategoryUnavailable,
+			models.ErrorReasonRestartRequired)
+	}
+	return categorizedErrorObject(err.Error(), models.ErrorCategoryBusy,
+		models.ErrorReasonRestoreInProgress)
+}
+
+// uncategorizedErrorData gives a method error that is not a CategorizedError
+// its category. A ClientError carries its own; parameter failures add the
+// failing validator rule and field; anything else is Core's own failure.
+func uncategorizedErrorData(err error, contextFailure bool) models.ErrorData {
+	var clientErr *models.ClientError
+	if errors.As(err, &clientErr) && clientErr.Category != "" &&
+		clientErr.Category != models.ErrorCategoryInvalidParams {
+		return models.ErrorData{Category: clientErr.Category}
+	}
+	if data, ok := invalidParamsErrorData(err); ok {
+		return data
+	}
+	if clientErr != nil && clientErr.Category != "" {
+		return models.ErrorData{Category: clientErr.Category}
+	}
+	if contextFailure {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return models.ErrorData{Category: models.ErrorCategoryTimeout}
+		}
+		return models.ErrorData{Category: models.ErrorCategoryCancelled}
+	}
+	return models.ErrorData{Category: models.ErrorCategoryInternal}
+}
+
+func invalidParamsErrorData(err error) (models.ErrorData, bool) {
+	var validationErr *validation.Error
+	if errors.As(err, &validationErr) && len(validationErr.Fields) > 0 {
+		field := validationErr.Fields[0]
+		params := map[string]string{"field": field.Field}
+		if field.Param != "" {
+			params["param"] = field.Param
+		}
+		return models.ErrorData{
+			Category: models.ErrorCategoryInvalidParams,
+			Reason:   field.Tag,
+			Params:   params,
+		}, true
+	}
+	if errors.Is(err, validation.ErrMissingParams) {
+		return models.ErrorData{
+			Category: models.ErrorCategoryInvalidParams,
+			Reason:   models.ErrorReasonMissingParams,
+		}, true
+	}
+	if errors.Is(err, validation.ErrInvalidParams) {
+		return models.ErrorData{Category: models.ErrorCategoryInvalidParams}, true
+	}
+	return models.ErrorData{}, false
 }
 
 func isValidationClientError(err error) bool {

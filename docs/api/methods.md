@@ -2757,7 +2757,7 @@ A collapsed `directory` entry from `media.browse` is requested with its `mediaId
 
 When `path` names a directory, `media.availableImageTypes` also lists the image types of the directory's own artwork, which `media.image` serves for the same request ahead of the media's. That artwork is not included in `media.properties`.
 
-Single requests return the existing single `media` response shape. Batch requests return `{ "items": [...] }` in input order. Each batch item contains either `media` or `error`, so one missing media row does not fail the whole batch.
+Single requests return the existing single `media` response shape. Batch requests return `{ "items": [...] }` in input order. Each batch item contains either `media` or `error`, so one missing media row does not fail the whole batch. An item with `error` also carries `errorCategory`, the same stable category a single request would send in `error.data.category` (for example `media_not_found`); see [error categories](index.md#error-categories).
 
 #### Result
 

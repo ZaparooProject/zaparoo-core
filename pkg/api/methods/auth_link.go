@@ -124,7 +124,7 @@ func HandleSettingsAuthLink(env requests.RequestEnv, fetchWK wellKnownFetcher) (
 	var params models.SettingsAuthLinkParams
 	if len(env.Params) > 0 {
 		if err := json.Unmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	switch params.Provider {
@@ -136,7 +136,7 @@ func HandleSettingsAuthLink(env requests.RequestEnv, fetchWK wellKnownFetcher) (
 	case models.AuthLinkProviderJellyfin:
 		return startJellyfinAuthLink(&env, params.URL)
 	default:
-		return nil, models.ClientErrf("unknown link provider %q", params.Provider)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown link provider %q", params.Provider)
 	}
 	// Linking targets the configured online service unless the caller names
 	// another server explicitly.
@@ -145,7 +145,7 @@ func HandleSettingsAuthLink(env requests.RequestEnv, fetchWK wellKnownFetcher) (
 		baseURL = env.Config.OnlineBaseURL()
 	}
 	if err := config.ValidateOnlineBaseURL(baseURL); err != nil {
-		return nil, models.ClientErr(remoteRequestError("invalid link URL", err))
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, remoteRequestError("invalid link URL", err))
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 
@@ -240,12 +240,12 @@ func HandleSettingsAuthLinkStatus(env requests.RequestEnv) (any, error) {
 //nolint:gocritic // API dispatch requires RequestEnv by value.
 func HandleSettingsAuthLinkCancel(env requests.RequestEnv) (any, error) {
 	if !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("device linking requires a local or admin client")
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "device linking requires a local or admin client")
 	}
 	authLinkMu.Lock()
 	if activeAuthLink == nil || activeAuthLink.status.Status != models.AuthLinkStatusPending {
 		authLinkMu.Unlock()
-		return nil, models.ClientErrf("no active link request")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict, "no active link request")
 	}
 	activeAuthLink.cancel()
 	activeAuthLink.status.Status = models.AuthLinkStatusCancelled
@@ -263,7 +263,7 @@ func beginAuthLinkStart() error {
 	authLinkMu.Lock()
 	defer authLinkMu.Unlock()
 	if authLinkStarting || (activeAuthLink != nil && activeAuthLink.status.Status == models.AuthLinkStatusPending) {
-		return models.ClientErrf("device linking is already pending")
+		return models.ClientErrf(models.ErrorCategoryBusy, "device linking is already pending")
 	}
 	authLinkStarting = true
 	return nil

@@ -125,6 +125,9 @@ func TestHandleInputKeyboard_TooManyHoldsIsClientError(t *testing.T) {
 			require.ErrorIs(t, err, tc.err)
 			var clientErr *models.ClientError
 			assert.Equal(t, tc.clientError, errors.As(err, &clientErr))
+			if tc.clientError {
+				assert.Equal(t, models.ErrorCategoryTooLarge, clientErr.Category)
+			}
 		})
 	}
 }
@@ -161,6 +164,7 @@ func TestHandleInputKeyboard_RejectsPersistentInputWithoutSession(t *testing.T) 
 	assert.Contains(t, err.Error(), "requires a supported WebSocket session")
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleInputGamepad_RejectsPersistentInputWithoutSession(t *testing.T) {
@@ -177,6 +181,7 @@ func TestHandleInputGamepad_RejectsPersistentInputWithoutSession(t *testing.T) {
 	assert.Contains(t, err.Error(), "requires a supported WebSocket session")
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleInputGamepad_Player(t *testing.T) {
@@ -255,4 +260,5 @@ func TestHandleInputGamepad_UnsupportedPlayerIsClientError(t *testing.T) {
 	require.ErrorIs(t, err, platforms.ErrPlayerInputUnsupported)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryUnsupported, clientErr.Category)
 }

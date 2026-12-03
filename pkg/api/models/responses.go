@@ -667,9 +667,13 @@ type MediaMetaResponse struct {
 	Media MediaMetaMediaResponse `json:"media"`
 }
 
+// MediaMetaBatchItemResponse is one item of a batch media.meta response. A
+// failed item has Error, the English message, and ErrorCategory, its stable
+// key (one of the ErrorCategory constants).
 type MediaMetaBatchItemResponse struct {
-	Media *MediaMetaMediaResponse `json:"media,omitempty"`
-	Error *string                 `json:"error,omitempty"`
+	Media         *MediaMetaMediaResponse `json:"media,omitempty"`
+	Error         *string                 `json:"error,omitempty"`
+	ErrorCategory *string                 `json:"errorCategory,omitempty"`
 }
 
 type MediaMetaBatchResponse struct {

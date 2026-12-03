@@ -41,10 +41,10 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		var params models.MediaHistoryTopParams
 		if err := json.Unmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 		if err := validation.DefaultValidator.Validate(&params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 
 		if params.Limit != nil {
@@ -66,7 +66,7 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 		if params.Since != nil {
 			t, err := time.Parse(time.RFC3339, *params.Since)
 			if err != nil {
-				return nil, models.ClientErrf("invalid since timestamp: %w", err)
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid since timestamp: %w", err)
 			}
 			since = &t
 		}

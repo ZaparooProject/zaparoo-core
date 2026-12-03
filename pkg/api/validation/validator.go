@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ func NewContext(launcherIDs []string) *Context {
 // NewValidator creates a new Validator with registered custom validators.
 func NewValidator() *Validator {
 	v := validator.New(validator.WithRequiredStructEnabled())
+	// Name fields as the request spells them, so an error's field param is
+	// the JSON key a client sent.
+	v.RegisterTagNameFunc(jsonFieldName)
 
 	// Register custom validators for types that can't use built-ins
 	_ = v.RegisterValidation("letter", validateLetter)
@@ -75,6 +79,18 @@ func NewValidator() *Validator {
 	_ = v.RegisterValidationCtx("launcher", validateLauncher)
 
 	return &Validator{validate: v}
+}
+
+// jsonFieldName returns a struct field's JSON key, or its Go name when it has
+// none.
+//
+//nolint:gocritic // validator.TagNameFunc takes the field by value
+func jsonFieldName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" || name == "-" {
+		return field.Name
+	}
+	return name
 }
 
 // DefaultValidator is a shared validator instance for API use.

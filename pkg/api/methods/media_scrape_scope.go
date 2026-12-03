@@ -48,14 +48,15 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 		forms++
 	}
 	if forms != 1 || params.Systems != nil {
-		return nil, models.ClientErrf("use one scope: mediaId, file, or subtree; cannot mix scope and systems")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"use one scope: mediaId, file, or subtree; cannot mix scope and systems")
 	}
 
 	var row *database.MediaFullRow
 	var err error
 	if input.MediaID != nil {
 		if *input.MediaID <= 0 {
-			return nil, models.ClientErrf("mediaId must be positive")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaId must be positive")
 		}
 		row, err = env.Database.MediaDB.GetMediaWithTitleAndSystem(env.Context, *input.MediaID)
 	} else {
@@ -65,15 +66,16 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 		}
 		system, sysErr := systemdefs.LookupSystem(selector.System)
 		if sysErr != nil {
-			return nil, models.ClientErrf("invalid scope system: %s", selector.System)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid scope system: %s", selector.System)
 		}
 		path, pathErr := database.CanonicalScrapePath(selector.Path, input.Subtree != nil)
 		if pathErr != nil {
-			return nil, models.ClientErrf("invalid scope path: %w", pathErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid scope path: %w", pathErr)
 		}
 		dbSystem, sysErr := env.Database.MediaDB.FindSystemBySystemID(system.ID)
 		if errors.Is(sysErr, sql.ErrNoRows) {
-			return nil, models.ClientErrf("scope system is not indexed: %s", system.ID)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "scope system is not indexed: %s", system.ID)
 		}
 		if sysErr != nil {
 			return nil, fmt.Errorf("resolve scrape system: %w", sysErr)
@@ -91,12 +93,12 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 			return nil, fmt.Errorf("resolve scrape file: %w", findErr)
 		}
 		if media == nil || media.IsMissing {
-			return nil, models.ClientErrf("scope media not found")
+			return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "scope media not found")
 		}
 		row, err = env.Database.MediaDB.GetMediaWithTitleAndSystem(env.Context, media.DBID)
 	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (row == nil || row.IsMissing)) {
-		return nil, models.ClientErrf("scope media not found")
+		return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "scope media not found")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve scrape media: %w", err)
@@ -110,7 +112,7 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 	if linked {
 		row, err = env.Database.MediaDB.GetMediaWithTitleAndSystem(env.Context, target)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (row == nil || row.IsMissing)) {
-			return nil, models.ClientErrf("scope media not found")
+			return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "scope media not found")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("resolve scrape media link target: %w", err)
@@ -118,11 +120,11 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 	}
 	path, err := database.CanonicalScrapePath(row.Path, false)
 	if err != nil {
-		return nil, models.ClientErrf("invalid indexed scrape path: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "invalid indexed scrape path: %w", err)
 	}
 	scope := &database.ScrapeScope{SystemID: row.System.SystemID, Path: path, MediaID: row.DBID}
 	if err := scope.Validate(); err != nil {
-		return nil, models.ClientErrf("invalid indexed scrape identity: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "invalid indexed scrape identity: %w", err)
 	}
 	return scope, nil
 }

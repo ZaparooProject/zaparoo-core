@@ -45,7 +45,7 @@ type PairingController interface {
 func HandleClientsPairStart(mgr PairingController) func(requests.RequestEnv) (any, error) {
 	return func(env requests.RequestEnv) (any, error) {
 		if !env.IsLocal {
-			return nil, models.ClientErrf("%w", ErrLocalhostOnly)
+			return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrLocalhostOnly)
 		}
 
 		log.Info().Msg("received clients.pair.start request")
@@ -54,7 +54,7 @@ func HandleClientsPairStart(mgr PairingController) func(requests.RequestEnv) (an
 		if len(env.Params) > 0 {
 			if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 				log.Warn().Err(err).Msg("invalid params")
-				return nil, models.ClientErrf("invalid params: %w", err)
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 			}
 		}
 
@@ -69,7 +69,7 @@ func HandleClientsPairStart(mgr PairingController) func(requests.RequestEnv) (an
 			role = string(permissions.RoleMember)
 		}
 		if !permissions.ValidRole(role) {
-			return nil, models.ClientErrf("invalid role: %s", role)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid role: %s", role)
 		}
 		if count > 0 && role == string(permissions.RoleAdmin) {
 			if authErr := requireProfileManagement(&env); authErr != nil {
@@ -79,7 +79,9 @@ func HandleClientsPairStart(mgr PairingController) func(requests.RequestEnv) (an
 
 		pin, expiresAt, err := mgr.StartPairing(role)
 		if err != nil {
-			return nil, models.ClientErrf("failed to start pairing: %w", err)
+			// The manager's errors carry their own category; anything else
+			// is Core failing.
+			return nil, models.ClientErrf(models.ErrorCategoryOf(err), "failed to start pairing: %w", err)
 		}
 
 		return models.ClientsPairStartResponse{
@@ -94,7 +96,7 @@ func HandleClientsPairStart(mgr PairingController) func(requests.RequestEnv) (an
 func HandleClientsPairCancel(mgr PairingController) func(requests.RequestEnv) (any, error) {
 	return func(env requests.RequestEnv) (any, error) {
 		if !env.IsLocal {
-			return nil, models.ClientErrf("%w", ErrLocalhostOnly)
+			return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrLocalhostOnly)
 		}
 
 		log.Info().Msg("received clients.pair.cancel request")

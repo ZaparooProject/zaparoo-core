@@ -22,6 +22,7 @@ package methods
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -427,36 +428,59 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 	tests := []struct {
 		err      error
 		contains string
+		category string
+		reason   string
 	}{
-		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active"},
-		{err: backupsvc.ErrRestoreLaunchInProgress, contains: "media is launching or restart is pending"},
+		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active", category: models.ErrorCategoryBusy},
+		{
+			err:      backupsvc.ErrRestoreLaunchInProgress,
+			contains: "media is launching or restart is pending",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			// Both arrive wrapped the way Manager.beginRestoreGate wraps them,
 			// and each has to survive as its own message.
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreRestartRequired),
 			contains: "until Zaparoo restarts to finish the previous restore",
+			category: models.ErrorCategoryUnavailable,
+			reason:   models.ErrorReasonRestartRequired,
 		},
 		{
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreGateBusy),
 			contains: "busy with another request or a media launch",
+			category: models.ErrorCategoryBusy,
 		},
-		{err: &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload}, contains: "busy with remote-upload"},
+		{
+			err:      &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload},
+			contains: "busy with remote-upload",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			err:      fmt.Errorf("%w: zzz-probe", backupsvc.ErrInvalidBackupName),
 			contains: "invalid backup name: zzz-probe",
+			category: models.ErrorCategoryInvalidParams,
 		},
 		{
 			err:      fmt.Errorf("%w: zaparoo-backup.zip", backupsvc.ErrBackupNotFound),
 			contains: "backup not found",
+			category: models.ErrorCategoryNotFound,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.contains, func(t *testing.T) {
 			t.Parallel()
 			err := backupMethodError("test action", tt.err)
+			assert.Contains(t, err.Error(), tt.contains)
+			var catErr *models.CategorizedError
+			if errors.As(err, &catErr) {
+				assert.Equal(t, tt.category, catErr.Category)
+				assert.Equal(t, tt.reason, catErr.Reason)
+				return
+			}
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
-			assert.Contains(t, err.Error(), tt.contains)
+			assert.Equal(t, tt.category, clientErr.Category)
+			assert.Empty(t, tt.reason)
 		})
 	}
 }
@@ -494,4 +518,26 @@ func TestHandleBackup_RejectsUnavailableDatabase(t *testing.T) {
 
 	_, err := HandleBackup(env)
 	require.Error(t, err)
+}
+
+func TestBackupHandlersRejectBadParamsAsInvalidParams(t *testing.T) {
+	handlers := map[string]func(requests.RequestEnv) (any, error){
+		"inspect":        HandleBackupInspect,
+		"delete":         HandleBackupDelete,
+		"restore":        HandleBackupRestore,
+		"remote restore": HandleBackupRemoteRestore,
+	}
+	for name, handler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			env := newBackupTestEnv(t)
+			env.Params = json.RawMessage(`not json`)
+			_, err := handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+
+			// A missing name or id.
+			env.Params = json.RawMessage(`{}`)
+			_, err = handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+		})
+	}
 }

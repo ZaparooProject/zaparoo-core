@@ -529,7 +529,8 @@ func TestHandlePlaytimeExtend_RejectsBadParams(t *testing.T) {
 			// Caller fault, not server fault: these must not read as an
 			// internal error to the client.
 			var clientErr *models.ClientError
-			assert.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			require.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 		})
 	}
 }
@@ -550,7 +551,8 @@ func TestHandlePlaytimeExtend_RejectsWhenNoSession(t *testing.T) {
 	require.ErrorIs(t, err, playtime.ErrGrantNoSession)
 
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, err, &clientErr)
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryConflict, clientErr.Category)
 }
 
 func TestHandlePlaytimeExtend_NoLimitsManager(t *testing.T) {
@@ -615,3 +617,24 @@ func TestHandlePlaytime_ReportsDayWaiver(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+func TestGrantClientErrorMapsGrantFailuresToCategories(t *testing.T) {
+	t.Parallel()
+
+	for err, category := range map[error]string{
+		playtime.ErrGrantModeInvalid:     models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantDurationRange:   models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantCapExceeded:     models.ErrorCategoryTooLarge,
+		playtime.ErrGrantNoSession:       models.ErrorCategoryConflict,
+		playtime.ErrGrantLimitsDisabled:  models.ErrorCategoryDisabled,
+		playtime.ErrGrantClockUnreliable: models.ErrorCategoryUnavailable,
+	} {
+		mapped := grantClientError(err)
+		require.ErrorIs(t, mapped, err)
+		assertClientErrCategory(t, mapped, category)
+	}
+
+	// Storage failures are the server's problem, so they stay uncategorized.
+	var clientErr *models.ClientError
+	assert.NotErrorAs(t, grantClientError(playtime.ErrGrantUnavailable), &clientErr)
+}

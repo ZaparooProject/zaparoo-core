@@ -126,12 +126,16 @@ func HandlePlaytime(env requests.RequestEnv) (any, error) {
 func grantClientError(err error) error {
 	switch {
 	case errors.Is(err, playtime.ErrGrantModeInvalid),
-		errors.Is(err, playtime.ErrGrantDurationRange),
-		errors.Is(err, playtime.ErrGrantCapExceeded),
-		errors.Is(err, playtime.ErrGrantNoSession),
-		errors.Is(err, playtime.ErrGrantLimitsDisabled),
-		errors.Is(err, playtime.ErrGrantClockUnreliable):
-		return models.ClientErrf("%w", err)
+		errors.Is(err, playtime.ErrGrantDurationRange):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%w", err)
+	case errors.Is(err, playtime.ErrGrantCapExceeded):
+		return models.ClientErrf(models.ErrorCategoryTooLarge, "%w", err)
+	case errors.Is(err, playtime.ErrGrantNoSession):
+		return models.ClientErrf(models.ErrorCategoryConflict, "%w", err)
+	case errors.Is(err, playtime.ErrGrantLimitsDisabled):
+		return models.ClientErrf(models.ErrorCategoryDisabled, "%w", err)
+	case errors.Is(err, playtime.ErrGrantClockUnreliable):
+		return models.ClientErrf(models.ErrorCategoryUnavailable, "%w", err)
 	default:
 		return fmt.Errorf("failed to extend playtime: %w", err)
 	}
@@ -146,7 +150,7 @@ func grantClientError(err error) error {
 func HandlePlaytimeExtend(env requests.RequestEnv) (any, error) {
 	var params models.ExtendPlaytimeParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	if err := requireCapability(&env, permissions.CapPlaytimeExtend); err != nil {
@@ -170,18 +174,20 @@ func HandlePlaytimeExtend(env requests.RequestEnv) (any, error) {
 	switch params.Mode {
 	case models.PlaytimeExtendModeDuration:
 		if params.Duration == nil || *params.Duration == "" {
-			return nil, models.ClientErrf("duration is required for mode %q", params.Mode)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"duration is required for mode %q", params.Mode)
 		}
 		parsed, err := time.ParseDuration(*params.Duration)
 		if err != nil {
-			return nil, models.ClientErrf("invalid duration: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid duration: %w", err)
 		}
 		req.Mode = playtime.GrantModeDuration
 		req.Duration = parsed
 	case models.PlaytimeExtendModeToday:
 		req.Mode = playtime.GrantModeToday
 	default:
-		return nil, models.ClientErrf("%w: %q", playtime.ErrGrantModeInvalid, params.Mode)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"%w: %q", playtime.ErrGrantModeInvalid, params.Mode)
 	}
 
 	result, err := env.LimitsManager.Grant(req)

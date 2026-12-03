@@ -62,11 +62,12 @@ func validateBrowseVisibility(env *requests.RequestEnv, cursor *string) (string,
 	}
 	data, err := readBrowseCursorData(*cursor)
 	if err != nil {
-		return "", models.ClientErrf("invalid cursor: %w", err)
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor: %w", err)
 	}
 	if data.PreferencesRevision != revision ||
 		(data.IncludeHidden != nil && *data.IncludeHidden == env.ExcludeHidden) {
-		return "", models.ClientErrf("library visibility changed; restart browse without cursor")
+		return "", models.ClientErrf(models.ErrorCategoryConflict,
+			"library visibility changed; restart browse without cursor")
 	}
 	return revision, nil
 }
@@ -127,7 +128,8 @@ func validateSearchVisibility(
 	}
 	if data.PreferencesRevision != revision ||
 		(data.IncludeHidden != nil && *data.IncludeHidden == excludeHidden) {
-		return visibility, models.ClientErrf("library visibility changed; restart search without cursor")
+		return visibility, models.ClientErrf(models.ErrorCategoryConflict,
+			"library visibility changed; restart search without cursor")
 	}
 	return visibility, nil
 }
@@ -206,7 +208,8 @@ func runBrowseVisibility(
 		return stampBrowseVisibility(result, revision, !env.ExcludeHidden)
 	}
 	if hasCursor {
-		return nil, models.ClientErrf("library visibility changed; restart browse without cursor")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict,
+			"library visibility changed; restart browse without cursor")
 	}
 
 	log.Debug().Str("from", revision).Str("to", current).
@@ -221,7 +224,8 @@ func runBrowseVisibility(
 		return nil, err
 	}
 	if current != revision {
-		return nil, models.ClientErrf("library visibility changed during browse; try again")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict,
+			"library visibility changed during browse; try again")
 	}
 	return stampBrowseVisibility(result, revision, !env.ExcludeHidden)
 }

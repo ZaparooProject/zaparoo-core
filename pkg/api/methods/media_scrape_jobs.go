@@ -70,7 +70,8 @@ func (s *scrapingStatus) persistStart(db database.MediaDBI, operation *database.
 			}
 			*operation = stored
 		} else if stored.IsResumable(status) {
-			return models.ClientErrf("scraping jobs are pending; cancel them before starting another scrape")
+			return models.ClientErrf(models.ErrorCategoryBusy,
+				"scraping jobs are pending; cancel them before starting another scrape")
 		}
 	}
 	if err := operation.Validate(); err != nil {

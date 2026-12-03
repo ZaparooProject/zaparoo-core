@@ -49,7 +49,7 @@ func hasPersistentInputTokens(args []string) bool {
 // key combinations as the client's request, not a server fault.
 func keyboardPressError(err error) error {
 	if errors.Is(err, shared.ErrTooManyKeyboardHolds) {
-		return models.ClientErrf("keyboard press failed: %w", err)
+		return models.ClientErrf(models.ErrorCategoryTooLarge, "keyboard press failed: %w", err)
 	}
 	return fmt.Errorf("keyboard press failed: %w", err)
 }
@@ -65,7 +65,7 @@ func checkInputTokens(env *requests.RequestEnv, args []string) error {
 	}
 	for _, arg := range args {
 		if err := zapscript.CheckAPIInputKey(env.Config, env.PlatformID, arg); err != nil {
-			return models.ClientErrf("%w", err)
+			return models.ClientErrf(models.ErrorCategoryForbidden, "%w", err)
 		}
 	}
 	return nil
@@ -74,10 +74,10 @@ func checkInputTokens(env *requests.RequestEnv, args []string) error {
 func parseInputMacro(cmdName, macro string) ([]string, error) {
 	script, err := zapscriptlib.NewParser("**" + cmdName + ":" + macro).ParseScript()
 	if err != nil {
-		return nil, models.ClientErrf("invalid input macro: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid input macro: %w", err)
 	}
 	if len(script.Cmds) == 0 {
-		return nil, models.ClientErrf("invalid input macro: no commands parsed")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid input macro: no commands parsed")
 	}
 	return script.Cmds[0].Args, nil
 }
@@ -89,7 +89,7 @@ func HandleInputKeyboard(env requests.RequestEnv) (any, error) {
 	}
 	var params models.InputKeyboardParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	args, err := parseInputMacro(zapscriptlib.ZapScriptCmdInputKeyboard, params.Keys)
@@ -109,7 +109,8 @@ func HandleInputKeyboard(env requests.RequestEnv) (any, error) {
 		}
 	} else {
 		if hasPersistentInputTokens(args) {
-			return nil, models.ClientErrf("persistent keyboard input requires a supported WebSocket session")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"persistent keyboard input requires a supported WebSocket session")
 		}
 		if err := zapscript.PressKeyboardSequence(env.Platform, args, 0); err != nil {
 			return nil, keyboardPressError(err)
@@ -126,7 +127,7 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 	}
 	var params models.InputGamepadParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	args, err := parseInputMacro(zapscriptlib.ZapScriptCmdInputGamepad, params.Buttons)
@@ -140,7 +141,7 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 
 	target, err := platforms.ParseGamepadTarget(string(params.Player))
 	if err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	log.Info().Int("button_count", len(args)).Int("target", int(target)).Msg("gamepad input via API")
@@ -151,7 +152,8 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 		}
 	} else {
 		if hasPersistentInputTokens(args) {
-			return nil, models.ClientErrf("persistent gamepad input requires a supported WebSocket session")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"persistent gamepad input requires a supported WebSocket session")
 		}
 		if err := zapscript.PressGamepadSequence(env.Platform, target, args, 0); err != nil {
 			return nil, gamepadPressError(err)
@@ -165,7 +167,7 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 // as one the client's error.
 func gamepadPressError(err error) error {
 	if errors.Is(err, platforms.ErrPlayerInputUnsupported) {
-		return models.ClientErrf("gamepad press failed: %w", err)
+		return models.ClientErrf(models.ErrorCategoryUnsupported, "gamepad press failed: %w", err)
 	}
 	return fmt.Errorf("gamepad press failed: %w", err)
 }

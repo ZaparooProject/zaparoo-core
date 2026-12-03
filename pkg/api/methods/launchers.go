@@ -97,7 +97,7 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 	var params models.LaunchersParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -167,7 +167,8 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 // and nothing here writes one.
 func HandleLaunchersCustom(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use
 	if !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("custom launchers require a local or admin client: %w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+			"custom launchers require a local or admin client: %w", ErrForbidden)
 	}
 	defs := env.Config.CustomLaunchers()
 	out := make([]models.CustomLauncher, 0, len(defs))
@@ -221,7 +222,8 @@ func HandleLaunchersRefresh(env requests.RequestEnv) (any, error) { //nolint:goc
 	err = env.Config.LoadCustomLaunchers(launchersDir)
 	if err != nil {
 		if errors.Is(err, config.ErrCustomLauncherUnknownFields) || errors.Is(err, config.ErrCustomLauncherInvalid) {
-			return nil, models.ClientErrf("error loading custom launchers: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryExecutionFailed,
+				"error loading custom launchers: %w", err)
 		}
 		log.Error().Err(err).Msg("error loading custom launchers")
 		return nil, errors.New("error loading custom launchers")

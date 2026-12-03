@@ -152,13 +152,13 @@ func browseLiveLimited(env *requests.RequestEnv, params *models.BrowseParams) (a
 // database leaves the entry plain rather than failing the page.
 func browseLive(env *requests.RequestEnv, params *models.BrowseParams) (any, error) {
 	if params.RootView != nil {
-		return nil, models.ClientErrf("live browse does not support rootView")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse does not support rootView")
 	}
 	if params.Tags != nil && len(*params.Tags) > 0 {
-		return nil, models.ClientErrf("live browse does not support tag filters")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse does not support tag filters")
 	}
 	if params.Systems != nil && len(*params.Systems) > 0 {
-		return nil, models.ClientErrf("live browse does not support system filters")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse does not support system filters")
 	}
 	if params.Path == nil || *params.Path == "" {
 		return browseLiveRoots(env, params)
@@ -166,15 +166,15 @@ func browseLive(env *requests.RequestEnv, params *models.BrowseParams) (any, err
 
 	path := *params.Path
 	if strings.Contains(path, "://") {
-		return nil, models.ClientErrf("live browse requires a filesystem path")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse requires a filesystem path")
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(path))
 	if cleaned != filepath.ToSlash(path) && cleaned+"/" != filepath.ToSlash(path) {
-		return nil, models.ClientErrf("invalid path: contains disallowed components")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid path: contains disallowed components")
 	}
 	rootDirs := browseRootDirs(env)
 	if !isPathUnderRoots(cleaned, rootDirs) {
-		return nil, models.ClientErrf("path is not within an allowed root directory")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "path is not within an allowed root directory")
 	}
 	roots := newLiveBrowseRoots(rootDirs)
 
@@ -279,13 +279,13 @@ func browseLive(env *requests.RequestEnv, params *models.BrowseParams) (any, err
 // their own paths, in path order.
 func browseLiveRoots(env *requests.RequestEnv, params *models.BrowseParams) (any, error) {
 	if params.Cursor != nil && *params.Cursor != "" {
-		return nil, models.ClientErrf("live browse roots do not support a cursor")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse roots do not support a cursor")
 	}
 	if params.Letter != nil && *params.Letter != "" {
-		return nil, models.ClientErrf("live browse roots do not support a letter")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse roots do not support a letter")
 	}
 	if params.Sort != nil && *params.Sort != "" {
-		return nil, models.ClientErrf("live browse roots do not support sort")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "live browse roots do not support sort")
 	}
 
 	type liveRoot struct {
@@ -421,13 +421,14 @@ func readLiveBrowseDir(
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, models.ClientErrf("path not found: %s", dir)
+			return nil, nil, models.ClientErrf(models.ErrorCategoryNotFound, "path not found: %s", dir)
 		}
 		return nil, nil, fmt.Errorf("error resolving browse path: %w", err)
 	}
 	rootPath, rel, ok := roots.find(realDir)
 	if !ok {
-		return nil, nil, models.ClientErrf("path is not within an allowed root directory")
+		return nil, nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"path is not within an allowed root directory")
 	}
 
 	// Open the resolved directory through its root, so a path component
@@ -455,7 +456,7 @@ func readLiveBrowseDir(
 		return nil, nil, fmt.Errorf("error reading browse path: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, nil, models.ClientErrf("path is not a directory: %s", dir)
+		return nil, nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "path is not a directory: %s", dir)
 	}
 
 	dirEntries, err := f.ReadDir(maxLiveBrowseEntries)
@@ -696,25 +697,25 @@ func decodeLiveBrowseCursor(raw *string, path, letter, sortMode string) (*browse
 	}
 	b, err := base64.StdEncoding.DecodeString(*raw)
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor format: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor format: %w", err)
 	}
 	var data browseCursorData
 	if err := json.Unmarshal(b, &data); err != nil {
-		return nil, models.ClientErrf("invalid cursor data: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor data: %w", err)
 	}
 	switch data.Phase {
 	case browsePhaseLiveDirs, browsePhaseLiveFiles:
 	default:
-		return nil, models.ClientErrf("cursor is not a live browse cursor")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor is not a live browse cursor")
 	}
 	if data.SortMode != sortMode {
-		return nil, models.ClientErrf("cursor does not match sort %q", sortMode)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor does not match sort %q", sortMode)
 	}
 	if data.Path != path {
-		return nil, models.ClientErrf("cursor does not match path %q", path)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor does not match path %q", path)
 	}
 	if data.Letter != letter {
-		return nil, models.ClientErrf("cursor does not match letter %q", letter)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor does not match letter %q", letter)
 	}
 	return &data, nil
 }

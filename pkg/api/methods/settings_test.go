@@ -2444,6 +2444,7 @@ func TestHandleSettingsUpdate_ReaderConnectionScanModeValidation(t *testing.T) {
 		})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "slot,1")
+		assert.Equal(t, models.ErrorCategoryInvalidParams, models.ErrorCategoryOf(err))
 		assert.Empty(t, cfg.Readers().Connect)
 	})
 
@@ -2457,6 +2458,7 @@ func TestHandleSettingsUpdate_ReaderConnectionScanModeValidation(t *testing.T) {
 			{Driver: "pn532", Path: "/dev/ttyUSB1", Name: &b},
 		})
 		require.Error(t, err)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, models.ErrorCategoryOf(err))
 		assert.Empty(t, cfg.Readers().Connect)
 	})
 }

@@ -48,20 +48,22 @@ var (
 // client paired as admin at any time. A capped caller never passes.
 func requireKioskAdmin(env *requests.RequestEnv) error {
 	if requestGrant(env).EffectiveRole() != permissions.RoleAdmin {
-		return models.ClientErrf("%w", ErrForbidden)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	return nil
 }
 
 func kioskError(err error) error {
 	switch {
-	case errors.Is(err, kiosk.ErrNotEnabled),
-		errors.Is(err, kiosk.ErrAlreadyEnabled),
-		errors.Is(err, kiosk.ErrNoAdminProfile),
+	case errors.Is(err, kiosk.ErrNotEnabled):
+		return models.ClientErrf(models.ErrorCategoryDisabled, "%w", err)
+	case errors.Is(err, kiosk.ErrAlreadyEnabled):
+		return models.ClientErrf(models.ErrorCategoryConflict, "%w", err)
+	case errors.Is(err, kiosk.ErrNoAdminProfile),
 		errors.Is(err, kiosk.ErrNoAdminClient),
 		errors.Is(err, kiosk.ErrNothingAllowed),
 		errors.Is(err, kiosk.ErrInvalidSettings):
-		return models.ClientErrf("%w", err)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%w", err)
 	default:
 		return err
 	}
@@ -167,14 +169,14 @@ func HandleKioskEnable(env requests.RequestEnv) (any, error) {
 	}
 	var params models.KioskEnableParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireKioskAdmin(&env); err != nil {
 		return nil, err
 	}
 	settings, ok := kiosk.PresetSettings(params.Preset)
 	if !ok {
-		return nil, models.ClientErrf("unknown preset: %q", params.Preset)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown preset: %q", params.Preset)
 	}
 	applyKioskPatch(&settings, params.Settings)
 
@@ -194,7 +196,7 @@ func HandleKioskUpdate(env requests.RequestEnv) (any, error) {
 	}
 	var params models.KioskUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireKioskAdmin(&env); err != nil {
 		return nil, err
@@ -248,7 +250,7 @@ func HandleKioskUnlock(env requests.RequestEnv) (any, error) {
 	var params models.KioskUnlockParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if err := authorizeKioskUnlock(&env, &params); err != nil {
@@ -270,7 +272,7 @@ func authorizeKioskUnlock(env *requests.RequestEnv, params *models.KioskUnlockPa
 		return nil
 	}
 	if !env.IsLocal {
-		return models.ClientErrf("%w", ErrForbidden)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	if params.RecoveryToken != nil && *params.RecoveryToken != "" {
 		if env.Kiosk.CheckRecoveryToken(*params.RecoveryToken) {
@@ -278,16 +280,16 @@ func authorizeKioskUnlock(env *requests.RequestEnv, params *models.KioskUnlockPa
 		}
 		// The token file is rewritten after every use, so a stale copy is the
 		// usual cause. Saying so tells a local caller nothing it can exploit.
-		return models.ClientErrf("%w", errRecoveryTokenIncorrect)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", errRecoveryTokenIncorrect)
 	}
 	if !env.Kiosk.Status().Settings.DeviceUnlock {
-		return models.ClientErrf("%w", ErrKioskLocked)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrKioskLocked)
 	}
 	if env.Profiles == nil {
 		return errProfilesUnavailable
 	}
 	if params.ProfileID == nil || *params.ProfileID == "" {
-		return models.ClientErrf("profileId is required")
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "profileId is required")
 	}
 	// The role is checked before the PIN so that a member profile's PIN,
 	// which its owner knows, is never even tried.
@@ -296,14 +298,14 @@ func authorizeKioskUnlock(env *requests.RequestEnv, params *models.KioskUnlockPa
 		return profileError(err)
 	}
 	if profile.Role != profiles.ProfileRoleAdmin {
-		return models.ClientErrf("%w", ErrForbidden)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	pin := ""
 	if params.PIN != nil {
 		pin = *params.PIN
 	}
 	if pin == "" {
-		return models.ClientErrf("%w", profiles.ErrPINRequired)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", profiles.ErrPINRequired)
 	}
 	if _, err := env.Profiles.VerifyByID(*params.ProfileID, pin); err != nil {
 		return profileError(err)
@@ -339,7 +341,7 @@ func HandleKioskAllow(env requests.RequestEnv) (any, error) {
 	}
 	var params models.KioskAllowParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireKioskAdmin(&env); err != nil {
 		return nil, err
@@ -397,7 +399,7 @@ func HandleProfilesContent(env requests.RequestEnv) (any, error) {
 	var params models.ProfilesContentParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if err := requireKioskAdmin(&env); err != nil {
@@ -415,7 +417,7 @@ func HandleProfilesContent(env requests.RequestEnv) (any, error) {
 func HandleProfilesContentUpdate(env requests.RequestEnv) (any, error) {
 	var params models.ProfilesContentUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := requireKioskAdmin(&env); err != nil {
 		return nil, err
@@ -450,7 +452,7 @@ func contentEntry(in *models.ContentRuleEntry) (database.ContentRuleEntry, error
 	if in.Kind == database.ContentKindSystem || in.Kind == database.ContentKindMedia {
 		system, err := systemdefs.LookupSystem(systemID)
 		if err != nil {
-			return entry, models.ClientErrf("unknown system: %q", in.SystemID)
+			return entry, models.ClientErrf(models.ErrorCategoryNotFound, "unknown system: %q", in.SystemID)
 		}
 		entry.SystemID = system.ID
 	}
@@ -458,22 +460,24 @@ func contentEntry(in *models.ContentRuleEntry) (database.ContentRuleEntry, error
 	case database.ContentKindSystem:
 	case database.ContentKindMedia:
 		if strings.TrimSpace(in.Path) == "" {
-			return entry, models.ClientErrf("a media entry needs a path")
+			return entry, models.ClientErrf(models.ErrorCategoryInvalidParams, "a media entry needs a path")
 		}
 		entry.Path = in.Path
 	case database.ContentKindDeck:
 		if strings.TrimSpace(in.Value) == "" {
-			return entry, models.ClientErrf("a deck entry needs a deck ID in value")
+			return entry, models.ClientErrf(models.ErrorCategoryInvalidParams, "a deck entry needs a deck ID in value")
 		}
 		entry.Value = strings.TrimSpace(in.Value)
 	case database.ContentKindTags:
 		parsed, err := filters.ParseTagFilters(strings.Split(in.Value, ","))
 		if err != nil || len(parsed) == 0 {
-			return entry, models.ClientErrf("a tags entry needs a tag filter in value")
+			return entry, models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "a tags entry needs a tag filter in value",
+			)
 		}
 		entry.Value = in.Value
 	default:
-		return entry, models.ClientErrf("unknown entry kind: %q", in.Kind)
+		return entry, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown entry kind: %q", in.Kind)
 	}
 	return entry, nil
 }
@@ -528,7 +532,7 @@ func kioskNarrowSystems(env *requests.RequestEnv, requested *[]string) (*[]strin
 		}
 	}
 	if len(narrowed) == 0 {
-		return nil, models.ClientErrf("%w", ErrKioskLocked)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrKioskLocked)
 	}
 	return &narrowed, nil
 }
