@@ -736,11 +736,11 @@ func TestInputSequencesRejectExcessiveDurations(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid hold duration")
 	assert.Empty(t, keyboard.events)
 
-	err = input.GamepadPressSequence([]string{"{delay:31s}"}, 0)
+	err = input.GamepadPressSequence(platforms.GamepadAuto, []string{"{delay:31s}"}, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid delay token")
 
-	err = input.GamepadPressSequence([]string{"{hold:start:31s}"}, 0)
+	err = input.GamepadPressSequence(platforms.GamepadAuto, []string{"{hold:start:31s}"}, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid hold duration")
 	assert.Empty(t, gamepad.events)
@@ -752,11 +752,11 @@ func TestInputSession_GamepadPersistsAcrossRequests(t *testing.T) {
 	input, _, gamepad := newRecordingInputDevices()
 	session := input.NewInputSession()
 
-	require.NoError(t, session.GamepadPressSequence(t.Context(), []string{"{press:up}"}, 0))
+	require.NoError(t, session.GamepadPressSequence(t.Context(), platforms.GamepadAuto, []string{"{press:up}"}, 0))
 	require.Len(t, gamepad.events, 1)
 	assert.Equal(t, "down", gamepad.events[0].kind)
 
-	require.NoError(t, session.GamepadPressSequence(t.Context(), []string{"{release:up}"}, 0))
+	require.NoError(t, session.GamepadPressSequence(t.Context(), platforms.GamepadAuto, []string{"{release:up}"}, 0))
 	require.Len(t, gamepad.events, 2)
 	assert.Equal(t, gamepad.events[0].code, gamepad.events[1].code)
 	assert.Equal(t, "up", gamepad.events[1].kind)
@@ -768,7 +768,7 @@ func TestInputSession_CloseDevicesReleasesBeforeClosing(t *testing.T) {
 	input, keyboard, gamepad := newRecordingInputDevices()
 	session := input.NewInputSession()
 	require.NoError(t, session.KeyboardPressSequence(t.Context(), []string{"{press:up}"}, 0))
-	require.NoError(t, session.GamepadPressSequence(t.Context(), []string{"{press:start}"}, 0))
+	require.NoError(t, session.GamepadPressSequence(t.Context(), platforms.GamepadAuto, []string{"{press:start}"}, 0))
 
 	input.CloseDevices()
 

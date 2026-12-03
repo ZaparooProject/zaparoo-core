@@ -20,17 +20,20 @@
 package zapscript
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/inputmacro"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/linuxinput/keyboardmap"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
 )
 
@@ -217,7 +220,7 @@ type keyboardSequencer interface {
 }
 
 type gamepadSequencer interface {
-	GamepadPressSequence(args []string, interKeyDelay time.Duration) error
+	GamepadPressSequence(target platforms.GamepadTarget, args []string, interKeyDelay time.Duration) error
 }
 
 // PressKeyboardSequence is shared between ZapScript commands and API handlers.
@@ -245,16 +248,27 @@ func PressKeyboardSequence(pl platforms.Platform, args []string, interKeyDelay t
 }
 
 // PressGamepadSequence is shared between ZapScript commands and API handlers.
-// interKeyDelay sets the gap between button presses; pass 0 to use the default.
-func PressGamepadSequence(pl platforms.Platform, args []string, interKeyDelay time.Duration) error {
+// target picks the player the buttons are pressed as, or the virtual gamepad.
+// interKeyDelay sets the gap between button presses; pass 0 to use the
+// default.
+func PressGamepadSequence(
+	pl platforms.Platform,
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
 	if interKeyDelay == 0 {
 		interKeyDelay = defaultInterKeyDelay
 	}
 	if gs, ok := pl.(gamepadSequencer); ok {
-		if err := gs.GamepadPressSequence(args, interKeyDelay); err != nil {
+		if err := gs.GamepadPressSequence(target, args, interKeyDelay); err != nil {
 			return fmt.Errorf("gamepad sequence: %w", err)
 		}
 		return nil
+	}
+	// Without a sequencer the platform has only its virtual gamepad.
+	if target > 0 {
+		return fmt.Errorf("player %d: %w", target, platforms.ErrPlayerInputUnsupported)
 	}
 	for _, name := range args {
 		if err := pl.GamepadPress(name); err != nil {
@@ -270,7 +284,7 @@ func PressGamepadSequence(pl platforms.Platform, args []string, interKeyDelay ti
 //
 //nolint:gocritic // single-use parameter in command handler
 func parseSpeedArg(env platforms.CmdEnv) time.Duration {
-	s := env.Cmd.AdvArgs.Get("speed")
+	s := env.Cmd.AdvArgs.Get(zapscript.KeySpeed)
 	if s == "" {
 		return 0
 	}
@@ -315,9 +329,14 @@ func cmdGamepad(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResul
 		}
 	}
 
-	log.Info().Int("button_count", len(env.Cmd.Args)).Msg("gamepad input")
+	target, err := platforms.ParseGamepadTarget(env.Cmd.AdvArgs.Get(zapscript.KeyPlayer))
+	if err != nil {
+		return platforms.CmdResult{}, fmt.Errorf("gamepad input: %w", err)
+	}
 
-	if err := PressGamepadSequence(pl, env.Cmd.Args, parseSpeedArg(env)); err != nil {
+	log.Info().Int("button_count", len(env.Cmd.Args)).Int("target", int(target)).Msg("gamepad input")
+
+	if err := PressGamepadSequence(pl, target, env.Cmd.Args, parseSpeedArg(env)); err != nil {
 		return platforms.CmdResult{}, err
 	}
 
@@ -345,10 +364,14 @@ func cmdInputText(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdRes
 	return platforms.CmdResult{}, nil
 }
 
+// coinGap separates consecutive coins, so a game sees each as its own press.
+const coinGap = 100 * time.Millisecond
+
 //nolint:gocritic // single-use parameter in command handler
 func insertCoin(
 	pl platforms.Platform,
 	env platforms.CmdEnv,
+	player int,
 	key string,
 ) (platforms.CmdResult, error) {
 	const maxAmount = 99
@@ -371,35 +394,93 @@ func insertCoin(
 			)
 		}
 	}
+	if amount == 0 {
+		return platforms.CmdResult{}, nil
+	}
 
-	for range amount {
-		_ = pl.KeyboardPress(key)
-		time.Sleep(100 * time.Millisecond)
+	coin := coinInserter(pl, &env, player, key)
+	ctx := env.LauncherCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i := range amount {
+		if i > 0 {
+			if err := sleepContext(ctx, coinGap); err != nil {
+				return platforms.CmdResult{}, err
+			}
+		}
+		if err := coin(ctx); err != nil {
+			return platforms.CmdResult{}, fmt.Errorf("insert coin %d of %d for player %d: %w", i+1, amount, player, err)
+		}
 	}
 
 	return platforms.CmdResult{}, nil
 }
 
+// coinInserter picks how a coin goes in: the running launcher's insert_coin
+// control, then the platform's own way, then the arcade keyboard coin key.
+// Inside a control script the launcher's control is skipped, so an
+// insert_coin control that runs input.coinpN does not call itself.
+func coinInserter(
+	pl platforms.Platform,
+	env *platforms.CmdEnv,
+	player int,
+	key string,
+) func(context.Context) error {
+	if env.Source != tokens.SourceControl {
+		if control, ok := activeLauncherControl(env, platforms.ControlInsertCoin); ok {
+			params := platforms.ControlParams{
+				Args: map[string]string{platforms.ControlArgPlayer: strconv.Itoa(player)},
+			}
+			return func(context.Context) error {
+				return runLauncherControl(pl, env, control, params)
+			}
+		}
+	}
+	if coins, ok := pl.(platforms.CoinInserter); ok {
+		return func(ctx context.Context) error {
+			return coins.InsertCoin(ctx, player)
+		}
+	}
+	return func(context.Context) error {
+		if err := pl.KeyboardPress(key); err != nil {
+			return fmt.Errorf("press coin key %s: %w", key, err)
+		}
+		return nil
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("canceled: %w", ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
+
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP1(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 1: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "5")
+	return insertCoin(pl, env, 1, "5")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP2(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 2: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "6")
+	return insertCoin(pl, env, 2, "6")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP3(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 3: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "7")
+	return insertCoin(pl, env, 3, "7")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP4(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 4: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "8")
+	return insertCoin(pl, env, 4, "8")
 }

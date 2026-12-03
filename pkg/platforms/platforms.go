@@ -22,7 +22,10 @@ package platforms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -120,12 +123,69 @@ type MediaHistoryRecorder interface {
 	SetMediaHistoryHooks(MediaHistoryHooks)
 }
 
+// GamepadTarget picks where gamepad input goes. A positive value presses
+// buttons as that player of the running game, where the platform can do that
+// without a device of its own (MiSTer with the Zaparoo Main fork).
+type GamepadTarget int
+
+const (
+	// GamepadVirtual presses buttons on the virtual gamepad, which the game
+	// sees as a controller of its own.
+	GamepadVirtual GamepadTarget = -1
+	// GamepadAuto presses buttons as player 1 where the platform can, and on
+	// the virtual gamepad otherwise or whenever the game cannot take player
+	// input, such as with a menu open.
+	GamepadAuto GamepadTarget = 0
+)
+
+// MaxGamepadPlayer is the highest player a GamepadTarget can name. MiSTer
+// Main drives six players.
+const MaxGamepadPlayer = 6
+
+// ErrInvalidGamepadPlayer reports a player argument that is neither a player
+// number nor "virtual".
+var ErrInvalidGamepadPlayer = errors.New("invalid gamepad player")
+
+// ParseGamepadTarget reads a player argument: empty for GamepadAuto,
+// "virtual" for GamepadVirtual, or a player number from 1 to
+// MaxGamepadPlayer.
+func ParseGamepadTarget(value string) (GamepadTarget, error) {
+	value = strings.TrimSpace(value)
+	switch {
+	case value == "":
+		return GamepadAuto, nil
+	case strings.EqualFold(value, zapscript.PlayerVirtual):
+		return GamepadVirtual, nil
+	}
+	player, err := strconv.Atoi(value)
+	if err != nil || player < 1 || player > MaxGamepadPlayer {
+		return GamepadAuto, fmt.Errorf("%w %q: must be 1 to %d or %q",
+			ErrInvalidGamepadPlayer, value, MaxGamepadPlayer, zapscript.PlayerVirtual)
+	}
+	return GamepadTarget(player), nil
+}
+
+var (
+	// ErrPlayerInputUnsupported reports a press for a player on a platform,
+	// or a MiSTer Main, that cannot press buttons as a player.
+	ErrPlayerInputUnsupported = errors.New("pressing buttons as a player is not supported here")
+	// ErrPlayerInputUnavailable reports a press for a player the running game
+	// cannot take right now, such as while a menu is open.
+	ErrPlayerInputUnavailable = errors.New("the game cannot take player input right now")
+	// ErrPlayerInputMenuOpen reports a press refused because the platform's
+	// own menu is open. It is never redirected to the virtual gamepad.
+	ErrPlayerInputMenuOpen = errors.New("the menu is open")
+	// ErrPlayerInputUnmapped reports a button the running game has no input
+	// for.
+	ErrPlayerInputUnmapped = errors.New("the running game has no input for this button")
+)
+
 // InputSession owns keyboard and gamepad inputs held by one durable client
 // connection. Implementations must isolate held input between sessions and
 // release all owned input when ReleaseAll is called.
 type InputSession interface {
 	KeyboardPressSequence(context.Context, []string, time.Duration) error
-	GamepadPressSequence(context.Context, []string, time.Duration) error
+	GamepadPressSequence(context.Context, GamepadTarget, []string, time.Duration) error
 	ReleaseAll() error
 }
 
@@ -198,6 +258,7 @@ const (
 	ControlPrevious    = "previous"
 	ControlToggleTray  = "toggle_tray"
 	ControlCheat       = "cheat"
+	ControlInsertCoin  = "insert_coin"
 )
 
 // ControlParams contains parameters for a control action.

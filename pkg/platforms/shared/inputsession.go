@@ -71,7 +71,7 @@ var ErrTooManyKeyboardHolds = errors.New("too many held key combinations")
 type heldInputState struct {
 	keyboardHolds map[string][]int
 	keyboard      map[int]int
-	gamepad       map[int]struct{}
+	gamepad       map[gamepadKey]struct{}
 }
 
 // keyboardHoldID names a hold by the keys it needs, whatever order the token
@@ -122,6 +122,7 @@ func (s *inputSession) KeyboardPressSequence(
 
 func (s *inputSession) GamepadPressSequence(
 	ctx context.Context,
+	target platforms.GamepadTarget,
 	args []string,
 	interKeyDelay time.Duration,
 ) error {
@@ -132,7 +133,7 @@ func (s *inputSession) GamepadPressSequence(
 		return errors.New("input session is closed")
 	}
 
-	err := s.input.gamepadPressSequenceLocked(ctx, args, interKeyDelay, s)
+	err := s.input.gamepadPressSequenceLocked(ctx, target, args, interKeyDelay, s)
 	if err == nil {
 		return nil
 	}
@@ -209,7 +210,7 @@ func (l *InputManager) ensureInputStateLocked() {
 		l.keyboardRefs = make(map[int]int)
 	}
 	if l.gamepadRefs == nil {
-		l.gamepadRefs = make(map[int]int)
+		l.gamepadRefs = make(map[gamepadKey]int)
 	}
 }
 
@@ -220,7 +221,7 @@ func (l *InputManager) sessionStateLocked(session *inputSession) *heldInputState
 		state = &heldInputState{
 			keyboardHolds: make(map[string][]int),
 			keyboard:      make(map[int]int),
-			gamepad:       make(map[int]struct{}),
+			gamepad:       make(map[gamepadKey]struct{}),
 		}
 		l.inputSessions[session] = state
 	}
@@ -262,38 +263,70 @@ func (l *InputManager) keyboardUpLocked(code int) error {
 	return nil
 }
 
-func (l *InputManager) gamepadDownLocked(code int) error {
+func (l *InputManager) gamepadDownLocked(key gamepadKey) error {
 	l.ensureInputStateLocked()
-	if l.gamepadRefs[code] > 0 {
-		l.gamepadRefs[code]++
+	if l.gamepadRefs[key] > 0 {
+		l.gamepadRefs[key]++
 		return nil
 	}
-	if l.gpd == nil {
-		return l.gamepadUnavailable()
+	if err := l.gamepadDeviceDownLocked(key); err != nil {
+		return err
 	}
-	if err := l.gpd.ButtonDown(code); err != nil {
-		return fmt.Errorf("button down %d: %w", code, err)
-	}
-	l.gamepadRefs[code] = 1
+	l.gamepadRefs[key] = 1
 	return nil
 }
 
-func (l *InputManager) gamepadUpLocked(code int) error {
-	count := l.gamepadRefs[code]
+func (l *InputManager) gamepadUpLocked(key gamepadKey) error {
+	count := l.gamepadRefs[key]
 	if count == 0 {
 		return nil
 	}
 	if count > 1 {
-		l.gamepadRefs[code] = count - 1
+		l.gamepadRefs[key] = count - 1
+		return nil
+	}
+	if err := l.gamepadDeviceUpLocked(key); err != nil {
+		return err
+	}
+	delete(l.gamepadRefs, key)
+	return nil
+}
+
+func (l *InputManager) gamepadDeviceDownLocked(key gamepadKey) error {
+	if key.player > 0 {
+		if l.PlayerGamepad == nil {
+			return fmt.Errorf("player %d: %w", key.player, platforms.ErrPlayerInputUnsupported)
+		}
+		if err := l.PlayerGamepad.ButtonDown(key.player, key.code); err != nil {
+			return fmt.Errorf("player %d button down %d: %w", key.player, key.code, err)
+		}
 		return nil
 	}
 	if l.gpd == nil {
 		return l.gamepadUnavailable()
 	}
-	if err := l.gpd.ButtonUp(code); err != nil {
-		return fmt.Errorf("button up %d: %w", code, err)
+	if err := l.gpd.ButtonDown(key.code); err != nil {
+		return fmt.Errorf("button down %d: %w", key.code, err)
 	}
-	delete(l.gamepadRefs, code)
+	return nil
+}
+
+func (l *InputManager) gamepadDeviceUpLocked(key gamepadKey) error {
+	if key.player > 0 {
+		if l.PlayerGamepad == nil {
+			return fmt.Errorf("player %d: %w", key.player, platforms.ErrPlayerInputUnsupported)
+		}
+		if err := l.PlayerGamepad.ButtonUp(key.player, key.code); err != nil {
+			return fmt.Errorf("player %d button up %d: %w", key.player, key.code, err)
+		}
+		return nil
+	}
+	if l.gpd == nil {
+		return l.gamepadUnavailable()
+	}
+	if err := l.gpd.ButtonUp(key.code); err != nil {
+		return fmt.Errorf("button up %d: %w", key.code, err)
+	}
 	return nil
 }
 
@@ -366,22 +399,36 @@ func (l *InputManager) sessionKeyboardCodeUpLocked(state *heldInputState, code i
 	return nil
 }
 
-func (l *InputManager) sessionGamepadDownLocked(session *inputSession, code int) error {
+func (l *InputManager) sessionGamepadDownLocked(
+	session *inputSession,
+	target platforms.GamepadTarget,
+	code int,
+) error {
 	if session.closed {
 		return errors.New("input session is closed")
 	}
 	state := l.sessionStateLocked(session)
-	if _, ok := state.gamepad[code]; ok {
+	if _, ok := heldGamepadKey(state.gamepad, target, code); ok {
 		return nil
 	}
-	if err := l.gamepadDownLocked(code); err != nil {
+	key, pressed, err := l.gamepadTargetDownLocked(target, code)
+	if err != nil {
+		l.removeEmptySessionStateLocked(session, state)
 		return err
 	}
-	state.gamepad[code] = struct{}{}
+	if pressed {
+		state.gamepad[key] = struct{}{}
+	} else {
+		l.removeEmptySessionStateLocked(session, state)
+	}
 	return nil
 }
 
-func (l *InputManager) sessionGamepadUpLocked(session *inputSession, code int) error {
+func (l *InputManager) sessionGamepadUpLocked(
+	session *inputSession,
+	target platforms.GamepadTarget,
+	code int,
+) error {
 	if session.closed {
 		return errors.New("input session is closed")
 	}
@@ -389,13 +436,14 @@ func (l *InputManager) sessionGamepadUpLocked(session *inputSession, code int) e
 	if !ok {
 		return nil
 	}
-	if _, ok := state.gamepad[code]; !ok {
+	key, ok := heldGamepadKey(state.gamepad, target, code)
+	if !ok {
 		return nil
 	}
-	if err := l.gamepadUpLocked(code); err != nil {
+	if err := l.gamepadUpLocked(key); err != nil {
 		return err
 	}
-	delete(state.gamepad, code)
+	delete(state.gamepad, key)
 	l.removeEmptySessionStateLocked(session, state)
 	return nil
 }
@@ -421,12 +469,12 @@ func (l *InputManager) releaseInputSessionLocked(session *inputSession) error {
 		}
 		delete(state.keyboard, code)
 	}
-	for code := range state.gamepad {
-		if err := l.gamepadUpLocked(code); err != nil {
+	for key := range state.gamepad {
+		if err := l.gamepadUpLocked(key); err != nil {
 			cleanupErr = errors.Join(cleanupErr, err)
 			continue
 		}
-		delete(state.gamepad, code)
+		delete(state.gamepad, key)
 	}
 	l.removeEmptySessionStateLocked(session, state)
 	return cleanupErr
@@ -450,16 +498,20 @@ func (l *InputManager) keyboardLocalUp(held map[int]int, code int) error {
 	return l.keyboardLocalUpLocked(held, code)
 }
 
-func (l *InputManager) gamepadLocalDown(held map[int]int, code int) error {
+func (l *InputManager) gamepadLocalDown(
+	held map[gamepadKey]int,
+	target platforms.GamepadTarget,
+	code int,
+) (gamepadKey, bool, error) {
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()
-	return l.gamepadLocalDownLocked(held, code)
+	return l.gamepadLocalDownLocked(held, target, code)
 }
 
-func (l *InputManager) gamepadLocalUp(held map[int]int, code int) error {
+func (l *InputManager) gamepadLocalUp(held map[gamepadKey]int, key gamepadKey) error {
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()
-	return l.gamepadLocalUpLocked(held, code)
+	return l.gamepadLocalUpLocked(held, key)
 }
 
 func (l *InputManager) releaseKeyboardLocals(held map[int]int) error {
@@ -468,7 +520,7 @@ func (l *InputManager) releaseKeyboardLocals(held map[int]int) error {
 	return l.releaseKeyboardLocalsLocked(held)
 }
 
-func (l *InputManager) releaseGamepadLocals(held map[int]int) error {
+func (l *InputManager) releaseGamepadLocals(held map[gamepadKey]int) error {
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()
 	return l.releaseGamepadLocalsLocked(held)
@@ -486,16 +538,16 @@ func (l *InputManager) sessionKeyboardUp(session *inputSession, codes []int) err
 	return l.sessionKeyboardUpLocked(session, codes)
 }
 
-func (l *InputManager) sessionGamepadDown(session *inputSession, code int) error {
+func (l *InputManager) sessionGamepadDown(session *inputSession, target platforms.GamepadTarget, code int) error {
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()
-	return l.sessionGamepadDownLocked(session, code)
+	return l.sessionGamepadDownLocked(session, target, code)
 }
 
-func (l *InputManager) sessionGamepadUp(session *inputSession, code int) error {
+func (l *InputManager) sessionGamepadUp(session *inputSession, target platforms.GamepadTarget, code int) error {
 	l.inputMu.Lock()
 	defer l.inputMu.Unlock()
-	return l.sessionGamepadUpLocked(session, code)
+	return l.sessionGamepadUpLocked(session, target, code)
 }
 
 func (l *InputManager) keyboardDeviceEnabled() bool {
@@ -533,25 +585,33 @@ func (l *InputManager) keyboardLocalUpLocked(held map[int]int, code int) error {
 	return nil
 }
 
-func (l *InputManager) gamepadLocalDownLocked(held map[int]int, code int) error {
-	if err := l.gamepadDownLocked(code); err != nil {
-		return err
+// gamepadLocalDownLocked presses code on target for the length of one
+// request. pressed is false when nothing was pressed, so there is nothing to
+// release.
+func (l *InputManager) gamepadLocalDownLocked(
+	held map[gamepadKey]int,
+	target platforms.GamepadTarget,
+	code int,
+) (key gamepadKey, pressed bool, err error) {
+	key, pressed, err = l.gamepadTargetDownLocked(target, code)
+	if err != nil || !pressed {
+		return gamepadKey{}, false, err
 	}
-	held[code]++
-	return nil
+	held[key]++
+	return key, true, nil
 }
 
-func (l *InputManager) gamepadLocalUpLocked(held map[int]int, code int) error {
-	if held[code] == 0 {
+func (l *InputManager) gamepadLocalUpLocked(held map[gamepadKey]int, key gamepadKey) error {
+	if held[key] == 0 {
 		return nil
 	}
-	if err := l.gamepadUpLocked(code); err != nil {
+	if err := l.gamepadUpLocked(key); err != nil {
 		return err
 	}
-	if held[code] == 1 {
-		delete(held, code)
+	if held[key] == 1 {
+		delete(held, key)
 	} else {
-		held[code]--
+		held[key]--
 	}
 	return nil
 }
@@ -569,11 +629,11 @@ func (l *InputManager) releaseKeyboardLocalsLocked(held map[int]int) error {
 	return cleanupErr
 }
 
-func (l *InputManager) releaseGamepadLocalsLocked(held map[int]int) error {
+func (l *InputManager) releaseGamepadLocalsLocked(held map[gamepadKey]int) error {
 	var cleanupErr error
-	for code, count := range held {
+	for key, count := range held {
 		for range count {
-			if err := l.gamepadUpLocked(code); err != nil {
+			if err := l.gamepadUpLocked(key); err != nil {
 				cleanupErr = errors.Join(cleanupErr, err)
 				break
 			}
@@ -630,25 +690,29 @@ func (l *InputManager) pressKeyboardToken(arg string) (retErr error) {
 func (l *InputManager) pressGamepadToken(name string) (retErr error) {
 	l.sequenceMu.Lock()
 	defer l.sequenceMu.Unlock()
-	if !l.gamepadDeviceEnabled() {
-		return l.gamepadUnavailable()
+	if err := l.gamepadTargetReady(platforms.GamepadAuto); err != nil {
+		return err
 	}
 	code, ok := gamepadmap.ToGamepadCode(name)
 	if !ok {
 		return fmt.Errorf("unknown button: %s", name)
 	}
 
-	held := make(map[int]int)
+	held := make(map[gamepadKey]int)
 	defer func() {
 		retErr = errors.Join(retErr, l.releaseGamepadLocals(held))
 	}()
-	if err := l.gamepadLocalDown(held, code); err != nil {
+	key, pressed, err := l.gamepadLocalDown(held, platforms.GamepadAuto, code)
+	if err != nil {
 		return fmt.Errorf("failed to press gamepad button %s: %w", name, err)
+	}
+	if !pressed {
+		return nil
 	}
 	if err := sleepInputContext(context.Background(), l.gamepadDelay); err != nil {
 		return fmt.Errorf("failed to press gamepad button %s: %w", name, err)
 	}
-	if err := l.gamepadLocalUp(held, code); err != nil {
+	if err := l.gamepadLocalUp(held, key); err != nil {
 		return fmt.Errorf("failed to press gamepad button %s: %w", name, err)
 	}
 	return nil
@@ -660,10 +724,14 @@ func (l *InputManager) pressKeyboardSequence(args []string, interKeyDelay time.D
 	return l.keyboardPressSequenceLocked(context.Background(), args, interKeyDelay, nil)
 }
 
-func (l *InputManager) pressGamepadSequence(args []string, interKeyDelay time.Duration) error {
+func (l *InputManager) pressGamepadSequence(
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
 	l.sequenceMu.Lock()
 	defer l.sequenceMu.Unlock()
-	return l.gamepadPressSequenceLocked(context.Background(), args, interKeyDelay, nil)
+	return l.gamepadPressSequenceLocked(context.Background(), target, args, interKeyDelay, nil)
 }
 
 func (l *InputManager) keyboardPressSequenceLocked(
@@ -838,38 +906,58 @@ func (l *InputManager) keyboardPressSequenceLocked(
 
 func (l *InputManager) gamepadPressSequenceLocked(
 	ctx context.Context,
+	target platforms.GamepadTarget,
 	args []string,
 	interKeyDelay time.Duration,
 	session *inputSession,
 ) (retErr error) {
-	if !l.gamepadDeviceEnabled() {
-		return l.gamepadUnavailable()
+	if err := l.gamepadTargetReady(target); err != nil {
+		return err
 	}
 	if interKeyDelay == 0 {
 		interKeyDelay = DefaultInterKeyDelay
 	}
 
-	localHeld := make(map[int]int)
+	localHeld := make(map[gamepadKey]int)
 	defer func() {
 		retErr = errors.Join(retErr, l.releaseGamepadLocals(localHeld))
 	}()
-	localDown := func(code int) error {
-		return l.gamepadLocalDown(localHeld, code)
-	}
-	localUp := func(code int) error {
-		return l.gamepadLocalUp(localHeld, code)
+	// tap presses code, holds it for hold and releases it. A button the
+	// running game has no input for is skipped, keeping the timing.
+	tap := func(code int, hold time.Duration) (string, error) {
+		key, pressed, err := l.gamepadLocalDown(localHeld, target, code)
+		if err != nil {
+			return "down", err
+		}
+		if err := sleepInputContext(ctx, hold); err != nil {
+			return "hold", err
+		}
+		if !pressed {
+			return "", nil
+		}
+		if err := l.gamepadLocalUp(localHeld, key); err != nil {
+			return "up", err
+		}
+		return "", nil
 	}
 	persistentDown := func(code int) error {
 		if session == nil {
-			return localDown(code)
+			_, _, err := l.gamepadLocalDown(localHeld, target, code)
+			return err
 		}
-		return l.sessionGamepadDown(session, code)
+		return l.sessionGamepadDown(session, target, code)
 	}
 	persistentUp := func(code int) error {
 		if session == nil {
-			return localUp(code)
+			l.inputMu.Lock()
+			defer l.inputMu.Unlock()
+			key, ok := heldGamepadKey(heldKeys(localHeld), target, code)
+			if !ok {
+				return nil
+			}
+			return l.gamepadLocalUpLocked(localHeld, key)
 		}
-		return l.sessionGamepadUp(session, code)
+		return l.sessionGamepadUp(session, target, code)
 	}
 
 	for _, token := range args {
@@ -912,14 +1000,11 @@ func (l *InputManager) gamepadPressSequenceLocked(
 							return fmt.Errorf("invalid hold duration in %q: %w", token, err)
 						}
 					}
-					if err := localDown(code); err != nil {
-						return fmt.Errorf("token %q button down: %w", token, err)
-					}
-					if err := sleepInputContext(ctx, holdDuration); err != nil {
-						return fmt.Errorf("token %q hold: %w", token, err)
-					}
-					if err := localUp(code); err != nil {
-						return fmt.Errorf("token %q button up: %w", token, err)
+					if step, err := tap(code, holdDuration); err != nil {
+						if step == "hold" {
+							return fmt.Errorf("token %q hold: %w", token, err)
+						}
+						return fmt.Errorf("token %q button %s: %w", token, step, err)
 					}
 				}
 			}
@@ -933,14 +1018,15 @@ func (l *InputManager) gamepadPressSequenceLocked(
 		if !ok {
 			return fmt.Errorf("unknown button: %s", token)
 		}
-		if err := localDown(code); err != nil {
-			return fmt.Errorf("failed to press gamepad button %s: %w", token, err)
-		}
-		if err := sleepInputContext(ctx, l.gamepadDelay); err != nil {
-			return fmt.Errorf("press gamepad button %s: %w", token, err)
-		}
-		if err := localUp(code); err != nil {
-			return fmt.Errorf("failed to release gamepad button %s: %w", token, err)
+		if step, err := tap(code, l.gamepadDelay); err != nil {
+			switch step {
+			case "down":
+				return fmt.Errorf("failed to press gamepad button %s: %w", token, err)
+			case "up":
+				return fmt.Errorf("failed to release gamepad button %s: %w", token, err)
+			default:
+				return fmt.Errorf("press gamepad button %s: %w", token, err)
+			}
 		}
 		if err := sleepInputContext(ctx, interKeyDelay); err != nil {
 			return fmt.Errorf("inter-button delay: %w", err)
@@ -967,14 +1053,14 @@ func (l *InputManager) closeInputDevices() {
 		}
 		delete(l.keyboardRefs, code)
 	}
-	for code := range l.gamepadRefs {
-		if l.gpd != nil {
-			if err := l.gpd.ButtonUp(code); err != nil {
-				log.Warn().Err(err).Int("button_code", code).
+	for key := range l.gamepadRefs {
+		if key.player > 0 || l.gpd != nil {
+			if err := l.gamepadDeviceUpLocked(key); err != nil {
+				log.Warn().Err(err).Int("button_code", key.code).Int("player", key.player).
 					Msg("error releasing gamepad button during device shutdown")
 			}
 		}
-		delete(l.gamepadRefs, code)
+		delete(l.gamepadRefs, key)
 	}
 	clear(l.inputSessions)
 
@@ -990,4 +1076,12 @@ func (l *InputManager) closeInputDevices() {
 		}
 		l.gpd = nil
 	}
+}
+
+func heldKeys(held map[gamepadKey]int) map[gamepadKey]struct{} {
+	keys := make(map[gamepadKey]struct{}, len(held))
+	for key := range held {
+		keys[key] = struct{}{}
+	}
+	return keys
 }

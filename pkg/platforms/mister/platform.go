@@ -143,6 +143,7 @@ type Platform struct {
 	coreLoads    coreLoadStops
 	lastLauncher platforms.Launcher
 	shared.InputManager
+	playerInput      *mainPlayerInput
 	arcadeCardLaunch arcadeCardLaunchCache
 	stopIntent       platforms.StopIntent
 	processMu        syncutil.RWMutex
@@ -163,6 +164,8 @@ func NewPlatform() *Platform {
 		launchSystemCore: mgls.LaunchCore,
 	}
 	p.consoleManager = newConsoleManager(p)
+	p.playerInput = newMainPlayerInput(p.fs)
+	p.PlayerGamepad = p.playerInput
 	p.profileData = newProfileDataManager(p.fs)
 	p.battery = newBatteryBoard()
 	return p
@@ -245,6 +248,12 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 
 	if err := p.InitDevices(cfg, true); err != nil {
 		return fmt.Errorf("failed to initialize input devices: %w", err)
+	}
+	// A previous Core run may have exited with a player button pressed.
+	if p.playerInput.Available() {
+		if err := p.playerInput.ReleaseAll(); err != nil {
+			log.Warn().Err(err).Msg("failed to release player input")
+		}
 	}
 
 	p.cmdMappings = map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error){
@@ -833,6 +842,13 @@ func (p *Platform) clearTrackedActiveGame() {
 	if p.setActiveMedia != nil {
 		p.setActiveMedia(nil)
 	}
+}
+
+// InsertCoin inserts a coin for player in the running core. It is the
+// insert_coin control of every core launcher, and what input.coinpN uses when
+// the running launcher defines no insert_coin control of its own.
+func (p *Platform) InsertCoin(ctx context.Context, player int) error {
+	return insertCoin(ctx, p.playerInput, p.KeyboardPress, player)
 }
 
 // KeyboardPressSequence primes Main's virtual keyboard when a core has loaded

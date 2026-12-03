@@ -117,6 +117,17 @@ func (c *coreControls) controls() map[string]platforms.Control {
 			Available: func() bool { return c.main.supports(mainCommandSave) },
 		}
 	}
+	if coins, ok := c.pl.(platforms.CoinInserter); ok {
+		controls[platforms.ControlInsertCoin] = platforms.Control{
+			Func: func(ctx context.Context, _ *config.Instance, params platforms.ControlParams) error {
+				player, err := platforms.PlayerArg(params, platforms.MaxGamepadPlayer)
+				if err != nil {
+					return fmt.Errorf("insert coin: %w", err)
+				}
+				return coins.InsertCoin(ctx, player)
+			},
+		}
+	}
 	return controls
 }
 

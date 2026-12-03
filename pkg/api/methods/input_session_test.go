@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +42,7 @@ type recordingInputSession struct {
 	gamepadArgs   []string
 	keyboardDelay time.Duration
 	gamepadDelay  time.Duration
+	gamepadTarget platforms.GamepadTarget
 	released      bool
 }
 
@@ -56,9 +58,11 @@ func (s *recordingInputSession) KeyboardPressSequence(
 
 func (s *recordingInputSession) GamepadPressSequence(
 	_ context.Context,
+	target platforms.GamepadTarget,
 	args []string,
 	delay time.Duration,
 ) error {
+	s.gamepadTarget = target
 	s.gamepadArgs = append([]string(nil), args...)
 	s.gamepadDelay = delay
 	return s.gamepadErr
@@ -171,6 +175,84 @@ func TestHandleInputGamepad_RejectsPersistentInputWithoutSession(t *testing.T) {
 	_, err := HandleInputGamepad(env)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires a supported WebSocket session")
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+}
+
+func TestHandleInputGamepad_Player(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		params string
+		want   platforms.GamepadTarget
+	}{
+		{name: "default", params: `{"buttons":"a"}`, want: platforms.GamepadAuto},
+		{name: "number", params: `{"buttons":"a","player":2}`, want: 2},
+		{name: "string", params: `{"buttons":"a","player":"6"}`, want: 6},
+		{name: "virtual", params: `{"buttons":"a","player":"Virtual"}`, want: platforms.GamepadVirtual},
+		{name: "null", params: `{"buttons":"a","player":null}`, want: platforms.GamepadAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			session := &recordingInputSession{gamepadTarget: -99}
+			env := requests.RequestEnv{
+				Context:      t.Context(),
+				InputSession: session,
+				Params:       json.RawMessage(tc.params),
+				IsLocal:      true,
+			}
+
+			_, err := HandleInputGamepad(env)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, session.gamepadTarget)
+		})
+	}
+}
+
+func TestHandleInputGamepad_InvalidPlayerIsClientError(t *testing.T) {
+	t.Parallel()
+
+	for _, params := range []string{
+		`{"buttons":"a","player":0}`,
+		`{"buttons":"a","player":7}`,
+		`{"buttons":"a","player":1.5}`,
+		`{"buttons":"a","player":"two"}`,
+		`{"buttons":"a","player":true}`,
+	} {
+		t.Run(params, func(t *testing.T) {
+			t.Parallel()
+
+			session := &recordingInputSession{}
+			env := requests.RequestEnv{
+				Context:      t.Context(),
+				InputSession: session,
+				Params:       json.RawMessage(params),
+				IsLocal:      true,
+			}
+
+			_, err := HandleInputGamepad(env)
+			var clientErr *models.ClientError
+			require.ErrorAs(t, err, &clientErr)
+			assert.Nil(t, session.gamepadArgs, "nothing is pressed")
+		})
+	}
+}
+
+func TestHandleInputGamepad_UnsupportedPlayerIsClientError(t *testing.T) {
+	t.Parallel()
+
+	session := &recordingInputSession{gamepadErr: platforms.ErrPlayerInputUnsupported}
+	env := requests.RequestEnv{
+		Context:      t.Context(),
+		InputSession: session,
+		Params:       json.RawMessage(`{"buttons":"a","player":2}`),
+		IsLocal:      true,
+	}
+
+	_, err := HandleInputGamepad(env)
+	require.ErrorIs(t, err, platforms.ErrPlayerInputUnsupported)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
 }

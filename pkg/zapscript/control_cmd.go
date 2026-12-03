@@ -102,25 +102,7 @@ func cmdControl(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResul
 		cancelStop = env.RecordStop(apimodels.MediaStopReasonStopped)
 	}
 
-	switch {
-	case control.Func != nil:
-		ctx := env.LauncherCtx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		err = control.Func(ctx, env.Cfg, platforms.ControlParams{Args: args})
-	case control.Script != "":
-		ctx := env.ServiceCtx
-		if ctx == nil {
-			ctx = env.LauncherCtx
-		}
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		err = RunControlScript(ctx, pl, env.Cfg, env.Database, control.Script, env.ExprEnv)
-	default:
-		err = fmt.Errorf("control %q has no implementation", action)
-	}
+	err = runLauncherControl(pl, &env, control, platforms.ControlParams{Args: args})
 	if err != nil {
 		cancelStop()
 		return platforms.CmdResult{}, fmt.Errorf("control action %q failed: %w", action, err)
@@ -203,4 +185,56 @@ func controlArgs(env *platforms.CmdEnv, launcherID, slot string, routed bool) ma
 		return nil
 	}
 	return args
+}
+
+// activeLauncherControl returns the running launcher's control for action, if
+// it has one it can perform now.
+func activeLauncherControl(env *platforms.CmdEnv, action string) (platforms.Control, bool) {
+	if env.LauncherCache == nil {
+		return platforms.Control{}, false
+	}
+	launcherID, err := controlLauncherID(env, mediaslot.Primary)
+	if err != nil {
+		return platforms.Control{}, false
+	}
+	launcher := env.LauncherCache.GetLauncherByID(launcherID)
+	if launcher == nil {
+		return platforms.Control{}, false
+	}
+	control, ok := launcher.Controls[action]
+	if !ok || (control.Available != nil && !control.Available()) {
+		return platforms.Control{}, false
+	}
+	return control, true
+}
+
+// runLauncherControl performs a launcher control. A function control runs
+// under the launcher's context; a script control runs under the service's,
+// since it may stop the launcher, and takes no arguments.
+func runLauncherControl(
+	pl platforms.Platform,
+	env *platforms.CmdEnv,
+	control platforms.Control,
+	params platforms.ControlParams,
+) error {
+	switch {
+	case control.Func != nil:
+		ctx := env.LauncherCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		//nolint:wrapcheck // callers wrap the error with the control's name
+		return control.Func(ctx, env.Cfg, params)
+	case control.Script != "":
+		ctx := env.ServiceCtx
+		if ctx == nil {
+			ctx = env.LauncherCtx
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return RunControlScript(ctx, pl, env.Cfg, env.Database, control.Script, env.ExprEnv)
+	default:
+		return errors.New("control has no implementation")
+	}
 }

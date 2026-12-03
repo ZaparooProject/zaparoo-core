@@ -7757,13 +7757,16 @@ Returns `null` on success.
 
 Press gamepad buttons using the ZapScript input macro format.
 
+On MiSTer with a Zaparoo Main build that supports player input, buttons are pressed as one of the running core's players, alongside that player's own controller, so no player slot is taken. By default that is player 1. Elsewhere, or when no core is taking input, buttons go to Core's virtual gamepad as before. While the MiSTer menu is open over a running core, or when Main does not answer, such as while it loads a core, the press is an error; use `"virtual"` to drive the menu. `{menu}` always goes to the virtual gamepad. With the default player, a button the running core has no input for is skipped; with an explicit player it is an error.
+
 #### Parameters
 
 An object:
 
-| Key     | Type   | Required | Description                                                                                                                                                  |
-| :------ | :----- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| buttons | string | Yes      | Input macro string. Each character is a button press, `{...}` for named buttons (e.g. `{up}`, `{start}`, `{l1}`). WebSocket requests may use `{press:button}` and `{release:button}` to hold a button across requests. |
+| Key     | Type             | Required | Description                                                                                                                                                  |
+| :------ | :--------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| buttons | string           | Yes      | Input macro string. Each character is a button press, `{...}` for named buttons (e.g. `{up}`, `{start}`, `{l1}`). WebSocket requests may use `{press:button}` and `{release:button}` to hold a button across requests. |
+| player  | number or string | No       | The player to press as, `1` to `6`, or `"virtual"` for the virtual gamepad. A player number is an error where buttons cannot be pressed as a player. Omitted, buttons are pressed as player 1 where possible and on the virtual gamepad otherwise, except that an open MiSTer menu or an unanswered press is an error. |
 
 #### Result
 
