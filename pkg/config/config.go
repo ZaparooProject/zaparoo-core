@@ -49,11 +49,14 @@ func writeConfigAtomically(fs afero.Fs, path string, data []byte) error {
 }
 
 const (
-	SchemaVersion       = 1
-	CfgEnv              = "ZAPAROO_CFG"
-	AppEnv              = "ZAPAROO_APP"
-	ScanModeTap         = "tap"
-	ScanModeHold        = "hold"
+	SchemaVersion = 1
+	CfgEnv        = "ZAPAROO_CFG"
+	AppEnv        = "ZAPAROO_APP"
+	ScanModeTap   = "tap"
+	ScanModeHold  = "hold"
+	// ScanModeTrack is for [[readers.connect]] entries only: a card on the
+	// reader is recorded and reported, and nothing runs.
+	ScanModeTrack       = "track"
 	UpdateChannelStable = "stable"
 	UpdateChannelBeta   = "beta"
 )

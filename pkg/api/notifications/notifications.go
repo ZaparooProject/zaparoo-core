@@ -36,6 +36,7 @@ var criticalNotifications = map[string]bool{
 	models.NotificationTokensStagedReady:   true,
 	models.NotificationReadersConnected:    true,
 	models.NotificationReadersDisconnected: true,
+	models.NotificationReadersTokens:       true,
 	models.NotificationStarted:             true,
 	models.NotificationStopped:             true,
 }
@@ -120,8 +121,17 @@ func TokensStagedReady(ns chan<- models.Notification, payload models.TokenRespon
 	sendNotification(ns, models.NotificationTokensStagedReady, payload)
 }
 
-func TokensRemoved(ns chan<- models.Notification) {
-	sendNotification(ns, models.NotificationTokensRemoved, nil)
+// TokensRemoved reports that the active card was removed. payload is the
+// card that was removed.
+//
+//nolint:gocritic // single-use parameter in notification
+func TokensRemoved(ns chan<- models.Notification, payload models.TokenResponse) {
+	sendNotification(ns, models.NotificationTokensRemoved, payload)
+}
+
+// ReadersTokens reports the card now on a reader, or that it is empty.
+func ReadersTokens(ns chan<- models.Notification, payload models.ReaderTokenParams) {
+	sendNotification(ns, models.NotificationReadersTokens, payload)
 }
 
 // TokensModifiers reports the full set of armed launch modifiers.

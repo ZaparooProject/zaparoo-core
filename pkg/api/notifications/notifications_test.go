@@ -83,11 +83,11 @@ func TestSendNotification_NilPayload(t *testing.T) {
 
 	ns := make(chan models.Notification, 1)
 
-	TokensRemoved(ns)
+	MediaHistoryChanged(ns)
 
 	select {
 	case notification := <-ns:
-		assert.Equal(t, models.NotificationTokensRemoved, notification.Method)
+		assert.Equal(t, models.NotificationMediaHistoryChanged, notification.Method)
 		assert.Nil(t, notification.Params)
 	case <-time.After(testTimeout):
 		t.Fatal("expected notification was not sent")

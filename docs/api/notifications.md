@@ -28,11 +28,22 @@ A connected reader was disconnected from the server.
 | driver    | string  | Yes      | Driver type for the reader.          |
 | path      | string  | Yes      | System path or identifier of reader. |
 
+### readers.tokens
+
+The card resting on a reader changed: a card was placed on it, swapped for another or lifted off, or the reader was disconnected with a card on it. Sent for readers that report removal, in every scan mode, including [track](../scan-behavior.md#track-mode) readers whose cards never become the active token. Reading the same card again sends nothing. Use the `readers` method for the card on each reader now.
+
+#### Response
+
+| Key      | Type   | Required | Description                                                                 |
+| :------- | :----- | :------- | :-------------------------------------------------------------------------- |
+| readerId | string | Yes      | ID of the reader.                                                           |
+| token    | object | No       | The card now on the reader, in the shape of `tokens.added`. Absent when the reader is empty. Token contents are redacted as in the `tokens` method. |
+
 ## Tokens
 
 ### tokens.added
 
-A token was detected by a connected reader.
+A token was detected by a connected reader. Token contents are redacted as in the `tokens` method.
 
 #### Response
 
@@ -78,11 +89,11 @@ A staged token's delay period has expired and is now ready for confirmation. Sen
 
 ### tokens.removed
 
-The active token, the last one scanned, was removed from its reader, or that reader failed. Lifting a card off a different reader does not send it: the active token is still resting on its own reader. Use the `tokens` method for every card on a reader.
+The active token, the last one scanned, was removed from its reader, or that reader failed. Lifting a card off a different reader does not send it: the active token is still resting on its own reader. Use the `tokens` method for every card on a reader. A card on a [track](../scan-behavior.md#track-mode) reader is never the active token, so placing or lifting one sends `readers.tokens` instead.
 
 #### Response
 
-Returns `null`.
+The token that was active, in the shape of `tokens.added`, including the `readerId` of the reader it was on. Older versions sent `null`.
 
 ### cards.arcade
 

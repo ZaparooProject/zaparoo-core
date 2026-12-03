@@ -179,7 +179,8 @@ scan_mode = "hold"
       `[readers.drivers.PN532]` configures the `pn532` driver, and a connect
       entry with `driver = "PN532"` opens.
 - [ ] `settings.update` rejects a `scanMode` that is neither `tap` nor `hold`,
-      and stores any accepted spelling canonically.
+      or `track` on a `readersConnect` entry, and stores any accepted spelling
+      canonically.
 
 ### Two readers at once
 
@@ -192,6 +193,81 @@ decides what another reader's report means.
       again, does not stop the first reader's removal from exiting its media.
 - [ ] The same card presented to both readers is two presences: removing it
       from one does not clear the other.
+
+### Track mode
+
+A reader in track mode only records which card rests on it. It suits a slot
+that holds a card for a long time, such as the cartridge slots of a cabinet:
+placing a card picks a game, and a playlist decides when it plays. Only a
+`[[readers.connect]]` entry can set it; `readers.scan.mode` and
+`[readers.drivers.<id>]` keep to `tap` and `hold`.
+
+An optional `name` on a `[[readers.connect]]` entry labels the reader, so a
+`readers://` playlist can list it. Reader IDs are built from the reader's
+path, so a name also keeps a slot's place when a reader is plugged into
+another port. Names hold letters, digits, `-`, `_` and `.`, and must differ
+regardless of case.
+
+```toml
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB0"
+scan_mode = "track"
+name = "slot1"
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+name = "slot2"
+```
+
+- [ ] Placing a card on a track reader runs nothing: no ZapScript, no
+      `on_scan` or `on_remove` hook, no launch guard, no history and no
+      `tokens.added`. It does not count as activity for an idle playlist.
+- [ ] A track card is never the active token, so lifting it never exits
+      media, whatever another reader is holding.
+- [ ] Placing, swapping and lifting a card sends `readers.tokens`. The
+      `readers` method reports the card on each reader, and the `tokens`
+      method lists it with every other card resting on a reader.
+- [ ] A pending write still writes the card placed on a track reader, and
+      a card written while it rests on one is reported with its new contents
+      at once, without lifting it.
+
+### Readers playlists
+
+A playlist source of `readers://` followed by reader names or reader IDs,
+separated by commas, lists the games on the cards resting on those readers:
+
+```
+**playlist.play:readers://slot1,slot2,slot3?idle=90
+```
+
+The items are the card contents in the order the readers are listed. An
+empty reader, a reader that is not connected and a blank card are skipped,
+and a card whose contents another listed reader already holds is listed once,
+at its first reader. The source works wherever a playlist source does,
+including `playlist.load`, `playlist.open` and `launch.random`. The listed
+readers can be in any mode; track mode keeps placing a card from launching
+it. Items run with the trust of whoever opened the playlist.
+
+While the playlist is open it follows the cards on its readers:
+
+- [ ] Placing, swapping or lifting a card updates the items in place without
+      launching anything, and keeps the current item where it is in the list.
+- [ ] Lifting the card of the game that is running does not stop it through
+      the playlist. The playlist moves on to the next card still in place. A
+      listed reader in hold mode still stops the game its own card started,
+      as hold mode does anywhere.
+- [ ] With every reader empty the playlist stays open with no items, and the
+      next card placed fills it again.
+- [ ] A playlist opened with every reader empty waits: it is armed when it
+      has `idle=`, and paused otherwise.
+
+Updating the playlist never stops a game. Use track mode for the listed
+readers so lifting a card stops nothing at all. A client that wants a lifted
+card to stop its game can watch `readers.tokens` with `media.started` and
+`playlists.changed`, and run `**stop` itself.
 
 ---
 

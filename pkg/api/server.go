@@ -536,7 +536,7 @@ func NewMethodMap() *MethodMap {
 				env.Params,
 				env.State.ListReaders(),
 				&ls,
-				env.State.SetWroteToken,
+				func(t *tokens.Token) { methods.RecordWrittenToken(env.Config, env.State, t) },
 				func(readerID string, active bool) { env.State.SetReaderWriteActive(active, readerID) },
 			)
 		},

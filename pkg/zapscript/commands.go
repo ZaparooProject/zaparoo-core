@@ -77,6 +77,7 @@ type RunCommandOptions struct {
 	RefreshOwnedDeck   func(ctx context.Context, deckID string)
 	BackgroundMedia    func() *apimodels.ActiveMedia
 	ActiveMedia        func() *apimodels.ActiveMedia
+	ReaderCardText     func(reader string) (string, bool)
 	Library            platforms.MediaLibrary
 	PlaylistMemory     platforms.PlaylistMemory
 	// ScanCtx ends when a newer scan supersedes the one running this
@@ -892,6 +893,7 @@ func RunCommand(
 		RefreshOwnedDeck:   opts.RefreshOwnedDeck,
 		BackgroundMedia:    opts.BackgroundMedia,
 		ActiveMedia:        opts.ActiveMedia,
+		ReaderCardText:     opts.ReaderCardText,
 		Library:            opts.Library,
 		PlaylistMemory:     opts.PlaylistMemory,
 		CardMemory:         opts.CardMemory,

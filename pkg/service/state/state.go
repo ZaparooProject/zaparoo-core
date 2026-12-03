@@ -91,6 +91,7 @@ type State struct {
 	beforeExitHook         func()
 	launchModifiers        []LaunchModifier
 	readerTokens           map[string]tokens.Token
+	tokenRedactor          TokenRedactor
 	pendingWrite           *PendingWrite
 	backupCoordinator      *backupcoordinator.Coordinator
 	launcherManager        *LauncherManager
@@ -214,29 +215,41 @@ func (s *State) SetActiveCard(card tokens.Token) { //nolint:gocritic // single-u
 		return
 	}
 
+	previous := s.activeToken
 	s.activeToken = card
 
 	// Prepare notification payload inside lock, send outside
-	var payload *models.TokenResponse
-	if !s.activeToken.ScanTime.IsZero() {
+	added := !s.activeToken.ScanTime.IsZero()
+	if added {
 		s.lastScanned = card
-		payload = &models.TokenResponse{
-			Type:     card.Type,
-			UID:      card.UID,
-			Text:     card.Text,
-			Data:     card.Data,
-			ScanTime: card.ScanTime,
-			Traits:   card.ReaderTraits,
-		}
 	}
+	redact := s.tokenRedactor
 
 	s.mu.Unlock()
 
 	// Send notification outside lock to prevent deadlock
-	if payload != nil {
-		notifications.TokensAdded(s.Notifications, *payload)
+	if added {
+		notifications.TokensAdded(s.Notifications, activeTokenResponse(&card, redact))
 	} else {
-		notifications.TokensRemoved(s.Notifications)
+		notifications.TokensRemoved(s.Notifications, activeTokenResponse(&previous, redact))
+	}
+}
+
+// activeTokenResponse is the tokens.added and tokens.removed payload for t,
+// with credentials taken out of its text and data by redact when one is set.
+func activeTokenResponse(t *tokens.Token, redact TokenRedactor) models.TokenResponse {
+	text, data := t.Text, t.Data
+	if redact != nil {
+		text, data = redact(text, data)
+	}
+	return models.TokenResponse{
+		Type:     t.Type,
+		UID:      t.UID,
+		Text:     text,
+		Data:     data,
+		ScanTime: t.ScanTime,
+		ReaderID: t.ReaderID,
+		Traits:   t.ReaderTraits,
 	}
 }
 
@@ -257,9 +270,10 @@ func (s *State) ClearActiveCardFrom(readerID string) {
 		return
 	}
 	s.activeToken = tokens.Token{}
+	redact := s.tokenRedactor
 	s.mu.Unlock()
 
-	notifications.TokensRemoved(s.Notifications)
+	notifications.TokensRemoved(s.Notifications, activeTokenResponse(&active, redact))
 }
 
 func (s *State) GetActiveCard() tokens.Token {
@@ -505,6 +519,12 @@ func (s *State) RemoveReader(readerID string) {
 			log.Warn().Err(err).Msg("error closing reader")
 		}
 	}
+	// Read before the reader is dropped: only a reader that reports removal
+	// has its card reported.
+	var tokenChange *readerTokenChange
+	if _, had := s.readerTokens[readerID]; had {
+		tokenChange = s.readerTokenChangeLocked(readerID, nil)
+	}
 	delete(s.readers, readerID)
 
 	// A card cannot rest on a reader that is gone, and nothing will report
@@ -528,6 +548,7 @@ func (s *State) RemoveReader(readerID string) {
 
 	// Send notification outside lock to prevent deadlock
 	notifications.ReadersRemoved(s.Notifications, payload)
+	tokenChange.send(s.Notifications)
 	if modifiersChanged {
 		notifications.TokensModifiers(s.Notifications, modifiersPayload)
 	}

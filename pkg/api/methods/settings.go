@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/rs/zerolog/log"
 )
 
@@ -56,6 +57,7 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 			IDSource: rc.IDSource,
 			ScanMode: rc.ScanMode,
 			Features: knownReaderFeatures(rc.Features),
+			Name:     readerConnectionName(rc.Name),
 		})
 	}
 
@@ -296,15 +298,6 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		}
 	}
 
-	var readerConnections []config.ReadersConnect
-	if params.ReadersConnect != nil {
-		var err error
-		readerConnections, err = buildReaderConnections(*params.ReadersConnect)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	var adminPlan *adminSettingsPlan
 	if adminSet {
 		var err error
@@ -324,6 +317,17 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 	// reload above can change its values as well as the request. Reloading
 	// is a no-op when neither value changed, so this is cheap.
 	defer ReloadMediaThumbCache(env.Config)
+
+	// Reader connections are built after the reload: a connection the request
+	// sends without a name keeps the one the file gives it now.
+	var readerConnections []config.ReadersConnect
+	if params.ReadersConnect != nil {
+		var err error
+		readerConnections, err = buildReaderConnections(*params.ReadersConnect, env.Config.Readers().Connect)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	// Installing updates without checking for them is not a state the device
 	// can be in, so the combination is refused rather than stored and quietly
@@ -692,19 +696,44 @@ func HandlePlaytimeLimits(env requests.RequestEnv) (any, error) {
 // the reader was ignoring it. Accepted values are stored canonically, so any
 // spelling a hand-edited config file holds survives a round trip through a
 // client that echoes the field back.
-func buildReaderConnections(in []models.ReaderConnection) ([]config.ReadersConnect, error) {
+func buildReaderConnections(
+	in []models.ReaderConnection,
+	existing []config.ReadersConnect,
+) ([]config.ReadersConnect, error) {
 	out := make([]config.ReadersConnect, 0, len(in))
+	names := make(map[string]string, len(in))
 	for _, rc := range in {
-		scanMode := config.NormalizeScanMode(rc.ScanMode)
+		scanMode := config.NormalizeConnectScanMode(rc.ScanMode)
 		if rc.ScanMode != "" && scanMode == "" {
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
-				"invalid params: scanMode %q for reader %q must be %q or %q",
-				rc.ScanMode, rc.ConnectionLabel(), config.ScanModeTap, config.ScanModeHold,
+				"invalid params: scanMode %q for reader %q must be %q, %q or %q",
+				rc.ScanMode, rc.ConnectionLabel(),
+				config.ScanModeTap, config.ScanModeHold, config.ScanModeTrack,
 			)
 		}
 		features, err := buildReaderFeatures(&rc)
 		if err != nil {
 			return nil, err
+		}
+		name := existingReaderName(existing, rc.Driver, rc.Path)
+		if rc.Name != nil {
+			name = strings.TrimSpace(*rc.Name)
+		}
+		if name != "" {
+			if !config.ValidReaderName(name) {
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+					"invalid params: name %q for reader %q may only hold letters, digits, '-', '_' and '.'",
+					name, rc.ConnectionLabel(),
+				)
+			}
+			key := strings.ToLower(name)
+			if other, taken := names[key]; taken {
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+					"invalid params: name %q is used by readers %q and %q",
+					name, other, rc.ConnectionLabel(),
+				)
+			}
+			names[key] = rc.ConnectionLabel()
 		}
 		out = append(out, config.ReadersConnect{
 			Enabled:  rc.Enabled,
@@ -713,9 +742,33 @@ func buildReaderConnections(in []models.ReaderConnection) ([]config.ReadersConne
 			IDSource: rc.IDSource,
 			ScanMode: scanMode,
 			Features: features,
+			Name:     name,
 		})
 	}
 	return out, nil
+}
+
+// existingReaderName returns the name the config already gives the
+// connection for driver and path, so a settings.update from a client that
+// does not send names keeps them.
+func existingReaderName(existing []config.ReadersConnect, driver, path string) string {
+	for i := range existing {
+		if readers.NormalizeDriverID(existing[i].Driver) == readers.NormalizeDriverID(driver) &&
+			existing[i].Path == path {
+			return strings.TrimSpace(existing[i].Name)
+		}
+	}
+	return ""
+}
+
+// readerConnectionName reports a configured name to a client, leaving the
+// field out when the entry has none.
+func readerConnectionName(name string) *string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	return &name
 }
 
 // buildReaderFeatures validates a reader connection's features the way

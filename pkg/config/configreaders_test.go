@@ -23,6 +23,7 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -1207,4 +1208,91 @@ func TestReaderFeatures_EmptyDriverListSurvivesSave(t *testing.T) {
 	require.NotNil(t, drivers["libnfc_acr122"].Features)
 	assert.Empty(t, *drivers["libnfc_acr122"].Features)
 	assert.Nil(t, drivers["pn532"].Features, "an unset list stays unset")
+}
+
+// Track mode belongs to a single connected reader. A driver table or the
+// global mode set to track would stop every reader of that kind from running
+// cards, so they keep rejecting it.
+func TestTrackScanModeIsConnectOnly(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{
+		vals: Values{
+			Readers: Readers{
+				Scan: ReadersScan{Mode: ScanModeTrack},
+				Connect: []ReadersConnect{
+					{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: "TRACK", Name: "slot1"},
+					{Driver: "pn532", Path: "/dev/ttyUSB1"},
+				},
+				Drivers: map[string]DriverConfig{"opticaldrive": {ScanMode: ScanModeTrack}},
+			},
+		},
+	}
+
+	assert.Equal(t, ScanModeTrack, cfg.ScanModeForReader([]string{"pn532"}, "/dev/ttyUSB0"))
+	assert.True(t, cfg.TrackModeForReader([]string{"pn532"}, "/dev/ttyUSB0"))
+	assert.True(t, cfg.HasTrackReaders())
+
+	assert.False(t, cfg.TrackModeForReader([]string{"pn532"}, "/dev/ttyUSB1"))
+	assert.False(t, cfg.TrackModeForReader([]string{"opticaldrive"}, "/dev/sr0"))
+	assert.NotEqual(t, ScanModeTrack, cfg.ScanModeForReader([]string{"opticaldrive"}, "/dev/sr0"))
+	assert.NotEqual(t, ScanModeTrack, cfg.GlobalScanMode())
+	assert.Empty(t, NormalizeScanMode(ScanModeTrack))
+	assert.Equal(t, ScanModeTrack, NormalizeConnectScanMode(" Track "))
+}
+
+func TestHasTrackReadersFalseWithoutTrackEntry(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{vals: Values{Readers: Readers{Connect: []ReadersConnect{
+		{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: ScanModeHold},
+	}}}}
+	assert.False(t, cfg.HasTrackReaders())
+	assert.False(t, cfg.TrackModeForReader([]string{"pn532"}, "/dev/ttyUSB0"))
+}
+
+func TestReaderName(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{vals: Values{Readers: Readers{Connect: []ReadersConnect{
+		{Driver: "pn532_uart", Path: "/dev/ttyUSB0", Name: " slot1 "},
+		{Driver: "pn532", Path: "/dev/ttyUSB1"},
+	}}}}
+
+	assert.Equal(t, "slot1", cfg.ReaderName([]string{"pn532", "pn532_uart"}, "/dev/ttyUSB0"))
+	assert.Empty(t, cfg.ReaderName([]string{"pn532"}, "/dev/ttyUSB1"))
+	assert.Empty(t, cfg.ReaderName([]string{"pn532"}, "/dev/ttyUSB9"))
+}
+
+func TestValidReaderName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"slot1", "Slot-2", "cab_a.left", strings.Repeat("a", 64)} {
+		assert.True(t, ValidReaderName(name), name)
+	}
+	for _, name := range []string{"", "slot 1", "slot,2", "slot/3", "slot?x", "é", strings.Repeat("a", 65)} {
+		assert.False(t, ValidReaderName(name), name)
+	}
+}
+
+func TestReaderConnectNameTOMLRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	fs := afero.NewMemMapFs()
+	configDir := filepath.Join(t.TempDir(), "zaparoo")
+	cfg, err := NewConfigWithFs(configDir, BaseDefaults, fs)
+	require.NoError(t, err)
+
+	require.NoError(t, cfg.LoadTOML(`
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+name = "slot1"
+`))
+	require.NoError(t, cfg.Save())
+	require.NoError(t, cfg.Load())
+
+	assert.True(t, cfg.TrackModeForReader([]string{"pn532"}, "/dev/ttyUSB1"))
+	assert.Equal(t, "slot1", cfg.ReaderName([]string{"pn532"}, "/dev/ttyUSB1"))
 }

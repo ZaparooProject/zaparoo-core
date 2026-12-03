@@ -40,6 +40,29 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// ReaderTracksOnly reports whether readerID is a connected reader whose
+// [[readers.connect]] entry sets track scan mode.
+func ReaderTracksOnly(cfg *config.Instance, st *state.State, readerID string) bool {
+	if readerID == "" || !cfg.HasTrackReaders() {
+		return false
+	}
+	r, ok := st.GetReader(readerID)
+	if !ok || r == nil {
+		return false
+	}
+	return cfg.TrackModeForReader(readers.DriverIDs(r), r.Path())
+}
+
+// RecordWrittenToken records a completed write. On a track reader the
+// written card stays in its slot, so its new contents are recorded as the
+// card resting there, which a readers:// playlist then follows.
+func RecordWrittenToken(cfg *config.Instance, st *state.State, written *tokens.Token) {
+	st.SetWroteToken(written)
+	if written != nil && ReaderTracksOnly(cfg, st, written.ReaderID) {
+		st.RewriteReaderToken(written)
+	}
+}
+
 func HandleReaderWrite(
 	params json.RawMessage,
 	allReaders []readers.Reader,
@@ -186,6 +209,11 @@ func HandleReaders(cfg *config.Instance, st *state.State, allReaders []readers.R
 			Source:       source,
 			Connected:    r.Connected(),
 			Capabilities: capabilityStrings,
+			Name:         cfg.ReaderName(readers.DriverIDs(r), r.Path()),
+		}
+		if t, ok := st.ReaderToken(r.ReaderID()); ok {
+			resp := redactedTokenResponse(&t)
+			readerInfo.Token = &resp
 		}
 
 		readerInfos = append(readerInfos, readerInfo)
@@ -217,6 +245,7 @@ func HandleReaders(cfg *config.Instance, st *state.State, allReaders []readers.R
 			Path:         entry.Path,
 			Source:       models.ReaderSourceConnect,
 			ScanMode:     cfg.ScanModeForReader([]string{entry.Driver}, entry.Path),
+			Name:         cfg.ReaderName([]string{entry.Driver}, entry.Path),
 			Error:        connectErr,
 			Capabilities: []string{},
 		})

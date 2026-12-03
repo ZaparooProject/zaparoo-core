@@ -196,18 +196,13 @@ type TokensResolveParams struct {
 }
 
 type ReaderConnection struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	// Features replaces the driver's reader features for this reader. Absent
-	// keeps the driver's; an empty list turns them all off. See
-	// config.ReaderFeatures.
+	Enabled  *bool     `json:"enabled,omitempty"`
 	Features *[]string `json:"features,omitempty"`
+	Name     *string   `json:"name,omitempty"`
 	Driver   string    `json:"driver" validate:"required,min=1"`
 	Path     string    `json:"path"`
 	IDSource string    `json:"idSource,omitempty"`
-	// ScanMode is validated by the handler rather than by a tag, so it accepts
-	// the same spellings a config file does ("HOLD", " hold ") and stores the
-	// canonical one. See config.NormalizeScanMode.
-	ScanMode string `json:"scanMode,omitempty"`
+	ScanMode string    `json:"scanMode,omitempty"`
 }
 
 type SystemDefault struct {

@@ -1427,6 +1427,109 @@ scan_mode = "tap"`))
 	env.waitForStop(t)
 }
 
+// waitForReaderToken polls until readerManager has recorded uid as the card
+// resting on readerID, or that the reader is empty when uid is "".
+func (env *scanBehaviorEnv) waitForReaderToken(t *testing.T, readerID, uid string) {
+	t.Helper()
+	deadline := time.After(behaviorTimeout)
+	for {
+		got, ok := env.st.ReaderToken(readerID)
+		if (uid == "" && !ok) || (ok && got.UID == uid) {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for reader %s to hold card %q", readerID, uid)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// A track reader only records which card rests on it: placing a card runs
+// nothing and leaves the active card alone, and lifting it never ends the
+// game another reader is holding.
+func TestScanBehavior_TrackReaderOnlyRecordsItsCard(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, config.ScanModeHold, 0)
+	env.addSecondReader(t)
+	require.NoError(t, env.cfg.LoadTOML(`[[readers.connect]]
+driver = "mock-reader"
+path = "/dev/mock-device-2"
+scan_mode = "track"
+name = "slot2"`))
+
+	env.sendScanOn(testReaderID, "game1", env.gamePath("hold.rom"))
+	env.waitForLaunch(t)
+	env.waitForActiveCard(t, "game1")
+
+	env.sendScanOn(testReader2ID, "cart", env.gamePath("cart.rom"))
+	env.waitForReaderToken(t, testReader2ID, "cart")
+	env.expectNoLaunch(t)
+	assert.Equal(t, "game1", env.st.GetActiveCard().UID, "a track card is never the active card")
+
+	env.sendRemovalOn(testReader2ID)
+	env.waitForReaderToken(t, testReader2ID, "")
+	env.expectNoStop(t)
+	assert.Equal(t, "game1", env.st.GetActiveCard().UID)
+
+	// The hold reader still ends its own game.
+	env.sendRemovalOn(testReaderID)
+	env.waitForStop(t)
+}
+
+// A track reader can leave state before the removal it reports is handled,
+// as it does when it is dropped from readers.connect. That removal is still a
+// cartridge leaving its slot, so it must not cancel another reader's exit.
+func TestScanBehavior_TrackReaderGoneBeforeItsRemovalKeepsOtherExit(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, config.ScanModeHold, 5)
+	env.addSecondReader(t)
+	require.NoError(t, env.cfg.LoadTOML(`[[readers.connect]]
+driver = "mock-reader"
+path = "/dev/mock-device-2"
+scan_mode = "track"`))
+
+	env.sendScanOn(testReader2ID, "cart", env.gamePath("cart.rom"))
+	env.waitForReaderToken(t, testReader2ID, "cart")
+
+	env.sendGameScan("game1", env.gamePath("game.rom"))
+	env.waitForLaunch(t)
+	env.waitForSoftwareTokenUID(t, "game1")
+	env.sendRemoval()
+	env.waitForActiveCard(t, "")
+
+	env.st.RemoveReader(testReader2ID)
+	env.scanQueue <- readers.Scan{Source: testReaderSrc, ReaderID: testReader2ID, ReaderError: true}
+	// The queue is unbuffered: this send returns only once the reader error
+	// above has been handled.
+	env.sendRemovalOn(testReader2ID)
+
+	env.clock.Advance(10 * time.Second)
+	env.waitForStop(t)
+}
+
+// A track card is not a scan: it leaves no history.
+func TestScanBehavior_TrackReaderWritesNoHistory(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, config.ScanModeTap, 0)
+	env.addSecondReader(t)
+	require.NoError(t, env.cfg.LoadTOML(`[[readers.connect]]
+driver = "mock-reader"
+path = "/dev/mock-device-2"
+scan_mode = "track"`))
+
+	env.sendScanOn(testReader2ID, "cart", "**input.keyboard:a")
+	env.waitForReaderToken(t, testReader2ID, "cart")
+	select {
+	case he := <-env.historyCh:
+		t.Fatalf("unexpected history entry: %+v", he)
+	case key := <-env.keyboardCh:
+		t.Fatalf("track card ran its script: %s", key)
+	case <-time.After(noEventWait):
+	}
+	assert.Empty(t, env.st.GetActiveCard().UID)
+}
+
 // ============================================================================
 // A dead exit timer is not a pending exit
 //

@@ -487,8 +487,9 @@ Notifications let a server or client know an event has occurred. See the [API No
 | :--------------------- | :-------------------------------------------------------------------------------- |
 | readers.added          | A new reader was connected to the server.                                         |
 | readers.removed        | A connected reader was disconnected from the server.                              |
+| readers.tokens         | The card resting on a reader changed.                                             |
 | tokens.added           | A new token detected by a reader.                                                 |
-| tokens.removed         | A token was removed.                                                              |
+| tokens.removed         | The active token was removed.                                                     |
 | tokens.staged          | A token was staged by launch guard and is awaiting confirmation.                  |
 | tokens.staged.ready    | A staged token's delay period has expired and is ready for confirmation.          |
 | ui.changed             | Authoritative global UI event state changed.                                      |

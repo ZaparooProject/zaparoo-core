@@ -406,6 +406,16 @@ type TokenResponse struct {
 	ReaderID string         `json:"readerId,omitempty"`
 }
 
+// ReaderTokenParams is the payload of the readers.tokens notification, sent
+// when a card is placed on or lifted off a reader that reports removal, in
+// any scan mode, and when such a reader disconnects with a card on it. Token
+// is the card now on the reader, or absent when the reader is empty. Unlike
+// tokens.added and tokens.removed, it says nothing about the active card.
+type ReaderTokenParams struct {
+	Token    *TokenResponse `json:"token,omitempty"`
+	ReaderID string         `json:"readerId"`
+}
+
 type PlaytimeLimitReachedParams struct {
 	Reason string `json:"reason"`
 }
@@ -1179,16 +1189,21 @@ const (
 )
 
 type ReaderInfo struct {
-	ID       string `json:"id"`
-	ReaderID string `json:"readerId"`
-	Driver   string `json:"driver"`
-	Info     string `json:"info"`
-	ScanMode string `json:"scanMode"`
+	// Token is the card resting on the reader, for readers that report
+	// removal. Absent when the reader is empty.
+	Token    *TokenResponse `json:"token,omitempty"`
+	ID       string         `json:"id"`
+	ReaderID string         `json:"readerId"`
+	Driver   string         `json:"driver"`
+	Info     string         `json:"info"`
+	ScanMode string         `json:"scanMode"`
 	// Path is the port, device or address the reader is on.
 	Path string `json:"path"`
 	// Source is "connect" for a readers.connect entry and "auto" for a
 	// reader auto-detect found.
 	Source string `json:"source"`
+	// Name is the name its readers.connect entry gives the reader.
+	Name string `json:"name,omitempty"`
 	// Error is why a readers.connect entry is not connected.
 	Error        string   `json:"error,omitempty"`
 	Capabilities []string `json:"capabilities"`

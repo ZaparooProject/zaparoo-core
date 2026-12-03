@@ -1,0 +1,63 @@
+# A cabinet: readers in track mode are cartridge slots. A card placed on one
+# launches nothing and is reported through readers.tokens, and a readers://
+# playlist cycles only the games whose cards are in a slot.
+
+sim-start -readers r1,r2,r3
+rom snes/Alpha.sfc snes/Beta.sfc snes/Gamma.sfc
+
+api settings.update {"readersConnect":[{"driver":"sim","path":"r2","scanMode":"track","name":"slot1"},{"driver":"sim","path":"r3","scanMode":"track","name":"slot2"}]}
+api readers
+stdout '"name": "slot1"'
+stdout '"scanMode": "track"'
+
+mark
+tap -reader r2 -uid 04c101 $ROMS/snes/Alpha.sfc
+notification readers.tokens token.uid=04c101
+tap -reader r3 -uid 04c102 $ROMS/snes/Beta.sfc
+notification readers.tokens token.uid=04c102
+! notification media.started
+api tokens
+stdout '"uid": "04c101"'
+stdout '"uid": "04c102"'
+! stdout '"last"'
+
+# The playlist lists the slots' games in slot order, named after each game,
+# and plays the first. playlists.changed is sent apart from the other
+# notifications, so it is peeked at rather than waited for in order.
+api run {"text":"**playlist.play:readers://slot1,slot2"}
+notification -peek playlists.changed playlists.0.items.0.name=Alpha playlists.0.items.1.name=Beta
+notification media.started systemId=SNES mediaName=Alpha
+api media
+stdout '"id": "readers://slot1,slot2"'
+stdout '"total": 2'
+
+# Pulling the running game's card does not stop it; the playlist moves on to
+# the next card still in a slot.
+launch-idle
+mark
+remove -reader r2
+notification -peek readers.tokens
+notification -peek playlists.changed playlists.0.total=1 playlists.0.items.0.name=Beta
+! notification media.stopped
+api media
+stdout '"total": 1'
+stdout '"mediaName": "Alpha"'
+
+# A card placed in a slot joins the playlist without launching.
+mark
+tap -reader r2 -uid 04c103 $ROMS/snes/Gamma.sfc
+notification -peek readers.tokens token.uid=04c103
+notification playlists.changed playlists.0.total=2 playlists.0.items.0.name=Gamma
+api media
+stdout '"total": 2'
+stdout '"mediaName": "Alpha"'
+
+# With every slot empty the playlist stays open with nothing in it.
+mark
+remove -reader r2
+notification playlists.changed playlists.0.total=1
+remove -reader r3
+notification playlists.changed playlists.0.total=0
+api media
+stdout '"id": "readers://slot1,slot2"'
+stdout '"total": 0'

@@ -705,7 +705,7 @@ func cmdRandomWithFS(fs afero.Fs, pl platforms.Platform, env *platforms.CmdEnv) 
 		return platforms.CmdResult{}, ErrArgCount
 	}
 
-	query := env.Cmd.Args[0]
+	query := collectionSource(env.Cmd.Args)
 
 	if query == "" {
 		return platforms.CmdResult{}, ErrRequiredArgs

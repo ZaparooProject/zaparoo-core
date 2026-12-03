@@ -518,6 +518,7 @@ func startServiceWithOptions(
 
 	// TODO: define the notifications chan here instead of in state
 	st, ns := state.NewState(pl, bootUUID) // global state, notification queue (source)
+	st.SetTokenRedactor(zapscript.RedactToken)
 	if opts != nil {
 		stopParentWatch := context.AfterFunc(opts.Context, st.StopService)
 		go func() {
@@ -1151,6 +1152,8 @@ func startServiceWithOptions(
 	startDeviceMonitor(st.GetContext(), deviceMonitor, backgroundWG)
 	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, indexPauser)
 	go watchDecksForPlaylistRefresh(st.GetContext(), notifBroker, svc)
+	// Joined before plq closes: a refresh in flight sends on it.
+	backgroundWG.Go(func() { watchReadersForPlaylistRefresh(st.GetContext(), notifBroker, svc) })
 	go watchGameForScrapePause(st.GetContext(), notifBroker, st, cfg, st.Notifications, scrapePauser)
 	go watchGameForBackupPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, backupPauser)
 	go watchForCorruptMediaDBRecovery(

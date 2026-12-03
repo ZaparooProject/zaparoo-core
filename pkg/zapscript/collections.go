@@ -20,6 +20,7 @@
 package zapscript
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -38,23 +39,15 @@ import (
 // device, or a collection a launcher can list, such as a Kodi TV show or
 // album.
 type collection struct {
-	// id and name identify the playlist the collection makes.
-	id   string
-	name string
-	// deckID is set when the collection is a deck on this device.
-	deckID string
-	items  []playlists.PlaylistItem
-	rows   []collectionRow
-	// unsafe means the items must run without the rights of the device owner.
-	unsafe bool
-	// media means every item is a plain media path that launches directly,
-	// rather than ZapScript of its own.
-	media bool
-	// library means the collection is one of the media library's own lists,
-	// with rows holding each item's indexed media.
-	library bool
-	// ephemeral means the list is computed afresh each time, so its
-	// playlist is not remembered.
+	id        string
+	name      string
+	deckID    string
+	items     []playlists.PlaylistItem
+	rows      []collectionRow
+	readers   []string
+	unsafe    bool
+	media     bool
+	library   bool
 	ephemeral bool
 }
 
@@ -76,6 +69,10 @@ func resolveCollection(
 		return coll, true, err
 	}
 	if coll, handled, err := resolveLibraryCollection(pl, env, arg); handled {
+		return coll, true, err
+	}
+	if refs, isReaders := playlists.ParseReadersSource(arg); isReaders {
+		coll, err := readersCollection(env, arg, refs)
 		return coll, true, err
 	}
 	if !strings.Contains(arg, "://") {
@@ -112,15 +109,18 @@ func resolveCollection(
 	}, true, nil
 }
 
-// isDeckRandom reports whether cmd is a launch.random on a deck. A deck's
-// items are ZapScript, so the roll queues a playlist of the item it picked
-// instead of launching it.
-func isDeckRandom(cmd *zapscript.Command) bool {
+// isScriptCollectionRandom reports whether cmd is a launch.random on a deck
+// or a readers:// source. Their items are ZapScript, so the roll queues a
+// playlist of the item it picked instead of launching it.
+func isScriptCollectionRandom(cmd *zapscript.Command) bool {
 	if cmd.Name != zapscript.ZapScriptCmdLaunchRandom || len(cmd.Args) == 0 {
 		return false
 	}
-	_, isDeck := decks.ParseDeckURI(cmd.Args[0])
-	return isDeck
+	if _, isDeck := decks.ParseDeckURI(cmd.Args[0]); isDeck {
+		return true
+	}
+	_, isReaders := playlists.ParseReadersSource(cmd.Args[0])
+	return isReaders
 }
 
 // randomFromCollection launches one random item of a collection.
@@ -189,4 +189,68 @@ func randomFromCollection(
 			fmt.Errorf("failed to launch '%s': %w", picked.Path, err)
 	}
 	return platforms.CmdResult{MediaChanged: true}, nil
+}
+
+// collectionSource is the collection link named by a command's arguments. A
+// readers:// source lists its readers with commas, which ZapScript reads as
+// argument separators, so its arguments are joined back into one link.
+func collectionSource(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	if _, isReaders := playlists.ParseReadersSource(args[0]); isReaders && len(args) > 1 {
+		return strings.Join(args, ",")
+	}
+	return args[0]
+}
+
+// readersCollection makes a playlist of the cards resting on the listed
+// readers. It opens even with every reader empty, and its items follow the
+// cards placed and lifted while it is open.
+//
+//nolint:gocritic // env is passed by pointer from the callers that hold it
+func readersCollection(env *platforms.CmdEnv, arg string, refs []string) (*collection, error) {
+	if len(refs) == 0 {
+		return nil, fmt.Errorf("no readers listed in playlist source: %s", arg)
+	}
+	if env.ReaderCardText == nil {
+		return nil, errors.New("readers playlist needs reader state")
+	}
+	return &collection{
+		id:        arg,
+		name:      strings.Join(refs, ", "),
+		items:     ReaderItems(refs, env.ReaderCardText),
+		unsafe:    env.Unsafe,
+		ephemeral: true,
+		readers:   refs,
+	}, nil
+}
+
+// ReaderItems builds the items of a readers:// playlist from the cards on its
+// readers, naming each card that launches one game after that game.
+func ReaderItems(refs []string, cardText func(ref string) (string, bool)) []playlists.PlaylistItem {
+	items := playlists.ReaderItems(refs, cardText)
+	for i := range items {
+		items[i].Name = cardItemName(items[i].ZapScript)
+	}
+	return items
+}
+
+// cardItemName returns the game a card's script launches, or "" when the
+// script is anything other than a single launch.
+func cardItemName(script string) string {
+	parsed, err := zapscript.NewParser(script).ParseScript()
+	if err != nil || len(parsed.Cmds) != 1 || len(parsed.Cmds[0].Args) == 0 {
+		return ""
+	}
+	cmd := parsed.Cmds[0]
+	switch cmd.Name {
+	case zapscript.ZapScriptCmdLaunch:
+		return helpers.FilenameFromPath(cmd.Args[0])
+	case zapscript.ZapScriptCmdLaunchTitle:
+		if _, title, ok := strings.Cut(cmd.Args[0], "/"); ok {
+			return title
+		}
+	}
+	return ""
 }
