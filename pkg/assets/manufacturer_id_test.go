@@ -55,9 +55,15 @@ func manufacturerSlug(name string) string {
 	return b.String()
 }
 
+// keptManufacturerKeys maps a corrected English manufacturer name to the key
+// it was published under. A published key never changes, so when a name is
+// corrected, add the new name here instead of changing its key.
+var keptManufacturerKeys = map[string]string{}
+
 // Every system with a manufacturer has the key clients translate it by, and
-// the key follows from the name, so two systems by one maker share it. A new
-// system needs an entry in systemManufacturerIDs.
+// the key follows from the name unless keptManufacturerKeys holds it, so two
+// systems by one maker share it. A new system needs an entry in
+// systemManufacturerIDs.
 func TestSystemManufacturerIDs(t *testing.T) {
 	t.Parallel()
 
@@ -77,7 +83,11 @@ func TestSystemManufacturerIDs(t *testing.T) {
 			assert.False(t, ok, "%s has a manufacturer key without a manufacturer", system)
 			continue
 		}
-		assert.Equal(t, manufacturerSlug(metadata.Manufacturer), id,
+		want, kept := keptManufacturerKeys[metadata.Manufacturer]
+		if !kept {
+			want = manufacturerSlug(metadata.Manufacturer)
+		}
+		assert.Equal(t, want, id,
 			"%s needs its manufacturer key in systemManufacturerIDs", system)
 	}
 	for system := range systemManufacturerIDs {
