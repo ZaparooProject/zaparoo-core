@@ -322,3 +322,21 @@ systems = ["Genesis"]
 	assert.Equal(t, []string{"Console"}, resolver.ForSystem("NES", "Console"))
 	assert.Equal(t, []string{"Console", "Kids"}, resolver.ForSystem("Genesis", "Console"))
 }
+
+func TestBuiltInCategoryID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "Console", want: "console"},
+		{name: "handheld", want: "handheld"},
+		{name: "ARCADE", want: "arcade"},
+		{name: "Favorite Systems", want: ""},
+		{name: "", want: ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, BuiltInCategoryID(tt.name), "category %q", tt.name)
+	}
+}

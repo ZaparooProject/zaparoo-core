@@ -347,15 +347,23 @@ type PlaytimeStatusResponse struct {
 	LimitsEnabled        bool    `json:"limitsEnabled"`
 }
 
+// System describes a system. Name, Category, Categories and Manufacturer are
+// English display text; ID, CategoryID, CategoryIDs and ManufacturerID are
+// the stable keys a client translates from.
 type System struct {
-	ReleaseDate  *string  `json:"releaseDate,omitempty"`
-	Manufacturer *string  `json:"manufacturer,omitempty"`
-	MediaCount   *int     `json:"mediaCount,omitempty"`
-	ID           string   `json:"id,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	Category     string   `json:"category,omitempty"`
-	ZapScript    string   `json:"zapScript,omitempty"`
-	Categories   []string `json:"categories,omitempty"`
+	ReleaseDate    *string  `json:"releaseDate,omitempty"`
+	Manufacturer   *string  `json:"manufacturer,omitempty"`
+	ManufacturerID *string  `json:"manufacturerId,omitempty"`
+	MediaCount     *int     `json:"mediaCount,omitempty"`
+	ID             string   `json:"id,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Category       string   `json:"category,omitempty"`
+	CategoryID     string   `json:"categoryId,omitempty"`
+	ZapScript      string   `json:"zapScript,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	// CategoryIDs parallels Categories: the built-in category key at the same
+	// index, or "" for a user-configured category, which has no key.
+	CategoryIDs []string `json:"categoryIds,omitempty"`
 }
 
 type SystemsResponse struct {
