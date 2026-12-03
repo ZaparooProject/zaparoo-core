@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -141,4 +142,31 @@ func TestMediaInDirectoryRef(t *testing.T) {
 	assert.False(t, mediaInDirectoryRef(row, ref("SNES", "games/Game")))
 	assert.False(t, mediaInDirectoryRef(row, ref("PSX", "games")))
 	assert.False(t, mediaInDirectoryRef(row, ref("PSX", "games/Other")))
+}
+
+func TestParseMediaRequest_RejectsInvalidParamsWithCategory(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "not json", raw: `not json`},
+		{name: "items not an array", raw: `{"items": "x"}`},
+		{name: "empty items", raw: `{"items": []}`},
+		{name: "too many items", raw: `{"items": [{"mediaId": 1}, {"mediaId": 2}]}`},
+		{name: "directory item without media id", raw: `{"items": [{"mediaId": 0, "system": "NES", "path": "a"}]}`},
+		{name: "empty item image type", raw: `{"items": [{"mediaId": 1, "imageTypes": [""]}]}`},
+		{name: "empty batch image type", raw: `{"items": [{"mediaId": 1}], "imageTypes": [""]}`},
+		{name: "single ref wrong type", raw: `{"mediaId": "one"}`},
+		{name: "single ref without media id", raw: `{"mediaId": 0}`},
+		{name: "single ref empty image type", raw: `{"mediaId": 1, "imageTypes": [""]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parseMediaRequest(json.RawMessage(tt.raw), 1)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+		})
+	}
 }

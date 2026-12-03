@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/imagefiles"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -226,4 +227,22 @@ func TestReadOpenedMediaFileRefusesAFileThatGrew(t *testing.T) {
 	data, err := readOpenedMediaFile(file, info, 16)
 	require.NoError(t, err)
 	assert.Equal(t, "abcdefg", string(data), "within the limit, the whole file is read")
+}
+
+func TestFilesErrorsCarryCategories(t *testing.T) {
+	t.Parallel()
+	e, rootID, _ := newFilesTestEnv(t)
+
+	_, err := hostBrowser(&requests.RequestEnv{})
+	assertClientErrCategory(t, err, models.ErrorCategoryUnavailable)
+	_, err = audioBrowser(&requests.RequestEnv{})
+	assertClientErrCategory(t, err, models.ErrorCategoryUnavailable)
+
+	_, err = HandleFilesBrowse(withParams(&e.env, `{"purpose":"image","path":"covers"}`))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	_, err = HandleFilesImage(withParams(&e.env, `{}`))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	_, err = HandleFilesImage(withParams(&e.env,
+		fmt.Sprintf(`{"root":%q,"path":"covers/zelda.png","delivery":"localPath"}`, rootID)))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
 }

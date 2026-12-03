@@ -617,3 +617,24 @@ func TestHandlePlaytime_ReportsDayWaiver(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+func TestGrantClientErrorMapsGrantFailuresToCategories(t *testing.T) {
+	t.Parallel()
+
+	for err, category := range map[error]string{
+		playtime.ErrGrantModeInvalid:     models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantDurationRange:   models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantCapExceeded:     models.ErrorCategoryTooLarge,
+		playtime.ErrGrantNoSession:       models.ErrorCategoryConflict,
+		playtime.ErrGrantLimitsDisabled:  models.ErrorCategoryDisabled,
+		playtime.ErrGrantClockUnreliable: models.ErrorCategoryUnavailable,
+	} {
+		mapped := grantClientError(err)
+		require.ErrorIs(t, mapped, err)
+		assertClientErrCategory(t, mapped, category)
+	}
+
+	// Storage failures are the server's problem, so they stay uncategorized.
+	var clientErr *models.ClientError
+	assert.NotErrorAs(t, grantClientError(playtime.ErrGrantUnavailable), &clientErr)
+}

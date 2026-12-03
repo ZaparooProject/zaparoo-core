@@ -4047,3 +4047,27 @@ func TestHandleMediaBrowse_RelativePathFollowsIndexedFolderCase(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, foundPath, browseResults.Path)
 }
+
+func TestDecodeBrowseCursor_RejectsMalformedCursor(t *testing.T) {
+	t.Parallel()
+
+	for _, cursor := range []string{"not base64!", "bm90IGpzb24="} {
+		decoded, err := decodeBrowseCursor(cursor)
+		assert.Nil(t, decoded)
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	}
+}
+
+func TestBrowseSourcePath_RejectsUnsupportedPlatformAndBadPath(t *testing.T) {
+	t.Parallel()
+
+	env := &requests.RequestEnv{Context: context.Background(), Platform: mocks.NewMockPlatform()}
+	browse := func(path string) error {
+		_, err := browseSourcePath(env, path, nil, 10, nil, "", nil, nil, nil)
+		return err
+	}
+
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://"), models.ErrorCategoryUnsupported)
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://root/a?b"), models.ErrorCategoryInvalidParams)
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://root"), models.ErrorCategoryUnsupported)
+}

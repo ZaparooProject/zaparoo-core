@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -816,4 +817,54 @@ func TestHandleDecks_SavedDeckFields(t *testing.T) {
 		assert.JSONEq(t, `"sam"`, string(fields["ownedBy"]))
 		assert.JSONEq(t, `"`+link+`"`, string(fields["sourceUrl"]))
 	}
+}
+
+func TestDeckCoverErrorsCarryCategories(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unknown cover kind", func(t *testing.T) {
+		t.Parallel()
+		err := checkDeckCoverFields(&models.DeckCoverInput{Kind: "bogus"})
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover kind with no image", func(t *testing.T) {
+		t.Parallel()
+		_, err := deckCoverBytes(&requests.RequestEnv{}, &models.DeckCoverInput{Kind: models.DeckCoverKindNone})
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover file over the size limit", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "cover.png")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		require.NoError(t, os.Truncate(path, decks.CoverMaxBytes+1))
+		env := &requests.RequestEnv{Context: context.Background(), IsLocal: true}
+		_, err := deckCoverBytes(env, &models.DeckCoverInput{Kind: models.DeckCoverKindFile, Path: path})
+		assertClientErrCategory(t, err, models.ErrorCategoryTooLarge)
+	})
+
+	t.Run("cover bytes over the size limit", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage(make([]byte, decks.CoverMaxBytes+1))
+		assertClientErrCategory(t, err, models.ErrorCategoryTooLarge)
+	})
+
+	t.Run("cover bytes that are not an image", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage([]byte("not an image"))
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover bytes that do not decode", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage([]byte("\x89PNG\r\n\x1a\ntruncated"))
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("remote image URL that is not https", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := fetchRemoteImage(context.Background(), nil, "http://example.com/cover.png")
+		assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
+	})
 }

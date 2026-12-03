@@ -519,3 +519,25 @@ func TestHandleBackup_RejectsUnavailableDatabase(t *testing.T) {
 	_, err := HandleBackup(env)
 	require.Error(t, err)
 }
+
+func TestBackupHandlersRejectBadParamsAsInvalidParams(t *testing.T) {
+	handlers := map[string]func(requests.RequestEnv) (any, error){
+		"inspect":        HandleBackupInspect,
+		"delete":         HandleBackupDelete,
+		"restore":        HandleBackupRestore,
+		"remote restore": HandleBackupRemoteRestore,
+	}
+	for name, handler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			env := newBackupTestEnv(t)
+			env.Params = json.RawMessage(`not json`)
+			_, err := handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+
+			// A missing name or id.
+			env.Params = json.RawMessage(`{}`)
+			_, err = handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+		})
+	}
+}
