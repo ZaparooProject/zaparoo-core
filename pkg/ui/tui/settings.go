@@ -2418,7 +2418,8 @@ func buildIgnoreSystemsPage(svc SettingsService, pages *tview.Pages, app *tview.
 	}
 
 	items := make([]SystemItem, len(systems))
-	for i, sys := range systems {
+	for i := range systems {
+		sys := &systems[i]
 		label := sys.Name
 		if label == "" {
 			label = sys.ID
