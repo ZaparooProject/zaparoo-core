@@ -2756,7 +2756,8 @@ func TestDecodeBrowseCursor_RejectsInvalidPhase(t *testing.T) {
 	require.Error(t, decErr)
 	assert.Nil(t, cursor)
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, decErr, &clientErr, "expected a client error for an invalid phase")
+	require.ErrorAs(t, decErr, &clientErr, "expected a client error for an invalid phase")
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestDecodeBrowseCursor_AcceptsValidPhases(t *testing.T) {
@@ -3168,6 +3169,7 @@ func TestHandleMediaBrowse_UnknownVirtualScheme(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleMediaBrowse_VirtualGrouping(t *testing.T) {
@@ -3426,6 +3428,7 @@ func TestHandleMediaBrowseCancelledIsQuiet(t *testing.T) {
 	// Sentry) and still unwraps to context.Canceled for the JSON-RPC response.
 	var quietErr *models.QuietClientError
 	require.ErrorAs(t, err, &quietErr)
+	assert.Equal(t, models.ErrorCategoryCancelled, quietErr.Category)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -3948,6 +3951,7 @@ func TestHandleMediaBrowse_RelativePathNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "relative path not found: SNES/Gone")
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 	mockMediaDB.AssertNotCalled(t, "BrowseDirectories", mock.Anything, mock.Anything)
 }
 
@@ -4042,4 +4046,28 @@ func TestHandleMediaBrowse_RelativePathFollowsIndexedFolderCase(t *testing.T) {
 	browseResults, ok := result.(models.BrowseResults)
 	require.True(t, ok)
 	assert.Equal(t, foundPath, browseResults.Path)
+}
+
+func TestDecodeBrowseCursor_RejectsMalformedCursor(t *testing.T) {
+	t.Parallel()
+
+	for _, cursor := range []string{"not base64!", "bm90IGpzb24="} {
+		decoded, err := decodeBrowseCursor(cursor)
+		assert.Nil(t, decoded)
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	}
+}
+
+func TestBrowseSourcePath_RejectsUnsupportedPlatformAndBadPath(t *testing.T) {
+	t.Parallel()
+
+	env := &requests.RequestEnv{Context: context.Background(), Platform: mocks.NewMockPlatform()}
+	browse := func(path string) error {
+		_, err := browseSourcePath(env, path, nil, 10, nil, "", nil, nil, nil)
+		return err
+	}
+
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://"), models.ErrorCategoryUnsupported)
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://root/a?b"), models.ErrorCategoryInvalidParams)
+	assertClientErrCategory(t, browse(platforms.SourceScheme+"://root"), models.ErrorCategoryUnsupported)
 }

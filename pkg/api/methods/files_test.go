@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/imagefiles"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -144,6 +145,22 @@ func TestHandleFilesImage_ReturnsTheImage(t *testing.T) {
 		require.Errorf(t, err, "%s", name)
 		assert.Truef(t, isClientErr(err), "%s: want a client error, got %v", name, err)
 	}
+
+	// Browse refusals carry the category of the hostfiles error behind them.
+	for path, category := range map[string]string{
+		"covers":                models.ErrorCategoryInvalidParams,
+		"../private/secret.png": models.ErrorCategoryInvalidParams,
+		"covers/missing.png":    models.ErrorCategoryNotFound,
+	} {
+		_, err = HandleFilesImage(withParams(&e.env, fmt.Sprintf(`{"root":%q,"path":%q}`, rootID, path)))
+		var clientErr *models.ClientError
+		require.ErrorAsf(t, err, &clientErr, "%s", path)
+		assert.Equalf(t, category, clientErr.Category, "%s", path)
+	}
+	_, err = HandleFilesImage(withParams(&e.env, `{"root":"no-such-root","path":"covers/zelda.png"}`))
+	var unknownRootErr *models.ClientError
+	require.ErrorAs(t, err, &unknownRootErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, unknownRootErr.Category)
 }
 
 func TestHandleMediaMetaUpdate_ImageFromBrowse(t *testing.T) {
@@ -210,4 +227,22 @@ func TestReadOpenedMediaFileRefusesAFileThatGrew(t *testing.T) {
 	data, err := readOpenedMediaFile(file, info, 16)
 	require.NoError(t, err)
 	assert.Equal(t, "abcdefg", string(data), "within the limit, the whole file is read")
+}
+
+func TestFilesErrorsCarryCategories(t *testing.T) {
+	t.Parallel()
+	e, rootID, _ := newFilesTestEnv(t)
+
+	_, err := hostBrowser(&requests.RequestEnv{})
+	assertClientErrCategory(t, err, models.ErrorCategoryUnavailable)
+	_, err = audioBrowser(&requests.RequestEnv{})
+	assertClientErrCategory(t, err, models.ErrorCategoryUnavailable)
+
+	_, err = HandleFilesBrowse(withParams(&e.env, `{"purpose":"image","path":"covers"}`))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	_, err = HandleFilesImage(withParams(&e.env, `{}`))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	_, err = HandleFilesImage(withParams(&e.env,
+		fmt.Sprintf(`{"root":%q,"path":"covers/zelda.png","delivery":"localPath"}`, rootID)))
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
 }

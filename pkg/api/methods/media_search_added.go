@@ -72,11 +72,13 @@ func addedSortValue(setAt int64, name string) string {
 func parseAddedSortValue(value string) (setAt int64, name string, err error) {
 	rawAt, name, found := strings.Cut(value, ":")
 	if !found {
-		return 0, "", models.ClientErrf("invalid cursor: malformed added-desc position")
+		return 0, "", models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid cursor: malformed added-desc position")
 	}
 	setAt, err = strconv.ParseInt(rawAt, 10, 64)
 	if err != nil || setAt < 0 {
-		return 0, "", models.ClientErrf("invalid cursor: malformed added-desc position")
+		return 0, "", models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid cursor: malformed added-desc position")
 	}
 	return setAt, name, nil
 }

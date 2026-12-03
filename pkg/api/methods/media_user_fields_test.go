@@ -112,6 +112,16 @@ func isClientErr(err error) bool {
 	return errors.As(err, &clientErr)
 }
 
+// clientErrCategory is the category of the client error err carries, or ""
+// when it carries none.
+func clientErrCategory(err error) string {
+	var clientErr *models.ClientError
+	if !errors.As(err, &clientErr) {
+		return ""
+	}
+	return clientErr.Category
+}
+
 func TestHandleMediaMetaUpdate_NameDescriptionAndTags(t *testing.T) {
 	t.Parallel()
 	e := newUserFieldsTestEnv(t)
@@ -239,6 +249,7 @@ func TestHandleMediaMetaUpdate_ImageFileMustBeAnImage(t *testing.T) {
 
 	err := e.updateErr(t, fmt.Sprintf(`{"images": {"boxart": {"kind": "file", "path": %q}}}`, source))
 	assert.True(t, isClientErr(err))
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErrCategory(err))
 }
 
 func TestHandleMediaMetaUpdate_UnusableImageWritesNothing(t *testing.T) {
@@ -564,6 +575,7 @@ func TestHandleUploads_ChunkValidation(t *testing.T) {
 	err = chunk("not base64!")
 	require.Error(t, err)
 	assert.True(t, isClientErr(err))
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErrCategory(err))
 	_, err = HandleUploadsChunk(withParams(&e.env, `{"uploadId":"`+begun.UploadID+`"}`))
 	require.Error(t, err, "a chunk needs an offset and data")
 	assert.True(t, isClientErr(err))
@@ -602,6 +614,7 @@ func TestHandleUploads_UnavailableWithoutAPlatform(t *testing.T) {
 	_, err := HandleUploadsCancel(withParams(&e.env, `{"uploadId":"x"}`))
 	require.Error(t, err)
 	assert.True(t, isClientErr(err))
+	assert.Equal(t, models.ErrorCategoryUnavailable, clientErrCategory(err))
 	_, err = HandleUploadsStatus(withParams(&e.env, `{"uploadId":"x"}`))
 	require.Error(t, err)
 	_, err = HandleUploadsChunk(withParams(&e.env, `{"uploadId":"x","offset":0,"data":"eA=="}`))
@@ -686,6 +699,7 @@ func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
 		`{"description": null, "images": {"boxart": {"kind": "file", "path": %q}}}`, missing,
 	))
 	assert.True(t, isClientErr(err))
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErrCategory(err))
 	select {
 	case extra := <-gotOptions:
 		require.FailNowf(t, "a refused update started a scrape", "%+v", extra)

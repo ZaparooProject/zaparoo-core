@@ -143,7 +143,7 @@ func reloadConfigBeforeSave(cfg *config.Instance, action string) error {
 	if errors.Is(err, config.ErrInvalidConfigFile) {
 		log.Warn().Err(err).Str("action", action).
 			Msg("config file could not be loaded; refusing to overwrite it")
-		return models.ClientErrf("error loading settings file: %w", err)
+		return models.ClientErrf(models.ErrorCategoryExecutionFailed, "error loading settings file: %w", err)
 	}
 	log.Error().Err(err).Str("action", action).
 		Msg("config file could not be loaded; refusing to overwrite it")
@@ -157,7 +157,7 @@ func HandleSettingsReload(env requests.RequestEnv) (any, error) {
 	err := env.Config.Load()
 	if errors.Is(err, config.ErrInvalidConfigFile) {
 		log.Warn().Err(err).Msg("error loading settings")
-		return nil, models.ClientErrf("error loading settings: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryExecutionFailed, "error loading settings: %w", err)
 	}
 	if err != nil {
 		log.Error().Err(err).Msg("error loading settings")
@@ -208,7 +208,8 @@ func HandleSettingsZapScriptHold(env requests.RequestEnv) (any, error) {
 		}
 	}
 	if env.ZapScriptHold == nil {
-		return nil, models.ClientErrf("holding ZapScript disabled requires a WebSocket connection")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"holding ZapScript disabled requires a WebSocket connection")
 	}
 	if env.ZapScriptHold() {
 		log.Debug().Msg("ZapScript disabled for the lifetime of the connection")
@@ -223,12 +224,12 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 	var params models.UpdateSettingsParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	// Encryption policy can only be changed from the device itself. Remote
 	// settings changes otherwise require an admin client.
 	if params.Encryption != nil && !env.IsLocal {
-		return nil, models.ClientErrf("encryption setting: %w", ErrLocalhostOnly)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "encryption setting: %w", ErrLocalhostOnly)
 	}
 	// Local profile PIN prompts are enforced by the UI before sensitive
 	// settings requests.
@@ -242,17 +243,20 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		params.BackupRemoteAutoBackup != nil || params.PlaytimeSyncEnabled != nil || params.LibrarySyncEnabled != nil ||
 		params.RemoteControlEnabled != nil {
 		if !isLocalOrAdmin(&env) {
-			return nil, models.ClientErrf("online settings require a local or admin client")
+			return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+				"online settings require a local or admin client")
 		}
 	}
 	// The image folder decides where Core writes downloads and which folder's
 	// thumbs/ it empties, so it is held to the same bar.
 	if params.MediaImageDir != nil && !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("the image folder can only be changed by a local or admin client")
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+			"the image folder can only be changed by a local or admin client")
 	}
 	adminSet := params.Set()
 	if adminSet && !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("these settings require a local or admin client: %w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+			"these settings require a local or admin client: %w", ErrForbidden)
 	}
 	if params.MediaImageDir != nil {
 		if err := validateMediaImageDir(*params.MediaImageDir, helpers.DataDir(env.Platform)); err != nil {
@@ -339,7 +343,7 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 			checking = *params.UpdateCheck
 		}
 		if !checking {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"installing updates automatically needs automatic update checking turned on",
 			)
 		}
@@ -600,16 +604,16 @@ func validateMediaImageDir(dir, dataDir string) error {
 	}
 	resolved := config.ResolveImageDir(dir, dataDir)
 	if filepath.Dir(resolved) == resolved {
-		return models.ClientErrf("mediaImageDir cannot be a filesystem root")
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir cannot be a filesystem root")
 	}
 	info, err := os.Stat(resolved)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return validateImageDirParent(resolved, dir)
 	case err != nil:
-		return models.ClientErrf("mediaImageDir cannot be used: %s", dir)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir cannot be used: %s", dir)
 	case !info.IsDir():
-		return models.ClientErrf("mediaImageDir is not a folder: %s", dir)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir is not a folder: %s", dir)
 	}
 	return nil
 }
@@ -625,15 +629,15 @@ func validateImageDirParent(resolved, dir string) error {
 		info, err := os.Stat(parent)
 		if err == nil {
 			if !info.IsDir() {
-				return models.ClientErrf("mediaImageDir is not a folder: %s", dir)
+				return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir is not a folder: %s", dir)
 			}
 			return nil
 		}
 		if _, lerr := os.Lstat(parent); lerr == nil {
-			return models.ClientErrf("mediaImageDir cannot be used: %s", dir)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir cannot be used: %s", dir)
 		}
 		if filepath.Dir(parent) == parent {
-			return models.ClientErrf("mediaImageDir cannot be used: %s", dir)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "mediaImageDir cannot be used: %s", dir)
 		}
 	}
 }
@@ -693,7 +697,7 @@ func buildReaderConnections(in []models.ReaderConnection) ([]config.ReadersConne
 	for _, rc := range in {
 		scanMode := config.NormalizeScanMode(rc.ScanMode)
 		if rc.ScanMode != "" && scanMode == "" {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"invalid params: scanMode %q for reader %q must be %q or %q",
 				rc.ScanMode, rc.ConnectionLabel(), config.ScanModeTap, config.ScanModeHold,
 			)
@@ -739,7 +743,7 @@ func buildReaderFeatures(rc *models.ReaderConnection) (*[]string, error) {
 	for _, feature := range *rc.Features {
 		canonical := config.NormalizeReaderFeature(feature)
 		if canonical == "" {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"invalid params: unknown feature %q for reader %q", feature, rc.ConnectionLabel(),
 			)
 		}
@@ -762,7 +766,8 @@ func buildSystemDefaults(cache *helpers.LauncherCache, in []models.SystemDefault
 				return nil, errors.New("launcher cache unavailable, cannot validate launcher reference")
 			}
 			if !launcherRefExists(cache, sd.Launcher) {
-				return nil, models.ClientErrf("unknown launcher %q for system %q", sd.Launcher, sd.System)
+				return nil, models.ClientErrf(models.ErrorCategoryNotFound,
+					"unknown launcher %q for system %q", sd.Launcher, sd.System)
 			}
 		}
 		out = append(out, config.SystemsDefault{
@@ -789,7 +794,7 @@ func validateLauncherPreference(cache *helpers.LauncherCache, in, existing []str
 			return errors.New("launcher cache unavailable, cannot validate launcher reference")
 		}
 		if !launcherRefExists(cache, ref) {
-			return models.ClientErrf("unknown launcher %q in launcherPreference", ref)
+			return models.ClientErrf(models.ErrorCategoryNotFound, "unknown launcher %q in launcherPreference", ref)
 		}
 	}
 	return nil
@@ -869,7 +874,7 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 	var params models.UpdatePlaytimeLimitsParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if !env.IsLocal {
 		if err := requireCapability(&env, permissions.CapSettingsWrite); err != nil {
@@ -908,7 +913,7 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		log.Info().Str("daily", *params.Daily).Msg("playtime limits update")
 		err := env.Config.SetDailyLimit(*params.Daily)
 		if err != nil {
-			return nil, models.ClientErrf("invalid daily limit duration: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid daily limit duration: %w", err)
 		}
 	}
 
@@ -916,7 +921,7 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		log.Info().Str("session", *params.Session).Msg("playtime limits update")
 		err := env.Config.SetSessionLimit(*params.Session)
 		if err != nil {
-			return nil, models.ClientErrf("invalid session limit duration: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid session limit duration: %w", err)
 		}
 	}
 
@@ -924,7 +929,7 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		log.Info().Str("session_reset", *params.SessionReset).Msg("playtime limits update")
 		err := env.Config.SetSessionResetTimeout(params.SessionReset)
 		if err != nil {
-			return nil, models.ClientErrf("invalid session reset duration: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid session reset duration: %w", err)
 		}
 	}
 
@@ -932,7 +937,7 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		log.Info().Strs("warnings", *params.Warnings).Msg("playtime limits update")
 		err := env.Config.SetWarningIntervals(*params.Warnings)
 		if err != nil {
-			return nil, models.ClientErrf("invalid warning intervals: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid warning intervals: %w", err)
 		}
 	}
 

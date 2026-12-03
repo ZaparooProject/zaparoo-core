@@ -166,7 +166,7 @@ func resolveSystems(ids []string, fuzzy bool) ([]systemdefs.System, error) {
 	for _, id := range ids {
 		sys, err := resolveSystem(id, fuzzy)
 		if err != nil {
-			return nil, models.ClientErrf("invalid system ID %s: %w", id, err)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "invalid system ID %s: %w", id, err)
 		}
 		if seen[sys.ID] {
 			continue
@@ -231,12 +231,12 @@ func decodeCursorData(cursor string) (*cursorData, error) {
 
 	bytes, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor format: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor format: %w", err)
 	}
 
 	var data cursorData
 	if err = json.Unmarshal(bytes, &data); err != nil {
-		return nil, models.ClientErrf("invalid cursor data: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor data: %w", err)
 	}
 	return &data, nil
 }
@@ -247,7 +247,7 @@ func decodeCursor(cursor string) (*int64, error) {
 		return nil, err
 	}
 	if data.Version != 0 || data.Sort != "" || data.SortValue != "" {
-		return nil, models.ClientErrf("cursor requires matching search sort")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor requires matching search sort")
 	}
 	return &data.LastID, nil
 }
@@ -266,7 +266,8 @@ func decodeMediaSearchCursor(
 		return nil, nil, err
 	}
 	if data.Version != sortedSearchCursorVersion || data.Sort != sortOrder {
-		return nil, nil, models.ClientErrf("cursor does not match search sort %q", sortOrder)
+		return nil, nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"cursor does not match search sort %q", sortOrder)
 	}
 	return nil, &database.SearchCursor{
 		SortValue: data.SortValue,
@@ -779,7 +780,7 @@ func startMediaDBGeneration(
 		notifyMediaIndexingStopped(ns, db.MediaDB)
 		freeMB := freeBytes / (1024 * 1024)
 		needMB := config.MinFreeDiskBytes / (1024 * 1024)
-		return models.ClientErrf(
+		return models.ClientErrf(models.ErrorCategoryExecutionFailed,
 			"insufficient disk space for indexing: %d MB free, need at least %d MB", freeMB, needMB,
 		)
 	}
@@ -1060,20 +1061,21 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		var params models.MediaIndexParams
 		if unmarshalErr := json.Unmarshal(env.Params, &params); unmarshalErr != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		// Validate params (systems are validated by struct tags)
 		if validateErr := validation.DefaultValidator.Validate(&params); validateErr != nil {
 			log.Warn().Err(validateErr).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", validateErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", validateErr)
 		}
 
 		rebuild = params.Rebuild != nil && *params.Rebuild
 		if rebuild && params.Systems != nil {
 			// A rebuild discards the whole database; indexing only a subset
 			// afterwards would silently drop every other system's media.
-			return nil, models.ClientErrf("rebuild cannot be combined with a systems filter")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"rebuild cannot be combined with a systems filter")
 		}
 
 		fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
@@ -1109,7 +1111,8 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	// Ensure at least one resolved system is specified for selective indexing.
 	// Process-local lease ownership, not persisted optimization status, decides conflicts.
 	if isSelectiveIndexing && len(systems) == 0 {
-		return nil, models.ClientErrf("at least one system must be specified for selective indexing")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"at least one system must be specified for selective indexing")
 	}
 
 	// Reconcile with current primary-media state before reporting initial
@@ -1212,7 +1215,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	var params models.SearchParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	maxResults := defaultMaxResults
@@ -1228,10 +1231,11 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 
 	grouped := params.GroupBy != nil && *params.GroupBy == searchGroupByTitle
 	if grouped && params.TitleID != nil {
-		return nil, models.ClientErrf("groupBy cannot be combined with titleId")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "groupBy cannot be combined with titleId")
 	}
 	if grouped && (sortOrder == "filename-asc" || sortOrder == "filename-desc") {
-		return nil, models.ClientErrf("sort %q is not supported when grouping by title", sortOrder)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"sort %q is not supported when grouping by title", sortOrder)
 	}
 
 	// Handle cursor-based pagination. Legacy unsorted requests keep their
@@ -1250,7 +1254,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		cursor, sortCursor, err = decodeMediaSearchCursor(cursorStr, sortOrder)
 	}
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor: %w", err)
 	}
 
 	narrowedSystems, narrowErr := kioskNarrowSystems(&env, params.Systems)
@@ -1277,18 +1281,20 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		var parseErr error
 		tagFilters, parseErr = filters.ParseTagFilters(*tagParams)
 		if parseErr != nil {
-			return nil, models.ClientErrf("failed to parse tag filters: %w", parseErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"failed to parse tag filters: %w", parseErr)
 		}
 	}
 
 	var addedFlag database.MediaUserFlag
 	if sortOrder == searchSortAddedDesc {
 		if grouped || params.TitleID != nil {
-			return nil, models.ClientErrf("sort %q cannot be combined with groupBy or titleId", sortOrder)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"sort %q cannot be combined with groupBy or titleId", sortOrder)
 		}
 		flag, ok := addedSortFlag(tagFilters)
 		if !ok {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"sort %q needs a user:favorite, user:liked, user:disliked or user:playlater tag", sortOrder)
 		}
 		if env.Database == nil || env.Database.UserDB == nil {
@@ -1511,13 +1517,13 @@ func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 	if len(env.Params) > 0 {
 		err := json.Unmarshal(env.Params, &params)
 		if err != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		// Validate params (systems are validated by struct tags)
 		if err := validation.DefaultValidator.Validate(&params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -1750,12 +1756,12 @@ func HandleUpdateActiveMedia(env requests.RequestEnv) (any, error) {
 	var params models.UpdateActiveMediaParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	system, err := systemdefs.LookupSystem(params.SystemID)
 	if err != nil {
-		return nil, models.ClientErrf("error looking up system: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "error looking up system: %w", err)
 	}
 
 	systemMeta, err := assets.GetSystemMetadata(system.ID)
@@ -1783,13 +1789,13 @@ func HandleActiveMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	if len(env.Params) > 0 {
 		var params models.ActiveMediaQueryParams
 		if err := json.Unmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 		if params.Slot != "" {
 			var normalizeErr error
 			slot, normalizeErr = mediaslot.Normalize(params.Slot)
 			if normalizeErr != nil {
-				return nil, models.ClientErrf("invalid slot: %w", normalizeErr)
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid slot: %w", normalizeErr)
 			}
 		}
 	}

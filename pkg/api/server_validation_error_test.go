@@ -37,14 +37,19 @@ func TestIsValidationClientError(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"invalid params": {err: models.ClientErr(validation.ErrInvalidParams), want: true},
-		"missing params wrapped": {
-			err:  models.ClientErrf("request rejected: %w", validation.ErrMissingParams),
+		"invalid params": {
+			err:  models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams),
 			want: true,
 		},
-		"field validation": {err: models.ClientErrf("invalid params: %w", fieldErr), want: true},
+		"missing params wrapped": {
+			err: models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"request rejected: %w", validation.ErrMissingParams),
+			want: true,
+		},
+		"field validation": {err: models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %w", fieldErr), want: true},
 		"unrelated client error": {
-			err:  models.ClientErrf("indexing already in progress"),
+			err:  models.ClientErrf(models.ErrorCategoryInvalidParams, "indexing already in progress"),
 			want: false,
 		},
 		"unrelated wrapped error": {

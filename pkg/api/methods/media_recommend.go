@@ -151,11 +151,11 @@ func mediaReasons(reasons []recommend.Reason) []models.MediaReason {
 func HandleMediaSimilar(env requests.RequestEnv) (any, error) {
 	var params models.MediaSimilarParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	ref := mediaRefParam{MediaID: params.MediaID, System: params.System, Path: params.Path}
 	if err := validateMediaRef(ref); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if env.Database == nil || env.Database.MediaDB == nil {
 		return nil, errors.New("media database is not available")
@@ -317,7 +317,7 @@ func HandleMediaRecommended(env requests.RequestEnv) (any, error) {
 	var params models.MediaRecommendedParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if env.Database == nil || env.Database.MediaDB == nil {

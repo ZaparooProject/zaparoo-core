@@ -55,16 +55,17 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
 	last := env.State.GetLastScanned()
 	if last.ScanTime.IsZero() {
-		return nil, models.ClientErrf("no token has been read")
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "no token has been read")
 	}
 	if params.ReaderID != nil && *params.ReaderID != "" && *params.ReaderID != last.ReaderID {
-		return nil, models.ClientErrf("no token has been read on reader %s", *params.ReaderID)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound,
+			"no token has been read on reader %s", *params.ReaderID)
 	}
 
 	text, data := zapscript.RedactToken(last.Text, last.Data)

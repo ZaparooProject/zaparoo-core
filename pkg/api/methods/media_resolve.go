@@ -41,7 +41,7 @@ func resolveMediaBySystemAndPath(
 	db := env.Database.MediaDB
 	system, err := db.FindSystemBySystemID(systemID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, models.ClientErrf("system not found: %s", systemID)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "system not found: %s", systemID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve system: %w", err)
@@ -66,7 +66,7 @@ func resolveMediaBySystemAndPath(
 		}
 	}
 	if media == nil {
-		return nil, models.ClientErrf("media not found: %s/%s", systemID, mediaPath)
+		return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "media not found: %s/%s", systemID, mediaPath)
 	}
 
 	return getMediaFullRow(env, media.DBID, systemID, media.Path)
@@ -83,7 +83,7 @@ func getMediaFullRow(
 		return nil, fmt.Errorf("failed to get media: %w", err)
 	}
 	if row == nil {
-		return nil, models.ClientErrf("media not found: %s/%s", systemID, mediaPath)
+		return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "media not found: %s/%s", systemID, mediaPath)
 	}
 	return row, nil
 }
@@ -136,7 +136,7 @@ func resolveRelativeMediaPath(
 	case 1:
 		return matches[0], nil
 	default:
-		return nil, models.ClientErrf("ambiguous relative path; use canonical path")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "ambiguous relative path; use canonical path")
 	}
 }
 

@@ -418,17 +418,19 @@ func pageVersions(
 	start := 0
 	data, err := decodeCursorData(cursor)
 	if err != nil {
-		return nil, false, models.ClientErrf("invalid cursor: %w", err)
+		return nil, false, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor: %w", err)
 	}
 	if data != nil {
 		if data.Version != mediaVersionsCursorVersion {
-			return nil, false, models.ClientErrf("invalid cursor: not a media.versions cursor")
+			return nil, false, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid cursor: not a media.versions cursor")
 		}
 		index := slices.IndexFunc(versions, func(row database.SearchResultWithCursor) bool {
 			return row.MediaID == data.LastID
 		})
 		if index < 0 {
-			return nil, false, models.ClientErrf("invalid cursor: the version it points at is gone")
+			return nil, false, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid cursor: the version it points at is gone")
 		}
 		start = index + 1
 	}
@@ -443,11 +445,11 @@ func pageVersions(
 func HandleMediaVersions(env requests.RequestEnv) (any, error) {
 	var params models.MediaVersionsParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	ref := mediaRefParam{MediaID: params.MediaID, System: params.System, Path: params.Path}
 	if err := validateMediaRef(ref); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if env.Database == nil || env.Database.MediaDB == nil {
 		return nil, errors.New("media database is not available")

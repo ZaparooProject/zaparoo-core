@@ -38,7 +38,46 @@ const (
 	// ErrorCategoryNotPermitted means the device could do it but its operating
 	// system refuses Core.
 	ErrorCategoryNotPermitted = "not_permitted"
+	// ErrorCategoryInvalidParams means the request parameters are missing,
+	// malformed or fail validation. Validator failures also send the failing
+	// rule as Reason and the field as params.field.
+	ErrorCategoryInvalidParams = "invalid_params"
+	// ErrorCategoryNotFound means a named item other than media does not
+	// exist: a deck, client, profile, file, mapping, image or device.
+	ErrorCategoryNotFound = "not_found"
+	// ErrorCategoryForbidden means the caller is not allowed to do this: its
+	// role, the kiosk lock or its origin rules it out.
+	ErrorCategoryForbidden = "forbidden"
+	// ErrorCategoryConflict means the request no longer matches Core's state,
+	// such as a stale cursor or an item that already exists. Retrying from
+	// the start can succeed.
+	ErrorCategoryConflict = "conflict"
+	// ErrorCategoryTooLarge means the request or its payload exceeds a size
+	// limit.
+	ErrorCategoryTooLarge = "too_large"
+	// ErrorCategoryInternal means Core failed for a reason that is not the
+	// caller's fault.
+	ErrorCategoryInternal = "internal"
 )
+
+// Reasons sent with ErrorCategoryForbidden.
+const (
+	ErrorReasonKioskLocked   = "kiosk_locked"
+	ErrorReasonLocalhostOnly = "localhost_only"
+	ErrorReasonRole          = "role"
+)
+
+// ErrorReasonRestoreInProgress is sent with ErrorCategoryBusy when a backup
+// restore holds the device.
+const ErrorReasonRestoreInProgress = "restore_in_progress"
+
+// ErrorReasonRestartRequired is sent with ErrorCategoryUnavailable when Core
+// must restart before it accepts requests again.
+const ErrorReasonRestartRequired = "restart_required"
+
+// ErrorReasonMissingParams is sent with ErrorCategoryInvalidParams when a
+// method that needs params received none.
+const ErrorReasonMissingParams = "missing_params"
 
 // ErrorData is the structured payload placed in ErrorObject.Data for
 // categorized errors. Reason and Params are documented per category and stay

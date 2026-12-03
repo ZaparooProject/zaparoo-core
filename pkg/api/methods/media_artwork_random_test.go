@@ -81,6 +81,11 @@ func TestHandleMediaArtworkRandom_InvalidParams(t *testing.T) {
 			require.Error(t, err)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
+			want := models.ErrorCategoryInvalidParams
+			if tt.name == "unknown system" {
+				want = models.ErrorCategoryNotFound
+			}
+			assert.Equal(t, want, clientErr.Category)
 			mediaDB.AssertNotCalled(t, "SampleArtworkMedia", mock.Anything, mock.Anything)
 		})
 	}

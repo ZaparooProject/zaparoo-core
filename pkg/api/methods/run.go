@@ -83,7 +83,7 @@ func HandleRun(env requests.RequestEnv) (any, error) { //nolint:gocritic // sing
 	log.Info().Msg("received run request")
 
 	if len(env.Params) == 0 {
-		return nil, models.ClientErr(validation.ErrMissingParams)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrMissingParams)
 	}
 
 	var t tokens.Token
@@ -94,7 +94,7 @@ func HandleRun(env requests.RequestEnv) (any, error) { //nolint:gocritic // sing
 		// Validate the params
 		if err := validation.DefaultValidator.Validate(&params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 
 		// Bound the text before anything parses it, including the redaction
@@ -126,12 +126,12 @@ func HandleRun(env requests.RequestEnv) (any, error) { //nolint:gocritic // sing
 			t.Data = strings.ReplaceAll(t.Data, " ", "")
 
 			if _, err := hex.DecodeString(t.Data); err != nil {
-				return nil, models.ClientErr(validation.ErrInvalidParams)
+				return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 			}
 		}
 
 		if t.UID == "" && t.Text == "" && t.Data == "" {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		if params.Unsafe {
@@ -143,11 +143,11 @@ func HandleRun(env requests.RequestEnv) (any, error) { //nolint:gocritic // sing
 		var text string
 		err := json.Unmarshal(env.Params, &text)
 		if err != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		if text == "" {
-			return nil, models.ClientErr(validation.ErrMissingParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrMissingParams)
 		}
 
 		if lenErr := zapscript.ValidateScriptLength(text); lenErr != nil {

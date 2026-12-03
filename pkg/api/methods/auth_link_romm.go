@@ -60,14 +60,16 @@ var newRomMLinkClient = func(serverURL string) (rommLinkClient, error) {
 // start it.
 func startRomMAuthLink(env *requests.RequestEnv, serverURL string) (any, error) {
 	if !isLocalOrAdmin(env) {
-		return nil, models.ClientErrf("linking a RomM server requires a local or admin client")
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+			"linking a RomM server requires a local or admin client")
 	}
 	if strings.TrimSpace(serverURL) == "" {
-		return nil, models.ClientErrf("url is required to link a RomM server")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "url is required to link a RomM server")
 	}
 	client, err := newRomMLinkClient(serverURL)
 	if err != nil {
-		return nil, models.ClientErr(remoteRequestError("invalid RomM server URL", err))
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams,
+			remoteRequestError("invalid RomM server URL", err))
 	}
 
 	if startErr := beginAuthLinkStart(); startErr != nil {

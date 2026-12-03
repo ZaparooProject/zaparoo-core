@@ -123,8 +123,7 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 	items := make([]models.MediaMetaBatchItemResponse, len(resolved))
 	for i, item := range resolved {
 		if item.Err != nil {
-			errText := item.Err.Error()
-			items[i].Error = &errText
+			items[i] = batchItemError(item.Err)
 			continue
 		}
 		mediaTags := mediaTagsByID[item.Row.DBID]
@@ -159,10 +158,16 @@ func buildMediaMetaBatchErrorResponse(resolved []resolvedMediaItem) models.Media
 		if item.Err == nil {
 			continue
 		}
-		errText := item.Err.Error()
-		items[i].Error = &errText
+		items[i] = batchItemError(item.Err)
 	}
 	return models.MediaMetaBatchResponse{Items: items}
+}
+
+// batchItemError is the batch response item of an item that failed.
+func batchItemError(err error) models.MediaMetaBatchItemResponse {
+	errText := err.Error()
+	category := models.ErrorCategoryOf(err)
+	return models.MediaMetaBatchItemResponse{Error: &errText, ErrorCategory: &category}
 }
 
 func mergedMediaMeta(

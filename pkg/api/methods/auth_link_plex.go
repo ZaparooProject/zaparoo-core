@@ -85,11 +85,13 @@ var (
 // may start it.
 func startPlexAuthLink(env *requests.RequestEnv, rawURL string) (any, error) {
 	if !isLocalOrAdmin(env) {
-		return nil, models.ClientErrf("linking a Plex account requires a local or admin client")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryForbidden, "linking a Plex account requires a local or admin client",
+		)
 	}
 	serverURL, err := parsePlexServerURL(rawURL)
 	if err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	client := newPlexLinkClient(plex.ClientIdentifier(env.Config))
 

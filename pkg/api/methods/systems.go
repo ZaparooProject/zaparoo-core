@@ -45,7 +45,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	var params models.SystemsParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -55,7 +55,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		var err error
 		tagFilters, err = filters.ParseTagFilters(*params.Tags)
 		if err != nil {
-			return nil, models.ClientErrf("failed to parse tag filters: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
 		}
 		tagged = len(tagFilters) > 0
 	}

@@ -49,7 +49,7 @@ func launcherOverridePropertyTypeTag() string {
 func HandleMediaMetaUpdate(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler shape
 	var params models.MediaMetaUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	mediaRef := mediaRefParam{
@@ -58,11 +58,11 @@ func HandleMediaMetaUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 		Path:    params.Path,
 	}
 	if err := validateMediaRef(mediaRef); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	patch, err := parseMediaMetaUpdatePatch(params.Media)
 	if err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	resolved, err := resolveMediaRefs(&env, []mediaRefParam{mediaRef})
@@ -73,7 +73,7 @@ func HandleMediaMetaUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 		if len(resolved) == 1 && resolved[0].Err != nil {
 			return nil, resolved[0].Err
 		}
-		return nil, models.ClientErrf("media not found")
+		return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "media not found")
 	}
 
 	row := resolved[0].Row
@@ -184,11 +184,13 @@ func resolveLauncherOverrideID(env *requests.RequestEnv, systemID, requested str
 			continue
 		}
 		if launcher.SystemID != "" && !strings.EqualFold(launcher.SystemID, systemID) {
-			return "", models.ClientErrf("launcher %s does not support system %s", launcher.ID, systemID)
+			return "", models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "launcher %s does not support system %s", launcher.ID, systemID,
+			)
 		}
 		return launcher.ID, nil
 	}
-	return "", models.ClientErrf("launcher not found: %s", requested)
+	return "", models.ClientErrf(models.ErrorCategoryNotFound, "launcher not found: %s", requested)
 }
 
 func launcherCandidates(env *requests.RequestEnv) []platforms.Launcher {

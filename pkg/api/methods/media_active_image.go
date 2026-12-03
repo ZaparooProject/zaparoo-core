@@ -75,15 +75,15 @@ func HandleMediaActiveImage(env requests.RequestEnv) (any, error) {
 		decoder := json.NewDecoder(bytes.NewReader(env.Params))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 		if err := validation.DefaultValidator.Validate(&params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	slot, err := mediaslot.Normalize(params.Slot)
 	if err != nil {
-		return nil, models.ClientErrf("invalid slot: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid slot: %w", err)
 	}
 	deliveryRef := mediaRefParam{MaxSize: params.MaxSize}
 	if deliveryErr := validateMediaImageDelivery(params.Delivery, deliveryRef); deliveryErr != nil {
@@ -104,12 +104,12 @@ func HandleMediaActiveImage(env requests.RequestEnv) (any, error) {
 
 	trackPath, ok := activeAudioTrackPath(&env, slot)
 	if !ok {
-		return nil, models.ClientErrf("%w", errNoActiveImage)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoActiveImage)
 	}
 
 	trackInfo, err := os.Stat(trackPath)
 	if err != nil {
-		return nil, models.ClientErrf("%w", errNoActiveImage)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoActiveImage)
 	}
 	trackKey := fileThumbSourceKey(trackPath, trackInfo)
 
@@ -127,9 +127,9 @@ func HandleMediaActiveImage(env requests.RequestEnv) (any, error) {
 	pic, err := readTrackPicture(trackPath, MediaImageMaxBytes(env.Platform))
 	switch {
 	case errors.Is(err, trackmeta.ErrNoArt):
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	case errors.Is(err, trackmeta.ErrTagsTooLarge):
-		return nil, models.ClientErrf("%w", errCoverArtTooLarge)
+		return nil, models.ClientErrf(models.ErrorCategoryTooLarge, "%w", errCoverArtTooLarge)
 	case err != nil:
 		return nil, fmt.Errorf("read cover art: %w", err)
 	}
@@ -142,7 +142,7 @@ func HandleMediaActiveImage(env requests.RequestEnv) (any, error) {
 		sourcePath = pic.Path
 		artInfo, statErr := os.Stat(pic.Path)
 		if statErr != nil {
-			return nil, models.ClientErrf("%w", errNoCoverArt)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 		}
 		sourceKey = activeImageSourceKey(trackmeta.SourceFolder, trackKey, fileThumbSourceKey(pic.Path, artInfo))
 	}
@@ -231,16 +231,16 @@ func serveActiveMediaCover(
 ) (any, error) {
 	rel, err := filepath.Rel(cover.root, cover.path)
 	if err != nil || !filepath.IsLocal(rel) {
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	}
 	root, err := os.OpenRoot(cover.root)
 	if err != nil {
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rel)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	}
 	sourceKey := activeCoverSourceKey(fileThumbSourceKey(cover.path, info))
 	if cache != nil {
@@ -274,17 +274,17 @@ func serveActiveMediaCover(
 func readActiveCover(root *os.Root, rel string, info os.FileInfo, maxBytes int64) ([]byte, error) {
 	file, err := root.OpenFile(rel, coverOpenFlags, 0)
 	if err != nil {
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	}
 	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, models.ClientErrf("%w", errNoCoverArt)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", errNoCoverArt)
 	}
 	data, err := readOpenedMediaFile(file, opened, maxBytes)
 	var tooLarge *mediaBinaryTooLargeError
 	if errors.As(err, &tooLarge) {
-		return nil, models.ClientErrf("%w", errCoverArtTooLarge)
+		return nil, models.ClientErrf(models.ErrorCategoryTooLarge, "%w", errCoverArtTooLarge)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read cover art: %w", err)
@@ -303,14 +303,14 @@ func activeCoverContentType(data []byte) (string, error) {
 	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
 		contentType, decodeConfig = "image/jpeg", jpeg.DecodeConfig
 	default:
-		return "", models.ClientErrf("%w", errUnsupportedCoverArt)
+		return "", models.ClientErrf(models.ErrorCategoryUnsupported, "%w", errUnsupportedCoverArt)
 	}
 	cfg, err := decodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return "", models.ClientErrf("%w", errUnsupportedCoverArt)
+		return "", models.ClientErrf(models.ErrorCategoryUnsupported, "%w", errUnsupportedCoverArt)
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > mediaImageMaxPixels {
-		return "", models.ClientErrf("%w", errCoverArtTooLarge)
+		return "", models.ClientErrf(models.ErrorCategoryTooLarge, "%w", errCoverArtTooLarge)
 	}
 	return contentType, nil
 }

@@ -63,13 +63,13 @@ type remoteActivityOrigin struct {
 //nolint:gocritic // single-use parameter in API handler
 func HandleRemoteActivity(env requests.RequestEnv) (any, error) {
 	if !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("remote activity requires a local or admin client")
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "remote activity requires a local or admin client")
 	}
 
 	var params models.RemoteActivityParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 

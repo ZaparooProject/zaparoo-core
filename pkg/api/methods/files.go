@@ -46,7 +46,7 @@ const (
 // stranger on the network.
 func hostBrowser(env *requests.RequestEnv) (*hostfiles.Browser, error) {
 	if env.Platform == nil || env.Config == nil {
-		return nil, models.ClientErrf("file browsing is not available")
+		return nil, models.ClientErrf(models.ErrorCategoryUnavailable, "file browsing is not available")
 	}
 	if err := requireAuthenticated(env); err != nil {
 		return nil, err
@@ -61,10 +61,11 @@ func hostBrowser(env *requests.RequestEnv) (*hostfiles.Browser, error) {
 // client, so only one may browse for it.
 func audioBrowser(env *requests.RequestEnv) (*hostfiles.Browser, error) {
 	if env.Platform == nil || env.Config == nil {
-		return nil, models.ClientErrf("file browsing is not available")
+		return nil, models.ClientErrf(models.ErrorCategoryUnavailable, "file browsing is not available")
 	}
 	if !isLocalOrAdmin(env) {
-		return nil, models.ClientErrf("browsing for sounds requires a local or admin client: %w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
+			"browsing for sounds requires a local or admin client: %w", ErrForbidden)
 	}
 	return hostfiles.NewAudioBrowser(
 		env.Platform.RootDirs(env.Config),
@@ -75,12 +76,20 @@ func audioBrowser(env *requests.RequestEnv) (*hostfiles.Browser, error) {
 // hostFilesClientError turns a browse error a client caused into a client
 // error.
 func hostFilesClientError(err error) error {
-	for _, clientErr := range []error{
-		hostfiles.ErrUnknownRoot, hostfiles.ErrInvalidPath, hostfiles.ErrNotFound, hostfiles.ErrNotDir,
-		hostfiles.ErrNotFile, hostfiles.ErrBusy, hostfiles.ErrTimeout,
+	for _, clientErr := range []struct {
+		err      error
+		category string
+	}{
+		{hostfiles.ErrUnknownRoot, models.ErrorCategoryNotFound},
+		{hostfiles.ErrInvalidPath, models.ErrorCategoryInvalidParams},
+		{hostfiles.ErrNotFound, models.ErrorCategoryNotFound},
+		{hostfiles.ErrNotDir, models.ErrorCategoryInvalidParams},
+		{hostfiles.ErrNotFile, models.ErrorCategoryInvalidParams},
+		{hostfiles.ErrBusy, models.ErrorCategoryBusy},
+		{hostfiles.ErrTimeout, models.ErrorCategoryTimeout},
 	} {
-		if errors.Is(err, clientErr) {
-			return models.ClientErr(err)
+		if errors.Is(err, clientErr.err) {
+			return models.ClientErr(clientErr.category, err)
 		}
 	}
 	return err
@@ -91,7 +100,7 @@ func hostFilesClientError(err error) error {
 func HandleFilesBrowse(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler shape
 	var params models.FilesBrowseParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	var browser *hostfiles.Browser
 	var err error
@@ -105,7 +114,7 @@ func HandleFilesBrowse(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	}
 	if params.Root == "" {
 		if params.Path != "" {
-			return nil, models.ClientErrf("invalid params: path needs a root")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: path needs a root")
 		}
 		roots := browser.Roots(env.Context)
 		response := models.FilesBrowseResponse{
@@ -153,11 +162,12 @@ func HandleFilesBrowse(env requests.RequestEnv) (any, error) { //nolint:gocritic
 func HandleFilesImage(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler shape
 	var params models.FilesImageParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	localPath := params.Delivery == mediaImageDeliveryPath
 	if localPath && (params.MaxSize == nil || *params.MaxSize <= 0) {
-		return nil, models.ClientErrf("files.image: localPath delivery requires a positive maxSize")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"files.image: localPath delivery requires a positive maxSize")
 	}
 	browser, err := hostBrowser(&env)
 	if err != nil {

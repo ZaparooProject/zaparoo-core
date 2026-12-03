@@ -159,11 +159,13 @@ type deckImageSource struct {
 func HandleDecksImage(env requests.RequestEnv) (any, error) {
 	var params models.DecksImageParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	localPath := params.Delivery == mediaImageDeliveryPath
 	if localPath && (params.MaxSize == nil || *params.MaxSize <= 0) {
-		return nil, models.ClientErrf("decks.image: localPath delivery requires a positive maxSize")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "decks.image: localPath delivery requires a positive maxSize",
+		)
 	}
 	deck, err := loadDeck(&env, params.DeckID)
 	if err != nil {
@@ -192,9 +194,9 @@ func deckImageSourceFor(
 			if imageURL := deck.Items[i].CardImageURL(); usableImageURL(imageURL) {
 				return deckImageSource{remoteURL: imageURL}, deckImageTypeCard, nil
 			}
-			return deckImageSource{}, "", models.ClientErrf(errDeckImageMsg)
+			return deckImageSource{}, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 		}
-		return deckImageSource{}, "", models.ClientErr(database.ErrDeckItemNotFound)
+		return deckImageSource{}, "", models.ClientErr(models.ErrorCategoryNotFound, database.ErrDeckItemNotFound)
 	}
 	if deck.CoverFile != "" {
 		covers, coversErr := deckCovers(env)
@@ -210,7 +212,7 @@ func deckImageSourceFor(
 	if imageURL := deck.RemoteImageURL(); usableImageURL(imageURL) {
 		return deckImageSource{remoteURL: imageURL}, deckImageTypeCover, nil
 	}
-	return deckImageSource{}, "", models.ClientErrf(errDeckImageMsg)
+	return deckImageSource{}, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 }
 
 // serveDeckImage answers with the source at full size, or resized to
@@ -226,7 +228,7 @@ func serveDeckImage(
 		if source.opened == nil {
 			var err error
 			if info, err = os.Stat(source.localPath); err != nil {
-				return models.MediaImageResponse{}, models.ClientErrf(errDeckImageMsg)
+				return models.MediaImageResponse{}, models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 			}
 		}
 		sourceKey = fileThumbSourceKey(source.localPath, info)
@@ -239,7 +241,7 @@ func serveDeckImage(
 				data, readErr = readOpenedMediaFile(source.opened, info, decks.CoverMaxBytes)
 				var tooLarge *mediaBinaryTooLargeError
 				if errors.As(readErr, &tooLarge) {
-					return nil, "", models.ClientErr(imagefiles.ErrTooLarge)
+					return nil, "", models.ClientErr(models.ErrorCategoryTooLarge, imagefiles.ErrTooLarge)
 				}
 			} else {
 				data, readErr = readMediaBinaryFile(afero.NewOsFs(), source.localPath, decks.CoverMaxBytes)
@@ -249,7 +251,7 @@ func serveDeckImage(
 			}
 			contentType, typeErr := decks.CoverContentType(data)
 			if typeErr != nil {
-				return nil, "", models.ClientErrf(errDeckImageMsg)
+				return nil, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 			}
 			return data, contentType, nil
 		}
@@ -307,7 +309,7 @@ func fetchRemoteImage(
 	ctx context.Context, cache *mediaThumbCache, rawURL string,
 ) (data []byte, contentType string, err error) {
 	if !usableImageURL(rawURL) {
-		return nil, "", models.ClientErrf(errDeckImageMsg)
+		return nil, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 	}
 	sourceKey := remoteImageSourceKey(rawURL)
 	if cache != nil {
@@ -317,7 +319,7 @@ func fetchRemoteImage(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
-		return nil, "", models.ClientErrf(errDeckImageMsg)
+		return nil, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 	}
 	resp, err := deckImageClient.Do(req)
 	if err != nil {
@@ -326,18 +328,18 @@ func fetchRemoteImage(
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		log.Debug().Int("status", resp.StatusCode).Str("url", rawURL).Msg("deck image fetch failed")
-		return nil, "", models.ClientErrf(errDeckImageMsg)
+		return nil, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 	}
 	data, err = io.ReadAll(io.LimitReader(resp.Body, decks.CoverMaxBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("read deck image: %w", err)
 	}
 	if len(data) > decks.CoverMaxBytes {
-		return nil, "", models.ClientErrf("image is larger than 10 MiB")
+		return nil, "", models.ClientErrf(models.ErrorCategoryTooLarge, "image is larger than 10 MiB")
 	}
 	contentType, err = decks.CoverContentType(data)
 	if err != nil {
-		return nil, "", models.ClientErrf(errDeckImageMsg)
+		return nil, "", models.ClientErrf(models.ErrorCategoryNotFound, errDeckImageMsg)
 	}
 	if cache != nil {
 		if _, cacheErr := cache.set(sourceKey, 0, data, contentType); cacheErr != nil {
@@ -355,26 +357,39 @@ func checkDeckCoverFields(cover *models.DeckCoverInput) error {
 	switch cover.Kind {
 	case models.DeckCoverKindMedia:
 		if !hasSystem || !hasPath || hasRoot || hasUpload {
-			return models.ClientErrf("invalid params: a media cover needs a system and a path and nothing else")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid params: a media cover needs a system and a path and nothing else",
+			)
 		}
 	case models.DeckCoverKindFile:
 		if !filepath.IsAbs(cover.Path) || hasSystem || hasRoot || hasUpload {
-			return models.ClientErrf("invalid params: a file cover needs an absolute path and nothing else")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid params: a file cover needs an absolute path and nothing else",
+			)
 		}
 	case models.DeckCoverKindBrowse:
 		if !hasRoot || !hasPath || hasSystem || hasUpload {
-			return models.ClientErrf("invalid params: a browse cover needs a root and a path and nothing else")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid params: a browse cover needs a root and a path and nothing else",
+			)
 		}
 	case models.DeckCoverKindUpload:
 		if !hasUpload || hasSystem || hasPath || hasRoot {
-			return models.ClientErrf("invalid params: an upload cover needs an uploadId and nothing else")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "invalid params: an upload cover needs an uploadId and nothing else",
+			)
 		}
 	case models.DeckCoverKindNone:
 		if hasSystem || hasPath || hasRoot || hasUpload {
-			return models.ClientErrf("invalid params: a none cover takes nothing else")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "invalid params: a none cover takes nothing else",
+			)
 		}
 	default:
-		return models.ClientErrf("invalid params: unknown cover kind %q", cover.Kind)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unknown cover kind %q", cover.Kind)
 	}
 	return nil
 }
@@ -397,18 +412,18 @@ func deckCoverBytes(env *requests.RequestEnv, cover *models.DeckCoverInput) ([]b
 	case models.DeckCoverKindFile:
 		// A file cover reads any image on the Core host.
 		if !isLocalOrAdmin(env) {
-			return nil, models.ClientErrf("%w", ErrForbidden)
+			return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 		}
 		info, err := os.Stat(cover.Path)
 		if err != nil || !info.Mode().IsRegular() {
-			return nil, models.ClientErrf("cover file not found: %s", cover.Path)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "cover file not found: %s", cover.Path)
 		}
 		if info.Size() > decks.CoverMaxBytes {
-			return nil, models.ClientErr(decks.ErrCoverTooLarge)
+			return nil, models.ClientErr(models.ErrorCategoryTooLarge, decks.ErrCoverTooLarge)
 		}
 		data, err := readMediaBinaryFile(afero.NewOsFs(), cover.Path, decks.CoverMaxBytes)
 		if err != nil {
-			return nil, models.ClientErrf("cover file cannot be read: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryExecutionFailed, "cover file cannot be read: %w", err)
 		}
 		return validCoverImage(data)
 	case models.DeckCoverKindBrowse:
@@ -420,7 +435,9 @@ func deckCoverBytes(env *requests.RequestEnv, cover *models.DeckCoverInput) ([]b
 		}
 		return validCoverImage(data)
 	default:
-		return nil, models.ClientErrf("invalid params: cover kind %q has no image to read", cover.Kind)
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: cover kind %q has no image to read", cover.Kind,
+		)
 	}
 }
 
@@ -428,11 +445,11 @@ func deckCoverBytes(env *requests.RequestEnv, cover *models.DeckCoverInput) ([]b
 // image of at most 10 MiB.
 func validCoverImage(data []byte) ([]byte, error) {
 	if len(data) > decks.CoverMaxBytes {
-		return nil, models.ClientErr(decks.ErrCoverTooLarge)
+		return nil, models.ClientErr(models.ErrorCategoryTooLarge, decks.ErrCoverTooLarge)
 	}
 	contentType, err := decks.CoverContentType(data)
 	if err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	if contentType == "image/gif" {
 		_, err = gif.Decode(bytes.NewReader(data))
@@ -440,7 +457,7 @@ func validCoverImage(data []byte) ([]byte, error) {
 		_, err = decodeResizableImage(data, contentType)
 	}
 	if err != nil {
-		return nil, models.ClientErrf("cover does not decode as an image: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cover does not decode as an image: %w", err)
 	}
 	return data, nil
 }
