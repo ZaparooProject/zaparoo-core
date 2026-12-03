@@ -177,20 +177,33 @@ func (a *musicAutoplay) playable() (*playlists.Playlist, bool) {
 	if pls.Playing {
 		return nil, false
 	}
-	if !a.svc.Config.AudioPauseOnLaunch() {
+	blocked := a.heldBy()
+	if blocked == "" {
 		return pls, true
 	}
+	log.Info().Msg("music autoplay: " + blocked)
+	a.pending.Store(true)
+	// A game that stopped, or a menu that came back, before pending was set
+	// found nothing to start. Unless its hook took pending since, start now.
+	if a.heldBy() == "" && a.pending.CompareAndSwap(true, false) {
+		return pls, true
+	}
+	return nil, false
+}
+
+// heldBy says what the music waits for before it starts, or "" when it can
+// start now.
+func (a *musicAutoplay) heldBy() string {
+	if !a.svc.Config.AudioPauseOnLaunch() {
+		return ""
+	}
 	if a.svc.State.ActiveMedia() != nil {
-		log.Info().Msg("music autoplay: a game is running, music starts when it exits")
-		a.pending.Store(true)
-		return nil, false
+		return "a game is running, music starts when it exits"
 	}
 	if menu, ok := a.svc.Platform.(platforms.MenuReporter); ok && !menu.AtMenu() {
-		log.Info().Msg("music autoplay: a core is running, music starts at the menu")
-		a.pending.Store(true)
-		return nil, false
+		return "a core is running, music starts at the menu"
 	}
-	return pls, true
+	return ""
 }
 
 // missingTrack reports the current track of pls when it is a launched file

@@ -1748,3 +1748,38 @@ func TestAtMenuBeforeAnyCoreIsReported(t *testing.T) {
 	tr := &Tracker{}
 	assert.True(t, tr.AtMenu(), "no core reported yet is the menu at boot")
 }
+
+// A core load Core sent is still coming up until CORENAME names a core again,
+// so the menu showing until then is not the menu returning.
+func TestAtMenuWhileACoreLoadIsComingUp(t *testing.T) {
+	t.Parallel()
+
+	coreFile := filepath.Join(t.TempDir(), "CORENAME")
+	require.NoError(t, os.WriteFile(coreFile, []byte(misterconfig.MenuCore), 0o600))
+	pl := &menuReturnPlatform{MockPlatform: mocks.NewMockPlatform()}
+	var sent time.Time
+	tr := &Tracker{
+		pl:             pl,
+		coreNameFile:   coreFile,
+		loadSent:       func() time.Time { return sent },
+		activeMedia:    func() *models.ActiveMedia { return nil },
+		setActiveMedia: func(*models.ActiveMedia) {},
+		setActiveGame:  func(string) error { return nil },
+		readActiveGame: func() (string, error) { return "", nil },
+	}
+	tr.LoadCore()
+	require.True(t, tr.AtMenu())
+
+	sent = time.Now()
+	assert.False(t, tr.AtMenu(), "the core asked for is still loading")
+
+	require.NoError(t, os.WriteFile(coreFile, []byte("NES"), 0o600))
+	tr.LoadCore()
+	require.NoError(t, os.WriteFile(coreFile, []byte(misterconfig.MenuCore), 0o600))
+	tr.LoadCore()
+	assert.True(t, tr.AtMenu(), "the core came up and was left")
+
+	sent = time.Now().Add(-coreLoadWindow)
+	tr.coreReadAt = sent.Add(-time.Second)
+	assert.True(t, tr.AtMenu(), "a load that never came up stops counting")
+}

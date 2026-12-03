@@ -450,3 +450,27 @@ func TestMusicAutoplay_AtTheMenuPlaysNow(t *testing.T) {
 	queued := expectQueued(t, f.svc)
 	assert.True(t, queued.Playing)
 }
+
+// menuAfterFirstLook is at its menu from the second time it is asked.
+type menuAfterFirstLook struct {
+	platforms.Platform
+	platforms.MenuReturn
+	looks atomic.Int32
+}
+
+func (p *menuAfterFirstLook) AtMenu() bool { return p.looks.Add(1) > 1 }
+
+// The menu can come back after autoplay sees the core but before it marks the
+// music pending. The menu's hook finds nothing pending then, so autoplay
+// itself has to start the music.
+func TestMusicAutoplay_MenuBackBeforePendingIsSetStartsMusic(t *testing.T) {
+	t.Parallel()
+	f := newAutoplayFixture(t)
+	f.svc.Platform = &menuAfterFirstLook{Platform: f.svc.Platform}
+	restoredBackgroundPlaylist(f.svc)
+
+	<-f.runAutoplay(t)
+	queued := expectQueued(t, f.svc)
+	assert.True(t, queued.Playing)
+	assert.False(t, f.autoplay.pending.Load())
+}

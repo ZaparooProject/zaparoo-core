@@ -238,6 +238,15 @@ func executeTokenZapScript(
 		}
 	}()
 
+	// A primary launch that panics still has to end, or every later stop
+	// and menu return holds the music it paused.
+	var heldPrimaryLaunch func()
+	defer func() {
+		if heldPrimaryLaunch != nil {
+			heldPrimaryLaunch()
+		}
+	}()
+
 	// Includes and ZapLinks anywhere in this run share one budget, so a
 	// script that expands into itself stops instead of running forever.
 	expansions := &zapscript.ExpansionBudget{}
@@ -531,6 +540,10 @@ func executeTokenZapScript(
 		endPrimaryLaunch := func() {}
 		if primaryLaunch {
 			endPrimaryLaunch = svc.State.BeginPrimaryLaunch()
+			heldPrimaryLaunch = func() {
+				endPrimaryLaunch()
+				resumeBackgroundIfNoMedia(svc)
+			}
 		}
 		result, err := zapscript.RunCommand(
 			runCtx,
@@ -584,7 +597,8 @@ func executeTokenZapScript(
 			&cmdEnv,
 		)
 		endPrimaryLaunch()
-		if primaryLaunch && (err != nil || beforeErr != nil || !result.MediaChanged) {
+		heldPrimaryLaunch = nil
+		if primaryLaunch && (err != nil || beforeErr != nil || !result.MediaChanged || launchesMenu(cmd)) {
 			// Nothing took the place of media stopped during the launch.
 			resumeBackgroundIfNoMedia(svc)
 		}
@@ -939,6 +953,13 @@ func commandMediaSlot(cmd gozapscript.Command, activePlaylist *playlists.Playlis
 
 // launchesPrimaryMedia reports whether cmd launches media into the primary
 // slot, replacing any game or primary audio running there.
+// launchesMenu reports whether cmd returns to the platform's menu, which
+// stops the running media and starts none of its own.
+func launchesMenu(cmd gozapscript.Command) bool {
+	return cmd.Name == gozapscript.ZapScriptCmdLaunchSystem && len(cmd.Args) == 1 &&
+		strings.EqualFold(cmd.Args[0], platforms.SystemMenu)
+}
+
 func launchesPrimaryMedia(cmd gozapscript.Command, activePlaylist *playlists.Playlist) bool {
 	if !zapscript.IsMediaLaunchingCommand(cmd.Name) {
 		return false

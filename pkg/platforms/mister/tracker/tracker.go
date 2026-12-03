@@ -92,8 +92,13 @@ type Tracker struct {
 	ActiveGameName   string
 	ActiveGamePath   string
 	ActiveCore       string
-	NameMap          []NameMapping
-	mu               syncutil.Mutex
+	// coreReadAt is when CORENAME last named a core.
+	coreReadAt time.Time
+	// loadSent reports when Core last sent Main a core load; nil means
+	// mgls.LastLoadSent. Tests replace it.
+	loadSent func() time.Time
+	NameMap  []NameMapping
+	mu       syncutil.Mutex
 }
 
 // malformedMGLKey identifies one version of an MGL file that failed to decode.
@@ -385,11 +390,23 @@ func (tr *Tracker) stopCore() bool {
 	return false
 }
 
+// coreLoadWindow is how long after Core sends a core load the core may still
+// be coming up. Main takes several seconds, far longer while the card is busy.
+const coreLoadWindow = 60 * time.Second
+
 // AtMenu reports whether the menu core is running, or no core has been
-// reported yet.
+// reported yet, and no core load Core sent is still coming up.
 func (tr *Tracker) AtMenu() bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	loadSent := tr.loadSent
+	if loadSent == nil {
+		loadSent = mgls.LastLoadSent
+	}
+	if sent := loadSent(); !sent.IsZero() && !sent.Before(tr.coreReadAt) &&
+		time.Since(sent) < coreLoadWindow {
+		return false
+	}
 	return tr.ActiveCore == "" || tr.ActiveCore == misterconfig.MenuCore
 }
 
@@ -432,6 +449,7 @@ func (tr *Tracker) readCoreName() bool {
 		log.Debug().Msg("core name file is empty, ignoring transient write")
 		return false
 	}
+	tr.coreReadAt = time.Now()
 
 	if coreName == misterconfig.MenuCore {
 		err := tr.setActiveGamePath("")

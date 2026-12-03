@@ -1227,6 +1227,70 @@ func TestFailedLaunchSystemOverGameResumesBackground(t *testing.T) {
 	assert.False(t, env.svc.State.BackgroundAutoPaused())
 }
 
+// Going back to the menu over a game stops the game and starts nothing, so
+// music paused for the game resumes.
+func TestLaunchMenuOverGameResumesBackground(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false,
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.svc.State.SetOnMediaStopHook(func() { resumeBackgroundAfterMediaStop(env.svc) })
+	env.setNESMediaRunning()
+	var defaults []*mock.Call
+	for _, call := range env.platform.ExpectedCalls {
+		if call.Method == "ReturnToMenu" {
+			defaults = append(defaults, call)
+		}
+	}
+	for _, call := range defaults {
+		call.Unset()
+	}
+	env.platform.On("ReturnToMenu").Run(func(_ mock.Arguments) {
+		env.svc.State.SetActiveMedia(nil)
+	}).Return(nil).Once()
+
+	require.NoError(t, env.run(t, "**launch.system:menu"))
+
+	env.platform.AssertCalled(t, "ReturnToMenu")
+	assert.True(t, pm.playing[mediaslot.Background], "music must resume at the menu")
+	assert.False(t, env.svc.State.BackgroundAutoPaused())
+}
+
+// A launch that panics after stopping the running game still ends, so later
+// stops and menu returns are not taken for part of it, and the music paused
+// for the game resumes.
+func TestPanickingLaunchOverGameResumesBackground(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false,
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.svc.State.SetOnMediaStopHook(func() { resumeBackgroundAfterMediaStop(env.svc) })
+	env.setNESMediaRunning()
+	env.platform.On("LaunchSystem", mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		env.svc.State.SetActiveMedia(nil)
+		panic("launcher bug")
+	}).Return(nil).Once()
+
+	err := runTokenZapScriptRecovering(t.Context(), env.svc, tokens.Token{
+		UID:      "card",
+		Text:     "**launch.system:snes",
+		ScanTime: time.Now(),
+	}, playlists.PlaylistController{Queue: make(chan *playlists.Playlist, 10)})
+
+	require.ErrorIs(t, err, errLaunchPanicked)
+	assert.False(t, env.svc.State.ReplacingForLaunch(), "the launch must end when it panics")
+	assert.True(t, pm.playing[mediaslot.Background], "music must resume when nothing replaced the game")
+	assert.False(t, env.svc.State.BackgroundAutoPaused())
+}
+
 func TestHandlePlaylist_InvalidSlotIgnored(t *testing.T) {
 	t.Parallel()
 

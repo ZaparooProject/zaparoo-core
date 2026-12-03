@@ -271,7 +271,8 @@ func LaunchMenu() error {
 	return nil
 }
 
-// AtMenu reports whether the menu core is running.
+// AtMenu reports whether the menu core is running and no core Core launched
+// is still loading.
 func (p *Platform) AtMenu() bool {
 	return p.tr == nil || p.tr.AtMenu()
 }

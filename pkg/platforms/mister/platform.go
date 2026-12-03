@@ -843,9 +843,6 @@ func BackupDefinitions(settings platforms.Settings) []platforms.BackupDefinition
 // is still loading, which a core launched without a game never reports
 // through active media.
 func (p *Platform) AtMenu() bool {
-	if p.coreLoads.loading(time.Now()) {
-		return false
-	}
 	return p.tracker == nil || p.tracker.AtMenu()
 }
 
