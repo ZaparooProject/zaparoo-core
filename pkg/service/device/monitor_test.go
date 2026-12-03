@@ -213,7 +213,6 @@ func newHarness(t *testing.T, pl platforms.Platform, prober InternetProber) *har
 			assert.NoError(t, json.Unmarshal(notification.Params, &params))
 			h.published <- params
 		},
-		ReadTimeout: 50 * time.Millisecond,
 	})
 	return h
 }
