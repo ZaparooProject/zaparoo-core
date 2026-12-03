@@ -2148,3 +2148,132 @@ func TestBackupStateLabels(t *testing.T) {
 		assert.Equal(t, want, backupAttemptStatusLabel(status), status)
 	}
 }
+
+func TestBuildIgnoreSystemsPage_LoadErrors_Integration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		setup func(*MockSettingsService)
+		name  string
+		want  string
+	}{
+		{
+			name: "settings",
+			setup: func(m *MockSettingsService) {
+				m.SetupGetSettingsError(errors.New("settings failed"))
+			},
+			want: "Failed to load settings",
+		},
+		{
+			name: "systems",
+			setup: func(m *MockSettingsService) {
+				m.SetupGetSettings(defaultTestSettings())
+				m.SetupGetSystemsError(errors.New("systems failed"))
+			},
+			want: "Failed to load systems list",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			runner := NewTestAppRunner(t, 80, 25)
+			defer runner.Stop()
+			pages := tview.NewPages()
+			mockSvc := NewMockSettingsService()
+			tt.setup(mockSvc)
+
+			runner.Start(pages)
+			runner.QueueUpdateDraw(func() {
+				buildIgnoreSystemsPage(mockSvc, pages, runner.App())
+			})
+			require.True(t, runner.WaitForText(tt.want, uiSettleTimeout))
+		})
+	}
+}
+
+func TestBuildIgnoreSystemsPage_CountsSelectionAndReportsSaveError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	settings := defaultTestSettings()
+	settings.ReadersScanIgnoreSystem = []string{"snes"}
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettings(settings)
+	mockSvc.SetupGetSystems(defaultTestSystems())
+	mockSvc.SetupUpdateSettingsError(errors.New("save failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildIgnoreSystemsPage(mockSvc, pages, runner.App())
+	})
+	require.True(t, runner.WaitForText("Done (1)", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("[*] Super Nintendo"))
+
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Done (2)", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("[*] Nintendo Entertainment System"))
+
+	runner.SimulateTab()
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Failed to save ignored systems", uiSettleTimeout))
+	params := mockSvc.UpdateSettingsParams()
+	require.Len(t, params, 1)
+	require.NotNil(t, params[0].ReadersScanIgnoreSystem)
+	assert.Equal(t, []string{"nes", "snes"}, *params[0].ReadersScanIgnoreSystem)
+}
+
+func TestBuildReaderListPage_LoadError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettingsError(errors.New("settings failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildReaderListPage(nil, mockSvc, pages, runner.App(), nil)
+	})
+	require.True(t, runner.WaitForText("Failed to load reader list", uiSettleTimeout))
+}
+
+func TestBuildReaderListPage_ShowsReadersAndKeepsThemOnDeleteError_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	pages := tview.NewPages()
+	disabled := false
+	settings := defaultTestSettings()
+	settings.ReadersConnect = []models.ReaderConnection{
+		{Driver: "pn532", Path: "/dev/ttyUSB0", IDSource: "uid"},
+		{Driver: "acr122", Enabled: &disabled},
+	}
+	mockSvc := NewMockSettingsService()
+	mockSvc.SetupGetSettings(settings)
+	mockSvc.SetupUpdateSettingsError(errors.New("save failed"))
+
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildReaderListPage(nil, mockSvc, pages, runner.App(), nil)
+	})
+	require.True(t, runner.WaitForText("pn532:/dev/ttyUSB0", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("ID Source: uid"))
+	assert.True(t, runner.ContainsText("acr122 (disabled)"))
+
+	runner.SimulateTab()
+	runner.SimulateArrowRight()
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Delete reader pn532:/dev/ttyUSB0?", uiSettleTimeout))
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Failed to delete reader", uiSettleTimeout))
+
+	params := mockSvc.UpdateSettingsParams()
+	require.Len(t, params, 1)
+	require.NotNil(t, params[0].ReadersConnect)
+	assert.Equal(t, []models.ReaderConnection{{Driver: "acr122", Enabled: &disabled}}, *params[0].ReadersConnect)
+}
