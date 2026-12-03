@@ -135,9 +135,11 @@ func TestHandleLaunchersRefresh_InvalidFilesAreClientErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.position, "the client is told where the file is wrong")
 			assert.NotContains(t, err.Error(), "private value")
 			var clientErr *models.ClientError
-			assert.Equal(t, tc.clientError, errors.As(err, &clientErr))
 			if tc.clientError {
+				require.ErrorAs(t, err, &clientErr)
 				assert.Equal(t, models.ErrorCategoryExecutionFailed, clientErr.Category)
+			} else {
+				assert.NotErrorAs(t, err, &clientErr)
 			}
 			pl.AssertNotCalled(t, "Launchers", mock.Anything)
 		})
