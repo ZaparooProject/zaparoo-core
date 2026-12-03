@@ -56,13 +56,14 @@ type arcadeCardLaunchCache struct {
 
 type Platform struct {
 	shared.InputManager // Embedded for keyboard/gamepad support
-	tr                  *tracker.Tracker
-	stopTr              func() error
-	activeMedia         func() *models.ActiveMedia
-	setActiveMedia      func(*models.ActiveMedia)
-	trackedProcess      *os.Process
-	arcadeCardLaunch    arcadeCardLaunchCache
-	processMu           syncutil.RWMutex
+	platforms.MenuReturn
+	tr               *tracker.Tracker
+	stopTr           func() error
+	activeMedia      func() *models.ActiveMedia
+	setActiveMedia   func(*models.ActiveMedia)
+	trackedProcess   *os.Process
+	arcadeCardLaunch arcadeCardLaunchCache
+	processMu        syncutil.RWMutex
 }
 
 func (*Platform) ID() string {
@@ -268,6 +269,11 @@ func LaunchMenu() error {
 	}
 
 	return nil
+}
+
+// AtMenu reports whether the menu core is running.
+func (p *Platform) AtMenu() bool {
+	return p.tr == nil || p.tr.AtMenu()
 }
 
 func (p *Platform) StopActiveLauncher(_ platforms.StopIntent) error {

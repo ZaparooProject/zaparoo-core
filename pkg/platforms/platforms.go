@@ -26,6 +26,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -121,6 +122,39 @@ type MediaHistoryHooks struct {
 // before StartPost.
 type MediaHistoryRecorder interface {
 	SetMediaHistoryHooks(MediaHistoryHooks)
+}
+
+// MenuReporter is implemented by a platform that can tell whether it is at
+// its own menu with nothing running, which a launch that leaves no active
+// media, such as a core opened without a game, never reports. The service sets
+// the hook before StartPost.
+type MenuReporter interface {
+	SetOnReturnToMenu(hook func())
+	// AtMenu reports whether the platform is at its menu, with no core or
+	// program running and none still loading.
+	AtMenu() bool
+}
+
+// MenuReturn holds the hook of a MenuReporter. A platform embeds it and
+// calls ReturnedToMenu when it is back at its menu.
+type MenuReturn struct {
+	hook atomic.Pointer[func()]
+}
+
+// SetOnReturnToMenu sets the hook ReturnedToMenu runs. Pass nil to clear it.
+func (m *MenuReturn) SetOnReturnToMenu(hook func()) {
+	if hook == nil {
+		m.hook.Store(nil)
+		return
+	}
+	m.hook.Store(&hook)
+}
+
+// ReturnedToMenu runs the hook, if one is set, in the caller's goroutine.
+func (m *MenuReturn) ReturnedToMenu() {
+	if hook := m.hook.Load(); hook != nil {
+		(*hook)()
+	}
 }
 
 // GamepadTarget picks where gamepad input goes. A positive value presses

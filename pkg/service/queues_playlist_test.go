@@ -21,6 +21,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -1130,6 +1131,100 @@ func TestGameReplacingPrimaryAudioKeepsBackgroundPaused(t *testing.T) {
 	assert.False(t, pm.playing[mediaslot.Background], "background must be paused while the game runs")
 	assert.True(t, svc.State.BackgroundAutoPaused(), "auto-pause flag must be re-armed for resume on game exit")
 	assert.Nil(t, svc.State.ActiveMedia())
+}
+
+// A launch.system card tapped over a running game stops that game on the way,
+// as MiSTer's LaunchSystem does. Music paused for the game must stay paused
+// for the system it switches to.
+func TestLaunchSystemOverGameKeepsBackgroundPaused(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false, // auto-paused for the running game
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.svc.State.SetOnMediaStopHook(func() { resumeBackgroundAfterMediaStop(env.svc) })
+	env.setNESMediaRunning()
+	env.platform.On("LaunchSystem", mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		env.svc.State.SetActiveMedia(nil)
+	}).Return(nil).Once()
+
+	require.NoError(t, env.run(t, "**launch.system:snes"))
+
+	env.platform.AssertCalled(t, "LaunchSystem", mock.Anything, mock.Anything)
+	assert.False(t, pm.playing[mediaslot.Background], "music must stay paused for the system launched")
+	assert.True(t, env.svc.State.BackgroundAutoPaused(), "music must still resume when the system exits")
+}
+
+// A core opened over a game publishes no media of its own, so nothing stops
+// when it is left. The menu coming back resumes the music paused for it.
+func TestLaunchSystemOverGameResumesBackgroundAtMenu(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false,
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.svc.State.SetOnMediaStopHook(func() { resumeBackgroundAfterMediaStop(env.svc) })
+	env.setNESMediaRunning()
+	env.platform.On("LaunchSystem", mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		env.svc.State.SetActiveMedia(nil)
+		// MiSTer can show the menu between the old core and the new one.
+		resumeBackgroundAtMenu(env.svc)
+	}).Return(nil).Once()
+
+	require.NoError(t, env.run(t, "**launch.system:snes"))
+	require.False(t, pm.playing[mediaslot.Background], "the menu shown mid-launch must not resume the music")
+
+	resumeBackgroundAtMenu(env.svc)
+
+	assert.True(t, pm.playing[mediaslot.Background], "music must resume once the menu is back")
+	assert.False(t, env.svc.State.BackgroundAutoPaused())
+}
+
+// The menu signal never resumes music over a game that is running.
+func TestMenuWithGameRunningKeepsBackgroundPaused(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false,
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.setNESMediaRunning()
+
+	resumeBackgroundAtMenu(env.svc)
+
+	assert.False(t, pm.playing[mediaslot.Background])
+	assert.True(t, env.svc.State.BackgroundAutoPaused())
+}
+
+// A launch.system that fails after stopping the running game leaves nothing
+// playing, so music paused for that game resumes.
+func TestFailedLaunchSystemOverGameResumesBackground(t *testing.T) {
+	t.Parallel()
+
+	env := setupExitTestEnv(t, "")
+	pm := &statefulPlaybackStub{playing: map[string]bool{
+		mediaslot.Background: false,
+	}}
+	env.svc.PlaybackManager = pm
+	env.svc.State.SetBackgroundAutoPaused(true)
+	env.svc.State.SetOnMediaStopHook(func() { resumeBackgroundAfterMediaStop(env.svc) })
+	env.setNESMediaRunning()
+	env.platform.On("LaunchSystem", mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		env.svc.State.SetActiveMedia(nil)
+	}).Return(errors.New("core missing")).Once()
+
+	require.Error(t, env.run(t, "**launch.system:snes"))
+
+	assert.True(t, pm.playing[mediaslot.Background], "music must resume when nothing replaced the game")
+	assert.False(t, env.svc.State.BackgroundAutoPaused())
 }
 
 func TestHandlePlaylist_InvalidSlotIgnored(t *testing.T) {

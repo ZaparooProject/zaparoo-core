@@ -1685,3 +1685,66 @@ func TestTrackerRecentFileLoadFailuresAreNotErrors(t *testing.T) {
 	tr.logMalformedMGL(filepath.Join(dir, "missing.mgl"), mgls.ErrMalformedMGL)
 	assert.Contains(t, buf.String(), `"level":"warn"`)
 }
+
+type menuReturnPlatform struct {
+	*mocks.MockPlatform
+	platforms.MenuReturn
+}
+
+// A core opened without a game publishes no media, so the menu coming back
+// is the only sign it was left. The platform hears of it once per return, and
+// after the tracker lock is released.
+func TestLoadCoreReportsReturnToMenu(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		activeCore string
+		coreName   string
+		wantCalls  int
+	}{
+		{name: "core to menu", activeCore: "NES", coreName: misterconfig.MenuCore, wantCalls: 1},
+		{name: "menu stays menu", activeCore: misterconfig.MenuCore, coreName: misterconfig.MenuCore},
+		{name: "menu to core", activeCore: misterconfig.MenuCore, coreName: "NES"},
+		{name: "core to core", activeCore: "NES", coreName: "SNES"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			coreFile := filepath.Join(t.TempDir(), "CORENAME")
+			require.NoError(t, os.WriteFile(coreFile, []byte(tt.coreName), 0o600))
+
+			pl := &menuReturnPlatform{MockPlatform: mocks.NewMockPlatform()}
+			var published *models.ActiveMedia
+			tr := &Tracker{
+				pl:             pl,
+				coreNameFile:   coreFile,
+				ActiveCore:     tt.activeCore,
+				activeMedia:    func() *models.ActiveMedia { return published },
+				setActiveMedia: func(media *models.ActiveMedia) { published = media },
+				setActiveGame:  func(string) error { return nil },
+				readActiveGame: func() (string, error) { return "", nil },
+			}
+			calls := 0
+			pl.SetOnReturnToMenu(func() {
+				tr.mu.Lock()
+				calls++
+				tr.mu.Unlock()
+			})
+
+			tr.LoadCore()
+
+			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.coreName, tr.ActiveCore)
+			assert.Equal(t, tt.coreName == misterconfig.MenuCore, tr.AtMenu())
+		})
+	}
+}
+
+func TestAtMenuBeforeAnyCoreIsReported(t *testing.T) {
+	t.Parallel()
+	tr := &Tracker{}
+	assert.True(t, tr.AtMenu(), "no core reported yet is the menu at boot")
+}

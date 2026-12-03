@@ -45,6 +45,13 @@ type platformWithCoreLoadStops interface {
 	StopCoreLoadedAfterStop(core string) bool
 }
 
+// platformWithMenuReturn is an optional interface for platforms told when the
+// menu core comes back, so music paused for a core with no game can resume.
+type platformWithMenuReturn interface {
+	platforms.Platform
+	ReturnedToMenu()
+}
+
 // platformWithArcadeCache is an optional interface for platforms that support arcade card launch caching.
 type platformWithArcadeCache interface {
 	platforms.Platform
@@ -378,8 +385,28 @@ func (tr *Tracker) stopCore() bool {
 	return false
 }
 
+// AtMenu reports whether the menu core is running, or no core has been
+// reported yet.
+func (tr *Tracker) AtMenu() bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.ActiveCore == "" || tr.ActiveCore == misterconfig.MenuCore
+}
+
 // LoadCore loads the current running core and set it as active.
 func (tr *Tracker) LoadCore() {
+	// The platform hears of the menu after the tracker lock is released: what
+	// it runs reaches into the service, which may call back into the tracker.
+	if tr.readCoreName() {
+		if notifier, ok := tr.pl.(platformWithMenuReturn); ok {
+			notifier.ReturnedToMenu()
+		}
+	}
+}
+
+// readCoreName does the work of LoadCore and reports whether the core changed
+// to the menu.
+func (tr *Tracker) readCoreName() bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
@@ -392,7 +419,7 @@ func (tr *Tracker) LoadCore() {
 		} else {
 			log.Error().Msgf("error reading core name: %s", err)
 		}
-		return
+		return false
 	}
 
 	coreName := strings.TrimSpace(string(data))
@@ -403,7 +430,7 @@ func (tr *Tracker) LoadCore() {
 	// core name arrives, splitting one play session in two.
 	if coreName == "" {
 		log.Debug().Msg("core name file is empty, ignoring transient write")
-		return
+		return false
 	}
 
 	if coreName == misterconfig.MenuCore {
@@ -414,7 +441,7 @@ func (tr *Tracker) LoadCore() {
 	}
 
 	if coreName == tr.ActiveCore {
-		return
+		return false
 	}
 
 	oldCore := tr.ActiveCore
@@ -423,13 +450,13 @@ func (tr *Tracker) LoadCore() {
 	log.Info().Str("old_core", oldCore).Str("new_core", coreName).Msg("core changed")
 
 	if stopper, ok := tr.pl.(platformWithCoreLoadStops); ok && stopper.StopCoreLoadedAfterStop(coreName) {
-		return
+		return false
 	}
 
 	if coreName == misterconfig.MenuCore {
 		log.Debug().Msg("in menu, stopping game")
 		tr.stopGame()
-		return
+		return true
 	}
 
 	// set arcade core details
@@ -468,7 +495,7 @@ func (tr *Tracker) LoadCore() {
 				log.Debug().
 					Str("setname", result.CoreName).
 					Msg("skipping duplicate arcade notification (launched via card)")
-				return
+				return false
 			}
 		}
 
@@ -476,7 +503,7 @@ func (tr *Tracker) LoadCore() {
 		// a Zaparoo launch or a resolved FILESELECT event may already have
 		// published this canonical .mra path before CORENAME caught up.
 		if tr.arcadeMediaPublished(activeGamePath) {
-			return
+			return false
 		}
 
 		tr.setActiveMedia(trackedMedia(
@@ -486,7 +513,7 @@ func (tr *Tracker) LoadCore() {
 			tr.ActiveGameName,
 			tr.arcadeLauncher(),
 		))
-		return
+		return false
 	}
 
 	// A bare core launch has no game of its own. Retire media from the old
@@ -503,6 +530,7 @@ func (tr *Tracker) LoadCore() {
 	if activeGame, err := tr.activeGame(); err == nil && activeGame != "" {
 		tr.loadGameLocked()
 	}
+	return false
 }
 
 func coreMatchesSystem(coreName, systemID string, mappings []NameMapping) bool {

@@ -525,6 +525,13 @@ func executeTokenZapScript(
 			return &runfailure.CommandError{Name: cmd.Name, Err: gateErr}
 		}
 
+		// Stopping the media this launch replaces must not resume music
+		// paused for it: the new media takes its place.
+		primaryLaunch := launchesPrimaryMedia(cmd, currentPlaylist)
+		endPrimaryLaunch := func() {}
+		if primaryLaunch {
+			endPrimaryLaunch = svc.State.BeginPrimaryLaunch()
+		}
 		result, err := zapscript.RunCommand(
 			runCtx,
 			svc.Platform, svc.Config,
@@ -576,6 +583,11 @@ func executeTokenZapScript(
 			},
 			&cmdEnv,
 		)
+		endPrimaryLaunch()
+		if primaryLaunch && (err != nil || beforeErr != nil || !result.MediaChanged) {
+			// Nothing took the place of media stopped during the launch.
+			resumeBackgroundIfNoMedia(svc)
+		}
 		releaseStopGate()
 		if errors.Is(beforeErr, errSkipCommand) {
 			continue
@@ -886,13 +898,9 @@ func stopNativePlaybackBeforePrimaryCommand(
 		return nil
 	}
 
-	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
-	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
-		slot = activePlaylist.Slot
-	}
-	normalizedSlot, err := mediaslot.Normalize(slot)
+	normalizedSlot, err := commandMediaSlot(cmd, activePlaylist)
 	if err != nil {
-		return fmt.Errorf("normalize media slot: %w", err)
+		return err
 	}
 	if normalizedSlot != mediaslot.Primary {
 		return nil
@@ -915,6 +923,30 @@ func stopNativePlaybackBeforePrimaryCommand(
 	return nil
 }
 
+// commandMediaSlot returns the media slot cmd plays into: its own slot
+// argument, else the slot of the playlist it belongs to, else primary.
+func commandMediaSlot(cmd gozapscript.Command, activePlaylist *playlists.Playlist) (string, error) {
+	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
+	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
+		slot = activePlaylist.Slot
+	}
+	normalizedSlot, err := mediaslot.Normalize(slot)
+	if err != nil {
+		return "", fmt.Errorf("normalize media slot: %w", err)
+	}
+	return normalizedSlot, nil
+}
+
+// launchesPrimaryMedia reports whether cmd launches media into the primary
+// slot, replacing any game or primary audio running there.
+func launchesPrimaryMedia(cmd gozapscript.Command, activePlaylist *playlists.Playlist) bool {
+	if !zapscript.IsMediaLaunchingCommand(cmd.Name) {
+		return false
+	}
+	slot, err := commandMediaSlot(cmd, activePlaylist)
+	return err == nil && slot == mediaslot.Primary
+}
+
 func pauseBackgroundForPrimaryLaunch(
 	svc *ServiceContext,
 	cmd gozapscript.Command,
@@ -930,13 +962,9 @@ func pauseBackgroundForPrimaryLaunch(
 		return nil
 	}
 
-	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
-	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
-		slot = activePlaylist.Slot
-	}
-	normalizedSlot, err := mediaslot.Normalize(slot)
+	normalizedSlot, err := commandMediaSlot(cmd, activePlaylist)
 	if err != nil {
-		return fmt.Errorf("normalize media slot: %w", err)
+		return err
 	}
 	if normalizedSlot != mediaslot.Primary {
 		return nil
@@ -1304,6 +1332,8 @@ func handlePlaylist(
 	if slot == mediaslot.Background {
 		activePlaylist = svc.State.GetBackgroundPlaylist()
 	}
+	autoplay := svc.musicAutoplay.Load()
+	fromAutoplay := autoplay.claim(pls)
 
 	if pls != nil && pls.Intent != playlists.IntentNone {
 		// A play or pause meets the playlist as it is now, so it cannot undo
@@ -1456,6 +1486,9 @@ func handlePlaylist(
 	case activePlaylist == nil:
 		// new playlist loaded
 		if pls.Playing && !reservePlaylistLaunch(svc, pls) {
+			if fromAutoplay {
+				autoplay.refused()
+			}
 			return
 		}
 		if pls.Slot == "" {
@@ -1507,6 +1540,9 @@ func handlePlaylist(
 			pls.Current() == activePlaylist.Current() &&
 			svc.PlaybackManager != nil && svc.PlaybackManager.State(slot).Path != ""
 		if pls.Playing && !resumesPlayback && !reservePlaylistLaunch(svc, pls) {
+			if fromAutoplay {
+				autoplay.refused()
+			}
 			return
 		}
 		if pls.Slot == "" {

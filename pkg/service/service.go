@@ -387,6 +387,39 @@ func wirePlaybackNotifier(pm playbackChangeRegistrar, st *state.State, notifier 
 func resumeBackgroundAfterMediaStop(svc *ServiceContext) {
 	// Music that was to start on boot while a game ran starts now instead.
 	svc.musicAutoplay.Load().mediaStopped()
+	if svc.State.ReplacingForLaunch() {
+		// The media was stopped to make way for a launch, whose media keeps
+		// the music paused. The launch resumes it if nothing replaces it.
+		return
+	}
+	resumeAutoPausedBackground(svc)
+}
+
+// resumeBackgroundIfNoMedia resumes auto-paused background music when no
+// primary media is active, for a launch that stopped the media before it and
+// then put nothing in its place.
+func resumeBackgroundIfNoMedia(svc *ServiceContext) {
+	if svc.State.ActiveMedia() != nil {
+		return
+	}
+	resumeAutoPausedBackground(svc)
+}
+
+// resumeBackgroundAtMenu resumes auto-paused background music when the
+// platform is back at its menu with nothing running. A core opened without a
+// game publishes no media, so leaving it never stops any.
+func resumeBackgroundAtMenu(svc *ServiceContext) {
+	if svc.State.ReplacingForLaunch() {
+		// The menu showed between one core and the next a launch is loading.
+		return
+	}
+	svc.musicAutoplay.Load().mediaStopped()
+	resumeBackgroundIfNoMedia(svc)
+}
+
+// resumeAutoPausedBackground resumes background music if it was paused for
+// primary media rather than by the user.
+func resumeAutoPausedBackground(svc *ServiceContext) {
 	if svc.PlaybackManager == nil || !svc.State.BackgroundAutoPaused() {
 		return
 	}
@@ -1344,6 +1377,10 @@ func startServiceWithOptions(
 				requestPlaySync()
 			},
 		})
+	}
+
+	if notifier, ok := pl.(platforms.MenuReporter); ok {
+		notifier.SetOnReturnToMenu(func() { resumeBackgroundAtMenu(svc) })
 	}
 
 	log.Info().Msg("running platform post start")
