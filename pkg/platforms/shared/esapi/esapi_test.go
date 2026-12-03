@@ -254,3 +254,46 @@ func TestGameKnown(t *testing.T) {
 	server.Close()
 	require.Error(t, reloadGames(server.URL))
 }
+
+func TestAPICaps(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/caps", r.URL.Path)
+		_, _ = w.Write([]byte(`{"Version": "43u.1", "SortName": false, "GameSelectedOnLaunch": true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	caps, err := readCaps(server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, true, caps[GameSelectedOnLaunchCap])
+	assert.Equal(t, "43u.1", caps["Version"])
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not json"))
+	}))
+	t.Cleanup(bad.Close)
+	_, err = readCaps(bad.URL)
+	require.Error(t, err)
+}
+
+func TestGameName(t *testing.T) {
+	t.Parallel()
+
+	path := "/userdata/roms/snes/Super Game (USA).sfc"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/systems/snes/games/"+GameID(path) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id": "x", "name": "Super Game", "path": "` + path + `"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	name, err := gameName(server.URL, "snes", path)
+	require.NoError(t, err)
+	assert.Equal(t, "Super Game", name)
+
+	_, err = gameName(server.URL, "snes", "/userdata/roms/snes/missing.sfc")
+	require.ErrorIs(t, err, ErrRouteUnsupported)
+}
