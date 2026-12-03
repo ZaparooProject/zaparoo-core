@@ -296,7 +296,7 @@ func resolveSourceIndexPrefix(env *requests.RequestEnv, path string) (string, er
 		return "", fmt.Errorf("error listing source roots: %w", err)
 	}
 	if !slices.Contains(roots, platforms.SourceScheme+"://"+id) {
-		return "", models.ClientErrf(models.ErrorCategoryForbidden, "source root is no longer granted")
+		return "", models.ClientErrf(models.ErrorCategoryConflict, "source root is no longer granted")
 	}
 	return trimmed + "/", nil
 }

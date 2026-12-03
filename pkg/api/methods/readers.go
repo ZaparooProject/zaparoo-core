@@ -76,7 +76,7 @@ func HandleReaderWrite(
 				models.ErrorCategoryNotFound, err,
 			))
 		}
-		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "failed to select writer: %w", err)
+		return nil, models.ClientErrf(selectReaderErrorCategory(err), "failed to select writer: %w", err)
 	}
 	readerID := r.ReaderID()
 	if writeActivity != nil {
@@ -129,7 +129,7 @@ func HandleReaderWriteCancel(
 	if p.ReaderID != nil && *p.ReaderID != "" {
 		r, err := readers.SelectWriterStrict(allReaders, *p.ReaderID)
 		if err != nil {
-			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "failed to select reader: %w", err)
+			return nil, models.ClientErrf(selectReaderErrorCategory(err), "failed to select reader: %w", err)
 		}
 		r.CancelWrite()
 	} else {
@@ -354,5 +354,19 @@ func forEachSupportedReader(pl platforms.Platform, cfg *config.Instance, fn func
 		if err := r.Close(); err != nil {
 			log.Debug().Err(err).Msg("error closing unused reader")
 		}
+	}
+}
+
+// selectReaderErrorCategory classifies a failure to select a named reader: a
+// reader that exists but cannot write is unsupported, one that is not
+// connected is unavailable, and an unknown ID is not found.
+func selectReaderErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, readers.ErrReaderCannotWrite):
+		return models.ErrorCategoryUnsupported
+	case errors.Is(err, readers.ErrReaderNotConnected):
+		return models.ErrorCategoryUnavailable
+	default:
+		return models.ErrorCategoryNotFound
 	}
 }

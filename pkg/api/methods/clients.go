@@ -116,8 +116,11 @@ func HandleClientsDelete(env requests.RequestEnv) (any, error) {
 	}
 
 	if err := env.Database.UserDB.DeleteClient(params.ClientID); err != nil {
-		category := models.ErrorCategoryNotFound
-		if errors.Is(err, userdb.ErrLastClientAdmin) {
+		category := models.ErrorCategoryInternal
+		switch {
+		case errors.Is(err, userdb.ErrClientNotFound):
+			category = models.ErrorCategoryNotFound
+		case errors.Is(err, userdb.ErrLastClientAdmin):
 			category = models.ErrorCategoryConflict
 		}
 		return nil, models.ClientErrf(category, "failed to delete client: %w", err)

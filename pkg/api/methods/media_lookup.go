@@ -41,7 +41,7 @@ func HandleMediaLookup(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
 	system, err := resolveSystem(params.System, fuzzy)
 	if err != nil {
-		return nil, err
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "%w", err)
 	}
 
 	var launchers []platforms.Launcher

@@ -59,8 +59,10 @@ func backupMethodError(action string, err error) error {
 	// the previous restore was waiting on a restart, or something unrelated
 	// was mid-request. Report the condition that actually fired.
 	if errors.Is(err, state.ErrRestoreRestartRequired) {
-		return models.ClientErrf(
-			models.ErrorCategoryBusy, "cannot restore backup until Zaparoo restarts to finish the previous restore",
+		return models.CategorizedDetailErr(
+			models.ErrorCategoryUnavailable,
+			"cannot restore backup until Zaparoo restarts to finish the previous restore",
+			models.ErrorReasonRestartRequired, nil, err,
 		)
 	}
 	if errors.Is(err, state.ErrRestoreGateBusy) {

@@ -544,14 +544,18 @@ func TestFieldErrorNamesJSONKey(t *testing.T) {
 	type testStruct struct {
 		Untagged   string `validate:"required"`
 		MaxResults int    `json:"maxResults,omitempty" validate:"max=10"`
+		Count      int64  `json:"total" validate:"gt=0"`
 	}
 
 	err := NewValidator().Validate(&testStruct{MaxResults: 20})
 	var vErr *Error
 	require.ErrorAs(t, err, &vErr)
-	require.Len(t, vErr.Fields, 2)
+	require.Len(t, vErr.Fields, 3)
 	assert.Equal(t, "Untagged", vErr.Fields[0].Field)
 	assert.Equal(t, "maxResults", vErr.Fields[1].Field)
 	assert.Equal(t, "10", vErr.Fields[1].Param)
 	assert.Equal(t, "maxresults must be at most 10", vErr.Fields[1].Message)
+	// The message keeps naming the Go field even when the JSON key differs.
+	assert.Equal(t, "total", vErr.Fields[2].Field)
+	assert.Equal(t, "count must be greater than 0", vErr.Fields[2].Message)
 }

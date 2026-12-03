@@ -41,7 +41,7 @@ func HandleMediaLookupCandidates(env requests.RequestEnv) (any, error) { //nolin
 	}
 	system, err := resolveSystem(strings.TrimSpace(params.System), params.FuzzySystem != nil && *params.FuzzySystem)
 	if err != nil {
-		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid system: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "invalid system: %w", err)
 	}
 	if slugs.Slugify(system.GetMediaType(), params.Name) == "" {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid name: normalizes to empty")

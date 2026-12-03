@@ -22,6 +22,7 @@ package methods
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -428,6 +429,7 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 		err      error
 		contains string
 		category string
+		reason   string
 	}{
 		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active", category: models.ErrorCategoryBusy},
 		{
@@ -440,7 +442,8 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 			// and each has to survive as its own message.
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreRestartRequired),
 			contains: "until Zaparoo restarts to finish the previous restore",
-			category: models.ErrorCategoryBusy,
+			category: models.ErrorCategoryUnavailable,
+			reason:   models.ErrorReasonRestartRequired,
 		},
 		{
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreGateBusy),
@@ -467,10 +470,17 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 		t.Run(tt.contains, func(t *testing.T) {
 			t.Parallel()
 			err := backupMethodError("test action", tt.err)
+			assert.Contains(t, err.Error(), tt.contains)
+			var catErr *models.CategorizedError
+			if errors.As(err, &catErr) {
+				assert.Equal(t, tt.category, catErr.Category)
+				assert.Equal(t, tt.reason, catErr.Reason)
+				return
+			}
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
-			assert.Contains(t, err.Error(), tt.contains)
 			assert.Equal(t, tt.category, clientErr.Category)
+			assert.Empty(t, tt.reason)
 		})
 	}
 }

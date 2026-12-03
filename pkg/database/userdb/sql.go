@@ -865,7 +865,7 @@ func sqlDeleteClient(ctx context.Context, db *sql.DB, clientID string) error {
 		var role string
 		queryErr := db.QueryRowContext(ctx, `SELECT Role FROM Clients WHERE ClientID = ?;`, clientID).Scan(&role)
 		if errors.Is(queryErr, sql.ErrNoRows) {
-			return fmt.Errorf("client not found: %s", clientID)
+			return fmt.Errorf("%w: %s", ErrClientNotFound, clientID)
 		}
 		if queryErr != nil {
 			return fmt.Errorf("failed to inspect rejected client delete: %w", queryErr)
