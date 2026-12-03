@@ -239,7 +239,7 @@ func (r *run) downloadMedia(ctx context.Context, ssSystem int, g *apiGame, p *pr
 // media file, downloading it unless the same file is already stored. Files
 // are named after the server's digest and, for images, the size asked for,
 // so a changed file or a changed max_image_size downloads again. Older
-// files are kept: another row for the same game may still point at one.
+// files stay until cleanDirs, since another row may still point at one.
 func (r *run) storeMedia(
 	ctx context.Context, ssSystem int, gameID string, kind *mediaKind, m *apiMedia,
 ) (string, error) {
@@ -306,7 +306,63 @@ func (r *run) storeMedia(
 		_ = r.fs.Remove(tmp)
 		return "", fmt.Errorf("replace %s: %w", final, err)
 	}
+	r.touchedMu.Lock()
+	if r.touched == nil {
+		r.touched = map[string]struct{}{}
+	}
+	r.touched[relDir] = struct{}{}
+	r.touchedMu.Unlock()
 	return relDir + "/" + stem + ext, nil
+}
+
+// takeDirs returns and clears the folders downloaded into since the last
+// call.
+func (r *run) takeDirs() map[string]struct{} {
+	r.touchedMu.Lock()
+	defer r.touchedMu.Unlock()
+	dirs := r.touched
+	r.touched = nil
+	return dirs
+}
+
+// cleanDirs removes the files no row points at from the folders this run
+// downloaded into: copies a newer file or size replaced, and leftovers of
+// an interrupted download. Run it only after the rows are saved. Two rows
+// for one game can use different files, so a file is kept while any media,
+// title or folder property names it.
+func (r *run) cleanDirs(ctx context.Context) {
+	dirs := r.takeDirs()
+	if len(dirs) == 0 {
+		return
+	}
+	prefix := config.ImagePath(ImageDir) + "/"
+	texts, err := r.db.PropertyTextsWithPrefix(ctx, prefix)
+	if err != nil {
+		log.Warn().Err(err).Msg("screenscraper: unused media not cleaned up")
+		return
+	}
+	used := make(map[string]struct{}, len(texts))
+	for _, t := range texts {
+		used[t] = struct{}{}
+	}
+	for relDir := range dirs {
+		dir := filepath.Join(r.root, filepath.FromSlash(relDir))
+		entries, err := afero.ReadDir(r.fs, dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if _, ok := used[config.ImagePath(ImageDir+"/"+relDir+"/"+e.Name())]; ok {
+				continue
+			}
+			if err := r.fs.Remove(filepath.Join(dir, e.Name())); err != nil {
+				log.Debug().Err(err).Msg("screenscraper: unused media not removed")
+			}
+		}
+	}
 }
 
 // checkDownload vets a finished download and returns its file extension.

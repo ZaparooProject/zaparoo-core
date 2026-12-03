@@ -295,6 +295,27 @@ func (db *fakeDB) ApplyScrapeResult(_ context.Context, mediaID, titleID int64, w
 	})
 }
 
+// PropertyTextsWithPrefix answers from the stored properties and the latest
+// write per row, which replaces a row's properties as the database does.
+func (db *fakeDB) PropertyTextsWithPrefix(_ context.Context, prefix string) ([]string, error) {
+	current := map[int64][]database.MediaProperty{}
+	for id, p := range db.props {
+		current[id] = p
+	}
+	for id, w := range db.byMedia() {
+		current[id] = append(append([]database.MediaProperty(nil), w.MediaProps...), w.TitleProps...)
+	}
+	var out []string
+	for _, props := range current {
+		for _, p := range props {
+			if strings.HasPrefix(p.Text, prefix) {
+				out = append(out, p.Text)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (db *fakeDB) byMedia() map[int64]*database.ScrapeWrite {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -533,8 +554,11 @@ func TestScrapeMediaDownloadAndReuse(t *testing.T) {
 	}
 	h.cfg.SetScraperMaxImageSize(0)
 
-	// A changed file downloads under a new name. The old file stays, since
-	// another row for the same game may still point at it.
+	_, err = h.fs.Stat(stored)
+	require.Error(t, err, "the copy at the old size is cleaned up once no row uses it")
+	stored = filepath.Join(mediaDir, "3", "100", "boxart-aaaaaaaaaaaa-1280.png")
+
+	// A changed file downloads under a new name.
 	h.ss.mu.Lock()
 	h.ss.games["100"].medias[0].md5 = "BBBBBBBBBBBBBBBB"
 	h.ss.mu.Unlock()
@@ -544,12 +568,47 @@ func TestScrapeMediaDownloadAndReuse(t *testing.T) {
 	assert.Equal(t, mediaPath("100", newFile),
 		propMap(db.byMedia()[1].MediaProps)[tags.PropertyTypeTag(tags.TagPropertyImageBoxart)])
 	_, err = h.fs.Stat(stored)
-	require.NoError(t, err, "an older file is kept")
+	require.Error(t, err, "the replaced file is cleaned up once no row uses it")
 	_, err = h.fs.Stat(filepath.Join(mediaDir, "3", "100", newFile))
 	require.NoError(t, err)
 	parts, err := afero.Glob(h.fs, filepath.Join(mediaDir, "3", "100", "*.part"))
 	require.NoError(t, err)
 	assert.Empty(t, parts, "no temp files are left behind")
+}
+
+func TestScrapeMediaKeepsFilesOtherRowsUse(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, true)
+	h.ss.add(&fakeGame{id: "100", name: "Alpha", medias: []fakeMedia{
+		{typ: "box-2D", region: "us", md5: "aa", body: pngBody},
+		{typ: "box-2D", region: "jp", md5: "bb", body: pngBody},
+	}})
+	db := &fakeDB{
+		media: []database.MediaWithFullPath{
+			{DBID: 1, MediaTitleDBID: 11, Path: "/roms/NES/Alpha (USA).nes", TitleSlug: slugOf("Alpha")},
+			{DBID: 2, MediaTitleDBID: 11, Path: "/roms/NES/Alpha (Japan).nes", TitleSlug: slugOf("Alpha")},
+		},
+		props: map[int64][]database.MediaProperty{
+			1: {prop(tags.TagPropertyScreenScraperID, "100")},
+			2: {prop(tags.TagPropertyScreenScraperID, "100")},
+		},
+	}
+	_ = h.fs.MkdirAll(filepath.Join(mediaDir, "3", "100"), 0o755)
+	stray := filepath.Join(mediaDir, "3", "100", "boxart-cc-1280.png.123.part")
+	require.NoError(t, afero.WriteFile(h.fs, stray, []byte("partial"), 0o644))
+	h.cfg.SetScraperMedia([]string{config.ScraperMediaBoxart})
+	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{}).FatalErr)
+
+	box := tags.PropertyTypeTag(tags.TagPropertyImageBoxart)
+	writes := db.byMedia()
+	assert.Equal(t, mediaPath("100", "boxart-aa-1280.png"), propMap(writes[1].MediaProps)[box])
+	assert.Equal(t, mediaPath("100", "boxart-bb-1280.png"), propMap(writes[2].MediaProps)[box])
+	for _, f := range []string{"boxart-aa-1280.png", "boxart-bb-1280.png"} {
+		_, err := h.fs.Stat(filepath.Join(mediaDir, "3", "100", f))
+		require.NoError(t, err, "%s is used by a row", f)
+	}
+	_, err := h.fs.Stat(stray)
+	require.Error(t, err, "an interrupted download is cleaned up")
 }
 
 func TestScrapeMediaRejectsWrongFormatForKind(t *testing.T) {

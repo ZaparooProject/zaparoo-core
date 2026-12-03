@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/container"
@@ -1856,6 +1857,43 @@ LIMIT 1`, systemID, path, typeTagDBID).Scan(&exists)
 		return false, fmt.Errorf("failed to check media property %q: %w", property, err)
 	}
 	return true, nil
+}
+
+// PropertyTextsWithPrefix returns every distinct media, title and directory
+// property text that starts with prefix. A scraper uses it to find which of
+// its stored files rows still point at. The texts have no index, so this
+// scans the property tables; call it once per run, not per row.
+func (db *MediaDB) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	if db.sql.Load() == nil {
+		return nil, ErrNullSQL
+	}
+	if prefix == "" {
+		return nil, errors.New("property text prefix is empty")
+	}
+	n := utf8.RuneCountInString(prefix)
+	rows, err := db.conn().QueryContext(ctx, `
+SELECT Text FROM MediaProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM MediaTitleProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM DirectoryProperties WHERE substr(Text, 1, ?) = ?`,
+		n, prefix, n, prefix, n, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list property texts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, fmt.Errorf("failed to scan property text: %w", err)
+		}
+		out = append(out, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate property texts: %w", err)
+	}
+	return out, nil
 }
 
 // deleteChangedCoverThumbRecords drops the cover thumbnail records of media

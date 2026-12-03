@@ -36,6 +36,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
@@ -155,7 +156,10 @@ type run struct {
 	unmapped  *scraper.UnmappedValues
 	freeSpace func(string) (uint64, error)
 	// mediaWanted is the set of [scraper] media kinds to download.
-	mediaWanted    map[string]bool
+	mediaWanted map[string]bool
+	// touched holds the slash folders, under root, this run downloaded
+	// into, for cleanDirs.
+	touched        map[string]struct{}
 	root           string
 	mediaType      slugs.MediaType
 	defaultRegions []string
@@ -163,6 +167,7 @@ type run struct {
 	opts           scraper.ScrapeOptions
 	workers        int
 	maxImageSize   int
+	touchedMu      syncutil.Mutex
 	// hashing is off on resource-constrained platforms.
 	hashing bool
 }
@@ -549,8 +554,11 @@ loop:
 	}
 	// Work that finished is kept even when the run was cancelled.
 	if err := batch.flush(ctx); err != nil {
+		// Rows may not be saved, so no file is cleaned up.
+		_ = r.takeDirs()
 		return c, fmt.Errorf("screenscraper: %w", err)
 	}
+	r.cleanDirs(context.WithoutCancel(ctx))
 	if stopErr != nil {
 		return c, stopErr
 	}

@@ -143,3 +143,36 @@ func TestSearchMediaByProperty_NullSQLGuard(t *testing.T) {
 	_, err := mediaDB.SearchMediaByProperty(context.Background(), "PSX", string(tags.TagPropertyGameID), "SLUS-00594")
 	require.ErrorIs(t, err, ErrNullSQL)
 }
+
+func TestPropertyTextsWithPrefix_ListsMediaAndTitleTexts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+
+	media := insertMediaWithGameIDProperty(t, mediaDB, "PSX", "SLUS-00594")
+	box := tags.PropertyTypeTag(tags.TagPropertyImageBoxart)
+	shot := tags.PropertyTypeTag(tags.TagPropertyImageScreenshot)
+	require.NoError(t, mediaDB.UpsertMediaProperties(ctx, media.DBID, []database.MediaProperty{
+		{TypeTag: box, Text: "images://screenscraper/57/100/boxart-aa-1280.png"},
+		{TypeTag: shot, Text: "images://other/57/100/ss.png"},
+	}))
+	require.NoError(t, mediaDB.UpsertMediaTitleProperties(ctx, media.MediaTitleDBID, []database.MediaProperty{
+		{TypeTag: box, Text: "images://screenscraper/57/100/boxart-aa-1280.png"},
+		{TypeTag: shot, Text: "images://screenscraper/57/100/screenshot-bb-1280.png"},
+	}))
+
+	texts, err := mediaDB.PropertyTextsWithPrefix(ctx, "images://screenscraper/")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"images://screenscraper/57/100/boxart-aa-1280.png",
+		"images://screenscraper/57/100/screenshot-bb-1280.png",
+	}, texts, "texts are distinct and limited to the prefix")
+
+	none, err := mediaDB.PropertyTextsWithPrefix(ctx, "images://screenscraper/58/")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	_, err = mediaDB.PropertyTextsWithPrefix(ctx, "")
+	require.Error(t, err)
+}
