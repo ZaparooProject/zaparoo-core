@@ -149,8 +149,13 @@ func generateNameMap(pl platforms.Platform, cfg *config.Instance) []NameMapping 
 
 	for key := range cores.Systems {
 		system := cores.Systems[key]
-		systemID := system.ID
-		if _, err := systemdefs.LookupSystem(systemID); err != nil {
+		// A core ID can also be a system alias, such as ao486 for DOS. Map it to
+		// the canonical system ID that launches record, or the media a launch
+		// published is retired as soon as its core loads.
+		var systemID string
+		if def, err := systemdefs.LookupSystem(system.ID); err == nil {
+			systemID = def.ID
+		} else {
 			var ok bool
 			if systemID, ok = launcherSystems[system.ID]; !ok {
 				continue

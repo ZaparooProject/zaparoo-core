@@ -48,6 +48,11 @@ const (
 	cheatModeOff    = "off"
 	cheatModeToggle = "toggle"
 	cheatModeClear  = "clear"
+
+	// Modes of the mouse emulation control. Main starts every core with it off.
+	mouseModeOn     = "on"
+	mouseModeOff    = "off"
+	mouseModeToggle = "toggle"
 )
 
 // savestateCores holds the names of cores that declare savestate support, as
@@ -104,7 +109,7 @@ func (c *coreControls) controls() map[string]platforms.Control {
 			return nil
 		}},
 	}
-	// The cheat and save controls need the Zaparoo Main fork. Launchers are
+	// The cheat, save and mouse emulation controls need the Zaparoo Main fork. Launchers are
 	// built once, possibly before Main has started, so whether the running
 	// Main has them is asked each time the controls are listed or called.
 	if c.main != nil {
@@ -115,6 +120,10 @@ func (c *coreControls) controls() map[string]platforms.Control {
 		controls[platforms.ControlSaveRAM] = platforms.Control{
 			Func:      c.saveRAM,
 			Available: func() bool { return c.main.supports(mainCommandSave) },
+		}
+		controls[platforms.ControlMouseEmulation] = platforms.Control{
+			Func:      c.mouseEmulation,
+			Available: func() bool { return c.main.supports(mainCommandMouse) },
 		}
 	}
 	if coins, ok := c.pl.(platforms.CoinInserter); ok {
@@ -163,6 +172,23 @@ func (c *coreControls) cheat(_ context.Context, _ *config.Instance, params platf
 			platforms.ErrInvalidControlArg, mode)
 	}
 	return c.sendMain(mainCommandCheat, args...)
+}
+
+// mouseEmulation locks Main's joystick mouse emulation on or off, the lock the
+// mouse emulation button plus OSD combo toggles, so a controller moves and
+// clicks the pointer. Main ignores a repeat of the state it is already in.
+func (c *coreControls) mouseEmulation(_ context.Context, _ *config.Instance, params platforms.ControlParams) error {
+	mode := strings.ToLower(strings.TrimSpace(params.Args[platforms.ControlArgMode]))
+	if mode == "" {
+		mode = mouseModeOn
+	}
+	switch mode {
+	case mouseModeOn, mouseModeOff, mouseModeToggle:
+	default:
+		return fmt.Errorf("%w: mouse emulation mode %q must be on, off or toggle",
+			platforms.ErrInvalidControlArg, mode)
+	}
+	return c.sendMain(mainCommandMouse, mode)
 }
 
 // saveRAM makes the running core write its save, such as battery RAM or a
