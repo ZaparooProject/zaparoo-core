@@ -41,6 +41,7 @@ const (
 	// Commands the Zaparoo Main fork lists in its capability file.
 	mainCommandCheat = "cheat"
 	mainCommandSave  = "save"
+	mainCommandMouse = "mouse"
 
 	// maxMainCommandArg bounds a free-text argument sent to Main. The fork
 	// copies the cheat command, verb included, into a 320-byte buffer.
