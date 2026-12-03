@@ -22,6 +22,7 @@ package pn532
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -164,4 +165,53 @@ func TestDetect_OffersAReplacedPortStraightAway(t *testing.T) {
 	assert.Empty(t, reader.Detect(nil))
 	assert.Equal(t, [][]string{{"/dev/ttyUSB0"}, {"/dev/ttyUSB0"}}, *guarded,
 		"a different device at the same path is not held to the old one's deferral")
+}
+
+func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
+	// On macOS, opening a Bluetooth serial port makes the system connect to
+	// the paired headset or controller behind it.
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	origNonUSB := listNonUSBPorts
+	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
+	listNonUSBPorts = func() ([]string, error) {
+		return []string{"/dev/cu.Headphones", "/dev/tty.Headphones"}, nil
+	}
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	var ignored []string
+	detectAll = func(_ context.Context, opts *detection.Options) ([]detection.DeviceInfo, error) {
+		ignored = opts.IgnorePaths
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.Contains(t, ignored, "/dev/cu.Headphones")
+	assert.Contains(t, ignored, "/dev/tty.Headphones")
+}
+
+func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
+	// A port listing that failed cannot say which ports are Bluetooth, and
+	// go-pn532's own fallback listing would then probe them.
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	origNonUSB := listNonUSBPorts
+	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
+	listNonUSBPorts = func() ([]string, error) {
+		return nil, errors.New("IOKit unavailable")
+	}
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	called := false
+	detectAll = func(context.Context, *detection.Options) ([]detection.DeviceInfo, error) {
+		called = true
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.False(t, called, "nothing is probed while the non-USB ports are unknown")
 }

@@ -31,6 +31,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"go.bug.st/serial"
+	"go.bug.st/serial/enumerator"
 )
 
 type serialDevice struct {
@@ -108,16 +109,7 @@ func ignoreSerialDevice(path string) bool {
 		return false
 	}
 
-	vid = strings.ToLower(vid)
-	pid = strings.ToLower(pid)
-
-	for _, v := range ignoreDevices {
-		if vid == v.Vid && pid == v.Pid {
-			return true
-		}
-	}
-
-	return false
+	return ignoredSerialIDs(vid, pid)
 }
 
 func getLinuxList() ([]string, error) {
@@ -164,28 +156,56 @@ func getLinuxList() ([]string, error) {
 	return devices, nil
 }
 
+// ignoredSerialIDs reports whether a USB vendor and product ID pair is on the
+// ignore list.
+func ignoredSerialIDs(vid, pid string) bool {
+	vid = strings.ToLower(vid)
+	pid = strings.ToLower(pid)
+	for _, v := range ignoreDevices {
+		if vid == v.Vid && pid == v.Pid {
+			return true
+		}
+	}
+	return false
+}
+
+// filterDarwinPorts keeps the USB serial ports a reader can be on. macOS names
+// them after the driver (usbserial, usbmodem, SLAB_USBtoUART, wchusbserial and
+// others), so the USB flag decides rather than the name, which also drops the
+// Bluetooth and debug console ports. The enumerator reports the /dev/cu.*
+// callout node; the matching /dev/tty.* node is returned because that is the
+// path Core has always used for these ports.
+func filterDarwinPorts(details []*enumerator.PortDetails) []string {
+	devices := make([]string, 0, len(details))
+	for _, d := range details {
+		if d == nil || !d.IsUSB {
+			continue
+		}
+		if ignoredSerialIDs(d.VID, d.PID) {
+			continue
+		}
+		name := d.Name
+		if rest, ok := strings.CutPrefix(name, "/dev/cu."); ok {
+			name = "/dev/tty." + rest
+		}
+		if !strings.HasPrefix(name, "/dev/tty.") {
+			continue
+		}
+		devices = append(devices, name)
+	}
+	return devices
+}
+
 func GetSerialDeviceList() ([]string, error) {
 	switch runtime.GOOS {
 	case "linux":
 		return getLinuxList()
 	case "darwin":
-		devices := make([]string, 0)
-		ports, err := serial.GetPortsList()
+		details, err := enumerator.GetDetailedPortsList()
 		if err != nil {
 			return nil, fmt.Errorf("failed to get serial ports list on darwin: %w", err)
 		}
-
-		for _, v := range ports {
-			if !strings.HasPrefix(v, "/dev/tty.usbserial") {
-				continue
-			}
-
-			// TODO: check against ignore list
-
-			devices = append(devices, v)
-		}
-
-		return devices, nil
+		return filterDarwinPorts(details), nil
 	case "windows":
 		devices := make([]string, 0)
 		ports, err := serial.GetPortsList()

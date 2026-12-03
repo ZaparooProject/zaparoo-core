@@ -43,6 +43,10 @@ import (
 // runs out.
 const cardMemoryWriteTimeout = 40 * time.Second
 
+// cardScanKept is how long a card's newest scan time is kept after its run
+// ends, to turn away runs of earlier scans that reach claim late.
+const cardScanKept = time.Minute
+
 // cardMemoryLock returns why a run cannot change the memory of the card it
 // was scanned from, or nil when it can. Memory belongs to the text stored on
 // the card, so only a run of that exact text, read from a reader that can
@@ -87,6 +91,10 @@ func cardMemoryLock(
 // otherwise two taps could both be paid for with the same credit.
 type cardRuns struct {
 	runs map[string]*cardmemory.Memory
+	// scanned is when the newest claimed run of each card was scanned. It
+	// outlives the run, so a run of an earlier scan that reaches claim after
+	// the newer run ended still loses.
+	scanned map[string]time.Time
 	// texts is what card memory last wrote to each card.
 	texts map[string]string
 	mu    syncutil.Mutex
@@ -109,23 +117,40 @@ func (c *cardRuns) wrote(uid, text string) bool {
 	return ok && last == text
 }
 
-// claim makes mem the card's newest run, superseding the one before it. The
-// returned function forgets mem once its run has ended.
-func (c *cardRuns) claim(uid string, mem *cardmemory.Memory) (release func()) {
+// claim makes mem the card's newest run, superseding the one before it,
+// unless a run of a later scan of the card already claimed it, in which case
+// mem is superseded instead. Runs can reach claim out of scan order, so the
+// scan time decides, not the order of the calls. The returned function forgets
+// mem once its run has ended.
+func (c *cardRuns) claim(uid string, scanned time.Time, mem *cardmemory.Memory) (release func()) {
+	if scanned.IsZero() {
+		scanned = time.Now()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if latest, ok := c.scanned[uid]; ok && scanned.Before(latest) {
+		mem.Supersede()
+		return func() {}
+	}
 	if previous := c.runs[uid]; previous != nil {
 		previous.Supersede()
 	}
 	if c.runs == nil {
 		c.runs = make(map[string]*cardmemory.Memory)
+		c.scanned = make(map[string]time.Time)
 	}
 	c.runs[uid] = mem
+	c.scanned[uid] = scanned
 	return func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.runs[uid] == mem {
 			delete(c.runs, uid)
+		}
+		for id, at := range c.scanned {
+			if c.runs[id] == nil && time.Since(at) > cardScanKept {
+				delete(c.scanned, id)
+			}
 		}
 	}
 }

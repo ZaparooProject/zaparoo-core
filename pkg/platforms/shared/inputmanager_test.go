@@ -41,12 +41,19 @@ func TestGamepadPress_DisabledReturnsError(t *testing.T) {
 	// Attempt to press a button
 	err := input.GamepadPress("a")
 
-	// Should return error indicating gamepad is disabled
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "virtual gamepad is disabled")
+	require.ErrorIs(t, err, wantGamepadOffErr())
 }
 
-// TestGamepadPress_AllButtonsWhenDisabled tests various button names all return the disabled error
+// wantGamepadOffErr is the error for a gamepad that was not created: disabled
+// where the platform has one, unsupported where it has none.
+func wantGamepadOffErr() error {
+	if platformHasGamepad {
+		return ErrGamepadDisabled
+	}
+	return ErrInputUnsupported
+}
+
+// TestGamepadPress_AllButtonsWhenDisabled tests various button names all return the same error
 func TestGamepadPress_AllButtonsWhenDisabled(t *testing.T) {
 	t.Parallel()
 
@@ -57,8 +64,7 @@ func TestGamepadPress_AllButtonsWhenDisabled(t *testing.T) {
 		t.Run(button, func(t *testing.T) {
 			t.Parallel()
 			err := input.GamepadPress(button)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "virtual gamepad is disabled")
+			require.ErrorIs(t, err, wantGamepadOffErr())
 		})
 	}
 }

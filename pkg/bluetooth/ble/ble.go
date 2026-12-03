@@ -21,8 +21,8 @@
 // Energy stack. It exposes the two roles Core needs: a peripheral (GATT
 // server plus advertising, used by the app transport) and a central (scan,
 // connect, subscribe, used by reader drivers). Linux is served by BlueZ over
-// D-Bus and Windows by the WinRT Bluetooth API; other platforms report
-// ErrUnsupported.
+// D-Bus, Windows by the WinRT Bluetooth API and macOS, central only, by
+// CoreBluetooth; other platforms report ErrUnsupported.
 package ble
 
 import (
@@ -310,12 +310,15 @@ type Central interface {
 	// that only listens for that one device, which is slower to notice it
 	// than a full scan but asks almost nothing of the controller. Only a
 	// device bluetoothd has never seen is scanned for, until it is heard
-	// or ctx ends.
+	// or ctx ends. Where UUIDDeviceIDs is set, address is the identifier
+	// the system gave the device; see NormalizeDeviceID.
 	Find(ctx context.Context, address string) (Device, error)
 }
 
 // Device is a remote peripheral.
 type Device interface {
+	// Address is the device's Bluetooth address or, where UUIDDeviceIDs
+	// is set, the identifier the system gave it.
 	Address() string
 	// Connect connects and waits for service discovery to finish.
 	Connect(ctx context.Context) error
