@@ -651,6 +651,10 @@ func readerManager(
 
 	proc := &scanPreprocessor{prevTokens: make(map[string]*tokens.Token)}
 	connectScanSeen := make(map[string]bool)
+	// Readers whose resting card was placed in track mode. The card's removal
+	// follows the mode it was placed in: a reader can leave state or
+	// readers.connect before the removal it reports gets here.
+	trackedCards := make(map[string]struct{})
 	// Readers already connected when ignore_on_connect is turned on are past
 	// their connect scan, so their next scan is a person's and must count.
 	// They are read when the setting changes: a reader connecting before the
@@ -949,7 +953,11 @@ preprocessing:
 			scanReaderID = proc.ResolveReaderID(scanReaderID)
 			scanProperties = t.Properties
 			writtenTagRemoved = t.WrittenTagRemoved
-			trackOnly = readerTracksOnly(svc, scanReaderID)
+			_, placedTracked := trackedCards[scanReaderID]
+			trackOnly = readerTracksOnly(svc, scanReaderID) || (scan == nil && placedTracked)
+			if !trackOnly {
+				delete(trackedCards, scanReaderID)
+			}
 			// A scan or a removal is a person at the device. A card going on or
 			// off a track reader is a cartridge being swapped, not play.
 			if !trackOnly {
@@ -1086,6 +1094,11 @@ preprocessing:
 		// they never run, never become the active card and never start or
 		// stop a hold.
 		if trackOnly {
+			if scan != nil {
+				trackedCards[scanReaderID] = struct{}{}
+			} else {
+				delete(trackedCards, scanReaderID)
+			}
 			handleTrackedScan(svc, proc, scanReaderID, scan, readerError, writtenTagRemoved, player)
 			continue preprocessing
 		}

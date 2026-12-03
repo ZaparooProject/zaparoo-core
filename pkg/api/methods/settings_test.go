@@ -2461,6 +2461,55 @@ func TestHandleSettingsUpdate_ReaderConnectionScanModeValidation(t *testing.T) {
 	})
 }
 
+// A connection sent without a name keeps the name the config file gives it,
+// as the file holds it when the update is saved: one renamed by hand since
+// the last load, or written with another spelling of its driver.
+func TestHandleSettingsUpdate_ReaderNameComesFromTheFileOnDisk(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test-platform").Maybe()
+	mockPlatform.On("ManagedByPackageManager").Return(false).Maybe()
+
+	tmpDir := t.TempDir()
+	cfg, err := config.NewConfig(tmpDir, config.Values{
+		Readers: config.Readers{Connect: []config.ReadersConnect{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: "slot1"},
+		}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cfg.Save())
+
+	cfgPath := filepath.Join(tmpDir, config.CfgFile)
+	data, err := os.ReadFile(cfgPath) //nolint:gosec // test path from t.TempDir()
+	require.NoError(t, err)
+	edited := strings.Replace(string(data), "name = 'slot1'", "name = 'left'", 1)
+	edited = strings.Replace(edited, "driver = 'pn532'", "driver = 'PN_532'", 1)
+	require.NotEqual(t, string(data), edited)
+	require.NoError(t, os.WriteFile(cfgPath, []byte(edited), 0o600)) //nolint:gosec // test path from t.TempDir()
+
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+	conns := []models.ReaderConnection{{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeTrack}}
+	paramsJSON, err := json.Marshal(models.UpdateSettingsParams{ReadersConnect: &conns})
+	require.NoError(t, err)
+
+	_, err = HandleSettingsUpdate(requests.RequestEnv{
+		Context:  context.Background(),
+		Platform: mockPlatform,
+		Config:   cfg,
+		State:    appState,
+		Params:   paramsJSON,
+		IsLocal:  true,
+	})
+	require.NoError(t, err)
+
+	stored := cfg.Readers().Connect
+	require.Len(t, stored, 1)
+	assert.Equal(t, "left", stored[0].Name)
+	assert.Equal(t, config.ScanModeTrack, stored[0].ScanMode)
+}
+
 func TestHandleSettingsUpdate_RefusesToOverwriteUnloadableConfig(t *testing.T) {
 	t.Parallel()
 

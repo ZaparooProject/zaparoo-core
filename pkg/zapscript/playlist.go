@@ -832,7 +832,7 @@ func isRandomRotation(cmd *zapscript.Command) bool {
 // isQueuedRandom reports whether cmd is a launch.random that only queues a
 // playlist, which then launches the item.
 func isQueuedRandom(cmd *zapscript.Command) bool {
-	return isRandomRotation(cmd) || isDeckRandom(cmd)
+	return isRandomRotation(cmd) || isScriptCollectionRandom(cmd)
 }
 
 // randomItemScript is the launch.random command without its rotation, which

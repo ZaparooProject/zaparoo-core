@@ -200,6 +200,38 @@ func TestActiveCardNotificationsCarryTheReader(t *testing.T) {
 	assert.Equal(t, "reader-2", removed.ReaderID)
 }
 
+// tokens.added and tokens.removed take credentials out of the card's
+// contents the way the tokens method does.
+func TestActiveCardNotificationsAreRedacted(t *testing.T) {
+	t.Parallel()
+	st, ns := NewState(mocks.NewMockPlatform(), "test-boot-uuid")
+	st.SetTokenRedactor(func(text, _ string) (redactedText, redactedData string) {
+		return "redacted:" + text, ""
+	})
+
+	st.SetActiveCard(tokens.Token{
+		UID: "a", Text: "secret-a", Data: "raw-a", ReaderID: "reader-1", ScanTime: time.Now(),
+	})
+	var got models.TokenResponse
+	require.NoError(t, json.Unmarshal(nextNotification(t, ns, models.NotificationTokensAdded).Params, &got))
+	assert.Equal(t, "redacted:secret-a", got.Text)
+	assert.Empty(t, got.Data)
+
+	st.SetActiveCard(tokens.Token{})
+	require.NoError(t, json.Unmarshal(nextNotification(t, ns, models.NotificationTokensRemoved).Params, &got))
+	assert.Equal(t, "redacted:secret-a", got.Text)
+	assert.Empty(t, got.Data)
+
+	st.SetActiveCard(tokens.Token{
+		UID: "b", Text: "secret-b", Data: "raw-b", ReaderID: "reader-2", ScanTime: time.Now(),
+	})
+	nextNotification(t, ns, models.NotificationTokensAdded)
+	st.ClearActiveCardFrom("reader-2")
+	require.NoError(t, json.Unmarshal(nextNotification(t, ns, models.NotificationTokensRemoved).Params, &got))
+	assert.Equal(t, "redacted:secret-b", got.Text)
+	assert.Empty(t, got.Data)
+}
+
 // A card written while it rests on a reader is recorded with what it holds
 // now, because the reader never reports it again until it is lifted.
 func TestRewriteReaderToken_RecordsTheWrittenContents(t *testing.T) {

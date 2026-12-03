@@ -1477,6 +1477,37 @@ name = "slot2"`))
 	env.waitForStop(t)
 }
 
+// A track reader can leave state before the removal it reports is handled,
+// as it does when it is dropped from readers.connect. That removal is still a
+// cartridge leaving its slot, so it must not cancel another reader's exit.
+func TestScanBehavior_TrackReaderGoneBeforeItsRemovalKeepsOtherExit(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, config.ScanModeHold, 5)
+	env.addSecondReader(t)
+	require.NoError(t, env.cfg.LoadTOML(`[[readers.connect]]
+driver = "mock-reader"
+path = "/dev/mock-device-2"
+scan_mode = "track"`))
+
+	env.sendScanOn(testReader2ID, "cart", env.gamePath("cart.rom"))
+	env.waitForReaderToken(t, testReader2ID, "cart")
+
+	env.sendGameScan("game1", env.gamePath("game.rom"))
+	env.waitForLaunch(t)
+	env.waitForSoftwareTokenUID(t, "game1")
+	env.sendRemoval()
+	env.waitForActiveCard(t, "")
+
+	env.st.RemoveReader(testReader2ID)
+	env.scanQueue <- readers.Scan{Source: testReaderSrc, ReaderID: testReader2ID, ReaderError: true}
+	// The queue is unbuffered: this send returns only once the reader error
+	// above has been handled.
+	env.sendRemovalOn(testReader2ID)
+
+	env.clock.Advance(10 * time.Second)
+	env.waitForStop(t)
+}
+
 // A track card is not a scan: it leaves no history.
 func TestScanBehavior_TrackReaderWritesNoHistory(t *testing.T) {
 	t.Parallel()

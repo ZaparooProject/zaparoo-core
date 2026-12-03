@@ -1195,6 +1195,50 @@ func openPlaylist(svc *ServiceContext, slot string) *playlists.Playlist {
 	return svc.State.GetActivePlaylist()
 }
 
+// retargetReadersMove points an automatic move decided before the cards of
+// a readers playlist changed at the playlist as it is now. The move holds the
+// items it was decided from, so launched as it is it could start a card that
+// was pulled, or put a pulled card back in the list. The item it moves from
+// and the item it moves to are found again by script; a pulled source counts
+// as the item the refresh moved on to, and a pulled target gives way to the
+// next card still placed after it. It returns nil when no card is left.
+func retargetReadersMove(active, move *playlists.Playlist) *playlists.Playlist {
+	if active == nil || move == nil || !move.EngineStarted || move.Clear ||
+		len(active.Readers) == 0 || active.ID != move.ID || sameScripts(move.Items, active.Items) {
+		return move
+	}
+	if len(active.Items) == 0 || move.Index < 0 || move.Index >= len(move.Items) {
+		return nil
+	}
+	next := *move
+	next.Items = active.Items
+	next.Original = active.Original
+	next.EngineFromIndex = active.Index
+	if from := move.EngineFromIndex; from >= 0 && from < len(move.Items) {
+		if idx := playlists.LocateItem(active.Items, move.Items[from].ZapScript, -1); idx >= 0 {
+			next.EngineFromIndex = idx
+		}
+	}
+	next.Index = -1
+	for i := range move.Items {
+		target := move.Items[(move.Index+i)%len(move.Items)]
+		if idx := playlists.LocateItem(active.Items, target.ZapScript, -1); idx >= 0 {
+			next.Index = idx
+			break
+		}
+	}
+	if next.Index < 0 {
+		next.Index = min(max(active.Index, 0), len(active.Items)-1)
+	}
+	return &next
+}
+
+func sameScripts(a, b []playlists.PlaylistItem) bool {
+	return slices.EqualFunc(a, b, func(x, y playlists.PlaylistItem) bool {
+		return x.ZapScript == y.ZapScript
+	})
+}
+
 // engineMoveStillWanted reports whether a move the auto-advance engine decided
 // on still applies to the playlist now open: the same playlist, on the same
 // item, in the same state it was decided from, and with no stop of the media
@@ -1265,6 +1309,13 @@ func handlePlaylist(
 		// A play or pause meets the playlist as it is now, so it cannot undo
 		// a move, shuffle or repeat change that got here first.
 		if pls = playlists.ApplyIntent(activePlaylist, pls); pls == nil {
+			return
+		}
+	}
+
+	if pls != nil && pls.EngineStarted {
+		if pls = retargetReadersMove(activePlaylist, pls); pls == nil {
+			log.Debug().Str("slot", slot).Msg("automatic playlist move dropped, no card is left on its readers")
 			return
 		}
 	}
@@ -1522,12 +1573,18 @@ func refreshedPlaylist(active, update *playlists.Playlist) (refreshed *playlists
 	if !active.Shuffled && len(active.Readers) > 0 {
 		// Cards come and go from any slot, so the current item is followed by
 		// what it is rather than where it sat. When its card was lifted, the
-		// index stays put and now names the card after it.
+		// playlist moves to the first card after it that is still placed.
 		current := active.Current()
 		idx := playlists.LocateItem(update.Items, current.ZapScript, -1)
 		if idx >= 0 {
 			next.Index = idx
 			return &next, true
+		}
+		for _, after := range active.Items[min(max(active.Index+1, 0), len(active.Items)):] {
+			if idx = playlists.LocateItem(update.Items, after.ZapScript, -1); idx >= 0 {
+				next.Index = idx
+				return &next, false
+			}
 		}
 		next.Index = min(max(active.Index, 0), len(next.Items)-1)
 		return &next, false

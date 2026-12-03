@@ -373,19 +373,22 @@ func TestCmdRandom_DeckErrors(t *testing.T) {
 	})
 }
 
-func TestIsDeckRandom(t *testing.T) {
+func TestIsScriptCollectionRandom(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, isDeckRandom(&zapscript.Command{
+	assert.True(t, isScriptCollectionRandom(&zapscript.Command{
 		Name: zapscript.ZapScriptCmdLaunchRandom, Args: []string{"deck://0123456789ab"},
 	}))
-	assert.False(t, isDeckRandom(&zapscript.Command{
+	assert.True(t, isScriptCollectionRandom(&zapscript.Command{
+		Name: zapscript.ZapScriptCmdLaunchRandom, Args: []string{"READERS://slot1", "slot2"},
+	}), "a readers source rolls a card's ZapScript")
+	assert.False(t, isScriptCollectionRandom(&zapscript.Command{
 		Name: zapscript.ZapScriptCmdLaunchRandom, Args: []string{testShowPath},
 	}))
-	assert.False(t, isDeckRandom(&zapscript.Command{
+	assert.False(t, isScriptCollectionRandom(&zapscript.Command{
 		Name: zapscript.ZapScriptCmdLaunchRandom,
 	}))
-	assert.False(t, isDeckRandom(&zapscript.Command{
+	assert.False(t, isScriptCollectionRandom(&zapscript.Command{
 		Name: zapscript.ZapScriptCmdPlaylistPlay, Args: []string{"deck://0123456789ab"},
 	}), "only launch.random queues a roll")
 }
@@ -409,6 +412,36 @@ func TestRunCommand_DeckRandomIsNotRefusedByItsOwnLaunchGuard(t *testing.T) {
 		playlists.PlaylistController{Queue: queue},
 		tokens.Token{Source: tokens.SourceAPI}, script.Cmds[0], 1, 0, db,
 		&RunCommandOptions{LauncherManager: lm}, &zapscript.ArgExprEnv{},
+	)
+
+	require.NoError(t, err)
+	assert.True(t, result.PlaylistChanged)
+	assert.Len(t, (<-queue).Items, 1)
+	assert.False(t, lm.Launching(), "the command leaves no launch lock behind")
+}
+
+// A roll over the cards on a cabinet's readers only queues a playlist, so the
+// command must not hold the launch guard the playlist then needs.
+func TestRunCommand_ReadersRandomIsNotRefusedByItsOwnLaunchGuard(t *testing.T) {
+	t.Parallel()
+
+	lm := state.NewLauncherManager()
+	queue := make(chan *playlists.Playlist, 1)
+	script, err := zapscript.NewParser("**launch.random:readers://slot1,slot2").ParseScript()
+	require.NoError(t, err)
+	cards := map[string]string{"slot1": "**echo:a", "slot2": "**echo:b"}
+
+	result, err := RunCommand(
+		t.Context(), newPlaylistTestPlatform(), &config.Instance{},
+		playlists.PlaylistController{Queue: queue},
+		tokens.Token{Source: tokens.SourceAPI}, script.Cmds[0], 1, 0, nil,
+		&RunCommandOptions{
+			LauncherManager: lm,
+			ReaderCardText: func(reader string) (string, bool) {
+				text, ok := cards[reader]
+				return text, ok
+			},
+		}, &zapscript.ArgExprEnv{},
 	)
 
 	require.NoError(t, err)

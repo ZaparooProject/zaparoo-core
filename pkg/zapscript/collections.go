@@ -109,15 +109,18 @@ func resolveCollection(
 	}, true, nil
 }
 
-// isDeckRandom reports whether cmd is a launch.random on a deck. A deck's
-// items are ZapScript, so the roll queues a playlist of the item it picked
-// instead of launching it.
-func isDeckRandom(cmd *zapscript.Command) bool {
+// isScriptCollectionRandom reports whether cmd is a launch.random on a deck
+// or a readers:// source. Their items are ZapScript, so the roll queues a
+// playlist of the item it picked instead of launching it.
+func isScriptCollectionRandom(cmd *zapscript.Command) bool {
 	if cmd.Name != zapscript.ZapScriptCmdLaunchRandom || len(cmd.Args) == 0 {
 		return false
 	}
-	_, isDeck := decks.ParseDeckURI(cmd.Args[0])
-	return isDeck
+	if _, isDeck := decks.ParseDeckURI(cmd.Args[0]); isDeck {
+		return true
+	}
+	_, isReaders := playlists.ParseReadersSource(cmd.Args[0])
+	return isReaders
 }
 
 // randomFromCollection launches one random item of a collection.

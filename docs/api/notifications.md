@@ -43,7 +43,7 @@ The card resting on a reader changed: a card was placed on it, swapped for anoth
 
 ### tokens.added
 
-A token was detected by a connected reader.
+A token was detected by a connected reader. Token contents are redacted as in the `tokens` method.
 
 #### Response
 

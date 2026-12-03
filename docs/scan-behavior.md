@@ -255,16 +255,19 @@ While the playlist is open it follows the cards on its readers:
 
 - [ ] Placing, swapping or lifting a card updates the items in place without
       launching anything, and keeps the current item where it is in the list.
-- [ ] Lifting the card of the game that is running does not stop it. The
-      playlist moves on to the next card still in place.
+- [ ] Lifting the card of the game that is running does not stop it through
+      the playlist. The playlist moves on to the next card still in place. A
+      listed reader in hold mode still stops the game its own card started,
+      as hold mode does anywhere.
 - [ ] With every reader empty the playlist stays open with no items, and the
       next card placed fills it again.
 - [ ] A playlist opened with every reader empty waits: it is armed when it
       has `idle=`, and paused otherwise.
 
-Core never stops a game because its card was lifted. A client that wants
-that can watch `readers.tokens` with `media.started` and `playlists.changed`,
-and run `**stop` itself.
+Updating the playlist never stops a game. Use track mode for the listed
+readers so lifting a card stops nothing at all. A client that wants a lifted
+card to stop its game can watch `readers.tokens` with `media.started` and
+`playlists.changed`, and run `**stop` itself.
 
 ---
 

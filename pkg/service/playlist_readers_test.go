@@ -88,6 +88,24 @@ func TestHandlePlaylist_ReadersRefreshFollowsTheCurrentCard(t *testing.T) {
 	assert.Equal(t, "**a", got.Current().ZapScript)
 }
 
+// Several cards lifted at once, the current one among them: the playlist
+// moves to the first card after it that is still placed.
+func TestHandlePlaylist_ReadersRefreshSkipsToTheNextPlacedCard(t *testing.T) {
+	t.Parallel()
+
+	svc := setupPlaylistTestEnv(t)
+	active := cabinetPlaylist("**a", "**b", "**c", "**d")
+	active.Index = 1
+	active.Playing = true
+	svc.State.SetActivePlaylist(active)
+
+	handlePlaylist(svc, cabinetRefresh(active, "**c", "**d"), nil)
+	got := svc.State.GetActivePlaylist()
+	require.NotNil(t, got)
+	assert.Equal(t, "**c", got.Current().ZapScript)
+	assert.Equal(t, 0, got.Index)
+}
+
 func TestHandlePlaylist_ReadersRefreshToEmptyStaysOpen(t *testing.T) {
 	t.Parallel()
 
@@ -243,4 +261,54 @@ func TestRefreshOpenReadersPlaylists_IgnoresOtherPlaylists(t *testing.T) {
 	svc.State.SetActivePlaylist(makeServicePlaylist())
 	refreshOpenReadersPlaylists(context.Background(), svc)
 	assert.Empty(t, svc.PlaylistQueue)
+}
+
+// An automatic move decided before a card was pulled must not start the
+// pulled card or put it back in the list.
+func TestRetargetReadersMove_FollowsTheCardsPlacedNow(t *testing.T) {
+	t.Parallel()
+
+	decided := cabinetPlaylist("**a", "**b", "**c")
+	move := func(from, to int) *playlists.Playlist {
+		m := *decided
+		m.Index = to
+		m.EngineStarted = true
+		m.EngineFromIndex = from
+		return &m
+	}
+	now := func(index int, scripts ...string) *playlists.Playlist {
+		pls := cabinetPlaylist(scripts...)
+		pls.Index = index
+		return pls
+	}
+
+	// The target was pulled: the next card still placed is started instead.
+	got := retargetReadersMove(now(0, "**a", "**c"), move(0, 1))
+	require.NotNil(t, got)
+	assert.Equal(t, "**c", got.Current().ZapScript)
+	assert.Equal(t, 0, got.EngineFromIndex)
+	assert.Equal(t, cabinetItems("**a", "**c"), got.Items, "the pulled card stays out")
+
+	// A card placed ahead moved both items down a place.
+	got = retargetReadersMove(now(1, "**new", "**a", "**b", "**c"), move(0, 1))
+	require.NotNil(t, got)
+	assert.Equal(t, "**b", got.Current().ZapScript)
+	assert.Equal(t, 1, got.EngineFromIndex)
+
+	// The card it moved from was pulled: the refresh already moved on, and the
+	// move still stands from there.
+	got = retargetReadersMove(now(0, "**b", "**c"), move(0, 1))
+	require.NotNil(t, got)
+	assert.Equal(t, "**b", got.Current().ZapScript)
+	assert.Equal(t, 0, got.EngineFromIndex)
+
+	// Every card is gone: there is nothing to move to.
+	assert.Nil(t, retargetReadersMove(now(0), move(0, 1)))
+
+	// Nothing changed, or the move is not automatic: it is left alone.
+	unchanged := move(0, 1)
+	assert.Same(t, unchanged, retargetReadersMove(now(0, "**a", "**b", "**c"), unchanged))
+	manual := move(0, 1)
+	manual.EngineStarted = false
+	assert.Same(t, manual, retargetReadersMove(now(0, "**a", "**c"), manual))
 }
