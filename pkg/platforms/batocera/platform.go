@@ -72,6 +72,7 @@ func Options() *esbase.Options {
 		ExitGame:                esbase.HotkeygenExit,
 		Controls:                esbase.HotkeygenControls,
 		ControlNames:            esbase.HotkeygenControlNames,
+		AfterLaunch:             newGameSelected().afterLaunch,
 	}
 }
 

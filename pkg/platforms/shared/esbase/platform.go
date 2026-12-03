@@ -910,6 +910,9 @@ func (p *Platform) esAPILaunch(_ *config.Instance, path string, _ *platforms.Lau
 	if err := p.api().Launch(esPath); err != nil {
 		return nil, fmt.Errorf("failed to launch via API: %w", err)
 	}
+	if p.opts.AfterLaunch != nil {
+		p.opts.AfterLaunch(p.esSystemName(esPath), esPath)
+	}
 	return nil, nil //nolint:nilnil // API launches don't return a process handle
 }
 

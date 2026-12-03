@@ -177,6 +177,49 @@ func gameKnown(baseURL, systemName, path string) (bool, error) {
 	return false, nil
 }
 
+// GameSelectedOnLaunchCap is the capability an EmulationStation reports in
+// /caps when its launch API fires the game-selected event itself.
+const GameSelectedOnLaunchCap = "GameSelectedOnLaunch"
+
+// APICaps returns the capabilities EmulationStation reports in /caps, such
+// as its version and the features its API has.
+func APICaps() (map[string]any, error) {
+	return readCaps(apiURL)
+}
+
+func readCaps(baseURL string) (map[string]any, error) {
+	resp, err := sendAPIRequest(baseURL, "/caps", "", 2*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read capabilities: %w", err)
+	}
+	var caps map[string]any
+	if err := json.Unmarshal(resp, &caps); err != nil {
+		return nil, fmt.Errorf("failed to parse capabilities: %w", err)
+	}
+	return caps, nil
+}
+
+// APIGameName returns the name EmulationStation shows for the game at path
+// in systemName.
+func APIGameName(systemName, path string) (string, error) {
+	return gameName(apiURL, systemName, path)
+}
+
+func gameName(baseURL, systemName, path string) (string, error) {
+	route := "/systems/" + url.PathEscape(systemName) + "/games/" + GameID(path)
+	resp, err := sendAPIRequest(baseURL, route, "", 2*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("failed to look up game %s: %w", path, err)
+	}
+	var game struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(resp, &game); err != nil {
+		return "", fmt.Errorf("failed to parse game %s: %w", path, err)
+	}
+	return game.Name, nil
+}
+
 // APIReloadGames asks EmulationStation to reload its game lists. It answers
 // at once; the reload runs after.
 func APIReloadGames() error {
