@@ -76,7 +76,7 @@ var mediaUserTagTypes = []tags.TagType{
 // "image-<kind>" property of a file.
 var mediaUserImageKinds = []string{
 	"image", "boxart", "boxart3d", "boxartside", "boxartback", "screenshot", "thumbnail",
-	"marquee", "wheel", "fanart", "titleshot", "map",
+	"marquee", "wheel", "fanart", "titleshot", "map", "bezel", "mix", "physical",
 }
 
 // mediaFieldEdit is one user-edited field a media.meta.update sets or resets.

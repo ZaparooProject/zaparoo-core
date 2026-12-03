@@ -51,6 +51,8 @@ github.com/ZaparooProject/go-zapscript v0.27.0 h1:+vsgZISyStlQyZlzOS5v8s4X5vekP5
 github.com/ZaparooProject/go-zapscript v0.27.0/go.mod h1:ofo4vj6lFW0eUuSyPLt0R0JjJxExhn9eitSmFBWQVoU=
 github.com/ZaparooProject/go-zapscript v0.28.0 h1:kNC4jEjUlUg0pdW5L7Fqt2WDkC3o9uQ4GFcYxnKOB8I=
 github.com/ZaparooProject/go-zapscript v0.28.0/go.mod h1:ofo4vj6lFW0eUuSyPLt0R0JjJxExhn9eitSmFBWQVoU=
+github.com/ZaparooProject/go-zapscript v0.28.1 h1:FiiHkp6vsuCNjMf5cz1+j/QWpIlNmg6F3keBHhUsBdo=
+github.com/ZaparooProject/go-zapscript v0.28.1/go.mod h1:ofo4vj6lFW0eUuSyPLt0R0JjJxExhn9eitSmFBWQVoU=
 github.com/adrg/xdg v0.5.3 h1:xRnxJXne7+oWDatRhR1JLnvuccuIeCoBu2rtuLqQB78=
 github.com/adrg/xdg v0.5.3/go.mod h1:nlTsY+NNiCBGCK2tpm09vRqfVzrc2fLmXGpBLF0zlTQ=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=

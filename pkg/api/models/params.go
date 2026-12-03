@@ -165,6 +165,23 @@ type BackupRemoteRestoreParams struct {
 
 type SettingsAuthStatusParams struct {
 	URL string `json:"url,omitempty" validate:"omitempty,url"`
+	// Provider asks for a login-based provider's state instead of a URL
+	// probe. Only "screenscraper" is accepted.
+	Provider string `json:"provider,omitempty"`
+}
+
+// SettingsAuthLoginParams saves a username and password for a service that
+// has no link flow. The password is write-only: no method returns it.
+type SettingsAuthLoginParams struct {
+	Provider string `json:"provider"`
+	Username string `json:"username"`
+	Password string `json:"password"` //nolint:gosec // G117: write-only credential param
+}
+
+// SettingsAuthUnlinkParams selects what settings.auth.unlink removes. An
+// empty provider, or "zaparoo", unlinks the Online account as before.
+type SettingsAuthUnlinkParams struct {
+	Provider string `json:"provider,omitempty"`
 }
 
 type SettingsAuthLinkParams struct {
@@ -267,6 +284,22 @@ type UpdateSettingsParams struct {
 	MediaImageDir *string `json:"mediaImageDir" validate:"omitempty,max=4096"`
 	// MediaThumbCacheMaxMB is [media] thumb_cache_max_mb; 0 restores the default.
 	MediaThumbCacheMaxMB *int `json:"mediaThumbCacheMaxMb" validate:"omitempty,gte=0,lte=1048576"`
+	// ScraperMedia is [scraper] media, the kinds downloading scrapers fetch.
+	// An empty list downloads nothing.
+	ScraperMedia *[]string `json:"scraperMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
+	// ScraperMediaReset restores the default [scraper] media when true.
+	ScraperMediaReset *bool `json:"scraperMediaReset,omitempty"`
+	// ScreenScraperMedia is [scraper.screenscraper] media, overriding
+	// scraperMedia for that scraper.
+	ScreenScraperMedia *[]string `json:"screenScraperMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
+	// ScreenScraperMediaReset removes the ScreenScraper override when true.
+	ScreenScraperMediaReset *bool `json:"screenScraperMediaReset,omitempty"`
+	// ScraperMaxImageSize is [scraper] max_image_size in pixels, 64-4096; 0
+	// restores the default.
+	ScraperMaxImageSize *int `json:"scraperMaxImageSize,omitempty" validate:"omitempty,gte=0,lte=4096"`
+	// ScreenScraperBaseURL is [scraper.screenscraper] base_url; "" restores
+	// the default.
+	ScreenScraperBaseURL *string `json:"screenScraperBaseUrl,omitempty" validate:"omitempty,max=4096"`
 	AdminSettingsParams
 }
 

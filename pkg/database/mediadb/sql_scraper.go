@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/container"
@@ -1161,7 +1162,7 @@ func (c *scrapeWriteTxContext) resolvePropertyTypeTag(ctx context.Context, typeT
 	if cached, ok := c.propertyTypeTags[typeTag]; ok {
 		return cached, nil
 	}
-	tagDBID, err := resolvePropertyTypeTag(ctx, c.tx, typeTag)
+	tagDBID, err := ensurePropertyTypeTag(ctx, c.tx, typeTag)
 	if err != nil {
 		return 0, err
 	}
@@ -1679,7 +1680,7 @@ func upsertMediaTitleProperties(
 	ctx context.Context, q sqlQueryable, mediaTitleDBID int64, props []database.MediaProperty,
 ) error {
 	for _, p := range props {
-		typeTagDBID, err := resolvePropertyTypeTag(ctx, q, p.TypeTag)
+		typeTagDBID, err := ensurePropertyTypeTag(ctx, q, p.TypeTag)
 		if err != nil {
 			return fmt.Errorf("failed to resolve property type tag %q: %w", p.TypeTag, err)
 		}
@@ -1781,6 +1782,10 @@ func (db *MediaDB) SearchMediaByProperty(
 		return nil, ErrNullSQL
 	}
 	typeTagDBID, err := resolvePropertyTypeTag(ctx, db.sql.Load(), tags.PropertyTypeTag(tags.TagValue(property)))
+	if errors.Is(err, errPropertyTypeTagNotFound) {
+		// Not seeded yet (first index after an upgrade), so no media holds it.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve property %q: %w", property, err)
 	}
@@ -1831,6 +1836,9 @@ func (db *MediaDB) HasMediaPropertyForPath(ctx context.Context, systemID, path, 
 	path = pathutil.CanonicalMediaPath(path)
 
 	typeTagDBID, err := resolvePropertyTypeTag(ctx, db.conn(), tags.PropertyTypeTag(tags.TagValue(property)))
+	if errors.Is(err, errPropertyTypeTagNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("failed to resolve property %q: %w", property, err)
 	}
@@ -1849,6 +1857,43 @@ LIMIT 1`, systemID, path, typeTagDBID).Scan(&exists)
 		return false, fmt.Errorf("failed to check media property %q: %w", property, err)
 	}
 	return true, nil
+}
+
+// PropertyTextsWithPrefix returns every distinct media, title and directory
+// property text that starts with prefix. A scraper uses it to find which of
+// its stored files rows still point at. The texts have no index, so this
+// scans the property tables; call it once per run, not per row.
+func (db *MediaDB) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	if db.sql.Load() == nil {
+		return nil, ErrNullSQL
+	}
+	if prefix == "" {
+		return nil, errors.New("property text prefix is empty")
+	}
+	n := utf8.RuneCountInString(prefix)
+	rows, err := db.conn().QueryContext(ctx, `
+SELECT Text FROM MediaProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM MediaTitleProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM DirectoryProperties WHERE substr(Text, 1, ?) = ?`,
+		n, prefix, n, prefix, n, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list property texts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, fmt.Errorf("failed to scan property text: %w", err)
+		}
+		out = append(out, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate property texts: %w", err)
+	}
+	return out, nil
 }
 
 // deleteChangedCoverThumbRecords drops the cover thumbnail records of media
@@ -2415,7 +2460,7 @@ func upsertMediaTitleTagsWithContext(
 
 func upsertMediaProperties(ctx context.Context, q sqlQueryable, mediaDBID int64, props []database.MediaProperty) error {
 	for _, p := range props {
-		typeTagDBID, err := resolvePropertyTypeTag(ctx, q, p.TypeTag)
+		typeTagDBID, err := ensurePropertyTypeTag(ctx, q, p.TypeTag)
 		if err != nil {
 			return fmt.Errorf("failed to resolve property type tag %q: %w", p.TypeTag, err)
 		}
@@ -2516,12 +2561,46 @@ func containsImageProperty(props []database.MediaProperty) bool {
 	return false
 }
 
-// resolvePropertyTypeTag looks up the DBID of the Tags row for the given full
-// tag string (e.g. "property:description"). The tag must already exist in the DB
-// (seeded by SeedCanonicalTags). Returns an error if not found.
 // errPropertyTypeTagNotFound reports a property type tag the Tags table does
 // not hold.
 var errPropertyTypeTagNotFound = errors.New("property type tag not found")
+
+// ensurePropertyTypeTag resolves a property type tag for a write, creating
+// the Tags row when the value is canonical but not seeded yet. Seeding only
+// runs at the start of an index, so a release that adds a property must not
+// fail every write until the user reindexes. Unknown values stay errors.
+func ensurePropertyTypeTag(ctx context.Context, q sqlQueryable, typeTag string) (int64, error) {
+	tagDBID, err := resolvePropertyTypeTag(ctx, q, typeTag)
+	if !errors.Is(err, errPropertyTypeTagNotFound) {
+		return tagDBID, err
+	}
+	tagType, value, ok := strings.Cut(typeTag, ":")
+	if !ok || tags.TagType(tagType) != tags.TagTypeProperty ||
+		!tags.IsCanonicalValue(tags.TagTypeProperty, tags.TagValue(value)) {
+		return 0, err
+	}
+	if _, insErr := q.ExecContext(ctx,
+		`INSERT OR IGNORE INTO TagTypes (Type, IsExclusive) VALUES (?, ?)`,
+		tagType, tags.IsExclusiveType(tags.TagTypeProperty),
+	); insErr != nil {
+		return 0, fmt.Errorf("failed to create tag type %q: %w", tagType, insErr)
+	}
+	if _, insErr := q.ExecContext(ctx, `
+		INSERT INTO Tags (TypeDBID, Tag)
+		SELECT tt.DBID, ? FROM TagTypes tt
+		WHERE tt.Type = ?
+		AND NOT EXISTS (SELECT 1 FROM Tags t WHERE t.TypeDBID = tt.DBID AND t.Tag = ?)`,
+		tags.PadTagValue(value), tagType, tags.PadTagValue(value),
+	); insErr != nil {
+		return 0, fmt.Errorf("failed to create property type tag %q: %w", typeTag, insErr)
+	}
+	return resolvePropertyTypeTag(ctx, q, typeTag)
+}
+
+// resolvePropertyTypeTag looks up the DBID of the Tags row for the given full
+// tag string (e.g. "property:description"). Returns a wrapped
+// errPropertyTypeTagNotFound when the row does not exist; writes go through
+// ensurePropertyTypeTag instead.
 
 func resolvePropertyTypeTag(ctx context.Context, db sqlQueryable, typeTag string) (int64, error) {
 	// typeTag format: "type:value" — split on first colon.
@@ -2543,7 +2622,7 @@ func resolvePropertyTypeTag(ctx context.Context, db sqlQueryable, typeTag string
 	`, tagType, tagValue, unpadded).Scan(&tagDBID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf(
-			"property type tag %q not found in Tags table (run SeedCanonicalTags first): %w",
+			"property type tag %q not found in Tags table: %w",
 			typeTag, errPropertyTypeTagNotFound,
 		)
 	}

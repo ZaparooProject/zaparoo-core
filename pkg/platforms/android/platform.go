@@ -37,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -308,10 +309,12 @@ func (*Platform) ManagedByPackageManager() bool { return true }
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	thumbnails := libretrothumbs.NewPlatformScraper()
+	screenScraper := screenscraper.NewPlatformScraper()
 	folderCovers := localmedia.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(nil)
 	scrapers := map[string]platforms.Scraper{
-		thumbnails.ID: thumbnails, folderCovers.ID: folderCovers, catalog.ID: catalog,
+		thumbnails.ID:    thumbnails,
+		screenScraper.ID: screenScraper, folderCovers.ID: folderCovers, catalog.ID: catalog,
 		rommServer.ID: rommServer,
 	}
 	if p.host != nil {

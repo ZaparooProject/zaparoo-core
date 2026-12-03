@@ -50,7 +50,7 @@ systems launchers launchers.refresh launchers.custom tokens.history mappings map
 mappings.update mappings.reload readers readers.write readers.write.cancel readers.drivers readers.ports
 tokens.resolve version health
 inbox inbox.delete inbox.clear settings.auth.claim settings.auth.status settings.auth.unlink
-settings.auth.link settings.auth.link.status settings.auth.link.cancel
+settings.auth.link settings.auth.link.status settings.auth.link.cancel settings.auth.login
 update.check update.status update.apply input.keyboard input.gamepad screenshot media.title.parse remote.activity
 device.status device.endpoints device.power.reboot device.power.shutdown device.power.suspend online.status
 device.bluetooth.devices device.bluetooth.scan.start device.bluetooth.scan.stop

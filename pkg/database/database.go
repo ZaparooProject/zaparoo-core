@@ -1827,6 +1827,10 @@ type MediaDBI interface {
 	SearchMediaByProperty(ctx context.Context, systemID, property, value string) ([]SearchResult, error)
 	// HasMediaPropertyForPath reports whether indexed media already has a stored property.
 	HasMediaPropertyForPath(ctx context.Context, systemID, path, property string) (bool, error)
+	// PropertyTextsWithPrefix returns every distinct media, title and
+	// directory property text starting with prefix. It scans the property
+	// tables, so call it once per run.
+	PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error)
 	GetTags(ctx context.Context, systems []systemdefs.System) ([]TagInfo, error)
 	GetAllUsedTags(ctx context.Context) ([]TagInfo, error)
 	PopulateSystemTagsCache(ctx context.Context) error

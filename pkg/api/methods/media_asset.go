@@ -35,6 +35,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -340,14 +341,27 @@ func openTrustedMediaAsset(
 	assetType string,
 	assetPath string,
 ) (*os.File, error) {
+	var roots []string
+	if config.IsImagePath(assetPath) {
+		// A downloaded asset may only come from the image folder.
+		imageDir := filepath.Clean(requestImageDir(env))
+		resolved, ok := config.ResolveImagePath(imageDir, assetPath)
+		if !ok {
+			return nil, mediaAssetNotFoundError(assetType)
+		}
+		assetPath, roots = resolved, []string{imageDir}
+	}
 	if !filepath.IsAbs(assetPath) {
 		return nil, mediaAssetNotFoundError(assetType)
 	}
 	assetPath = filepath.Clean(assetPath)
 
-	roots, err := trustedMediaAssetRoots(env, systemID)
-	if err != nil {
-		return nil, err
+	if roots == nil {
+		var err error
+		roots, err = trustedMediaAssetRoots(env, systemID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, rootPath := range roots {
 		rel, relErr := filepath.Rel(rootPath, assetPath)

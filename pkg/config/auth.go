@@ -172,14 +172,21 @@ func isSchemelessKey(key string) bool {
 //   - Flexible matching for protocols with multiple equivalent schemes (mqtt/tcp/ssl)
 //   - Simple host:port entries for services where scheme doesn't matter
 func LookupAuth(creds map[string]CredentialEntry, reqURL string) *CredentialEntry {
+	_, entry := LookupAuthKey(creds, reqURL)
+	return entry
+}
+
+// LookupAuthKey is LookupAuth that also returns the key of the entry it
+// picked, so a caller can remove exactly the credential a lookup uses.
+func LookupAuthKey(creds map[string]CredentialEntry, reqURL string) (string, *CredentialEntry) {
 	if len(creds) == 0 {
-		return nil
+		return "", nil
 	}
 
 	u, err := url.Parse(reqURL)
 	if err != nil {
 		log.Warn().Msgf("invalid auth request url: %s", reqURL)
-		return nil
+		return "", nil
 	}
 
 	normalizedScheme := normalizeScheme(u.Scheme)
@@ -198,7 +205,7 @@ func LookupAuth(creds map[string]CredentialEntry, reqURL string) *CredentialEntr
 		if strings.EqualFold(defURL.Scheme, u.Scheme) &&
 			strings.EqualFold(defURL.Host, u.Host) &&
 			strings.HasPrefix(u.Path, defURL.Path) {
-			return &v
+			return k, &v
 		}
 	}
 
@@ -214,7 +221,7 @@ func LookupAuth(creds map[string]CredentialEntry, reqURL string) *CredentialEntr
 		if normalizeScheme(defURL.Scheme) == normalizedScheme &&
 			strings.EqualFold(defURL.Host, u.Host) &&
 			strings.HasPrefix(u.Path, defURL.Path) {
-			return &v
+			return k, &v
 		}
 	}
 
@@ -224,11 +231,11 @@ func LookupAuth(creds map[string]CredentialEntry, reqURL string) *CredentialEntr
 			continue
 		}
 		if strings.EqualFold(k, hostPort) {
-			return &v
+			return k, &v
 		}
 	}
 
-	return nil
+	return "", nil
 }
 
 // marshalAuthFile serializes credentials and API keys into auth.toml format.

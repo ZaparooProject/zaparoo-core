@@ -3636,3 +3636,57 @@ func TestPurgeAppleDoublePropertiesMigration(t *testing.T) {
 	require.Len(t, otherMedia, 1)
 	assert.Equal(t, "A plumber._ saves a princess", otherMedia[0].Text)
 }
+
+// A release that adds a canonical property type must not fail scrape writes
+// on a media.db seeded by an older release: seeding only runs at index start.
+func TestApplyScrapeResults_CreatesUnseededCanonicalProperty(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	idTag := tags.PropertyTypeTag(tags.TagPropertyScreenScraperID)
+	_, err := resolvePropertyTypeTag(ctx, mediaDB.sql.Load(), idTag)
+	require.ErrorIs(t, err, errPropertyTypeTagNotFound)
+
+	found, err := mediaDB.SearchMediaByProperty(ctx, "NES", string(tags.TagPropertyScreenScraperID), "1234")
+	require.NoError(t, err)
+	assert.Empty(t, found)
+	has, err := mediaDB.HasMediaPropertyForPath(
+		ctx, "NES", "roms/mario.nes", string(tags.TagPropertyScreenScraperID))
+	require.NoError(t, err)
+	assert.False(t, has)
+
+	write := func(mediaProps, titleProps []database.MediaProperty) error {
+		return mediaDB.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{{
+			MediaDBID: 1, MediaTitleDBID: 1,
+			Write: &database.ScrapeWrite{
+				Sentinel:   database.TagInfo{Type: "scraper.test", Tag: "scraped"},
+				MediaProps: mediaProps,
+				TitleProps: titleProps,
+			},
+		}})
+	}
+	require.NoError(t, write(
+		[]database.MediaProperty{{TypeTag: idTag, Text: "1234"}},
+		[]database.MediaProperty{{TypeTag: tags.PropertyTypeTag(tags.TagPropertyHashCRC32), Text: "ABCD1234"}},
+	))
+
+	found, err = mediaDB.SearchMediaByProperty(ctx, "NES", string(tags.TagPropertyScreenScraperID), "1234")
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, int64(1), found[0].MediaID)
+	has, err = mediaDB.HasMediaPropertyForPath(
+		ctx, "NES", "roms/mario.nes", string(tags.TagPropertyScreenScraperID))
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	var rows int
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM Tags t JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+		WHERE tt.Type = 'property' AND t.Tag = ?`, string(tags.TagPropertyScreenScraperID)).Scan(&rows))
+	assert.Equal(t, 1, rows)
+
+	err = write([]database.MediaProperty{{TypeTag: "property:not-a-real-property", Text: "x"}}, nil)
+	require.ErrorIs(t, err, errPropertyTypeTagNotFound)
+}

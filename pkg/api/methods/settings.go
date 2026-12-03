@@ -36,6 +36,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -103,6 +104,9 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 		ProfilesSwapData:          env.Config.ProfilesSwapData(),
 		MediaThumbCacheMaxMB:      env.Config.ThumbCacheMaxMB(),
 		RestartRequired:           env.Config.RestartRequired(),
+		ScraperMedia:              env.Config.ScraperMedia(""),
+		ScraperMediaKinds:         slices.Clone(config.ScraperMediaKinds),
+		ScraperMaxImageSize:       env.Config.ScraperMaxImageSize(),
 	}
 
 	resp.ReadersScanIgnoreSystem = append(resp.ReadersScanIgnoreSystem, env.Config.ReadersScan().IgnoreSystem...)
@@ -125,6 +129,12 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 		imageDir := requestImageDir(&env)
 		resp.MediaImageDir = &imageDir
 		resp.AdminSettings = adminSettingsResponse(&env)
+		ssBaseURL := env.Config.ScraperScreenScraperBaseURL()
+		resp.ScreenScraperBaseURL = &ssBaseURL
+	}
+	if override := env.Config.ScraperScreenScraperMediaSetting(); override != nil {
+		effective := env.Config.ScraperMedia(screenscraper.ScraperID)
+		resp.ScreenScraperMedia = &effective
 	}
 
 	return resp, nil
@@ -260,6 +270,25 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden,
 			"these settings require a local or admin client: %w", ErrForbidden)
 	}
+	// The API address receives the build's developer credentials, so only
+	// the device's owner may point it elsewhere.
+	if params.ScreenScraperBaseURL != nil {
+		if !isLocalOrAdmin(&env) {
+			return nil, models.ClientErrf(
+				models.ErrorCategoryForbidden,
+				"the ScreenScraper address can only be changed by a local or admin client",
+			)
+		}
+		if *params.ScreenScraperBaseURL != "" && !config.ValidScraperBaseURL(*params.ScreenScraperBaseURL) {
+			return nil, models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid screenScraperBaseUrl: must be an http or https address",
+			)
+		}
+	}
+	if err := validateScraperMediaParams(&params); err != nil {
+		return nil, err
+	}
 	if params.MediaImageDir != nil {
 		if err := validateMediaImageDir(*params.MediaImageDir, helpers.DataDir(env.Platform)); err != nil {
 			return nil, err
@@ -268,7 +297,8 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		// to it, so a change mid-run leaves covers recorded against a folder
 		// their files are not in. Sending the current value changes nothing.
 		if *params.MediaImageDir != env.Config.ImageDirSetting() &&
-			scrapingStatusInstance.isRunningScraper(libretrothumbs.ScraperID) {
+			(scrapingStatusInstance.isRunningScraper(libretrothumbs.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(screenscraper.ScraperID)) {
 			return nil, mediaBusyError("the image folder cannot be changed while images are downloading", nil)
 		}
 	}
@@ -568,11 +598,15 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		env.Config.SetThumbCacheMaxMB(*params.MediaThumbCacheMaxMB)
 	}
 
+	prevScraper := snapshotScraperSettings(env.Config)
+	applyScraperSettings(env.Config, &params)
+
 	err := env.Config.Save()
 	if err != nil {
 		env.Config.SetImageDir(prevImageDir)
 		env.Config.SetThumbCacheMaxMB(prevThumbCacheMaxMB)
 		env.Config.SetMidiSoundFont(prevMidiSoundFont)
+		prevScraper.restore(env.Config)
 		return nil, fmt.Errorf("failed to save config: %w", err)
 	}
 	// Music follows audioVolume until it has a volume of its own. Applied
@@ -596,6 +630,73 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 	releaseConfig()
 	env.Config.NotifyChanged(adminChanges.kinds...)
 	return result, nil
+}
+
+// validateScraperMediaParams refuses unknown media kinds and an image size
+// outside the configurable range.
+func validateScraperMediaParams(params *models.UpdateSettingsParams) error {
+	for _, list := range []*[]string{params.ScraperMedia, params.ScreenScraperMedia} {
+		if list == nil {
+			continue
+		}
+		for _, kind := range *list {
+			if !config.IsScraperMediaKind(kind) {
+				return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid media kind %q", kind)
+			}
+		}
+	}
+	if params.ScraperMaxImageSize != nil && *params.ScraperMaxImageSize != 0 &&
+		*params.ScraperMaxImageSize < config.MinScraperMaxImageSize {
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "scraperMaxImageSize must be 0 or %d-%d",
+			config.MinScraperMaxImageSize, config.MaxScraperMaxImageSize)
+	}
+	return nil
+}
+
+type scraperSettings struct {
+	ssBaseURL    string
+	media        []string
+	ssMedia      []string
+	maxImageSize int
+}
+
+func snapshotScraperSettings(cfg *config.Instance) scraperSettings {
+	return scraperSettings{
+		media:        cfg.ScraperMediaSetting(),
+		ssMedia:      cfg.ScraperScreenScraperMediaSetting(),
+		ssBaseURL:    cfg.ScraperScreenScraperBaseURLSetting(),
+		maxImageSize: cfg.ScraperMaxImageSizeSetting(),
+	}
+}
+
+func (s *scraperSettings) restore(cfg *config.Instance) {
+	cfg.SetScraperMedia(s.media)
+	cfg.SetScraperScreenScraperMedia(s.ssMedia)
+	cfg.SetScraperScreenScraperBaseURL(s.ssBaseURL)
+	cfg.SetScraperMaxImageSize(s.maxImageSize)
+}
+
+func applyScraperSettings(cfg *config.Instance, params *models.UpdateSettingsParams) {
+	if params.ScraperMediaReset != nil && *params.ScraperMediaReset {
+		cfg.SetScraperMedia(nil)
+	} else if params.ScraperMedia != nil {
+		log.Debug().Strs("scraperMedia", *params.ScraperMedia).Msg("updating setting")
+		cfg.SetScraperMedia(*params.ScraperMedia)
+	}
+	if params.ScreenScraperMediaReset != nil && *params.ScreenScraperMediaReset {
+		cfg.SetScraperScreenScraperMedia(nil)
+	} else if params.ScreenScraperMedia != nil {
+		log.Debug().Strs("screenScraperMedia", *params.ScreenScraperMedia).Msg("updating setting")
+		cfg.SetScraperScreenScraperMedia(*params.ScreenScraperMedia)
+	}
+	if params.ScraperMaxImageSize != nil {
+		log.Debug().Int("scraperMaxImageSize", *params.ScraperMaxImageSize).Msg("updating setting")
+		cfg.SetScraperMaxImageSize(*params.ScraperMaxImageSize)
+	}
+	if params.ScreenScraperBaseURL != nil {
+		log.Debug().Msg("updating setting screenScraperBaseUrl")
+		cfg.SetScraperScreenScraperBaseURL(strings.TrimSpace(*params.ScreenScraperBaseURL))
+	}
 }
 
 // validateMediaImageDir refuses an image folder Core could not use: a

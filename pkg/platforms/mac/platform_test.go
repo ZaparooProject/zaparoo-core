@@ -137,7 +137,9 @@ func TestWebBrowserLauncherReturnsOpenError(t *testing.T) {
 func TestScrapersIncludeTheGameCatalog(t *testing.T) {
 	t.Parallel()
 	scrapers := (&Platform{}).Scrapers(nil)
-	for _, id := range []string{"gamelist.xml", "media-folder", "libretro-thumbnails", "gamedatabase"} {
+	for _, id := range []string{
+		"gamelist.xml", "media-folder", "libretro-thumbnails", "screenscraper", "gamedatabase",
+	} {
 		require.Contains(t, scrapers, id)
 		assert.NotNil(t, scrapers[id].Scrape)
 	}

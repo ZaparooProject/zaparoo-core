@@ -1261,6 +1261,20 @@ func extractSpecialPatternsForMedia(
 	return tags, remaining
 }
 
+// normalizeTagKeepPlus normalizes each "+"-separated part of s on its own, so
+// a TOSEC language list such as "En+Fr" keeps its separator. NormalizeTag
+// spells "+" out as "plus".
+func normalizeTagKeepPlus(s string) string {
+	if !strings.Contains(s, "+") {
+		return cachedNormalizeTag(s)
+	}
+	parts := strings.Split(s, "+")
+	for i, part := range parts {
+		parts[i] = cachedNormalizeTag(part)
+	}
+	return strings.Join(parts, "+")
+}
+
 // parseMultiLanguageTag handles multi-language tags in multiple formats:
 //   - Comma-separated (No-Intro): "(En,Fr,De)" → lang:en, lang:fr, lang:de
 //   - Plus-separated (TOSEC): "(En+Fr)" → lang:en, lang:fr
@@ -1544,7 +1558,7 @@ func disambiguateTag(ctx *ParseContext) []CanonicalTag {
 	}
 
 	// First check if it's a multi-language tag (En,Fr,De)
-	if multiLang := parseMultiLanguageTag(normalized); multiLang != nil {
+	if multiLang := parseMultiLanguageTag(normalizeTagKeepPlus(ctx.CurrentTag)); multiLang != nil {
 		return multiLang
 	}
 
@@ -1771,7 +1785,7 @@ func mapBracketTag(tag string, mediaType slugs.MediaType) []CanonicalTag {
 	}
 
 	// Check for multi-language patterns (en-fr-de, En,Fr,De, En+Fr)
-	if langTags := parseMultiLanguageTag(normalized); langTags != nil {
+	if langTags := parseMultiLanguageTag(normalizeTagKeepPlus(tag)); langTags != nil {
 		return langTags
 	}
 

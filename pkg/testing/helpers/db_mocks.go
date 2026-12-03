@@ -1857,6 +1857,17 @@ func (m *MockMediaDBI) HasMediaPropertyForPath(ctx context.Context, systemID, pa
 	return args.Bool(0), nil
 }
 
+func (m *MockMediaDBI) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	args := m.Called(ctx, prefix)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if texts, ok := args.Get(0).([]string); ok {
+		return texts, nil
+	}
+	return nil, nil
+}
+
 func (m *MockMediaDBI) GetTags(
 	ctx context.Context,
 	systems []systemdefs.System,

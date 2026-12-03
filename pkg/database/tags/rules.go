@@ -145,6 +145,8 @@ var TagRules = map[TagType]TagRule{
 	TagTypeUnknown:       {Kind: KindClosed},
 	TagTypeRelease:       {Kind: KindClosed},
 	TagTypeProperty:      {Kind: KindClosed},
+	TagTypeAgeRating:     {Kind: KindClosed},
+	TagTypeTheme:         {Kind: KindClosed},
 
 	TagTypeYear:      {Kind: KindFormat, Format: isYear, AlsoListed: true},
 	TagTypeBuildDate: {Kind: KindFormat, Format: isBuildDate},

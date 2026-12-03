@@ -13,6 +13,7 @@ stdout '"action": "details"'
 
 tap -reader r2 -uid 04bb01 -for 100 $ROMS/simdetails/Game.sim
 event launch launcher=SimDetails intent=details
+launch-idle
 tap -reader r2 -uid 04bb02 -for 100 $ROMS/simdetails/Game.sim
 event launch launcher=SimDetails intent=details
 
@@ -21,6 +22,7 @@ notification tokens.modifiers
 api tokens
 stdout '"modifiers": \[\]'
 
+launch-idle
 mark
 tap -reader r2 -uid 04bb03 $ROMS/simdetails/Game.sim
 notification media.started
@@ -56,6 +58,7 @@ event launch launcher=SimDetails intent=details
 api tokens
 stdout '"modifiers": \[\]'
 
+launch-idle
 mark
 tap -reader r2 -uid 04bb02 -for 100 $ROMS/simdetails/Game.sim
 notification media.started

@@ -205,7 +205,7 @@ func (db *MediaDB) ReplaceDirectoryProperties(
 	}
 	defer func() { _ = stmt.Close() }()
 	for i := range desired {
-		typeTagDBID, resolveErr := resolvePropertyTypeTag(ctx, tx, desired[i].typeTag)
+		typeTagDBID, resolveErr := ensurePropertyTypeTag(ctx, tx, desired[i].typeTag)
 		if resolveErr != nil {
 			return false, fmt.Errorf("replace directory properties: %w", resolveErr)
 		}

@@ -34,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -317,6 +318,13 @@ func TestImageDirSettingRefusedWhileImagesDownload(t *testing.T) {
 	assert.Equal(t, current, cfg.ImageDirSetting())
 
 	require.NoError(t, update(current), "sending the current folder changes nothing")
+
+	ClearScrapingStatus()
+	require.True(t, scrapingStatusInstance.startIfNotRunning(screenscraper.ScraperID, false, false))
+	err = update(next)
+	require.ErrorAs(t, err, &categorized)
+	assert.Equal(t, models.ErrorCategoryBusy, categorized.Category)
+	assert.Equal(t, current, cfg.ImageDirSetting())
 
 	ClearScrapingStatus()
 	require.True(t, scrapingStatusInstance.startIfNotRunning("gamelist.xml", false, false))

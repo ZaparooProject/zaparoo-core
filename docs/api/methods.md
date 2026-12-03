@@ -2962,7 +2962,7 @@ An object identifying the media row by `mediaId` or by `system` and canonical `p
 | name             | string\|null | No       | The title's display name, 1 to 255 characters after trimming, with no control characters. `null` puts back the name read from the filename. |
 | description      | string\|null | No       | The title's description, up to 10,000 characters. `null` resets it. |
 | tags             | object       | No       | Tag type to a list of values, or `null` to reset that type. The types are `developer`, `publisher`, `year`, `genre` and `players`. A list is the full set the title carries for the type and replaces whatever was there; an empty list is a title with none. `year` and other single-value types take one value. `genre`, `players` and `year` values must be ones Core knows; `developer` and `publisher` take any name. |
-| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot` and `map`, each the `property:image-<kind>` property of the file. |
+| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot`, `map`, `bezel`, `mix` and `physical`, each the `property:image-<kind>` property of the file. |
 
 ##### Media image source object
 
@@ -3174,7 +3174,7 @@ An object identifying a media row by `mediaId`, media/directory content by `(sys
 | maxSize    | number   | No       | Longest-edge size hint in pixels. When set, the server resizes the image to fit a `maxSize`×`maxSize` box and caches the result; omit it for the full-size image. Required for `localPath` delivery. |
 | delivery   | string   | No       | `inline` (default) or `localPath`. `localPath` requires a positive `maxSize` and returns a path on the Core host. |
 
-Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, and `fanart`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
+Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, `fanart`, `bezel`, `mix`, and `physical`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
 
 Resizing is intended for grid and preview views where transferring and holding full-size art is expensive. `maxSize` is snapped up to the nearest of a small set of standard tiers (`32`, `64`, `128`, `256`, `512`, `768`) server-side. The returned image is **never larger than the snapped tier and never larger than the source**: when the source already fits the tier it is returned at its native dimensions, so the result may still be larger than the exact `maxSize` you asked for. Request your true display size (logical size × pixel ratio) and downscale to the final size on the client. The snapped tiers bound how many resized variants are cached per image. Output that had to be scaled down is re-encoded as WebP (lossy, alpha preserved) regardless of source format, and cached on disk so repeat requests are cheap. A source that already fits the box is re-encoded as WebP too when it is larger than 64 KiB, so a near-native request for large art still gets the smaller WebP. The original bytes and content type are returned instead when the source already fits the box and is at most 64 KiB (the encode costs far more than the few kilobytes it would save on constrained devices), when WebP would not shrink them (already-compact sources), when `maxSize` is omitted/non-positive (full size), or when the source cannot be decoded. A resized request can therefore return `image/jpeg` or `image/png` as well as `image/webp`: read `contentType` rather than assuming WebP. The same applies to `localPath` delivery, where the cached file keeps the original's extension.
 
@@ -4270,6 +4270,11 @@ None.
 | profilesRequireForLaunch  | boolean                                   | Yes      | Whether media launches are blocked while no personal profile is active. |
 | profilesSwapData          | boolean                                   | Yes      | Whether profile switches also swap profile-scoped data (saves, save states) on supported platforms. Defaults to true. |
 | mediaThumbCacheMaxMb      | number                                    | Yes      | Size cap of the generated thumbnail cache in MiB (`[media] thumb_cache_max_mb`). Defaults to 1024. It covers only the resized covers Core generates, never scraped images. |
+| scraperMedia              | string[]                                  | Yes      | Image and video kinds scrapers download (`[scraper] media`), in the order shown. Defaults to `boxart`, `screenshot`, `titleshot` and `wheel`. A scraper that cannot supply a kind skips it. |
+| scraperMediaKinds         | string[]                                  | Yes      | Every kind `scraperMedia` and `screenScraperMedia` accept. |
+| screenScraperMedia        | string[]                                  | No       | The ScreenScraper scraper's own media list (`[scraper.screenscraper] media`). Omitted when it follows `scraperMedia`; an empty list means ScreenScraper downloads no media. |
+| scraperMaxImageSize       | number                                    | Yes      | Longest side, in pixels, of a downloaded image (`[scraper] max_image_size`). Defaults to 1280. Larger images are scaled down. |
+| screenScraperBaseUrl      | string                                    | No       | ScreenScraper API address (`[scraper.screenscraper] base_url`). Defaults to `https://api.screenscraper.fr/api2`. Only returned to localhost and authenticated admin clients. |
 | updateChannel             | string                                    | Yes      | Release channel used for update checks: `stable` or `beta`. Defaults to `stable`. |
 | updateCheck               | boolean                                   | Yes      | Whether the service looks for new releases on its own. Defaults to true on every platform, including installs a package manager owns. |
 | updateInstall             | boolean                                   | Yes      | Whether the device downloads and installs updates on its own, rather than only telling the user one exists. Defaults to false, and is always false while `updateCheck` is off. |
@@ -4499,6 +4504,12 @@ An object containing any of the following optional keys:
 | updateInstall             | boolean                                   | No       | Whether the device installs updates on its own. Setting it to true while update checking is off is refused; send `updateCheck: true` in the same call to turn both on. |
 | mediaImageDir             | string                                    | No       | Image folder for scraped images and the generated thumbnail cache. `""` restores the default. A relative path resolves against the folder holding the Core executable, like `[launchers] media_dir`. A filesystem root or an existing file is refused. Core never moves or copies images to a new folder; covers already scraped stay where they are until copied by hand or downloaded again by a fill-missing run, and the thumbnail cache starts empty there. Takes effect at once. Refused with category `busy` while the `libretro-thumbnails` scraper runs. Requires localhost or an authenticated admin client. |
 | mediaThumbCacheMaxMb      | number                                    | No       | Size cap of the generated thumbnail cache in MiB, up to 1048576. `0` restores the default of 1024. Takes effect at once; a lower cap is trimmed in the background, keeping thumbnails used within the last day. |
+| scraperMedia              | string[]                                  | No       | Replace the kinds scrapers download, up to 32, each one of `scraperMediaKinds`. `[]` downloads no media. |
+| scraperMediaReset         | boolean                                   | No       | `true` restores the default `scraperMedia` list. Takes precedence over `scraperMedia`. |
+| screenScraperMedia        | string[]                                  | No       | Give the ScreenScraper scraper its own media list, up to 32 kinds from `scraperMediaKinds`. `[]` downloads no media from ScreenScraper. |
+| screenScraperMediaReset   | boolean                                   | No       | `true` removes the ScreenScraper list so it follows `scraperMedia` again. Takes precedence over `screenScraperMedia`. |
+| scraperMaxImageSize       | number                                    | No       | Longest side, in pixels, of a downloaded image: 64 to 4096. `0` restores the default of 1280. Applies to images downloaded afterwards. |
+| screenScraperBaseUrl      | string                                    | No       | ScreenScraper API address: an `http` or `https` URL with no username, password, query or fragment. `""` restores the default. Requests to it carry the build's developer credentials and the saved login, so it requires localhost or an authenticated admin client. |
 | backupRemoteEnabled       | boolean                                   | No       | Enable automatic remote backup scheduling. Requires localhost or an authenticated admin client. |
 | playtimeSyncEnabled       | boolean                                   | No       | Explicitly enable or disable play history sync. The first enabled sync uploads retained local history. Disabling stops future uploads. Requires localhost or an authenticated admin client. |
 | librarySyncEnabled        | boolean                                   | No       | Explicitly enable or disable Library sync, which uploads the list of games this device holds and keeps favorites, play-later, likes, dislikes and decks in step with the linked Zaparoo Online account. Disabling removes this device's game list from the account; local favorites and decks are kept. The linked account is told within a minute. Requires localhost or an authenticated admin client. |
@@ -4677,19 +4688,46 @@ Report whether Core holds a stored bearer credential for an auth server URL. The
 
 Status probes are only answered for official Zaparoo API hosts over HTTPS and for the configured online base URL. Any other URL returns `linked: false` without revealing whether a credential exists.
 
+With `provider: "screenscraper"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password is never returned.
+
 #### Parameters
 
 An object:
 
-| Key | Type   | Required | Description                            |
-| :-- | :----- | :------- | :------------------------------------- |
-| url | string | Yes      | Auth server URL to check link state for. |
+| Key      | Type   | Required | Description                            |
+| :------- | :----- | :------- | :------------------------------------- |
+| url      | string | No       | Auth server URL to check link state for. Used when `provider` is omitted. |
+| provider | string | No       | `screenscraper` to report the saved ScreenScraper login. Any other value is refused. |
 
 #### Result
 
-| Key    | Type    | Required | Description                                              |
-| :----- | :------ | :------- | :------------------------------------------------------- |
-| linked | boolean | Yes      | Whether a stored bearer credential exists for the URL.   |
+| Key           | Type   | Required | Description                                              |
+| :------------ | :----- | :------- | :------------------------------------------------------- |
+| linked        | boolean | Yes     | Whether a stored bearer credential exists for the URL, or with `provider`, whether a login is saved. |
+| screenscraper | object | No       | With `provider: "screenscraper"`, a [ScreenScraper status](#screenscraper-status-object). |
+
+##### ScreenScraper status object
+
+| Key            | Type    | Required | Description |
+| :------------- | :------ | :------- | :---------- |
+| set            | boolean | Yes      | Whether a username and password are saved. |
+| devCredentials | boolean | Yes      | Whether this build of Core can use ScreenScraper at all. Builds from source cannot. |
+| username       | string  | No       | The saved username. |
+| checkedAt      | string  | No       | RFC 3339 time ScreenScraper last answered, through a login check or a scrape, since Core started. |
+| error          | string  | No       | Why the last request failed, when it did. |
+| quota          | object  | No       | The last [ScreenScraper quota](#screenscraper-quota-object) the server reported. |
+
+##### ScreenScraper quota object
+
+| Key               | Type   | Required | Description |
+| :---------------- | :----- | :------- | :---------- |
+| level             | number | Yes      | Account level. |
+| maxThreads        | number | Yes      | Requests the account may run at once. |
+| maxRequestsPerMin | number | Yes      | Requests allowed per minute. |
+| maxRequestsPerDay | number | Yes      | Requests allowed per day. |
+| requestsToday     | number | Yes      | Requests used today. |
+| maxFailedPerDay   | number | Yes      | Requests for unrecognised games allowed per day. |
+| failedToday       | number | Yes      | Requests for unrecognised games used today. |
 
 #### Example
 
@@ -4726,9 +4764,15 @@ Remove the device's online account credentials — the inverse of `settings.auth
 
 Requires a localhost client or an authenticated admin client, including a valid static API-key admin.
 
+With `provider: "screenscraper"` it removes only the login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
+
 #### Parameters
 
-None.
+None, or an object:
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | No       | `screenscraper` to remove the saved ScreenScraper login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
 
 #### Result
 
@@ -4756,6 +4800,73 @@ None.
   "id": "c3d4e5f6-auth-unlink-example",
   "result": {
     "domains": ["https://api.zaparoo.com", "https://zpr.au"]
+  }
+}
+```
+
+### settings.auth.login
+
+**Access:** Localhost or paired admin.
+
+Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. Only ScreenScraper is supported. Core asks ScreenScraper for the account's quota with the login; a refused login saves nothing and is not retried. The login is stored under the configured `screenScraperBaseUrl`.
+
+Requires a localhost client or a paired admin client over an encrypted session. API keys, unpaired clients and the remote dispatcher are refused, and so is every client while the kiosk lock is on. The password is never returned by any method or written to the log.
+
+#### Parameters
+
+An object:
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | Yes      | `screenscraper`. |
+| username | string | Yes      | Account username, up to 256 bytes. Surrounding spaces are trimmed. |
+| password | string | Yes      | Account password, up to 256 bytes. |
+
+#### Result
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | Yes      | The provider the login was saved for. |
+| username | string | Yes      | The saved username. |
+| quota    | object | No       | The account's [ScreenScraper quota](#screenscraper-quota-object). |
+
+A refused login, a build without ScreenScraper developer credentials, a busy server or a used-up daily quota each return an error with a short reason.
+
+#### Example
+
+##### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-auth-login-example",
+  "method": "settings.auth.login",
+  "params": {
+    "provider": "screenscraper",
+    "username": "player1",
+    "password": "correct horse"
+  }
+}
+```
+
+##### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-auth-login-example",
+  "result": {
+    "provider": "screenscraper",
+    "username": "player1",
+    "quota": {
+      "level": 1,
+      "maxThreads": 1,
+      "maxRequestsPerMin": 0,
+      "maxRequestsPerDay": 20000,
+      "requestsToday": 12,
+      "maxFailedPerDay": 2000,
+      "failedToday": 0
+    }
   }
 }
 ```
