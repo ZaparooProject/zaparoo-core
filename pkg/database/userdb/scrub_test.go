@@ -108,7 +108,7 @@ func TestScrubFreeSpaceRemovesDeletedRowsOnly(t *testing.T) {
 	require.True(t, bytes.Contains(before, []byte("small-000-")), "fixture must leave deleted rows in the file")
 	require.True(t, bytes.Contains(before, []byte("big-001-")), "fixture must leave deleted rows in the file")
 
-	require.NoError(t, scrubFreeSpace(path, scrubFixtureRoots(t, path)))
+	require.NoError(t, scrubFreeSpace(context.Background(), path, scrubFixtureRoots(t, path)))
 
 	assert.Equal(t, "ok", integrityCheck(t, path))
 	after, err := os.ReadFile(path) //nolint:gosec // test temp path
@@ -124,7 +124,7 @@ func TestScrubFreeSpaceRemovesDeletedRowsOnly(t *testing.T) {
 	}
 
 	// An unchanged file scrubs to the same bytes.
-	require.NoError(t, scrubFreeSpace(path, scrubFixtureRoots(t, path)))
+	require.NoError(t, scrubFreeSpace(context.Background(), path, scrubFixtureRoots(t, path)))
 	again, err := os.ReadFile(path) //nolint:gosec // test temp path
 	require.NoError(t, err)
 	assert.Equal(t, after, again)
@@ -205,7 +205,7 @@ func TestScrubFreeSpaceRefusesUnsupportedFiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			path, roots := tt.build(t)
-			require.ErrorIs(t, scrubFreeSpace(path, roots), tt.wantIs)
+			require.ErrorIs(t, scrubFreeSpace(context.Background(), path, roots), tt.wantIs)
 		})
 	}
 }
@@ -251,9 +251,20 @@ func TestUserDBTransferCopyFallsBackToRebuild(t *testing.T) {
 	const pairedToken = "still-paired-in-fallback-0123456789"
 	createTestClient(t, userDB, "paired-client", pairedToken)
 
+	// The page copy refuses this layout, so the copy below is the rebuild.
+	require.ErrorIs(t, userDB.buildPageCopy(ctx, filepath.Join(t.TempDir(), "user.db")), errScrubUnsupported)
+
 	copied := transferCopyBytes(t, userDB)
 
 	assertNoResidue(t, copied, pairedToken)
+}
+
+func TestScrubFreeSpaceStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
+	path := scrubFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, scrubFreeSpace(ctx, path, scrubFixtureRoots(t, path)), context.Canceled)
 }
 
 // The live user database takes the page-copy path, not the rebuild.
@@ -286,6 +297,6 @@ func FuzzScrubFreeSpace(f *testing.F) {
 		start := int(offset % uint32(len(data))) //nolint:gosec // fixture is small
 		copy(data[start:], patch)
 		require.NoError(t, os.WriteFile(path, data, 0o600)) //nolint:gosec // test temp path
-		_ = scrubFreeSpace(path, roots)
+		_ = scrubFreeSpace(context.Background(), path, roots)
 	})
 }

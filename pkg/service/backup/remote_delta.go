@@ -238,14 +238,16 @@ func (m *Manager) remoteDeltaBaseFromState(state *remoteDeltaState, deviceID str
 }
 
 // remoteDeltaSchemaVersion is the schema version a delta commit over base
-// declares. The server keeps a snapshot chunked once it is, so a delta over
-// a base committed with parts declares parts even when it removes the last
-// chunked file; otherwise it is the version of the resulting files.
-func remoteDeltaSchemaVersion(files []FileRef, base *remoteDeltaState) int {
-	if base.Backup.SchemaVersion >= remoteSchemaVersionParts {
-		return remoteSchemaVersionParts
+// declares: the version of the resulting files. The server keeps a snapshot
+// chunked once it is, so a delta over a base committed with parts cannot go
+// back to whole files. ok is false when the resulting files have no parts but
+// the base does; that run needs a full commit so an older Core can restore it.
+func remoteDeltaSchemaVersion(files []FileRef, base *remoteDeltaState) (version int, ok bool) {
+	version = remoteCommitSchemaVersion(files)
+	if base.Backup.SchemaVersion >= remoteSchemaVersionParts && version < remoteSchemaVersionParts {
+		return 0, false
 	}
-	return remoteCommitSchemaVersion(files)
+	return version, true
 }
 
 // remoteFullCommitDue reports whether the last full commit is older than the
@@ -371,8 +373,12 @@ func (m *Manager) commitRemoteDelta(
 	if changes.count == 0 {
 		backup.Deduplicated = true
 	} else {
+		schemaVersion, deltaOK := remoteDeltaSchemaVersion(files, base)
+		if !deltaOK {
+			return RemoteRunInfo{}, false, nil
+		}
 		committed, accepted, commitErr := m.sendRemoteDelta(
-			ctx, client, backupType, files, base, &changes, remoteDeltaSchemaVersion(files, base),
+			ctx, client, backupType, files, base, &changes, schemaVersion,
 		)
 		if commitErr != nil || !accepted {
 			return RemoteRunInfo{}, false, commitErr

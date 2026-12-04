@@ -825,23 +825,22 @@ func (m *Manager) stageRemotePayloads(
 	if err != nil {
 		return nil, nil, err
 	}
-	// One pack sits on disk while its objects are sliced out, so staging
-	// needs headroom for the largest pack on top of the payload bytes. A
-	// chunked file is assembled next to its parts before they are removed,
-	// so the largest one needs room too.
-	var largestPack, largestChunked int64
+	// One pack sits on disk while its objects are sliced out, so downloading
+	// needs headroom for the largest pack on top of the payload bytes.
+	// Assembling chunked files then adds each file while the parts a later
+	// file shares are still kept, so its peak is worked out step by step.
+	var largestPack int64
 	for i := range packs {
 		largestPack = max(largestPack, packs[i].SizeBytes)
 	}
-	for i := range files {
-		if len(files[i].Parts) > 0 {
-			largestChunked = max(largestChunked, files[i].Size)
-		}
-	}
-	if required > math.MaxInt64-largestPack || required+largestPack > math.MaxInt64-largestChunked {
+	if required > math.MaxInt64-largestPack {
 		return nil, nil, errors.New("remote restore staging size overflow")
 	}
-	required += largestPack + largestChunked
+	assemblyPeak, err := remoteAssemblyPeakBytes(planRemoteAssembly(files), required)
+	if err != nil {
+		return nil, nil, err
+	}
+	required = max(required+largestPack, assemblyPeak)
 	free, err := helpers.FreeDiskSpace(m.backupDir())
 	if err != nil {
 		return nil, nil, fmt.Errorf("checking remote restore staging space: %w", err)
@@ -905,12 +904,17 @@ func uniqueRemotePayloadSizes(files []FileRef) (sizes map[string]int64, required
 	return sizes, required, nil
 }
 
-// assembleStagedParts writes every chunked file into staging under its whole
-// hash from its staged parts, verifying the whole hash, so restore reads it
-// like any other staged payload. A part is removed once no file left to
-// assemble needs it, which keeps staging near the size of the restored
-// files; a staged hash that some entry restores directly is always kept.
-func assembleStagedParts(ctx context.Context, staging *restoreStaging, files []FileRef) error {
+// remoteAssemblyStep is one chunked file to assemble from staged parts and
+// the parts no later step needs, removed once the file is written.
+type remoteAssemblyStep struct {
+	file    *FileRef
+	release []remoteManifestPart
+}
+
+// planRemoteAssembly orders the chunked files of files for assembly. Each
+// content is assembled once, and a part is released after the last file that
+// needs it unless some entry restores that hash directly.
+func planRemoteAssembly(files []FileRef) []remoteAssemblyStep {
 	keep := make(map[string]struct{}, len(files))
 	staged := make(map[string]struct{}, len(files))
 	for i := range files {
@@ -920,42 +924,71 @@ func assembleStagedParts(ctx context.Context, staging *restoreStaging, files []F
 			staged[objects[j].hash] = struct{}{}
 		}
 	}
-	refs := make(map[string]int)
-	counted := make(map[string]struct{})
+	var chunked []*FileRef
 	for i := range files {
 		if len(files[i].Parts) == 0 {
 			continue
 		}
-		if _, ok := counted[files[i].SHA256]; ok {
-			continue
-		}
-		counted[files[i].SHA256] = struct{}{}
-		for _, part := range files[i].Parts {
-			refs[part.SHA256]++
-		}
-	}
-	for i := range files {
-		file := &files[i]
-		if len(file.Parts) == 0 {
-			continue
-		}
-		if _, ok := staged[file.SHA256]; ok {
+		if _, ok := staged[files[i].SHA256]; ok {
 			// Already staged, as an object or by an earlier entry with the
 			// same content.
 			continue
 		}
-		if err := assembleStagedFile(ctx, staging, file); err != nil {
-			return err
-		}
-		staged[file.SHA256] = struct{}{}
+		staged[files[i].SHA256] = struct{}{}
+		chunked = append(chunked, &files[i])
+	}
+	last := make(map[string]int)
+	for step, file := range chunked {
 		for _, part := range file.Parts {
-			refs[part.SHA256]--
-			if refs[part.SHA256] > 0 {
+			last[part.SHA256] = step
+		}
+	}
+	steps := make([]remoteAssemblyStep, len(chunked))
+	for step, file := range chunked {
+		steps[step].file = file
+		for _, part := range file.Parts {
+			if last[part.SHA256] != step {
 				continue
 			}
 			if _, needed := keep[part.SHA256]; needed {
 				continue
 			}
+			// Mark it released so a part repeated in this file is listed once.
+			last[part.SHA256] = -1
+			steps[step].release = append(steps[step].release, part)
+		}
+	}
+	return steps
+}
+
+// remoteAssemblyPeakBytes is the most staging holds while steps run, starting
+// from staged bytes of downloaded objects.
+func remoteAssemblyPeakBytes(steps []remoteAssemblyStep, staged int64) (int64, error) {
+	current, peak := staged, staged
+	for i := range steps {
+		if steps[i].file.Size > math.MaxInt64-current {
+			return 0, errors.New("remote restore staging size overflow")
+		}
+		current += steps[i].file.Size
+		peak = max(peak, current)
+		for _, part := range steps[i].release {
+			current -= part.Size
+		}
+	}
+	return peak, nil
+}
+
+// assembleStagedParts writes every chunked file into staging under its whole
+// hash from its staged parts, verifying the whole hash, so restore reads it
+// like any other staged payload. A part is removed once no file left to
+// assemble needs it, which keeps staging near the size of the restored
+// files; a staged hash that some entry restores directly is always kept.
+func assembleStagedParts(ctx context.Context, staging *restoreStaging, files []FileRef) error {
+	for _, step := range planRemoteAssembly(files) {
+		if err := assembleStagedFile(ctx, staging, step.file); err != nil {
+			return err
+		}
+		for _, part := range step.release {
 			if err := os.Remove(staging.path(part.SHA256)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("removing staged restore part: %w", err)
 			}
@@ -1437,17 +1470,18 @@ func newRemoteRunInfo(
 	missing map[string]struct{},
 	list *RemoteListInfo,
 ) RemoteRunInfo {
-	// Files are counted once per content. A chunked file counts as
-	// uploaded when any of its parts was missing.
-	seen := make(map[string]struct{}, len(files))
-	uploadedFiles := 0
+	// Files are counted once per content. The same content can be stored
+	// whole under one path and as parts under another, so it counts as
+	// uploaded when any of its representations had a missing object.
+	seen := make(map[string]bool, len(files))
 	for i := range files {
 		file := &files[i]
-		if _, ok := seen[file.SHA256]; ok {
-			continue
-		}
-		seen[file.SHA256] = struct{}{}
-		if file.SHA256 != remoteEmptyContentSHA256 && remoteFileHasMissingObject(file, missing) {
+		sent := file.SHA256 != remoteEmptyContentSHA256 && remoteFileHasMissingObject(file, missing)
+		seen[file.SHA256] = seen[file.SHA256] || sent
+	}
+	uploadedFiles := 0
+	for _, sent := range seen {
+		if sent {
 			uploadedFiles++
 		}
 	}
@@ -2434,56 +2468,82 @@ func remoteQuotaPriority(category string) int {
 	}
 }
 
-func packCategory(pack *plannedRemotePack) string {
-	if len(pack.objects) == 0 {
-		return ""
-	}
-	return pack.objects[0].file.Category
-}
-
 // trimRemotePlanToQuota keeps as much of the plan as the remaining quota
-// allows, most valuable first, and returns the objects it had to leave out.
+// allows, most valuable file first, and returns the objects it had to leave
+// out.
 //
-// Whole packs are kept or dropped because a pack is the unit the server
-// stores, so the kept bytes stay exact rather than estimated. Zaparoo is
-// mandatory: a snapshot without its user.db payload fails manifest
-// validation on restore, so if that will not fit there is no useful backup to
-// make and the caller is told the run cannot proceed.
-func trimRemotePlanToQuota(plan *remotePackPlan, remaining int64) (dropped []remoteObject, ok bool) {
-	order := make([]int, len(plan.packs))
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(a, b int) bool {
-		left, right := &plan.packs[order[a]], &plan.packs[order[b]]
-		leftRank := remoteQuotaPriority(packCategory(left))
-		rightRank := remoteQuotaPriority(packCategory(right))
-		if leftRank != rightRank {
-			return leftRank < rightRank
+// Files, not packs, are chosen: a file is kept only when every pack holding
+// one of its missing objects fits, so no quota is spent on a pack that leaves
+// every file it serves incomplete. A pack shared by several files counts once
+// and is attributed to the most valuable file that needs it, whatever
+// category the pack was planned under. Whole packs are kept or dropped
+// because a pack is the unit the server stores, so the kept bytes stay exact
+// rather than estimated. Zaparoo is mandatory: a snapshot without its user.db
+// payload fails manifest validation on restore, so if that will not fit there
+// is no useful backup to make and the caller is told the run cannot proceed.
+func trimRemotePlanToQuota(
+	plan *remotePackPlan, files []FileRef, remaining int64,
+) (dropped []remoteObject, ok bool) {
+	packOf := make(map[string]int)
+	for i := range plan.packs {
+		for j := range plan.packs[i].objects {
+			packOf[plan.packs[i].objects[j].hash] = i
 		}
-		// Smaller packs first inside a category: more of the user's files
+	}
+	type fileNeed struct {
+		packs    []int
+		bytes    int64
+		priority int
+	}
+	needs := make([]fileNeed, 0, len(files))
+	for i := range files {
+		need := fileNeed{priority: remoteQuotaPriority(files[i].Category)}
+		objects := remoteFileObjects(&files[i])
+		for j := range objects {
+			idx, planned := packOf[objects[j].hash]
+			if !planned || slices.Contains(need.packs, idx) {
+				continue
+			}
+			need.packs = append(need.packs, idx)
+			need.bytes += plan.packs[idx].size
+		}
+		if len(need.packs) > 0 {
+			needs = append(needs, need)
+		}
+	}
+	sort.SliceStable(needs, func(a, b int) bool {
+		if needs[a].priority != needs[b].priority {
+			return needs[a].priority < needs[b].priority
+		}
+		// Smaller files first inside a category: more of the user's files
 		// survive the same number of bytes.
-		return left.size < right.size
+		return needs[a].bytes < needs[b].bytes
 	})
 
 	keep := make(map[int]struct{}, len(plan.packs))
 	var kept int64
-	for _, idx := range order {
-		pack := &plan.packs[idx]
-		mandatory := remoteQuotaPriority(packCategory(pack)) == 0
-		if kept+pack.size > remaining {
-			if mandatory {
+	for i := range needs {
+		var extra int64
+		for _, idx := range needs[i].packs {
+			if _, held := keep[idx]; !held {
+				extra += plan.packs[idx].size
+			}
+		}
+		if kept+extra > remaining {
+			if needs[i].priority == 0 {
 				return nil, false
 			}
 			continue
 		}
-		keep[idx] = struct{}{}
-		kept += pack.size
+		for _, idx := range needs[i].packs {
+			keep[idx] = struct{}{}
+		}
+		kept += extra
 	}
 
 	packs := make([]plannedRemotePack, 0, len(keep))
 	for i := range plan.packs {
-		if _, ok := keep[i]; ok {
+		if _, held := keep[i]; held {
 			packs = append(packs, plan.packs[i])
 			continue
 		}
@@ -2530,7 +2590,7 @@ func (m *Manager) uploadMissingWithQuotaPreflight(
 			// A backup that does not fit is not a backup that cannot be made.
 			// Keep what the quota allows, most valuable first, and report the
 			// rest as skipped rather than losing the run entirely.
-			droppedObjects, ok := trimRemotePlanToQuota(&plan, quotaRemaining)
+			droppedObjects, ok := trimRemotePlanToQuota(&plan, files, quotaRemaining)
 			if !ok || len(plan.packs) == 0 {
 				return uploadResult{}, capacityErr
 			}
@@ -3067,13 +3127,15 @@ func (s *packSource) close() error {
 	return nil
 }
 
-func (s *packSource) holds(object *remoteObject) bool {
+// reaches reports whether the open source is object's file at or before
+// object's offset, so reading on from it gets to the object without opening
+// the file again.
+func (s *packSource) reaches(object *remoteObject) bool {
 	return s.closer != nil && s.file.Category == object.file.Category &&
-		s.file.RestorePath == object.file.RestorePath && s.position == object.offset
+		s.file.RestorePath == object.file.RestorePath && s.position <= object.offset
 }
 
-// open opens object's file and skips to its offset. The sources do not
-// seek, so the bytes before the offset are read and discarded.
+// open opens object's file and skips to its offset.
 func (s *packSource) open(ctx context.Context, object *remoteObject) error {
 	file := object.file
 	opened, err := openSourceContext(ctx, &file)
@@ -3084,16 +3146,23 @@ func (s *packSource) open(ctx context.Context, object *remoteObject) error {
 		return err
 	}
 	*s = packSource{reader: &contextReader{ctx: ctx, reader: opened}, closer: opened, file: &file}
-	if object.offset == 0 {
+	return s.skipTo(object.offset)
+}
+
+// skipTo moves the source forward to offset. The sources do not seek, so the
+// bytes in between, such as parts the server already holds, are read and
+// discarded.
+func (s *packSource) skipTo(offset int64) error {
+	if offset == s.position {
 		return nil
 	}
-	skipped, err := io.CopyN(io.Discard, s.reader, object.offset)
-	s.position = skipped
+	skipped, err := io.CopyN(io.Discard, s.reader, offset-s.position)
+	s.position += skipped
 	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("reading %s: %w", file.RestorePath, err)
+		return fmt.Errorf("reading %s: %w", s.file.RestorePath, err)
 	}
-	if skipped != object.offset {
-		return fmt.Errorf("%w: source changed for %s", errRemoteIntegrityRetry, file.RestorePath)
+	if s.position != offset {
+		return fmt.Errorf("%w: source changed for %s", errRemoteIntegrityRetry, s.file.RestorePath)
 	}
 	return nil
 }
@@ -3136,7 +3205,11 @@ func buildRemotePack(
 		if waitErr := pauser.Wait(ctx); waitErr != nil {
 			return nil, "", fmt.Errorf("building remote backup pack: %w", waitErr)
 		}
-		if !source.holds(object) {
+		if source.reaches(object) {
+			if skipErr := source.skipTo(object.offset); skipErr != nil {
+				return nil, "", skipErr
+			}
+		} else {
 			if closeErr := source.close(); closeErr != nil {
 				return nil, "", closeErr
 			}

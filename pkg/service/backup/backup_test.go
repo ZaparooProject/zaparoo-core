@@ -40,6 +40,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -5496,7 +5497,7 @@ func TestNotifyRestoreCompletedDetached(t *testing.T) {
 
 // buildQuotaPlan builds a pack plan from files of known size in each
 // category, which is all the trimming logic looks at.
-func buildQuotaPlan(t *testing.T, sizes map[string]int64) remotePackPlan {
+func buildQuotaPlan(t *testing.T, sizes map[string]int64) (remotePackPlan, []FileRef) {
 	t.Helper()
 	files := make([]FileRef, 0, len(sizes))
 	missing := make(map[string]struct{}, len(sizes))
@@ -5515,7 +5516,14 @@ func buildQuotaPlan(t *testing.T, sizes map[string]int64) remotePackPlan {
 	}
 	plan, err := planRemotePacks(files, missing)
 	require.NoError(t, err)
-	return plan
+	return plan, files
+}
+
+func packCategory(pack *plannedRemotePack) string {
+	if len(pack.objects) == 0 {
+		return ""
+	}
+	return pack.objects[0].file.Category
 }
 
 func planCategories(plan *remotePackPlan) []string {
@@ -5535,14 +5543,14 @@ func TestTrimRemotePlanToQuota(t *testing.T) {
 
 	t.Run("keeps the user's own state and drops settings first", func(t *testing.T) {
 		t.Parallel()
-		plan := buildQuotaPlan(t, map[string]int64{
+		plan, files := buildQuotaPlan(t, map[string]int64{
 			CategoryZaparoo:  1024,
 			CategorySaves:    1024,
 			CategorySettings: 4 << 20,
 		})
 		full := plan.uploadBytes
 
-		dropped, ok := trimRemotePlanToQuota(&plan, full/2)
+		dropped, ok := trimRemotePlanToQuota(&plan, files, full/2)
 
 		require.True(t, ok)
 		assert.Equal(t, []string{CategorySaves, CategoryZaparoo}, planCategories(&plan))
@@ -5558,7 +5566,7 @@ func TestTrimRemotePlanToQuota(t *testing.T) {
 
 	t.Run("refuses when the zaparoo payload cannot fit", func(t *testing.T) {
 		t.Parallel()
-		plan := buildQuotaPlan(t, map[string]int64{
+		plan, files := buildQuotaPlan(t, map[string]int64{
 			CategoryZaparoo:  4 << 20,
 			CategorySettings: 1024,
 		})
@@ -5566,17 +5574,17 @@ func TestTrimRemotePlanToQuota(t *testing.T) {
 		// Room for settings but not for user.db. A snapshot without the
 		// user database fails manifest validation on restore, so there is no
 		// useful backup to make here.
-		_, ok := trimRemotePlanToQuota(&plan, 8192)
+		_, ok := trimRemotePlanToQuota(&plan, files, 8192)
 
 		assert.False(t, ok)
 	})
 
 	t.Run("everything fits", func(t *testing.T) {
 		t.Parallel()
-		plan := buildQuotaPlan(t, map[string]int64{CategoryZaparoo: 512, CategorySaves: 512})
+		plan, files := buildQuotaPlan(t, map[string]int64{CategoryZaparoo: 512, CategorySaves: 512})
 		before := plan.uploadBytes
 
-		dropped, ok := trimRemotePlanToQuota(&plan, before*4)
+		dropped, ok := trimRemotePlanToQuota(&plan, files, before*4)
 
 		require.True(t, ok)
 		assert.Empty(t, dropped)
@@ -5746,6 +5754,41 @@ func TestBuildRemotePackReadsPartRanges(t *testing.T) {
 	}
 }
 
+func TestBuildRemotePackSkipsStoredPartsWithoutReopening(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(26, 1<<20)
+	file := chunkedFixtureFile(t, CategorySaves, "saves/big.sav", data)
+	all := remoteFileObjects(&file)
+	require.Greater(t, len(all), 4)
+	// Every other part, as when the server already holds the ones between.
+	objects := make([]remoteObject, 0, len(all)/2+1)
+	for i := 0; i < len(all); i += 2 {
+		objects = append(objects, all[i])
+	}
+
+	body, _, err := buildRemotePack(context.Background(), objects, nil)
+	require.NoError(t, err)
+	payloads := parseTestPack(t, body)
+	require.Len(t, payloads, len(objects))
+	for _, object := range objects {
+		assert.Equal(t, data[object.offset:object.offset+object.size], payloads[object.hash])
+	}
+
+	var source packSource
+	require.NoError(t, source.open(context.Background(), &all[0]))
+	t.Cleanup(func() { assert.NoError(t, source.close()) })
+	opened := source.closer
+	var buf bytes.Buffer
+	_, err = appendPackObject(&buf, &source, &all[0])
+	require.NoError(t, err)
+	require.True(t, source.reaches(&all[2]), "a later part of the open file is read on to")
+	require.NoError(t, source.skipTo(all[2].offset))
+	_, err = appendPackObject(&buf, &source, &all[2])
+	require.NoError(t, err)
+	assert.Same(t, opened, source.closer, "the file is not opened again")
+	assert.False(t, source.reaches(&all[1]), "an earlier part needs the file opened again")
+}
+
 func TestBuildRemotePackRejectsChangedPart(t *testing.T) {
 	t.Parallel()
 	data := cdcTestData(22, 1<<20)
@@ -5909,10 +5952,49 @@ func TestRemoteCommitSchemaVersion(t *testing.T) {
 
 	assert.Equal(t, remoteSchemaVersionWhole, remoteCommitSchemaVersion([]FileRef{whole}))
 	assert.Equal(t, remoteSchemaVersionParts, remoteCommitSchemaVersion([]FileRef{whole, chunked}))
-	assert.Equal(t, remoteSchemaVersionWhole, remoteDeltaSchemaVersion([]FileRef{whole}, wholeBase))
-	assert.Equal(t, remoteSchemaVersionParts, remoteDeltaSchemaVersion([]FileRef{whole, chunked}, wholeBase))
-	assert.Equal(t, remoteSchemaVersionParts, remoteDeltaSchemaVersion([]FileRef{whole}, partsBase),
-		"a delta over a chunked snapshot stays on the parts schema")
+	for _, tc := range []struct {
+		base    *remoteDeltaState
+		name    string
+		files   []FileRef
+		version int
+		ok      bool
+	}{
+		{
+			name: "whole over whole", files: []FileRef{whole}, base: wholeBase,
+			version: remoteSchemaVersionWhole, ok: true,
+		},
+		{
+			name: "parts over whole", files: []FileRef{whole, chunked}, base: wholeBase,
+			version: remoteSchemaVersionParts, ok: true,
+		},
+		{
+			name: "parts over parts", files: []FileRef{whole, chunked}, base: partsBase,
+			version: remoteSchemaVersionParts, ok: true,
+		},
+		{name: "whole over parts needs a full commit", files: []FileRef{whole}, base: partsBase},
+	} {
+		version, ok := remoteDeltaSchemaVersion(tc.files, tc.base)
+		assert.Equal(t, tc.ok, ok, tc.name)
+		assert.Equal(t, tc.version, version, tc.name)
+	}
+}
+
+func TestNewRemoteRunInfoCountsContentUploadedUnderAnyRepresentation(t *testing.T) {
+	t.Parallel()
+	whole := FileRef{Category: CategorySaves, RestorePath: "saves/a.sav", SHA256: "content", Size: 2}
+	chunked := whole
+	chunked.RestorePath = "saves/b.sav"
+	chunked.Parts = []remoteManifestPart{{SHA256: "part-1", Size: 1}, {SHA256: "part-2", Size: 1}}
+	missing := map[string]struct{}{"part-2": {}}
+
+	for name, files := range map[string][]FileRef{
+		"whole first":   {whole, chunked},
+		"chunked first": {chunked, whole},
+	} {
+		info := newRemoteRunInfo(&remoteBackupResponse{}, files, nil, &uploadResult{}, missing, &RemoteListInfo{})
+		assert.Equal(t, 1, info.UploadedFiles, name)
+		assert.Zero(t, info.DedupedFiles, name)
+	}
 }
 
 func TestRemoteCategoriesEncodePartsLast(t *testing.T) {
@@ -5952,12 +6034,130 @@ func TestTrimRemotePlanDropsChunkedFileByItsParts(t *testing.T) {
 	plan, err := planRemotePacks(files, missing)
 	require.NoError(t, err)
 
-	dropped, ok := trimRemotePlanToQuota(&plan, 4096)
+	dropped, ok := trimRemotePlanToQuota(&plan, files, 4096)
 
 	require.True(t, ok)
 	require.NotEmpty(t, dropped)
 	assert.Equal(t, []FileRef{big}, remoteFilesWithObjects(files, dropped))
 	assert.Equal(t, []string{CategoryZaparoo}, planCategories(&plan))
+}
+
+// quotaTestParts returns count parts of size bytes with hashes unique to
+// prefix.
+func quotaTestParts(prefix string, count int, size int64) []remoteManifestPart {
+	parts := make([]remoteManifestPart, count)
+	for i := range parts {
+		parts[i] = remoteManifestPart{SHA256: sha256Hex([]byte(prefix + strconv.Itoa(i))), Size: size}
+	}
+	return parts
+}
+
+func quotaTestChunkedFile(category, restorePath string, parts []remoteManifestPart) FileRef {
+	var size int64
+	for _, part := range parts {
+		size += part.Size
+	}
+	return FileRef{
+		Category: category, RestorePath: restorePath, SHA256: sha256Hex([]byte(restorePath)), Size: size, Parts: parts,
+	}
+}
+
+func quotaTestPackSize(t *testing.T, plan *remotePackPlan, hash string) int64 {
+	t.Helper()
+	for i := range plan.packs {
+		for j := range plan.packs[i].objects {
+			if plan.packs[i].objects[j].hash == hash {
+				return plan.packs[i].size
+			}
+		}
+	}
+	require.Failf(t, "object not planned", "%s", hash)
+	return 0
+}
+
+func TestTrimRemotePlanKeepsSharedPartForTheMostValuableFile(t *testing.T) {
+	t.Parallel()
+	db := FileRef{Category: CategoryZaparoo, RestorePath: "user.db", SHA256: sha256Hex([]byte("db")), Size: 64}
+	saveParts := quotaTestParts("save", 2, 1024)
+	save := quotaTestChunkedFile(CategorySaves, "saves/game.sav", saveParts)
+	// The settings file is byte-for-byte the save's second part, so its
+	// object is planned under settings, which sort before saves.
+	settings := FileRef{
+		Category: CategorySettings, RestorePath: "settings/a.cfg", SHA256: saveParts[1].SHA256, Size: 1024,
+	}
+	state := FileRef{
+		Category: CategorySavestates, RestorePath: "states/a.ss", SHA256: sha256Hex([]byte("state")), Size: 4096,
+	}
+	files := []FileRef{db, save, settings, state}
+	// The save's first part is already stored.
+	missing := map[string]struct{}{db.SHA256: {}, saveParts[1].SHA256: {}, state.SHA256: {}}
+	plan, err := planRemotePacks(files, missing)
+	require.NoError(t, err)
+	require.Equal(t, CategorySettings, packCategory(&plan.packs[slices.IndexFunc(plan.packs,
+		func(p plannedRemotePack) bool { return p.objects[0].hash == saveParts[1].SHA256 })]))
+	dbPack := quotaTestPackSize(t, &plan, db.SHA256)
+	sharedPack := quotaTestPackSize(t, &plan, saveParts[1].SHA256)
+	statePack := quotaTestPackSize(t, &plan, state.SHA256)
+	require.Greater(t, statePack, sharedPack)
+
+	dropped, ok := trimRemotePlanToQuota(&plan, files, dbPack+statePack)
+
+	require.True(t, ok)
+	assert.Equal(t, []FileRef{state}, remoteFilesWithObjects(files, dropped),
+		"the save and the settings file sharing its part are kept before savestates")
+	assert.Equal(t, dbPack+sharedPack, plan.uploadBytes)
+}
+
+func TestTrimRemotePlanSpendsNoQuotaOnAPartialFile(t *testing.T) {
+	t.Parallel()
+	db := FileRef{Category: CategoryZaparoo, RestorePath: "user.db", SHA256: sha256Hex([]byte("db")), Size: 64}
+	// One full pack and one small one.
+	save := quotaTestChunkedFile(CategorySaves, "saves/big.sav",
+		quotaTestParts("big", remotePackTargetBytes/remoteMaxPartSize+1, remoteMaxPartSize))
+	settings := FileRef{
+		Category: CategorySettings, RestorePath: "settings/a.cfg", SHA256: sha256Hex([]byte("cfg")), Size: 512 << 10,
+	}
+	files := []FileRef{db, save, settings}
+	plan, err := planRemotePacks(files, stringSet(remoteObjectHashes(files)))
+	require.NoError(t, err)
+	dbPack := quotaTestPackSize(t, &plan, db.SHA256)
+	lastPart := save.Parts[len(save.Parts)-1].SHA256
+	smallSavePack := quotaTestPackSize(t, &plan, lastPart)
+	require.NotEqual(t, quotaTestPackSize(t, &plan, save.Parts[0].SHA256), smallSavePack,
+		"the save spans two packs")
+	settingsPack := quotaTestPackSize(t, &plan, settings.SHA256)
+	require.Less(t, smallSavePack, settingsPack)
+
+	// Room for the settings pack, or for the save's small pack, but not
+	// both and not the whole save.
+	dropped, ok := trimRemotePlanToQuota(&plan, files, dbPack+settingsPack)
+
+	require.True(t, ok)
+	assert.Equal(t, []FileRef{save}, remoteFilesWithObjects(files, dropped))
+	assert.Equal(t, dbPack+settingsPack, plan.uploadBytes)
+	assert.Equal(t, []string{CategorySettings, CategoryZaparoo}, planCategories(&plan))
+}
+
+func TestRemoteAssemblyPeakKeepsSharedPartsUntilTheirLastUse(t *testing.T) {
+	t.Parallel()
+	const partSize = 128 << 10
+	a := remoteManifestPart{SHA256: sha256Hex([]byte("a")), Size: partSize}
+	b := remoteManifestPart{SHA256: sha256Hex([]byte("b")), Size: partSize}
+	files := []FileRef{
+		quotaTestChunkedFile(CategorySaves, "saves/1.sav", []remoteManifestPart{a, a, b}),
+		quotaTestChunkedFile(CategorySaves, "saves/2.sav", []remoteManifestPart{a, b, a}),
+		quotaTestChunkedFile(CategorySaves, "saves/3.sav", []remoteManifestPart{b, a, a}),
+	}
+
+	steps := planRemoteAssembly(files)
+	require.Len(t, steps, 3)
+	assert.Empty(t, steps[0].release)
+	assert.Empty(t, steps[1].release)
+	assert.ElementsMatch(t, []remoteManifestPart{a, b}, steps[2].release)
+
+	peak, err := remoteAssemblyPeakBytes(steps, 2*partSize)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2*partSize+3*3*partSize), peak, "both parts and all three files coexist")
 }
 
 func TestAssembleStagedParts(t *testing.T) {

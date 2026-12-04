@@ -25,6 +25,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,33 @@ func TestUserDBTransferCopyIsPageForPage(t *testing.T) {
 	assert.LessOrEqual(t, changed, 8, "one new row must change only a few pages of the copy")
 }
 
+// A live file that is mostly free space is rebuilt compact, not copied page
+// for page with all that space carried along.
+func TestUserDBTransferCopyRebuildsMostlyFreeFile(t *testing.T) {
+	t.Parallel()
+	userDB, closeDB := setupTempUserDB(t)
+	defer closeDB()
+	insecure := openInsecureConn(t, userDB)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		"CREATE TABLE Junk (b BLOB)",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12) " +
+			"INSERT INTO Junk SELECT randomblob(1048576) FROM n",
+		"DROP TABLE Junk",
+	} {
+		_, err := insecure.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	checkpoint(t, insecure)
+	live, err := os.Stat(userDB.GetDBPath())
+	require.NoError(t, err)
+	require.Greater(t, live.Size(), int64(pageCopyMaxFreeBytes), "the fixture must leave its free pages in the file")
+
+	require.ErrorIs(t, userDB.buildPageCopy(ctx, filepath.Join(t.TempDir(), "user.db")), errPageCopyMostlyFree)
+	copied := transferCopyBytes(t, userDB)
+	assert.Less(t, len(copied), 1<<20, "the rebuild drops the free space")
+}
+
 func abs(n int) int {
 	if n < 0 {
 		return -n
@@ -169,7 +197,9 @@ func TestUserDBTransferCopyNeverCarriesDeletedRows(t *testing.T) {
 	liveBytes, err := os.ReadFile(userDB.GetDBPath())
 	require.NoError(t, err)
 	require.True(t, bytes.Contains(liveBytes, []byte(oldToken)), "deleted clients must be left in free space")
-	require.True(t, bytes.Contains(liveBytes, []byte(oldHistory)), "deleted history must be left in free space")
+	// Row 3 (fixture index 2) was deleted.
+	require.True(t, bytes.Contains(liveBytes, []byte(fmt.Sprintf("%s%03d-", oldHistory, 2))),
+		"deleted history must be left in free space")
 
 	// A paired client still present is removed from the copy without a trace.
 	const pairedToken = "still-paired-when-copied-0123456789"

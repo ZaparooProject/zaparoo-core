@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,11 +48,8 @@ var slowMigrationAllowed = map[string]bool{
 }
 
 var (
-	sqlLineComment  = regexp.MustCompile(`--[^\n]*`)
-	sqlBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	// Trigger bodies run later, on the rows each statement touches, not
-	// during the migration.
-	sqlTriggerBody = regexp.MustCompile(`(?is)\bCREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b.*?\bEND\b`)
+	sqlWord          = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	sqlTriggerHeader = regexp.MustCompile(`(?i)^CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b`)
 
 	// slowMigrationWork is work whose cost grows with the data already in
 	// the database. Statement starts are the start of the file or a `;`.
@@ -66,9 +64,7 @@ var (
 
 // slowMigrationFindings names the slow work in a migration's SQL.
 func slowMigrationFindings(sql string) []string {
-	sql = sqlBlockComment.ReplaceAllString(sql, " ")
-	sql = sqlLineComment.ReplaceAllString(sql, " ")
-	sql = sqlTriggerBody.ReplaceAllString(sql, " ")
+	sql = blankTriggerBodies(blankCommentsAndLiterals(sql))
 	var found []string
 	for name, pattern := range slowMigrationWork {
 		if pattern.MatchString(sql) {
@@ -76,6 +72,88 @@ func slowMigrationFindings(sql string) []string {
 		}
 	}
 	return found
+}
+
+// blankCommentsAndLiterals replaces comments and the contents of quoted
+// strings and identifiers with spaces, so neither can hide or fake a
+// statement. Quote characters stay, and `--` inside a literal is not a comment.
+func blankCommentsAndLiterals(sql string) string {
+	out := []byte(sql)
+	for i := 0; i < len(out); i++ {
+		switch {
+		case out[i] == '-' && i+1 < len(out) && out[i+1] == '-':
+			for ; i < len(out) && out[i] != '\n'; i++ {
+				out[i] = ' '
+			}
+		case out[i] == '/' && i+1 < len(out) && out[i+1] == '*':
+			out[i], out[i+1] = ' ', ' '
+			for i += 2; i < len(out); i++ {
+				if out[i] == '*' && i+1 < len(out) && out[i+1] == '/' {
+					out[i], out[i+1] = ' ', ' '
+					i++
+					break
+				}
+				out[i] = ' '
+			}
+		case out[i] == '\'' || out[i] == '"' || out[i] == '`' || out[i] == '[':
+			closing := out[i]
+			if closing == '[' {
+				closing = ']'
+			}
+			for i++; i < len(out); i++ {
+				if out[i] == closing {
+					// A doubled quote is an escaped quote, still inside.
+					if closing != ']' && i+1 < len(out) && out[i+1] == closing {
+						out[i], out[i+1] = ' ', ' '
+						i++
+						continue
+					}
+					break
+				}
+				out[i] = ' '
+			}
+		}
+	}
+	return string(out)
+}
+
+// blankTriggerBodies replaces each trigger's BEGIN ... END body with spaces.
+// The body runs later, on the rows each statement touches, not during the
+// migration. CASE expressions inside it end in END too, so the body ends at
+// the END that balances its BEGIN.
+func blankTriggerBodies(sql string) string {
+	out := []byte(sql)
+	words := sqlWord.FindAllStringIndex(sql, -1)
+	for w := 0; w < len(words); w++ {
+		if !sqlTriggerHeader.MatchString(sql[words[w][0]:]) {
+			continue
+		}
+		start, depth := -1, 0
+		for ; w < len(words); w++ {
+			switch strings.ToUpper(sql[words[w][0]:words[w][1]]) {
+			case "BEGIN":
+				if start < 0 {
+					start = words[w][0]
+				}
+				depth++
+			case "CASE":
+				if start >= 0 {
+					depth++
+				}
+			case "END":
+				if start >= 0 {
+					depth--
+				}
+			}
+			if start >= 0 && depth == 0 {
+				for i := start; i < words[w][1]; i++ {
+					out[i] = ' '
+				}
+				break
+			}
+		}
+	}
+	return string(out)
 }
 
 // Migrations run at startup and block Core until they finish, so they must
@@ -135,6 +213,31 @@ func TestSlowMigrationFindings(t *testing.T) {
 		{
 			name: "trigger body",
 			sql:  "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n  UPDATE b SET n = n + 1;\n  DELETE FROM c;\nEND;",
+		},
+		{
+			name: "trigger body with CASE",
+			sql: "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n" +
+				"  UPDATE b SET n = CASE WHEN n IS NULL THEN 0 ELSE n END;\n  DELETE FROM c;\nEND;",
+		},
+		{
+			name: "statement after a trigger",
+			sql: "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n" +
+				"  UPDATE b SET n = CASE WHEN n IS NULL THEN 0 ELSE n END;\nEND;\nDELETE FROM c;",
+			want: []string{"DELETE over existing rows"},
+		},
+		{
+			name: "comment marker inside a literal",
+			sql:  "INSERT INTO settings(value) VALUES ('--'); DELETE FROM history;",
+			want: []string{"DELETE over existing rows"},
+		},
+		{
+			name: "plain literal",
+			sql:  "INSERT INTO settings(value) VALUES ('plain'); DELETE FROM history;",
+			want: []string{"DELETE over existing rows"},
+		},
+		{
+			name: "statement text inside a literal",
+			sql:  "INSERT INTO settings(value) VALUES ('x; DELETE FROM a');",
 		},
 	}
 	for _, tt := range tests {

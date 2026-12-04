@@ -337,7 +337,11 @@ func (db *UserDB) BackupForTransfer(
 		if ctx.Err() != nil {
 			return fail(err)
 		}
-		log.Warn().Err(err).Msg("rebuilding user database transfer copy instead of copying its pages")
+		if errors.Is(err, errPageCopyMostlyFree) {
+			log.Info().Err(err).Msg("rebuilding user database transfer copy to drop its free space")
+		} else {
+			log.Warn().Err(err).Msg("rebuilding user database transfer copy instead of copying its pages")
+		}
 		if err = removeTransferCopy(transferPath); err != nil {
 			return fail(err)
 		}
@@ -372,7 +376,39 @@ func (db *UserDB) buildPageCopy(ctx context.Context, path string) error {
 	if err := sanitizeTransferBackup(ctx, path, false); err != nil {
 		return err
 	}
+	if err := checkPageCopyFreeSpace(ctx, path); err != nil {
+		return err
+	}
 	return scrubTransferCopy(ctx, path)
+}
+
+// A page copy keeps the live file's free pages, zeroed. When most of a large
+// file is free, the compact rebuild is far smaller to store and upload, and a
+// whole-file upload of the page copy could exceed the remote size limit.
+const pageCopyMaxFreeBytes = 8 << 20
+
+// errPageCopyMostlyFree means the page copy is mostly free space and the
+// compact rebuild should be used instead.
+var errPageCopyMostlyFree = errors.New("user database copy is mostly free space")
+
+// checkPageCopyFreeSpace refuses a copy whose free pages are more than half of
+// the file and more than pageCopyMaxFreeBytes.
+func checkPageCopyFreeSpace(ctx context.Context, path string) error {
+	_, err := withTransferDB(ctx, path, func(transferDB *sql.DB) ([]uint32, error) {
+		var pageSize, pageCount, freeCount int64
+		for pragma, dest := range map[string]*int64{
+			"page_size": &pageSize, "page_count": &pageCount, "freelist_count": &freeCount,
+		} {
+			if err := transferDB.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(dest); err != nil {
+				return nil, fmt.Errorf("failed to read transfer backup %s: %w", pragma, err)
+			}
+		}
+		if free := freeCount * pageSize; free > pageCopyMaxFreeBytes && freeCount*2 > pageCount {
+			return nil, fmt.Errorf("%w: %d of %d bytes", errPageCopyMostlyFree, free, pageCount*pageSize)
+		}
+		return nil, nil
+	})
+	return err
 }
 
 // scrubTransferCopy zeroes the free space of the closed copy at path and
@@ -387,7 +423,7 @@ func scrubTransferCopy(parent context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if err = scrubFreeSpace(path, roots); err != nil {
+	if err = scrubFreeSpace(ctx, path, roots); err != nil {
 		return fmt.Errorf("failed to scrub transfer backup: %w", err)
 	}
 	_, err = withTransferDB(ctx, path, func(transferDB *sql.DB) ([]uint32, error) {

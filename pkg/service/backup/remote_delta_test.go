@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -983,9 +984,18 @@ func TestManagerRunRemoteUnchangedChunkedFileIsNotReadAgain(t *testing.T) {
 	runRemoteDeltaTest(t, &env)
 	server.set(func(s *deltaTestServer) { s.uploaded = nil })
 	writeTestFile(t, deltaTestSavePath(&env), "changed-save-data\n")
+	var opens atomic.Int32
+	open := env.Manager.sourceOpener
+	env.Manager.sourceOpener = func(ctx context.Context, file *FileRef) (io.ReadCloser, error) {
+		if file.RestorePath == chunkTestRestorePath {
+			opens.Add(1)
+		}
+		return open(ctx, file)
+	}
 
 	runRemoteDeltaTest(t, &env)
 
+	assert.LessOrEqual(t, opens.Load(), int32(1), "the unchanged file is hashed but not chunked again")
 	request := server.lastDelta()
 	assert.Equal(t, remoteSchemaVersionParts, request.SchemaVersion)
 	assert.Equal(t, []string{sha256Hex([]byte("changed-save-data\n"))}, server.uploadedHashes())
@@ -993,7 +1003,7 @@ func TestManagerRunRemoteUnchangedChunkedFileIsNotReadAgain(t *testing.T) {
 	assert.Equal(t, deltaTestSaveRestorePath, request.Upsert[CategorySaves][0].Path)
 }
 
-func TestManagerRunRemoteDeltaRemovingLastChunkedFileStillSendsPartsSchema(t *testing.T) {
+func TestManagerRunRemoteRemovingLastChunkedFileSendsWholeSchemaFullCommit(t *testing.T) {
 	env, server, _ := newChunkTestEnv(t)
 	runRemoteDeltaTest(t, &env)
 	require.NoError(t, os.Remove(chunkTestPath(&env)))
@@ -1001,15 +1011,15 @@ func TestManagerRunRemoteDeltaRemovingLastChunkedFileStillSendsPartsSchema(t *te
 	runRemoteDeltaTest(t, &env)
 
 	full, delta := server.counts()
-	assert.Equal(t, 1, full)
-	require.Equal(t, 1, delta)
-	request := server.lastDelta()
-	assert.Equal(t, []string{chunkTestRestorePath}, request.Remove[CategorySaves])
-	assert.Empty(t, request.Upsert)
-	assert.Equal(t, remoteSchemaVersionParts, request.SchemaVersion,
-		"a delta over a chunked snapshot never goes back to schema 1")
+	assert.Equal(t, 2, full, "a snapshot with no parts left is committed in full")
+	assert.Zero(t, delta)
+	assert.Equal(t, remoteSchemaVersionWhole, server.last.SchemaVersion,
+		"an older Core can restore the replacement snapshot")
 	_, ok := server.entry(CategorySaves, chunkTestRestorePath)
 	assert.False(t, ok)
+	state := env.Manager.readRemoteDeltaState()
+	require.NotNil(t, state)
+	assert.Equal(t, remoteSchemaVersionWhole, state.Backup.SchemaVersion)
 }
 
 func TestManagerRunRemoteWithoutObjectPartsCapabilitySendsWholeFiles(t *testing.T) {

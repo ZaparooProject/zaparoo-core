@@ -56,7 +56,7 @@ const (
 // roots are the root pages of every table and index other than the schema
 // table on page 1. Every page of the file must be reached exactly once from
 // the roots or the free list, or the scrub fails without being trusted.
-func scrubFreeSpace(path string, roots []uint32) (err error) {
+func scrubFreeSpace(ctx context.Context, path string, roots []uint32) (err error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // path is the private transfer copy
 	if err != nil {
 		return fmt.Errorf("opening copy to scrub: %w", err)
@@ -66,7 +66,7 @@ func scrubFreeSpace(path string, roots []uint32) (err error) {
 			err = errors.Join(err, fmt.Errorf("closing scrubbed copy: %w", closeErr))
 		}
 	}()
-	s, err := newPageScrubber(f)
+	s, err := newPageScrubber(ctx, f)
 	if err != nil {
 		return err
 	}
@@ -83,6 +83,9 @@ func scrubFreeSpace(path string, roots []uint32) (err error) {
 			return fmt.Errorf("%w: page %d is not reachable", errScrubUnsupported, page+1)
 		}
 	}
+	if err = ctx.Err(); err != nil {
+		return fmt.Errorf("scrubbing copy: %w", err)
+	}
 	if err = f.Sync(); err != nil {
 		return fmt.Errorf("syncing scrubbed copy: %w", err)
 	}
@@ -90,6 +93,7 @@ func scrubFreeSpace(path string, roots []uint32) (err error) {
 }
 
 type pageScrubber struct {
+	ctx      context.Context
 	f        *os.File
 	seen     []bool
 	header   []byte
@@ -97,7 +101,7 @@ type pageScrubber struct {
 	usable   int
 }
 
-func newPageScrubber(f *os.File) (*pageScrubber, error) {
+func newPageScrubber(ctx context.Context, f *os.File) (*pageScrubber, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("reading copy size: %w", err)
@@ -131,14 +135,18 @@ func newPageScrubber(f *os.File) (*pageScrubber, error) {
 		return nil, fmt.Errorf("%w: auto-vacuum is on", errScrubUnsupported)
 	}
 	return &pageScrubber{
-		f: f, header: header, pageSize: pageSize, usable: usable, seen: make([]bool, pageCount),
+		ctx: ctx, f: f, header: header, pageSize: pageSize, usable: usable, seen: make([]bool, pageCount),
 	}, nil
 }
 
 // claim marks page as reached, failing on a page outside the file or one
-// reached twice.
+// reached twice. Every page is claimed before it is read, so this is also
+// where a canceled scrub stops.
 func (s *pageScrubber) claim(page uint32) error {
-	if page == 0 || int(page) > len(s.seen) {
+	if err := s.ctx.Err(); err != nil {
+		return fmt.Errorf("scrubbing copy: %w", err)
+	}
+	if page == 0 || uint64(page) > uint64(len(s.seen)) {
 		return fmt.Errorf("%w: page %d is outside the file", errScrubUnsupported, page)
 	}
 	if s.seen[page-1] {
