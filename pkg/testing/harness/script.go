@@ -128,6 +128,25 @@ func ScriptSetup(env *testscript.Env) error {
 //	status                     print the sim control status as JSON
 //	hold-owner [-timeout D]    wait until a token owns hold-mode exit; a launch
 //	                           records its owner after media.started is sent
+//	sim-restart [-wait]        start the service again on the same root, readers
+//	                           and fakes, reading config.toml and the databases
+//	                           as they were left; -wait first waits for the
+//	                           service to stop asking for a restart, as it does
+//	                           after a restore. Both cursors start over.
+//	online link                link the device to the fake account (needs
+//	                           sim-start -fakes online); Library sync is off
+//	                           afterwards, as after any link
+//	online state | decks       print the account's state rows or decks as JSON
+//	online state-put JSON      store a state row as another device's write would
+//	online deck-put JSON       store a deck the same way; "deleted": true deletes it
+//	online wait-state [-timeout D] SLUG KEY=VALUE...
+//	online wait-deck [-timeout D] ID KEY=VALUE...
+//	                           wait until the account's row for a game, or deck,
+//	                           has top-level JSON fields equal to each value
+//	backup                     create a local backup and set $BACKUP to its name
+//	api-until [-timeout D] PATTERN METHOD [JSON...]
+//	                           repeat an API call until its result matches the
+//	                           regular expression, then report it like api
 //
 // KEY=VALUE matches use dotted paths into the JSON params or event, such as
 // media.systemId=SNES or launcher=SimBlocking.
@@ -158,6 +177,10 @@ func ScriptCommands() map[string]func(ts *testscript.TestScript, neg bool, args 
 		"card-file":      cmdCardFile,
 		"card-gone":      cmdCardGone,
 		"card-text":      cmdCardText,
+		"sim-restart":    cmdSimRestart,
+		"online":         cmdOnline,
+		"api-until":      cmdAPIUntil,
+		"backup":         cmdBackup,
 	}
 }
 

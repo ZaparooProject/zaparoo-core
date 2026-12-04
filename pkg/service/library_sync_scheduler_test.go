@@ -24,12 +24,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/librarysync"
@@ -287,11 +289,14 @@ func (*failingSettingRunner) ApplySetting(context.Context) (bool, error) {
 // only change the error once synctest.Wait has shown no pass is running.
 type fakeLibraryStateRunner struct {
 	err        atomic.Pointer[error]
+	cursor     atomic.Int64
 	passes     atomic.Int32
 	deckPasses atomic.Int32
 	deckPulls  atomic.Int32
-	cursor     atomic.Int64
+	restoring  atomic.Bool
 }
+
+func (r *fakeLibraryStateRunner) RestorePending() bool { return r.restoring.Load() }
 
 func (r *fakeLibraryStateRunner) setErr(err error) {
 	if err == nil {
@@ -386,6 +391,25 @@ func TestLibraryStateLoop_HintRunsAPassWhenItNamesAnUnseenWrite(t *testing.T) {
 	})
 }
 
+func TestLibraryStateLoop_SettlesAPendingRestoreWithoutTheStartupDelay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := &fakeLibraryStateRunner{}
+		runner.restoring.Store(true)
+		var pipe atomic.Bool
+		loop := startTestLibraryStateLoop(t, runner, &pipe, &libraryStateTimings{
+			check: time.Hour, startup: time.Hour, debounce: 20 * time.Millisecond,
+			interval: time.Hour, intervalNoPipe: time.Hour, initialBackoff: time.Hour, maxBackoff: time.Hour,
+		})
+		defer loop.stop()
+
+		time.Sleep(21 * time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, int32(1), runner.passes.Load(), "a restore is settled as soon as the service is up")
+		assert.Equal(t, int32(1), runner.deckPasses.Load())
+	})
+}
+
 func TestLibraryStateLoop_PipeStateSelectsTheTimer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -445,6 +469,41 @@ func TestLibraryStateLoop_DebouncesEdits(t *testing.T) {
 		assert.Equal(t, int32(1), runner.deckPulls.Load())
 		assert.Equal(t, int32(1), runner.passes.Load(), "looking at decks does not push")
 	})
+}
+
+// TestLibraryStateLoop_BusyWriterKeepsAsking pins an edit, or the pass that
+// settles a restore, that met another writer holding the media database. The
+// pass steps aside without an error worth backing off from, but what it was
+// asked to carry is still waiting: counting it as done left it until the next
+// interval, minutes away.
+func TestLibraryStateLoop_BusyWriterKeepsAsking(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := &fakeLibraryStateRunner{}
+		runner.setErr(fmt.Errorf("apply flags: %w", mediadb.ErrTransactionActive))
+		var pipe atomic.Bool
+		loop := startTestLibraryStateLoop(t, runner, &pipe, &libraryStateTimings{
+			check: time.Minute, startup: 24 * time.Hour, debounce: time.Second,
+			interval: time.Hour, intervalNoPipe: time.Hour, initialBackoff: time.Hour, maxBackoff: time.Hour,
+		})
+		defer loop.stop()
+
+		loop.requests <- struct{}{}
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		assert.GreaterOrEqual(t, runner.passes.Load(), int32(3),
+			"a pass that met a busy writer is asked again at the check interval")
+	})
+}
+
+func TestPassError_ADeferredHalfIsNotHiddenByAnIdleOne(t *testing.T) {
+	t.Parallel()
+	err := passError(librarysync.ErrDisabled, librarysync.ErrNotSettled)
+	assert.True(t, librarysync.IsDeferredError(err))
+	err = passError(nil, mediadb.ErrTransactionActive)
+	assert.True(t, librarysync.IsDeferredError(err))
+	failure := errors.New("boom")
+	require.ErrorIs(t, passError(librarysync.ErrNotSettled, failure), failure, "a real failure still wins")
 }
 
 // TestLibraryStateLoop_DeferredPassKeepsAsking pins an edit made while the

@@ -53,9 +53,14 @@ type Covers struct {
 	Dir string
 }
 
+// CoversDir is where the cover store lives, relative to the data directory.
+func CoversDir() string {
+	return filepath.Join("decks", "covers")
+}
+
 // NewCovers returns the cover store under the platform's data directory.
 func NewCovers(pl platforms.Platform) *Covers {
-	return &Covers{FS: afero.NewOsFs(), Dir: filepath.Join(helpers.DataDir(pl), "decks", "covers")}
+	return &Covers{FS: afero.NewOsFs(), Dir: filepath.Join(helpers.DataDir(pl), CoversDir())}
 }
 
 func (c *Covers) store() *imagefiles.Store {

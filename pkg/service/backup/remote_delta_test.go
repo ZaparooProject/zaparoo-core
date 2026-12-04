@@ -528,7 +528,7 @@ func TestCommitRemoteDeltaLeavesAnEmptyRunToTheFullCommit(t *testing.T) {
 	require.NotNil(t, base)
 
 	_, done, err := env.Manager.commitRemoteDelta(
-		context.Background(), client, RemoteBackupTypeScheduled, nil, base, nil,
+		context.Background(), client, RemoteBackupTypeScheduled, nil, base, nil, nil,
 	)
 
 	require.NoError(t, err)

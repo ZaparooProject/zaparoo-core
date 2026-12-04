@@ -38,7 +38,7 @@ media.active.image playlists.update
 settings settings.update settings.zapscript.hold settings.reload settings.logs.download
 settings.backup settings.backup.list settings.backup.inspect settings.backup.delete
 settings.backup.restore settings.backup.status settings.backup.remote.run
-settings.backup.remote.list settings.backup.remote.restore
+settings.backup.remote.inspect settings.backup.remote.list settings.backup.remote.restore
 settings.playtime.limits settings.playtime.limits.update playtime playtime.extend
 clients clients.current clients.delete clients.pair.start clients.pair.cancel
 profiles profiles.new profiles.update profiles.delete profiles.active profiles.switch profiles.verify

@@ -108,6 +108,11 @@ func (o *OnlineClient) CredentialTag() string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// LibraryLink names the endpoint and device link the client talks under.
+func (o *OnlineClient) LibraryLink() string {
+	return o.client.libraryLink()
+}
+
 // DoJSON sends body encoded as JSON, or no body when it is nil, and decodes a
 // successful JSON response into out unless out is nil. path may end in a
 // query string.

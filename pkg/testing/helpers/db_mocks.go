@@ -1066,6 +1066,11 @@ func (m *MockUserDBI) ClearDeckSync() error {
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+func (m *MockUserDBI) ReplaceLibrarySyncBookkeeping(bookkeeping *database.LibrarySyncBookkeeping) error {
+	args := m.Called(bookkeeping)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockUserDBI) ListLibraryStateSync() ([]database.LibraryStateSyncRow, error) {
 	args := m.Called()
 	if rows, ok := args.Get(0).([]database.LibraryStateSyncRow); ok {

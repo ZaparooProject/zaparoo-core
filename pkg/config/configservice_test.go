@@ -38,7 +38,7 @@ api_port = 7497
 [future]
 value = "preserved"
 `)
-	data, err := PreserveRestoreOverrides(source, "destination-device", false)
+	data, err := PreserveRestoreOverrides(source, "destination-device", false, false)
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(data), configHeader))
 	assert.Contains(t, string(data), `device_id = 'destination-device'`)
@@ -47,22 +47,42 @@ value = "preserved"
 	assert.Contains(t, string(data), `value = 'preserved'`)
 	assert.Contains(t, string(data), "encryption = false")
 
-	data, err = PreserveRestoreOverrides(source, "destination-device", true)
+	data, err = PreserveRestoreOverrides(source, "destination-device", true, false)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "encryption = true")
 
 	// A backup made with encryption on must not lock down a destination
 	// that has it off. False remains explicit for true-default platforms.
-	data, err = PreserveRestoreOverrides([]byte("[service]\nencryption = true\n"), "dest", false)
+	data, err = PreserveRestoreOverrides([]byte("[service]\nencryption = true\n"), "dest", false, false)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "encryption = false")
 
 	// No destination device ID: leave it unset so the next Save
 	// generates one, and never keep the source's identity.
-	data, err = PreserveRestoreOverrides(source, "", false)
+	data, err = PreserveRestoreOverrides(source, "", false, false)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "device_id")
 	assert.NotContains(t, string(data), "source-device")
+}
+
+func TestPreserveRestoreOverrides_LibrarySyncStaysTheDevices(t *testing.T) {
+	t.Parallel()
+
+	// A backup taken with Library sync off must not turn it off here.
+	data, err := PreserveRestoreOverrides([]byte("[library]\nsync = false\n"), "dest", false, true)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "sync = true")
+
+	data, err = PreserveRestoreOverrides([]byte("[service]\napi_port = 7497\n"), "dest", false, true)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "[library]")
+	assert.Contains(t, string(data), "sync = true")
+
+	// A backup taken with it on must not grant consent this device never gave.
+	data, err = PreserveRestoreOverrides([]byte("[library]\nsync = true\n"), "dest", false, false)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "sync")
+	assert.NotContains(t, string(data), "[library]")
 }
 
 func TestServiceHooks(t *testing.T) {

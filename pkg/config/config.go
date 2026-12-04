@@ -68,10 +68,10 @@ const configHeader = `# Zaparoo Core configuration file.
 # preserved on next save, but comments will be lost.
 `
 
-// PreserveRestoreOverrides forces destination-owned service values into
-// restored config data: the device identity and the encryption requirement.
-// Everything else in the restored config wins.
-func PreserveRestoreOverrides(data []byte, deviceID string, encryption bool) ([]byte, error) {
+// PreserveRestoreOverrides forces destination-owned values into restored
+// config data: the device identity, the encryption requirement and the
+// consent to Library sync. Everything else in the restored config wins.
+func PreserveRestoreOverrides(data []byte, deviceID string, encryption, librarySync bool) ([]byte, error) {
 	values := make(map[string]any)
 	if err := toml.Unmarshal(data, &values); err != nil {
 		return nil, fmt.Errorf("failed to parse restored config: %w", err)
@@ -93,6 +93,23 @@ func PreserveRestoreOverrides(data []byte, deviceID string, encryption bool) ([]
 	// silently reopen or lock down the device. False remains explicit because
 	// some platforms default to true.
 	service["encryption"] = encryption
+	// Library sync is consent given on this device to this device's link. A
+	// backup must neither grant it nor withdraw it: withdrawing would have
+	// the account drop this device's library the moment a restore finished.
+	library, hasLibrary := values["library"].(map[string]any)
+	switch {
+	case librarySync:
+		if !hasLibrary {
+			library = make(map[string]any)
+			values["library"] = library
+		}
+		library["sync"] = true
+	case hasLibrary:
+		delete(library, "sync")
+		if len(library) == 0 {
+			delete(values, "library")
+		}
+	}
 	encoded, err := toml.Marshal(values)
 	if err != nil {
 		return nil, fmt.Errorf("failed to apply restore overrides to config: %w", err)

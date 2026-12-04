@@ -44,10 +44,10 @@ import (
 
 const (
 	// DeviceStateKeyDecksSince is the pull cursor for decks.
-	DeviceStateKeyDecksSince = "library_decks_since"
+	DeviceStateKeyDecksSince = database.DeviceStateKeyLibraryDecksSince
 	// DeviceStateKeyDecksLink records the endpoint and device link the deck
 	// bookkeeping belongs to.
-	DeviceStateKeyDecksLink = "library_decks_link"
+	DeviceStateKeyDecksLink = database.DeviceStateKeyLibraryDecksLink
 
 	pathDecks         = "/v1/device/decks"
 	deckPushBatch     = 200
@@ -252,6 +252,11 @@ func indexOf(keys []string, key string) int {
 // bases are current and then pushing what changed here, and then keeps the
 // decks the account saved from other accounts in step with its list.
 func (s *Service) SyncDecks(ctx context.Context) (DecksResult, error) {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return DecksResult{}, err
+	}
+	defer leave()
 	result, ownedErr := s.syncOwnedDecks(ctx)
 	saved, savedErr := s.syncSavedDecks(ctx)
 	result.Saved, result.Unsaved = saved.Saved, saved.Unsaved
@@ -300,6 +305,17 @@ func (s *Service) syncOwnedDecks(ctx context.Context) (DecksResult, error) {
 	if err != nil {
 		return DecksResult{}, err
 	}
+	pending, settling, err := s.restoreToSettle(func(p *database.LibraryRestorePending) bool { return p.DecksDone })
+	if err != nil {
+		return DecksResult{}, err
+	}
+	if settling {
+		if err := pass.settleRestore(ctx, &pending); err != nil {
+			return pass.result, err
+		}
+		s.pruneDeckCovers()
+		return pass.result, nil
+	}
 	if err := pass.pull(ctx); err != nil {
 		return pass.result, err
 	}
@@ -322,13 +338,25 @@ func (s *Service) PullDecksIfStale(ctx context.Context) error {
 
 // PullDecks applies deck changes from the account without pushing.
 func (s *Service) PullDecks(ctx context.Context) error {
-	if err := s.lockDecks(ctx); err != nil {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
 		return err
+	}
+	defer leave()
+	if lockErr := s.lockDecks(ctx); lockErr != nil {
+		return lockErr
 	}
 	defer s.unlockDecks()
 	pass, err := s.newDeckPass()
 	if err != nil {
 		return err
+	}
+	// A pull lays the account's decks over local ones. While a restore is
+	// unsettled that would decide the outcome before the user's choice does.
+	if _, settling, pendErr := s.restoreToSettle(
+		func(p *database.LibraryRestorePending) bool { return p.DecksDone },
+	); pendErr != nil || settling {
+		return pendErr
 	}
 	return pass.pull(ctx)
 }
@@ -350,8 +378,12 @@ type deckPass struct {
 	svc    *Service
 	client *backup.OnlineClient
 	rows   map[string]*database.DeckSyncRow
-	covers coverPass
-	result DecksResult
+	// reviving names the decks this pass is bringing back on the account
+	// from a restored backup. The account takes no image for a deck it
+	// holds as deleted, so each one's cover waits for the round after.
+	reviving map[string]bool
+	covers   coverPass
+	result   DecksResult
 }
 
 func (s *Service) newDeckPass() (*deckPass, error) {
@@ -463,16 +495,9 @@ func (p *deckPass) pull(ctx context.Context) error {
 	}
 	since, _ := strconv.ParseInt(raw, 10, 64)
 	for range deckPullMaxPages {
-		var page deckPullResponse
-		query := url.Values{}
-		query.Set("since", strconv.FormatInt(since, 10))
-		query.Set("limit", strconv.Itoa(deckPullLimit))
-		err := p.client.RetryRateLimited(ctx, func() error {
-			page = deckPullResponse{}
-			return p.client.DoJSON(ctx, http.MethodGet, pathDecks+"?"+query.Encode(), nil, &page)
-		})
+		page, err := fetchDeckPage(ctx, p.client, since)
 		if err != nil {
-			return fmt.Errorf("pull decks: %w", err)
+			return err
 		}
 		if page.Reset {
 			// The account erased its decks. Local decks are the user's data
@@ -509,6 +534,22 @@ func (p *deckPass) pull(ctx context.Context) error {
 	}
 	p.svc.lastDeckPull.Store(p.svc.now().UnixNano())
 	return nil
+}
+
+// fetchDeckPage reads one page of the account's decks changed after since.
+func fetchDeckPage(ctx context.Context, client *backup.OnlineClient, since int64) (deckPullResponse, error) {
+	var page deckPullResponse
+	query := url.Values{}
+	query.Set("since", strconv.FormatInt(since, 10))
+	query.Set("limit", strconv.Itoa(deckPullLimit))
+	err := client.RetryRateLimited(ctx, func() error {
+		page = deckPullResponse{}
+		return client.DoJSON(ctx, http.MethodGet, pathDecks+"?"+query.Encode(), nil, &page)
+	})
+	if err != nil {
+		return deckPullResponse{}, fmt.Errorf("pull decks: %w", err)
+	}
+	return page, nil
 }
 
 // applyPulled adopts one deck from the account. A deck unchanged here takes
@@ -856,6 +897,7 @@ func (p *deckPass) handlePushResults(batch []pendingDeck, response *deckPushResp
 		switch result.Status {
 		case statusApplied:
 			p.result.Pushed++
+			delete(p.reviving, pending.deckID)
 			err = p.handleApplied(pending, result.Deck)
 			if err == nil && pending.coverPending != "" && !pending.coverSent && !p.covers.held[pending.deckID] {
 				// A create carries no image: send the cover now the deck exists.
@@ -998,6 +1040,17 @@ func (p *deckPass) handleRejected(pending *pendingDeck, result *deckPushResult) 
 		local, err := p.userDB().GetDeck(pending.deckID)
 		if err != nil && !errors.Is(err, database.ErrDeckNotFound) {
 			return false, fmt.Errorf("read deck %s: %w", pending.deckID, err)
+		}
+		if result.Deck.Deleted {
+			// Locked and then deleted: there is no copy to take, and the
+			// lock refuses bringing this one back.
+			if local != nil {
+				if err := p.deleteLocal(pending.deckID); err != nil {
+					return false, err
+				}
+			}
+			p.result.Rejected++
+			return false, p.dropRow(pending.deckID)
 		}
 		server := serverDeckContent(result.Deck)
 		if err := p.writeLocal(pending.deckID, result.Deck, &server, local); err != nil {

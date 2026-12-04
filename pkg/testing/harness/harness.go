@@ -108,12 +108,15 @@ type Instance struct {
 	closeErr   error
 	result     *service.StartResult
 	cancel     context.CancelFunc
+	hub        *simreader.Hub
 	Layout     sim.Layout
 	Root       string
 	readers    []string
 	restore    []func()
+	defaults   config.Values
 	closeOnce  sync.Once
 	removeRoot bool
+	waitReader bool
 }
 
 // New starts an instance for a test and closes it when the test ends. It
@@ -184,45 +187,20 @@ func Start(ctx context.Context, opts *Options) (in *Instance, err error) {
 	if in.readers == nil {
 		in.readers = []string{DefaultReader}
 	}
-	hub := simreader.NewHub()
+	in.hub = simreader.NewHub()
 	for _, name := range in.readers {
-		if _, err = hub.Add(name, simreader.DeviceOptions{}); err != nil {
+		if _, err = in.hub.Add(name, simreader.DeviceOptions{}); err != nil {
 			return in, fmt.Errorf("add reader %s: %w", name, err)
 		}
 	}
-	if in.Platform, err = sim.New(&sim.Options{Layout: in.Layout, Hub: hub, Mounts: in.Fakes.Mounts}); err != nil {
-		return in, err //nolint:wrapcheck // self-describing
-	}
-	in.Control = sim.NewHandlerClient(in.Platform.ControlHandler())
-
-	if err = helpers.EnsureDirectories(in.Platform); err != nil {
-		return in, fmt.Errorf("create directories: %w", err)
-	}
-	defaults := in.Layout.Defaults(sim.DefaultsOptions{})
+	in.defaults = in.Layout.Defaults(sim.DefaultsOptions{})
 	if opts.Values != nil {
-		opts.Values(&defaults)
+		opts.Values(&in.defaults)
 	}
-	if in.Config, err = config.NewConfig(in.Layout.Config, defaults); err != nil {
-		return in, fmt.Errorf("load config: %w", err)
-	}
-	restoreFakes, err := in.Fakes.Configure(in.Config)
-	in.restore = append(in.restore, restoreFakes)
-	if err != nil {
-		return in, err //nolint:wrapcheck // self-describing
-	}
-	if opts.Config != nil {
-		if err = opts.Config(in.Config); err != nil {
-			return in, fmt.Errorf("configure: %w", err)
-		}
-	}
-	// settings.update and settings.reload read config.toml back in.
-	if err = in.Config.Save(); err != nil {
-		return in, fmt.Errorf("save config: %w", err)
-	}
+	in.waitReader = !opts.NoWaitReaders
 
 	// The service owns a process-wide launcher cache and logger.
 	prevCache := helpers.GlobalLauncherCache
-	helpers.GlobalLauncherCache = &helpers.LauncherCache{}
 	prevLevel := zerolog.GlobalLevel()
 	in.restore = append(in.restore, func() {
 		helpers.GlobalLauncherCache = prevCache
@@ -230,10 +208,58 @@ func Start(ctx context.Context, opts *Options) (in *Instance, err error) {
 		_ = helpers.CloseLogging()
 	})
 
+	if bootErr := in.boot(ctx, opts.Config); bootErr != nil {
+		return in, bootErr
+	}
+	if opts.Index {
+		if _, err = in.API.Index(ctx, nil); err != nil {
+			return in, fmt.Errorf("index: %w", err)
+		}
+	}
+	return in, nil
+}
+
+// boot brings the service up on the instance's root, readers and fakes. It
+// runs once at start and again for each Restart, reading config.toml as it
+// stands on disk, so a restart sees what a restore or settings.update wrote.
+func (in *Instance) boot(ctx context.Context, configure func(*config.Instance) error) (err error) {
+	// A stopped sim platform cannot be started again.
+	if in.Platform, err = sim.New(&sim.Options{Layout: in.Layout, Hub: in.hub, Mounts: in.Fakes.Mounts}); err != nil {
+		return err //nolint:wrapcheck // self-describing
+	}
+	in.Control = sim.NewHandlerClient(in.Platform.ControlHandler())
+
+	if err = helpers.EnsureDirectories(in.Platform); err != nil {
+		return fmt.Errorf("create directories: %w", err)
+	}
+	if in.Config, err = config.NewConfig(in.Layout.Config, in.defaults); err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	restoreFakes, err := in.Fakes.Configure(in.Config)
+	in.restore = append(in.restore, restoreFakes)
+	if err != nil {
+		return err //nolint:wrapcheck // self-describing
+	}
+	if configure != nil {
+		if err = configure(in.Config); err != nil {
+			return fmt.Errorf("configure: %w", err)
+		}
+	}
+	// settings.update and settings.reload read config.toml back in.
+	if err = in.Config.Save(); err != nil {
+		return fmt.Errorf("save config: %w", err)
+	}
+
+	helpers.GlobalLauncherCache = &helpers.LauncherCache{}
+
 	socket := filepath.Join(in.Layout.Temp, "api.sock")
+	// A service that stopped leaves its socket file behind.
+	if rmErr := os.Remove(socket); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return fmt.Errorf("clear api socket: %w", rmErr)
+	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", socket)
 	if err != nil {
-		return in, fmt.Errorf("listen on api socket: %w", err)
+		return fmt.Errorf("listen on api socket: %w", err)
 	}
 	runCtx, runCancel := context.WithCancel(context.Background())
 	in.cancel = runCancel
@@ -246,24 +272,75 @@ func Start(ctx context.Context, opts *Options) (in *Instance, err error) {
 		APIKeys:  func() []string { return []string{key} },
 	})
 	if err != nil {
-		return in, fmt.Errorf("start service: %w", err)
+		return fmt.Errorf("start service: %w", err)
 	}
 	in.API = sim.NewUnixAPI(socket, key)
 
 	if eventsErr := in.Events.start(runCtx, in.API); eventsErr != nil {
-		return in, eventsErr
+		return eventsErr
 	}
-	if !opts.NoWaitReaders {
+	if in.waitReader {
 		if waitErr := in.WaitReaders(ctx, in.readers...); waitErr != nil {
-			return in, waitErr
+			return waitErr
 		}
 	}
-	if opts.Index {
-		if _, err = in.API.Index(ctx, nil); err != nil {
-			return in, fmt.Errorf("index: %w", err)
-		}
+	return nil
+}
+
+// WaitRestartRequested waits for the service to stop on its own asking to be
+// started again, as it does after a restore, and reports whether it asked.
+func (in *Instance) WaitRestartRequested(ctx context.Context) (bool, error) {
+	if in.result == nil {
+		return false, errors.New("the service is not running")
 	}
-	return in, nil
+	select {
+	case <-in.result.Done:
+		return in.result.RestartRequested(), nil
+	case <-ctx.Done():
+		return false, fmt.Errorf("wait for the service to stop: %w", ctx.Err())
+	}
+}
+
+// Restart stops the service if it is still running and starts it again on
+// the same root, readers and fakes, the way a platform's launcher re-executes
+// Core after it asks for a restart. Everything on disk is kept, config.toml
+// and both databases included. API, Control, Config, Platform and Events are
+// replaced, so a caller must read them from the instance again.
+func (in *Instance) Restart(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, StartTimeout)
+	defer cancel()
+	if err := in.stopService(); err != nil {
+		return err
+	}
+	in.Events = newEventLog()
+	return in.boot(ctx, nil)
+}
+
+// stopService stops the running service and everything bound to its run.
+func (in *Instance) stopService() error {
+	var errs []error
+	if in.result != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		errs = append(errs, in.result.StopContext(ctx))
+		cancel()
+		select {
+		case <-in.result.Done:
+		case <-time.After(30 * time.Second):
+			errs = append(errs, errors.New("service did not stop"))
+		}
+		in.result = nil
+	}
+	if in.cancel != nil {
+		in.cancel()
+		in.cancel = nil
+	}
+	if in.Events != nil {
+		in.Events.waitDone()
+	}
+	if in.Platform != nil {
+		_ = in.Platform.Stop()
+	}
+	return errors.Join(errs...)
 }
 
 // WaitReaders waits until Core has opened each named sim reader and lists it
@@ -324,26 +401,7 @@ func (in *Instance) Reader(name string) (*simreader.Device, error) {
 // started and removes a temporary root. It is safe to call more than once.
 func (in *Instance) Close() error {
 	in.closeOnce.Do(func() {
-		var errs []error
-		if in.result != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			errs = append(errs, in.result.StopContext(ctx))
-			cancel()
-			select {
-			case <-in.result.Done:
-			case <-time.After(30 * time.Second):
-				errs = append(errs, errors.New("service did not stop"))
-			}
-		}
-		if in.cancel != nil {
-			in.cancel()
-		}
-		if in.Events != nil {
-			in.Events.waitDone()
-		}
-		if in.Platform != nil {
-			_ = in.Platform.Stop()
-		}
+		errs := []error{in.stopService()}
 		if in.Fakes != nil {
 			errs = append(errs, in.Fakes.Close())
 		}

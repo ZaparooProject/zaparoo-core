@@ -120,6 +120,7 @@ func startLibrarySyncScheduler(
 		},
 		Notifications: st.Notifications,
 		DeckCovers:    decks.NewCovers(pl),
+		Gate:          st.AcquireLibrarySyncPass,
 	})
 	requests := make(chan struct{}, 1)
 	stateRequests := make(chan struct{}, 1)
@@ -207,6 +208,9 @@ type libraryStateRunner interface {
 	SyncDecks(ctx context.Context) (librarysync.DecksResult, error)
 	PullDecksIfStale(ctx context.Context) error
 	HintNeedsPull(kind string, revision int64) bool
+	// RestorePending reports a restored backup still to be settled with the
+	// account.
+	RestorePending() bool
 }
 
 // passError reports the outcome of one pass over both halves. A real failure
@@ -218,6 +222,8 @@ func passError(stateErr, decksErr error) error {
 	case stateErr != nil && !librarysync.IsIdleError(stateErr):
 		return stateErr
 	case decksErr != nil && !librarysync.IsIdleError(decksErr):
+		return decksErr
+	case librarysync.IsDeferredError(decksErr) && !librarysync.IsDeferredError(stateErr):
 		return decksErr
 	case stateErr != nil:
 		return stateErr
@@ -243,7 +249,14 @@ func libraryStateLoop(
 	pipeConnected func() bool,
 	timings *libraryStateTimings,
 ) {
-	startup := time.NewTimer(timings.startup)
+	startupDelay := timings.startup
+	if runner.RestorePending() {
+		// The service has just restarted after a restore. Until this pass
+		// runs the device shows the backup's library whichever side was
+		// chosen, and the user is watching for the result.
+		startupDelay = timings.debounce
+	}
+	startup := time.NewTimer(startupDelay)
 	defer startup.Stop()
 	ticker := time.NewTicker(timings.check)
 	defer ticker.Stop()
@@ -261,7 +274,7 @@ func libraryStateLoop(
 		err := passError(stateErr, decksErr)
 		switch {
 		case ctx.Err() != nil:
-		case errors.Is(err, librarysync.ErrNotSettled):
+		case librarysync.IsDeferredError(err):
 			// The media database is being written, so the pass deferred.
 			// Nothing synced, so recording a success would hold the device
 			// back for the whole interval once the index finishes, edit or

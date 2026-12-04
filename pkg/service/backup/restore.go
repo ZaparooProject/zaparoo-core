@@ -155,36 +155,6 @@ func (m *Manager) beginRestoreGate(ctx context.Context) (func(bool), error) {
 	return finish, nil
 }
 
-// notifyRestoreLibrarySync explains why part of a restore will not stay as the
-// backup left it.
-//
-// Favorites, likes, play later and decks are owned by the linked account once
-// Library sync is on. A restore puts the backup's copy back, and then the next
-// sync pass pulls the account's newer copy down over it, because restoring also
-// rolls this device's sync bookkeeping back to the backup's revisions. The
-// account is the right winner - the alternative would push an old copy out to
-// every other device, and could bring back a deck deleted somewhere else - but
-// without saying so the user watches their restored favorites reappear and then
-// silently revert a minute later.
-func (m *Manager) notifyRestoreLibrarySync() {
-	if m.inbox == nil || !m.cfg.LibrarySyncEnabled() {
-		return
-	}
-	if addErr := m.inbox.Add(
-		"Favorites and decks will come back from your account",
-		inboxservice.WithBody(
-			"This device restored everything in the backup, but favorites, likes, play later "+
-				"and decks are kept in sync with your Zaparoo account. Those will shortly be "+
-				"replaced by whatever your account currently holds, which may not match the "+
-				"backup. Everything else in the backup is restored as it was.",
-		),
-		inboxservice.WithSeverity(inboxservice.SeverityInfo),
-		inboxservice.WithCategory(inboxservice.CategoryRestoreLibrarySyncAuthoritative),
-	); addErr != nil {
-		log.Warn().Err(addErr).Msg("failed to add restore library sync inbox message")
-	}
-}
-
 // notifyRestoreCompletedDetached tells the user a restore finished when the
 // client that asked for it had already stopped listening. A restore no longer
 // dies with its caller, so a slow one now succeeds behind a request that
@@ -660,6 +630,10 @@ func (m *Manager) restoreUserDBPayload(
 	if err != nil {
 		return fmt.Errorf("snapshotting paired clients before restore: %w", err)
 	}
+	librarySync, err := m.snapshotLibrarySync()
+	if err != nil {
+		return fmt.Errorf("snapshotting library sync bookkeeping before restore: %w", err)
+	}
 	payload, err := openPayload(*file)
 	if err != nil {
 		return err
@@ -684,6 +658,9 @@ func (m *Manager) restoreUserDBPayload(
 	// pre-restore copy (clients included).
 	if err = m.database.UserDB.ReplaceAllClients(clients); err != nil {
 		return fmt.Errorf("preserving paired clients after restore: %w", err)
+	}
+	if err = m.carryLibrarySync(librarySync); err != nil {
+		return fmt.Errorf("preserving library sync bookkeeping after restore: %w", err)
 	}
 	return nil
 }

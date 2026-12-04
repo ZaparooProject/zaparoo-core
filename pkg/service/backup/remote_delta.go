@@ -68,6 +68,8 @@ const (
 //nolint:tagliatelle,govet // Remote API contract uses snake_case JSON fields.
 type remoteDeltaRequest struct {
 	CoreVersion          *string                          `json:"core_version,omitempty"`
+	LibraryStateSince    *int64                           `json:"library_state_since,omitempty"`
+	LibraryDecksSince    *int64                           `json:"library_decks_since,omitempty"`
 	Upsert               map[string][]remoteManifestEntry `json:"upsert"`
 	Remove               map[string][]string              `json:"remove"`
 	BaseManifestRootHash string                           `json:"base_manifest_root_hash"`
@@ -330,6 +332,7 @@ func (m *Manager) commitRemoteDelta(
 	files []FileRef,
 	base *remoteDeltaState,
 	warnings []models.BackupWarning,
+	position *LibrarySyncPosition,
 ) (result RemoteRunInfo, done bool, err error) {
 	changes, ok := diffRemoteIndex(base.Files, files)
 	if !ok || changes.count > remoteDeltaMaxChanges {
@@ -378,7 +381,7 @@ func (m *Manager) commitRemoteDelta(
 			return RemoteRunInfo{}, false, nil
 		}
 		committed, accepted, commitErr := m.sendRemoteDelta(
-			ctx, client, backupType, files, base, &changes, schemaVersion,
+			ctx, client, backupType, files, base, &changes, schemaVersion, position,
 		)
 		if commitErr != nil || !accepted {
 			return RemoteRunInfo{}, false, commitErr
@@ -417,6 +420,7 @@ func (m *Manager) sendRemoteDelta(
 	base *remoteDeltaState,
 	changes *remoteDeltaChanges,
 	schemaVersion int,
+	position *LibrarySyncPosition,
 ) (backup remoteBackupResponse, accepted bool, err error) {
 	request := remoteDeltaRequest{
 		BaseManifestRootHash: base.ManifestRootHash,
@@ -426,6 +430,7 @@ func (m *Manager) sendRemoteDelta(
 		Upsert:               changes.upsert,
 		Remove:               changes.remove,
 	}
+	request.LibraryStateSince, request.LibraryDecksSince = remoteLibrarySyncPosition(client, position)
 	body, err := json.Marshal(&request)
 	if err != nil {
 		return remoteBackupResponse{}, false, fmt.Errorf("encoding remote backup delta: %w", err)

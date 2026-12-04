@@ -82,6 +82,68 @@ func TestRestoreGateWaitsOutAnInFlightRequest(t *testing.T) {
 	require.NoError(t, <-accessErr)
 }
 
+// TestRestoreGateStopsALibrarySyncPass covers the reason a pass holds the
+// gate at all: it carries sync bookkeeping read from one user database, and a
+// restore swaps that database underneath it. A pass can run for minutes, far
+// longer than a restore waits, so the restore stops it rather than waiting.
+func TestRestoreGateStopsALibrarySyncPass(t *testing.T) {
+	t.Parallel()
+	st, _ := NewState(nil, "test-boot")
+	defer st.StopService()
+
+	// The pass runs on its own goroutine, as it does in the service.
+	started := make(chan error, 1)
+	stopped := make(chan struct{})
+	go func() {
+		passCtx, leave, passErr := st.AcquireLibrarySyncPass(t.Context())
+		started <- passErr
+		if passErr != nil {
+			return
+		}
+		<-passCtx.Done()
+		leave()
+		close(stopped)
+	}()
+	require.NoError(t, <-started)
+
+	finish, err := st.BeginRestoreGate(t.Context())
+	require.NoError(t, err, "a pass in flight must not refuse the restore")
+	<-stopped
+
+	// A pass never starts on the goroutine that holds the restore gate.
+	tryPass := func() error {
+		result := make(chan error, 1)
+		go func() {
+			_, leave, passErr := st.AcquireLibrarySyncPass(t.Context())
+			if passErr == nil {
+				leave()
+			}
+			result <- passErr
+		}()
+		return <-result
+	}
+	require.ErrorIs(t, tryPass(), ErrRestoreInProgress, "no pass starts while the database is being swapped")
+
+	finish(true)
+	require.ErrorIs(t, tryPass(), ErrRestoreRestartRequired, "nor before the service has restarted on the new one")
+}
+
+func TestLibrarySyncPassesResumeAfterAFailedRestore(t *testing.T) {
+	t.Parallel()
+	st, _ := NewState(nil, "test-boot")
+	defer st.StopService()
+
+	finish, err := st.BeginRestoreGate(t.Context())
+	require.NoError(t, err)
+	finish(false)
+
+	passCtx, leave, err := st.AcquireLibrarySyncPass(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, passCtx.Err())
+	leave()
+	require.ErrorIs(t, passCtx.Err(), context.Canceled)
+}
+
 // TestRestoreGateReportsRestartSeparately keeps the two refusals distinct: a
 // restore that has already run and is waiting for a restart is a different
 // condition from losing the gate, and the client message depends on which.

@@ -186,6 +186,7 @@ const (
 	MethodSettingsBackupStatus        = "settings.backup.status"
 	MethodSettingsBackupRemoteRun     = "settings.backup.remote.run"
 	MethodSettingsBackupRemoteList    = "settings.backup.remote.list"
+	MethodSettingsBackupRemoteInspect = "settings.backup.remote.inspect"
 	MethodSettingsBackupRemoteRestore = "settings.backup.remote.restore"
 	MethodPlaytimeLimits              = "settings.playtime.limits"
 	MethodPlaytimeLimitsUpdate        = "settings.playtime.limits.update"

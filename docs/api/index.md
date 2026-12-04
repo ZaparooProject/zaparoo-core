@@ -404,6 +404,7 @@ Methods execute actions and return data from Core. See [API Methods](./methods) 
 | settings.backup.status          | Return local and remote backup status.                                                | All clients |
 | settings.backup.remote.run      | Create remote device backup.                                                          | Local/admin |
 | settings.backup.remote.list     | List remote device backups.                                                           | Local/admin |
+| settings.backup.remote.inspect  | Inspect remote device backup.                                                         | Local/admin |
 | settings.backup.remote.restore  | Restore remote device backup.                                                         | Local/admin |
 | settings.playtime.limits        | Return playtime limit configuration.                                                  | All clients |
 | settings.playtime.limits.update | Update playtime limits.                                                               | `settings.write` |

@@ -72,7 +72,7 @@ type State struct {
 	lastLaunchAt           time.Time
 	platform               platforms.Platform
 	ctx                    context.Context
-	uiEvents               *uievents.Service
+	librarySyncPasses      map[uint64]context.CancelFunc
 	Notifications          chan<- models.Notification
 	activeMedia            *models.ActiveMedia
 	backgroundMedia        *models.ActiveMedia
@@ -89,7 +89,6 @@ type State struct {
 	playlistObserver       func(slot string, pls *playlists.Playlist)
 	playlistRequester      func(ctx context.Context, pls *playlists.Playlist) error
 	beforeExitHook         func()
-	launchModifiers        []LaunchModifier
 	readerTokens           map[string]tokens.Token
 	tokenRedactor          TokenRedactor
 	pendingWrite           *PendingWrite
@@ -99,14 +98,16 @@ type State struct {
 	readerWrites           map[string]*readerWriteState
 	softwareToken          *tokens.Token
 	readers                map[string]readers.Reader
+	readerConnectErrors    map[string]string
+	uiEvents               *uievents.Service
 	remoteStatus           RemoteStatus
 	earlyStop              earlyStop
 	bootUUID               string
+	launchModifiers        []LaunchModifier
 	mediaObservers         []MediaObserver
 	scanClaims             []*ScanClaim
-	readerConnectErrors    map[string]string
 	stopIntent             mediaStopIntent
-	stopIntentTTL          time.Duration
+	librarySyncPassSeq     uint64
 	earlyStopWindow        time.Duration
 	activeMediaReadyGen    uint64
 	// neverStartedGen is the generation ExitNeverStartedMedia cleared, so its
@@ -120,6 +121,8 @@ type State struct {
 	// primaryLaunches counts primary media launches in progress. While one
 	// runs, stopping the media it replaces must not resume paused music.
 	primaryLaunches       int
+	librarySyncHeld       int
+	stopIntentTTL         time.Duration
 	activeMediaPublishMu  syncutil.RWMutex
 	remoteStatusMu        syncutil.RWMutex
 	mediaRestoreMu        syncutil.RWMutex
@@ -1096,10 +1099,69 @@ func acquireExclusiveGate(ctx context.Context, gate *syncutil.RWMutex) (func(), 
 	}
 }
 
+// AcquireLibrarySyncPass admits one Library sync pass. A pass reads and
+// writes sync bookkeeping in the user database, which a restore replaces
+// underneath it, so a pass holds the restore gate for as long as it runs and
+// none starts while a restore runs or its restart is pending. The returned
+// context is canceled when a restore begins: a pass can spend minutes on the
+// network, far longer than a restore waits for the gate.
+func (s *State) AcquireLibrarySyncPass(ctx context.Context) (context.Context, func(), error) {
+	s.mu.Lock()
+	if s.librarySyncHeld > 0 {
+		s.mu.Unlock()
+		return nil, nil, ErrRestoreInProgress
+	}
+	s.mu.Unlock()
+	releaseRestore, err := s.TryAcquireRestoreAccess()
+	if err != nil {
+		return nil, nil, err
+	}
+	passCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	if s.librarySyncHeld > 0 {
+		s.mu.Unlock()
+		cancel()
+		releaseRestore()
+		return nil, nil, ErrRestoreInProgress
+	}
+	if s.librarySyncPasses == nil {
+		s.librarySyncPasses = make(map[uint64]context.CancelFunc)
+	}
+	s.librarySyncPassSeq++
+	id := s.librarySyncPassSeq
+	s.librarySyncPasses[id] = cancel
+	s.mu.Unlock()
+	return passCtx, func() {
+		s.mu.Lock()
+		delete(s.librarySyncPasses, id)
+		s.mu.Unlock()
+		cancel()
+		releaseRestore()
+	}, nil
+}
+
+// holdLibrarySync stops Library sync passes in flight and keeps new ones
+// from starting until the returned function runs.
+func (s *State) holdLibrarySync() func() {
+	s.mu.Lock()
+	s.librarySyncHeld++
+	for _, cancel := range s.librarySyncPasses {
+		cancel()
+	}
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		s.librarySyncHeld--
+		s.mu.Unlock()
+	}
+}
+
 func (s *State) BeginRestoreGate(ctx context.Context) (func(bool), error) {
 	waitCtx, cancel := context.WithTimeout(ctx, restoreGateWait)
 	defer cancel()
 
+	releaseLibrarySync := s.holdLibrarySync()
+	defer releaseLibrarySync()
 	release, err := acquireExclusiveGate(waitCtx, &s.mediaRestoreMu)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

@@ -44,6 +44,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/decks"
 	inboxservice "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
 	"github.com/rs/zerolog/log"
 )
@@ -91,20 +92,19 @@ const (
 type sourceOpener func(context.Context, *FileRef) (io.ReadCloser, error)
 
 type Manager struct {
-	refusedSessions *RefusedSessions
-	cfg             *config.Instance
-	pl              platforms.Platform
-	database        *database.Database
-	inbox           *inboxservice.Service
-	coordinator     *Coordinator
-	activeMedia     func() *models.ActiveMedia
-	restoreGate     func(context.Context) (func(bool), error)
-	directorySync   func(string) error
-	sourceOpener    sourceOpener
-	pauser          *syncutil.Pauser
-	// rateLimitWaits overrides the 429 retry wait bounds; nil uses the
-	// defaults. Set only by tests to avoid multi-second waits.
-	rateLimitWaits *rateLimitWaits
+	pl                 platforms.Platform
+	activeMedia        func() *models.ActiveMedia
+	cfg                *config.Instance
+	database           *database.Database
+	inbox              *inboxservice.Service
+	coordinator        *Coordinator
+	refusedSessions    *RefusedSessions
+	restoreGate        func(context.Context) (func(bool), error)
+	directorySync      func(string) error
+	sourceOpener       sourceOpener
+	pauser             *syncutil.Pauser
+	rateLimitWaits     *rateLimitWaits
+	libraryRestoreMode string
 }
 
 type sourceIdentity struct {
@@ -127,13 +127,17 @@ type FileRef struct {
 }
 
 type Manifest struct {
-	CreatedAt   time.Time                              `json:"createdAt"`
-	Categories  map[string]models.BackupCategoryStatus `json:"categories"`
-	Warnings    []models.BackupWarning                 `json:"warnings,omitempty"`
-	Platform    string                                 `json:"platform"`
-	CoreVersion string                                 `json:"coreVersion"`
-	Files       []FileRef                              `json:"files"`
-	Version     int                                    `json:"version"`
+	CreatedAt  time.Time                              `json:"createdAt"`
+	Categories map[string]models.BackupCategoryStatus `json:"categories"`
+	Warnings   []models.BackupWarning                 `json:"warnings,omitempty"`
+	// LibrarySync is how far the device had read the account's library
+	// when the backup was taken. Absent when it was not syncing, and in
+	// backups from a Core that did not record it.
+	LibrarySync *LibrarySyncPosition `json:"librarySync,omitempty"`
+	Platform    string               `json:"platform"`
+	CoreVersion string               `json:"coreVersion"`
+	Files       []FileRef            `json:"files"`
+	Version     int                  `json:"version"`
 }
 
 type ListInfo struct {
@@ -144,20 +148,25 @@ type ListInfo struct {
 }
 
 type Info struct {
-	CreatedAt  time.Time                              `json:"createdAt"`
-	Categories map[string]models.BackupCategoryStatus `json:"categories,omitempty"`
-	Name       string                                 `json:"name"`
-	Path       string                                 `json:"path,omitempty"`
-	Status     string                                 `json:"status"`
-	Integrity  string                                 `json:"integrity"`
-	Error      string                                 `json:"error,omitempty"`
-	Warnings   []models.BackupWarning                 `json:"warnings,omitempty"`
-	Size       int64                                  `json:"size"`
+	CreatedAt   time.Time                              `json:"createdAt"`
+	Categories  map[string]models.BackupCategoryStatus `json:"categories,omitempty"`
+	LibrarySync *LibrarySyncPreview                    `json:"librarySync,omitempty"`
+	syncedTo    *LibrarySyncPosition
+	Name        string                 `json:"name"`
+	Path        string                 `json:"path,omitempty"`
+	Status      string                 `json:"status"`
+	Integrity   string                 `json:"integrity"`
+	Error       string                 `json:"error,omitempty"`
+	Warnings    []models.BackupWarning `json:"warnings,omitempty"`
+	Size        int64                  `json:"size"`
 }
 
 type RestoreInfo struct {
 	PreRestoreBackup *Info `json:"preRestoreBackup,omitempty"`
-	RestoredFrom     Info  `json:"restoredFrom"`
+	// LibrarySync is the side account-owned library data settles in favor
+	// of, so a client can tell its choice was understood.
+	LibrarySync  string `json:"librarySync"`
+	RestoredFrom Info   `json:"restoredFrom"`
 }
 
 type zipReadResult struct {
@@ -177,9 +186,12 @@ type stagedLocalArchive struct {
 }
 
 type fileCollection struct {
-	Cleanup  func() error
-	Files    []FileRef
-	Warnings []models.BackupWarning
+	Cleanup func() error
+	// LibrarySync is the library position read just before the user
+	// database was captured.
+	LibrarySync *LibrarySyncPosition
+	Files       []FileRef
+	Warnings    []models.BackupWarning
 }
 
 type statusFile struct {
@@ -363,6 +375,7 @@ func (m *Manager) createBackup(ctx context.Context, preRestore bool) (result Inf
 	finalPath := filepath.Join(backupDir, name)
 	tmpPath := finalPath + ".tmp"
 	manifest := m.newManifest(now, files, collection.Warnings)
+	manifest.LibrarySync = collection.LibrarySync
 	// Self-check against the restore-side policy before writing anything:
 	// a backup the validator would reject is unusable, and failing here
 	// surfaces collector/validator drift at create time instead of leaving
@@ -543,9 +556,10 @@ func (m *Manager) Restore(ctx context.Context, name string) (RestoreInfo, error)
 		log.Warn().Err(finishErr).Msg("committed restore profile cleanup deferred until restart")
 	}
 	restoreSucceeded = true
-	m.notifyRestoreLibrarySync()
 	m.notifyRestoreCompletedDetached(requestCtx)
-	return RestoreInfo{PreRestoreBackup: &pre, RestoredFrom: staged.result.Info}, nil
+	return RestoreInfo{
+		PreRestoreBackup: &pre, RestoredFrom: staged.result.Info, LibrarySync: m.LibraryRestoreMode(),
+	}, nil
 }
 
 func (m *Manager) Status() models.BackupStatusResponse {
@@ -808,6 +822,11 @@ func (m *Manager) collectFiles(ctx context.Context, reason, scope string) (fileC
 	if m.database == nil || m.database.UserDB == nil {
 		return fileCollection{}, errors.Join(errors.New("database is not available"), platformCleanup())
 	}
+	// Read before the capture: a sync pass running alongside can only move
+	// the position on, and a position behind the captured database merely
+	// counts a change twice in a preview, where one ahead of it would hide
+	// a change the backup does not hold.
+	position := m.librarySyncPosition()
 	userBackup, cleanup, err := m.database.UserDB.BackupForTransfer(ctx, reason)
 	if err != nil {
 		return fileCollection{}, errors.Join(
@@ -857,7 +876,9 @@ func (m *Manager) collectFiles(ctx context.Context, reason, scope string) (fileC
 	if collector.err != nil {
 		return fileCollection{}, errors.Join(collector.err, cleanupAll())
 	}
-	return fileCollection{Files: collector.files, Warnings: collector.warnings, Cleanup: cleanupAll}, nil
+	return fileCollection{
+		Files: collector.files, Warnings: collector.warnings, Cleanup: cleanupAll, LibrarySync: position,
+	}, nil
 }
 
 // zaparooBackupDefinitions describes which Zaparoo-owned files backups
@@ -915,6 +936,18 @@ func zaparooBackupDefinitions(configDir, dataDir string) []platforms.BackupDefin
 			Category:     CategoryZaparoo,
 			NonRecursive: true,
 			Include:      []platforms.BackupPattern{{Glob: "*.bin"}},
+		},
+		{
+			// Deck covers set on this device. The linked account keeps its
+			// own copy only while the deck exists there, so the file is the
+			// one way a deck restored after being deleted gets its image back.
+			SourceRoot:   filepath.Join(dataDir, decks.CoversDir()),
+			RestoreRoot:  decks.CoversDir(),
+			Category:     CategoryZaparoo,
+			NonRecursive: true,
+			Include: []platforms.BackupPattern{
+				{Glob: "*.jpg"}, {Glob: "*.png"}, {Glob: "*.gif"}, {Glob: "*.webp"},
+			},
 		},
 	}
 }
@@ -1033,7 +1066,8 @@ func (m *Manager) preserveRestoreConfig(
 		if err != nil {
 			return nil, nil, err
 		}
-		data, err = config.PreserveRestoreOverrides(data, m.cfg.DeviceID(), m.cfg.EncryptionEnabled())
+		data, err = config.PreserveRestoreOverrides(
+			data, m.cfg.DeviceID(), m.cfg.EncryptionEnabled(), m.cfg.LibrarySyncEnabled())
 		if err != nil {
 			return nil, nil, fmt.Errorf("preparing restored Core config: %w", err)
 		}
@@ -1503,6 +1537,7 @@ func infoFromManifest(zipPath string, manifest *Manifest) (Info, error) {
 		Integrity:  IntegrityValid,
 		Categories: manifest.Categories,
 		Warnings:   manifest.Warnings,
+		syncedTo:   manifest.LibrarySync,
 	}, nil
 }
 

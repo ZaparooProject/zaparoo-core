@@ -88,6 +88,8 @@ func newBackupTestEnv(t *testing.T) requests.RequestEnv {
 	}, nil)
 	mockUserDB.On("ListClients").Return([]database.Client{}, nil).Maybe()
 	mockUserDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
+	mockUserDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
+	mockUserDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 	mockPlatform := mocks.NewMockPlatform()
 	mockPlatform.On("ID").Return("mock-platform")
 	mockPlatform.On("Settings").Return(platforms.Settings{
@@ -287,6 +289,113 @@ func TestHandleBackupRestore_MissingName(t *testing.T) {
 
 	_, err = HandleBackupRestore(env)
 	require.Error(t, err)
+}
+
+func TestHandleBackupRestore_ReportsTheLibrarySyncSideApplied(t *testing.T) {
+	tests := []struct {
+		name   string
+		params map[string]string
+		want   string
+	}{
+		{name: "a client that does not send it gets the account", params: map[string]string{}, want: "account"},
+		{name: "account", params: map[string]string{"librarySync": "account"}, want: "account"},
+		{name: "backup", params: map[string]string{"librarySync": "backup"}, want: "backup"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newBackupTestEnv(t)
+			created, err := HandleBackup(env)
+			require.NoError(t, err)
+			backupInfo, ok := created.(backupsvc.Info)
+			require.True(t, ok)
+			tt.params["name"] = backupInfo.Name
+			params, err := json.Marshal(tt.params)
+			require.NoError(t, err)
+			env.Params = params
+
+			result, err := HandleBackupRestore(env)
+			require.NoError(t, err)
+			info, ok := result.(backupsvc.RestoreInfo)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, info.LibrarySync)
+			encoded, err := json.Marshal(info)
+			require.NoError(t, err)
+			assert.Contains(t, string(encoded), `"librarySync":"`+tt.want+`"`,
+				"a client learns from the response whether this Core understood its choice")
+		})
+	}
+}
+
+func TestHandleBackupRestore_RefusesAnUnknownLibrarySyncSide(t *testing.T) {
+	env := newBackupTestEnv(t)
+	created, err := HandleBackup(env)
+	require.NoError(t, err)
+	backupInfo, ok := created.(backupsvc.Info)
+	require.True(t, ok)
+	params, err := json.Marshal(map[string]string{"name": backupInfo.Name, "librarySync": "merge"})
+	require.NoError(t, err)
+	env.Params = params
+	mediaUserData := &recordingMediaUserDataReconciler{}
+	env.Database.MediaUserData = mediaUserData
+
+	_, err = HandleBackupRestore(env)
+	require.Error(t, err)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+	assert.Zero(t, mediaUserData.queued.Load(), "nothing is restored under a choice Core did not understand")
+}
+
+func TestHandleBackupRemoteRestore_RefusesAnUnknownLibrarySyncSide(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{"id":"backup-1","librarySync":"both"}`)
+
+	_, err := HandleBackupRemoteRestore(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+}
+
+func TestHandleBackupInspect_SaysWhyThereIsNoLibraryPreview(t *testing.T) {
+	env := newBackupTestEnv(t)
+	created, err := HandleBackup(env)
+	require.NoError(t, err)
+	backupInfo, ok := created.(backupsvc.Info)
+	require.True(t, ok)
+	params, err := json.Marshal(map[string]string{"name": backupInfo.Name})
+	require.NoError(t, err)
+	env.Params = params
+
+	result, err := HandleBackupInspect(env)
+	require.NoError(t, err)
+	info, ok := result.(backupsvc.Info)
+	require.True(t, ok)
+	require.NotNil(t, info.LibrarySync)
+	assert.False(t, info.LibrarySync.Available)
+	assert.Equal(t, backupsvc.PreviewReasonSyncOff, info.LibrarySync.Reason)
+}
+
+func TestHandleBackupRemoteInspect_MissingID(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{}`)
+
+	_, err := HandleBackupRemoteInspect(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+}
+
+func TestHandleBackupRemoteInspect_NotLinked(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{"id":"backup-1"}`)
+
+	_, err := HandleBackupRemoteInspect(env)
+	require.Error(t, err, "a device with no account has no remote backup to inspect")
+
+	env.Params = json.RawMessage(`{`)
+	_, err = HandleBackupRemoteInspect(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
 }
 
 func TestHandleBackupStatus_AllowsNonLocal(t *testing.T) {

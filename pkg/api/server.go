@@ -509,6 +509,7 @@ func NewMethodMap() *MethodMap {
 		models.MethodSettingsBackupStatus:        methods.HandleBackupStatus,
 		models.MethodSettingsBackupRemoteRun:     methods.HandleBackupRemoteRun,
 		models.MethodSettingsBackupRemoteList:    methods.HandleBackupRemoteList,
+		models.MethodSettingsBackupRemoteInspect: methods.HandleBackupRemoteInspect,
 		models.MethodSettingsBackupRemoteRestore: methods.HandleBackupRemoteRestore,
 		models.MethodPlaytimeLimits:              methods.HandlePlaytimeLimits,
 		models.MethodPlaytimeLimitsUpdate:        methods.HandlePlaytimeLimitsUpdate,

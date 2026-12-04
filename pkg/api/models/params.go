@@ -159,7 +159,21 @@ type BackupNameParams struct {
 	Name string `json:"name" validate:"required"`
 }
 
+// BackupRestoreParams names a local backup to restore and which side keeps
+// account-owned library data where the backup and the linked account differ.
+type BackupRestoreParams struct {
+	Name string `json:"name" validate:"required"`
+	// LibrarySync is "account" (the default) or "backup".
+	LibrarySync string `json:"librarySync,omitempty"`
+}
+
 type BackupRemoteRestoreParams struct {
+	ID string `json:"id" validate:"required"`
+	// LibrarySync is "account" (the default) or "backup".
+	LibrarySync string `json:"librarySync,omitempty"`
+}
+
+type BackupRemoteInspectParams struct {
 	ID string `json:"id" validate:"required"`
 }
 

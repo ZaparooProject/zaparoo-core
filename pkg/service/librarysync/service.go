@@ -47,7 +47,7 @@ const (
 	// DeviceStateKeyEnabledSeen records the Library sync setting the last
 	// pass acted on, so turning it off is noticed even across a restart or a
 	// hand-edited config file.
-	DeviceStateKeyEnabledSeen = "library_sync_enabled_seen"
+	DeviceStateKeyEnabledSeen = database.DeviceStateKeyLibrarySyncEnabledSeen
 	// DeviceStateKeyInventoryDeletePending records that the account still
 	// holds this device's inventory after Library sync was turned off.
 	DeviceStateKeyInventoryDeletePending = "library_inventory_delete_pending"
@@ -59,6 +59,12 @@ var (
 	// ErrNotSettled reports a pass deferred because the media database is
 	// being indexed or optimized.
 	ErrNotSettled = errors.New("media database is not settled")
+	// ErrRestoreUnsettled reports a pass that waited because the other half
+	// of a restored library is still to be settled with the account.
+	ErrRestoreUnsettled = errors.New("a restored library is still being settled")
+	// ErrRestoring reports a pass skipped because a backup restore is
+	// replacing the user database, or has and the service is yet to restart.
+	ErrRestoring = errors.New("a backup restore is in progress")
 )
 
 // IsIdleError reports an error that means there is nothing to do right now
@@ -66,7 +72,8 @@ var (
 // database is busy or between connections. None of these deserve the failure
 // backoff, because waiting for the next pass is the whole remedy.
 func IsIdleError(err error) bool {
-	return errors.Is(err, ErrDisabled) || errors.Is(err, ErrNotSettled) ||
+	return errors.Is(err, ErrDisabled) || errors.Is(err, ErrNotSettled) || errors.Is(err, ErrRestoring) ||
+		errors.Is(err, ErrRestoreUnsettled) ||
 		errors.Is(err, mediadb.ErrTransactionActive) || errors.Is(err, mediadb.ErrNullSQL) ||
 		backup.IsRemoteUnlinkedError(err)
 }
@@ -76,33 +83,24 @@ type ClientFactory func(baseURL string) (*backup.OnlineClient, error)
 
 // Options configures a Service.
 type Options struct {
-	Config    *config.Instance
-	DB        *database.Database
-	NewClient ClientFactory
-	Inbox     *inbox.Service
-	Pauser    *syncutil.Pauser
-	// SendHeartbeat reports the device's capabilities, including whether
-	// Library sync is on, after the setting changes. Optional.
+	Now           func() time.Time
+	DB            *database.Database
+	NewClient     ClientFactory
+	Inbox         *inbox.Service
+	Pauser        *syncutil.Pauser
 	SendHeartbeat func(context.Context) error
-	// Now returns the current time. Optional.
-	Now func() time.Time
-	// Launchers returns the launchers of a system, used to pick the copy a
-	// launch would start when a pulled flag needs a home. Optional.
-	Launchers func(systemID string) []platforms.Launcher
-	// FetchDeck fetches the playlist a deck's link serves, for keeping a
-	// deck the account saved. Optional; without it saved decks are only
-	// removed, never added.
-	FetchDeck DeckFetcher
-	// Notifications receives decks.changed when a sync pass changes a deck.
-	// Optional.
+	Config        *config.Instance
+	Launchers     func(systemID string) []platforms.Launcher
+	FetchDeck     DeckFetcher
 	Notifications chan<- models.Notification
-	// DeckCovers holds deck cover images, which a deck pass sends to the
-	// account. Optional; without it cover changes stay on the device.
-	DeckCovers *decks.Covers
-	// ResolvePace is the least time between resolve requests. Zero uses
-	// the default.
-	ResolvePace time.Duration
+	DeckCovers    *decks.Covers
+	Gate          PassGate
+	ResolvePace   time.Duration
 }
+
+// PassGate admits one Library sync pass, returning the context it runs under
+// and the function that ends it.
+type PassGate func(ctx context.Context) (context.Context, func(), error)
 
 // Service runs Library sync passes.
 type Service struct {
@@ -117,12 +115,14 @@ type Service struct {
 	fetchDeck     DeckFetcher
 	deckCovers    *decks.Covers
 	notifications chan<- models.Notification
+	gate          PassGate
 	deckSem       chan struct{}
 	savedSem      chan struct{}
 	resolvePace   time.Duration
 	lastDeckPull  atomic.Int64
 	inventoryMu   syncutil.Mutex
 	stateMu       syncutil.Mutex
+	restoreMu     syncutil.Mutex
 }
 
 // New returns a Service.
@@ -140,6 +140,7 @@ func New(opts *Options) *Service {
 		fetchDeck:     opts.FetchDeck,
 		deckCovers:    opts.DeckCovers,
 		notifications: opts.Notifications,
+		gate:          opts.Gate,
 		deckSem:       make(chan struct{}, 1),
 		savedSem:      make(chan struct{}, 1),
 	}
@@ -150,6 +151,20 @@ func New(opts *Options) *Service {
 		s.resolvePace = defaultResolvePace
 	}
 	return s
+}
+
+// enter admits a pass through the restore gate. Every pass that touches the
+// user database goes through it, so none reads bookkeeping from one database
+// and writes it into the one a restore swapped in.
+func (s *Service) enter(ctx context.Context) (context.Context, func(), error) {
+	if s.gate == nil {
+		return ctx, func() {}, nil
+	}
+	passCtx, leave, err := s.gate(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrRestoring, err)
+	}
+	return passCtx, leave, nil
 }
 
 // Enabled reports whether the user has Library sync turned on, so a caller
@@ -194,6 +209,16 @@ func (s *Service) HintNeedsPull(kind string, revision int64) bool {
 	return revision <= 0 || revision > since
 }
 
+// IsDeferredError reports a pass that stepped aside because the media
+// database was busy: being indexed, optimized or scraped, held by another
+// writer, or between connections. Whatever the pass was asked to carry is
+// still waiting, so it has to be asked again soon rather than counted as done.
+func IsDeferredError(err error) bool {
+	return errors.Is(err, ErrNotSettled) || errors.Is(err, ErrRestoreUnsettled) ||
+		errors.Is(err, mediadb.ErrTransactionActive) ||
+		errors.Is(err, mediadb.ErrNullSQL)
+}
+
 func (s *Service) client() (*backup.OnlineClient, error) {
 	if s.newClient == nil {
 		return nil, errors.New("library sync has no online client")
@@ -207,6 +232,11 @@ func (s *Service) client() (*backup.OnlineClient, error) {
 // holds, and either way the account is told through a heartbeat. It reports
 // whether the setting had changed.
 func (s *Service) ApplySetting(ctx context.Context) (bool, error) {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer leave()
 	enabled := s.cfg.LibrarySyncEnabled()
 	raw, found, err := s.db.UserDB.GetDeviceState(DeviceStateKeyEnabledSeen)
 	if err != nil {

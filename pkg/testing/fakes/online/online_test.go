@@ -498,3 +498,95 @@ func TestStateDirCorruptStateIsReported(t *testing.T) {
 	_, err := srv.Start("127.0.0.1:0")
 	require.Error(t, err)
 }
+
+// deviceCall sends a device request to a server that holds one seeded device.
+func deviceCall(t *testing.T, srv *Server, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := newRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer zpd1_known")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestLibraryChangesCountsWhatAPullWouldReturn(t *testing.T) {
+	t.Parallel()
+	srv := New(Options{})
+	_, err := srv.SeedDevice("dev-1", "linux", "zpd1_known")
+	require.NoError(t, err)
+	first := srv.PutStateRow(&StateRow{MediaType: "Game", SystemID: "NES", CoreSlug: "metroid", Favorite: true})
+	srv.PutStateRow(&StateRow{MediaType: "Game", SystemID: "NES", CoreSlug: "zelda", Reaction: "liked"})
+	kept := srv.PutDeck(&Deck{DeckID: "0123456789ab", Name: "Kept"})
+	srv.PutDeck(&Deck{DeckID: "bbbbbbbbbbbb", Name: "Gone", Deleted: true})
+
+	rec := deviceCall(t, srv, http.MethodGet,
+		fmt.Sprintf("/v1/device/library/changes?state_since=%d&decks_since=%d", first.Revision, kept.Revision), "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"state_changed":1,"state_reset":false,"decks_changed":0,"decks_deleted":1}`,
+		rec.Body.String())
+
+	// From the start every row counts, and deleted decks are not listed.
+	rec = deviceCall(t, srv, http.MethodGet, "/v1/device/library/changes", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"state_changed":2,"state_reset":false,"decks_changed":1,"decks_deleted":0}`,
+		rec.Body.String())
+
+	rec = deviceCall(t, srv, http.MethodGet, "/v1/device/library/changes?state_since=-1", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestDeckPushRefusesOneBadRecordOnItsOwn(t *testing.T) {
+	t.Parallel()
+	srv := New(Options{})
+	_, err := srv.SeedDevice("dev-1", "linux", "zpd1_known")
+	require.NoError(t, err)
+
+	rec := deviceCall(t, srv, http.MethodPost, "/v1/device/decks", `{"items":[
+		{"deck_id":"not-minted","name":"Bad","items":[],"base_revision":0},
+		{"deck_id":"0123456789ab","name":"Good","items":[],"base_revision":0},
+		{"deck_id":"0123456789AB","name":"Again","items":[],"base_revision":0}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	type pushed struct {
+		Status string `json:"status"`
+		Code   string `json:"code"`
+	}
+	var resp struct {
+		Items []pushed `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Items, 3)
+	assert.Equal(t, "rejected", resp.Items[2].Status, "a deck named twice in one request is refused the second time")
+	assert.Equal(t, "invalid_deck", resp.Items[2].Code)
+	assert.Equal(t, "rejected", resp.Items[0].Status)
+	assert.Equal(t, "invalid_deck", resp.Items[0].Code)
+	assert.Equal(t, "applied", resp.Items[1].Status, "the rest of the request is applied")
+}
+
+func TestDeckReviveCountsAgainstTheLimitAndDropsTheImage(t *testing.T) {
+	t.Parallel()
+	srv := New(Options{})
+	_, err := srv.SeedDevice("dev-1", "linux", "zpd1_known")
+	require.NoError(t, err)
+	image := "https://img.test/a.png"
+	srv.PutDeck(&Deck{DeckID: "0123456789ab", Name: "Live"})
+	gone := srv.PutDeck(&Deck{DeckID: "bbbbbbbbbbbb", Name: "Gone", Deleted: true, ImageURL: &image})
+	revive := fmt.Sprintf(`{"items":[{"deck_id":"bbbbbbbbbbbb","name":"Back","items":[],"base_revision":%d}]}`,
+		gone.Revision)
+
+	srv.SetDeckLimit(1)
+	rec := deviceCall(t, srv, http.MethodPost, "/v1/device/decks", revive)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"deck_limit_reached"`)
+
+	srv.SetDeckLimit(0)
+	rec = deviceCall(t, srv, http.MethodPost, "/v1/device/decks", revive)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"applied"`)
+	for _, deck := range srv.Decks() {
+		if deck.DeckID == "BBBBBBBBBBBB" {
+			assert.False(t, deck.Deleted)
+			assert.Nil(t, deck.ImageURL, "the image went when the deck was deleted")
+		}
+	}
+}

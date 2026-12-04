@@ -224,6 +224,9 @@ func newBackupTestEnvWithClients(
 	}, nil).Maybe()
 	userDB.On("ListClients").Return(pairedClients, nil).Maybe()
 	userDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
+	// A device that never synced: no bookkeeping to carry across a restore.
+	userDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
+	userDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 
 	mgr := NewManager(cfg, pl, &database.Database{UserDB: userDB})
 	return backupTestEnv{
@@ -1011,6 +1014,7 @@ func TestManagerCreateWithoutPlatformBackupProvider(t *testing.T) {
 	).Return(database.BackupInfo{
 		Name: "snapshot.db", Path: userSnapshot, Valid: true,
 	}, func() error { return nil }, nil)
+	userDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
 	mgr := NewManager(cfg, mockPlatform, &database.Database{UserDB: userDB})
 
 	// Default platform scope degrades to Zaparoo-only when this platform
@@ -2598,6 +2602,8 @@ func TestApplyRestoreRollsBackUserDBAfterRestoreFailure(t *testing.T) {
 	env := newBackupTestEnv(t, platformids.Mister)
 	env.UserDB.ExpectedCalls = nil
 	env.UserDB.On("ListClients").Return([]database.Client{}, nil)
+	env.UserDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
+	env.UserDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 	rollbackName := "backup-20260717-120000-000000001-auto.db"
 	env.UserDB.On("Backup", "restore-rollback", false).Return(database.BackupInfo{
 		Name: rollbackName, Path: env.UserSnapshot, Valid: true,
@@ -5387,56 +5393,6 @@ func TestManagerRunRemoteRecordsNoChangesOnDedupe(t *testing.T) {
 	require.NotNil(t, remote.LastSnapshotCreatedAt)
 	assert.Equal(t, formatTime(snapshotCreatedAt), *remote.LastSnapshotCreatedAt,
 		"lastSnapshotCreatedAt preserves when the stored content last changed")
-}
-
-// TestNotifyRestoreLibrarySyncOnlyWhenSyncing covers the message a restore
-// leaves behind. Favorites, likes, play later and decks are owned by the
-// account once Library sync is on, so a restore puts the backup's copy back and
-// the next sync pass replaces it with the account's. Without the message the
-// user watches their restored favorites reappear and silently revert.
-func TestNotifyRestoreLibrarySyncOnlyWhenSyncing(t *testing.T) {
-	t.Parallel()
-
-	t.Run("sync on adds the notice", func(t *testing.T) {
-		t.Parallel()
-		env := newBackupTestEnv(t, platformids.Mister)
-		env.Manager.cfg.SetLibrarySync(true)
-		ns := make(chan models.Notification, 1)
-		env.UserDB.On("AddInboxMessage", testifymock.MatchedBy(func(msg *database.InboxMessage) bool {
-			return msg.Category == inboxservice.CategoryRestoreLibrarySyncAuthoritative &&
-				msg.Severity == inboxservice.SeverityInfo
-		})).Return(&database.InboxMessage{
-			DBID: 1, Category: inboxservice.CategoryRestoreLibrarySyncAuthoritative,
-		}, nil).Once()
-		env.Manager.WithInbox(inboxservice.NewService(env.UserDB, ns))
-
-		env.Manager.notifyRestoreLibrarySync()
-
-		env.UserDB.AssertNumberOfCalls(t, "AddInboxMessage", 1)
-	})
-
-	t.Run("sync off stays quiet", func(t *testing.T) {
-		t.Parallel()
-		env := newBackupTestEnv(t, platformids.Mister)
-		env.Manager.cfg.SetLibrarySync(false)
-		ns := make(chan models.Notification, 1)
-		env.Manager.WithInbox(inboxservice.NewService(env.UserDB, ns))
-
-		env.Manager.notifyRestoreLibrarySync()
-
-		env.UserDB.AssertNumberOfCalls(t, "AddInboxMessage", 0)
-	})
-
-	t.Run("no inbox is not a panic", func(t *testing.T) {
-		t.Parallel()
-		env := newBackupTestEnv(t, platformids.Mister)
-		env.Manager.cfg.SetLibrarySync(true)
-		env.Manager.inbox = nil
-
-		env.Manager.notifyRestoreLibrarySync()
-
-		env.UserDB.AssertNumberOfCalls(t, "AddInboxMessage", 0)
-	})
 }
 
 // TestManagerRestoreSurvivesACancelledCaller covers the release-candidate bug
