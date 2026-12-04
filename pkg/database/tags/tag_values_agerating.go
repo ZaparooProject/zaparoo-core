@@ -83,6 +83,7 @@ var ageRatingBoardAliases = map[string]string{
 var ageRatingLevelAliases = map[string]string{
 	"esrb:ka":   "esrb:e", // Kids to Adults, renamed Everyone in 1998
 	"cero:free": "cero:a",
+	"grac:19":   "grac:18", // the adults-only level, written 19+ after Korean law's age of majority
 }
 
 var reAgeLevelPlus = regexp.MustCompile(`^\+?(\d+)\+?$`)

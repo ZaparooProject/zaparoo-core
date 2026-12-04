@@ -35,6 +35,7 @@ type Scraper struct {
 	LibretroThumbnails ScraperLibretroThumbnails `toml:"libretro_thumbnails,omitempty"`
 	GamelistXML        ScraperGamelistXML        `toml:"gamelist_xml,omitempty"`
 	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
+	Hasheous           ScraperHasheous           `toml:"hasheous,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -46,6 +47,14 @@ type ScraperScreenScraper struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the API address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
+}
+
+// ScraperHasheous is [scraper.hasheous].
+type ScraperHasheous struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the server address, such as a self-hosted instance.
 	BaseURL string `toml:"base_url,omitempty"`
 }
 
@@ -149,6 +158,35 @@ func (c *Instance) SetScraperScreenScraperBaseURL(baseURL string) {
 	c.vals.Scraper.ScreenScraper.BaseURL = baseURL
 }
 
+// DefaultHasheousBaseURL is the public Hasheous server.
+const DefaultHasheousBaseURL = "https://hasheous.org"
+
+// ScraperHasheousBaseURL is [scraper.hasheous] base_url, or the public
+// server when unset or invalid.
+func (c *Instance) ScraperHasheousBaseURL() string {
+	if c == nil {
+		return DefaultHasheousBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.Hasheous.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultHasheousBaseURL, "scraper.hasheous")
+}
+
+// ScraperHasheousBaseURLSetting is base_url as written, "" when unset.
+func (c *Instance) ScraperHasheousBaseURLSetting() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Scraper.Hasheous.BaseURL
+}
+
+// SetScraperHasheousBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperHasheousBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.Hasheous.BaseURL = baseURL
+}
+
 // Media kinds a downloading scraper can fetch.
 const (
 	ScraperMediaBoxart     = "boxart"
@@ -228,6 +266,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 	switch scraperID {
 	case "screenscraper":
 		return c.vals.Scraper.ScreenScraper.Media
+	case "hasheous":
+		return c.vals.Scraper.Hasheous.Media
 	default:
 		return nil
 	}
@@ -292,6 +332,30 @@ func (c *Instance) SetScraperScreenScraperMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.ScreenScraper.Media = &v
+}
+
+// ScraperHasheousMediaSetting returns [scraper.hasheous] media as written,
+// nil when unset.
+func (c *Instance) ScraperHasheousMediaSetting() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.vals.Scraper.Hasheous.Media == nil {
+		return nil
+	}
+	return slices.Clone(*c.vals.Scraper.Hasheous.Media)
+}
+
+// SetScraperHasheousMedia sets [scraper.hasheous] media; nil removes the
+// override.
+func (c *Instance) SetScraperHasheousMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.Hasheous.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.Hasheous.Media = &v
 }
 
 // ScraperMaxImageSize is [scraper] max_image_size, or the default when unset

@@ -80,6 +80,7 @@ tasks:
         -e APP_VERSION="{{.APP_VERSION}}"
         -e SCREENSCRAPER_DEV_ID
         -e SCREENSCRAPER_DEV_PASSWORD
+        -e HASHEOUS_CLIENT_API_KEY
         {{if .BUILD_ARCH}}-e BUILD_ARCH={{.BUILD_ARCH}}{{end}}
         {{if .BUILD_OS}}-e BUILD_OS={{.BUILD_OS}}{{end}}
         {{if .NO_LIBNFC}}-e NO_LIBNFC={{.NO_LIBNFC}}{{end}}

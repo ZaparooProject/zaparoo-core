@@ -35,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -131,10 +132,16 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 		resp.AdminSettings = adminSettingsResponse(&env)
 		ssBaseURL := env.Config.ScraperScreenScraperBaseURL()
 		resp.ScreenScraperBaseURL = &ssBaseURL
+		hBaseURL := env.Config.ScraperHasheousBaseURL()
+		resp.HasheousBaseURL = &hBaseURL
 	}
 	if override := env.Config.ScraperScreenScraperMediaSetting(); override != nil {
 		effective := env.Config.ScraperMedia(screenscraper.ScraperID)
 		resp.ScreenScraperMedia = &effective
+	}
+	if override := env.Config.ScraperHasheousMediaSetting(); override != nil {
+		effective := env.Config.ScraperMedia(hasheous.ScraperID)
+		resp.HasheousMedia = &effective
 	}
 
 	return resp, nil
@@ -286,6 +293,21 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 			)
 		}
 	}
+	// The Hasheous address receives the build's client key.
+	if params.HasheousBaseURL != nil {
+		if !isLocalOrAdmin(&env) {
+			return nil, models.ClientErrf(
+				models.ErrorCategoryForbidden,
+				"the Hasheous address can only be changed by a local or admin client",
+			)
+		}
+		if *params.HasheousBaseURL != "" && !config.ValidScraperBaseURL(*params.HasheousBaseURL) {
+			return nil, models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid hasheousBaseUrl: must be an http or https address",
+			)
+		}
+	}
 	if err := validateScraperMediaParams(&params); err != nil {
 		return nil, err
 	}
@@ -298,7 +320,8 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 		// their files are not in. Sending the current value changes nothing.
 		if *params.MediaImageDir != env.Config.ImageDirSetting() &&
 			(scrapingStatusInstance.isRunningScraper(libretrothumbs.ScraperID) ||
-				scrapingStatusInstance.isRunningScraper(screenscraper.ScraperID)) {
+				scrapingStatusInstance.isRunningScraper(screenscraper.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(hasheous.ScraperID)) {
 			return nil, mediaBusyError("the image folder cannot be changed while images are downloading", nil)
 		}
 	}
@@ -635,7 +658,7 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 // validateScraperMediaParams refuses unknown media kinds and an image size
 // outside the configurable range.
 func validateScraperMediaParams(params *models.UpdateSettingsParams) error {
-	for _, list := range []*[]string{params.ScraperMedia, params.ScreenScraperMedia} {
+	for _, list := range []*[]string{params.ScraperMedia, params.ScreenScraperMedia, params.HasheousMedia} {
 		if list == nil {
 			continue
 		}
@@ -655,8 +678,10 @@ func validateScraperMediaParams(params *models.UpdateSettingsParams) error {
 
 type scraperSettings struct {
 	ssBaseURL    string
+	hBaseURL     string
 	media        []string
 	ssMedia      []string
+	hMedia       []string
 	maxImageSize int
 }
 
@@ -665,6 +690,8 @@ func snapshotScraperSettings(cfg *config.Instance) scraperSettings {
 		media:        cfg.ScraperMediaSetting(),
 		ssMedia:      cfg.ScraperScreenScraperMediaSetting(),
 		ssBaseURL:    cfg.ScraperScreenScraperBaseURLSetting(),
+		hMedia:       cfg.ScraperHasheousMediaSetting(),
+		hBaseURL:     cfg.ScraperHasheousBaseURLSetting(),
 		maxImageSize: cfg.ScraperMaxImageSizeSetting(),
 	}
 }
@@ -673,6 +700,8 @@ func (s *scraperSettings) restore(cfg *config.Instance) {
 	cfg.SetScraperMedia(s.media)
 	cfg.SetScraperScreenScraperMedia(s.ssMedia)
 	cfg.SetScraperScreenScraperBaseURL(s.ssBaseURL)
+	cfg.SetScraperHasheousMedia(s.hMedia)
+	cfg.SetScraperHasheousBaseURL(s.hBaseURL)
 	cfg.SetScraperMaxImageSize(s.maxImageSize)
 }
 
@@ -696,6 +725,16 @@ func applyScraperSettings(cfg *config.Instance, params *models.UpdateSettingsPar
 	if params.ScreenScraperBaseURL != nil {
 		log.Debug().Msg("updating setting screenScraperBaseUrl")
 		cfg.SetScraperScreenScraperBaseURL(strings.TrimSpace(*params.ScreenScraperBaseURL))
+	}
+	if params.HasheousMediaReset != nil && *params.HasheousMediaReset {
+		cfg.SetScraperHasheousMedia(nil)
+	} else if params.HasheousMedia != nil {
+		log.Debug().Strs("hasheousMedia", *params.HasheousMedia).Msg("updating setting")
+		cfg.SetScraperHasheousMedia(*params.HasheousMedia)
+	}
+	if params.HasheousBaseURL != nil {
+		log.Debug().Msg("updating setting hasheousBaseUrl")
+		cfg.SetScraperHasheousBaseURL(strings.TrimSpace(*params.HasheousBaseURL))
 	}
 }
 

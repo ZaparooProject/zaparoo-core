@@ -31,10 +31,11 @@ import "strings"
 // by the indexing pipeline when creating dynamic tag types at runtime.
 var CanonicalIsExclusive = map[TagType]bool{
 	// Title-level metadata — one authoritative value per title
-	TagTypeDeveloper: true,
-	TagTypePublisher: true,
-	TagTypeYear:      true,
-	TagTypeRating:    true,
+	TagTypeDeveloper:    true,
+	TagTypePublisher:    true,
+	TagTypeYear:         true,
+	TagTypeRating:       true,
+	TagTypeCriticRating: true,
 
 	// File-level single-value types
 	TagTypeRev:         true,
@@ -84,7 +85,7 @@ func IsUserOwnedType(t TagType) bool {
 // scraper bookkeeping are excluded from scanner-derived identity snapshots.
 func IsScannerOwnedType(t TagType) bool {
 	switch t {
-	case TagTypeUser, TagTypeProperty, TagTypeRating, TagTypeGenre,
+	case TagTypeUser, TagTypeProperty, TagTypeRating, TagTypeCriticRating, TagTypeGenre,
 		TagTypeMameParent, TagTypeAgeRating, TagTypeTheme:
 		return false
 	default:

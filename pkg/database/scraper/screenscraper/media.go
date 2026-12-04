@@ -23,18 +23,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
+	"io"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
-	"github.com/spf13/afero"
 )
 
 // ImageDir is the folder, under the configured image folder, downloads are
@@ -44,21 +43,7 @@ const ImageDir = "screenscraper"
 const (
 	imageMaxBytes = 16 << 20
 	videoMaxBytes = 256 << 20
-	// minMediaBytes rejects the short text replies the server sends in
-	// place of a file ("NOMEDIA", "CRCOK").
-	minMediaBytes = 64
 )
-
-var (
-	// errLowSpace stops downloads that would eat into the free-space reserve.
-	errLowSpace = errors.New("screenscraper: image folder is low on space")
-	// errBadMedia is a reply that is not the file it claims to be.
-	errBadMedia = errors.New("screenscraper: unusable media")
-)
-
-// freeSpaceFloor is the free space a download must leave. A variable so
-// tests can lower it.
-var freeSpaceFloor = uint64(config.MinFreeDiskBytes)
 
 // mediaKind is one [scraper] media value: the server's media types, best
 // first, and the property it fills.
@@ -92,28 +77,17 @@ var mediaKinds = []mediaKind{
 	{config.ScraperMediaManual, tags.TagPropertyManual, []string{"manuel"}, false},
 }
 
-// accepts reports whether a sniffed content type suits the kind: images for
-// the image kinds, video for video and PDF for manuals.
-func (k *mediaKind) accepts(mime string) bool {
+// accepts is the file types the kind takes: images for the image kinds,
+// video for video and PDF for manuals.
+func (k *mediaKind) accepts() mediastore.Accepts {
 	switch {
 	case k.sized:
-		return strings.HasPrefix(mime, "image/")
+		return mediastore.Image
 	case k.name == config.ScraperMediaVideo:
-		return strings.HasPrefix(mime, "video/")
+		return mediastore.Video
 	default:
-		return mime == "application/pdf"
+		return mediastore.PDF
 	}
-}
-
-// fileTypes are the formats kept, by sniffed content type.
-var fileTypes = map[string]string{
-	"image/png":       ".png",
-	"image/jpeg":      ".jpg",
-	"image/webp":      ".webp",
-	"image/gif":       ".gif",
-	"video/mp4":       ".mp4",
-	"video/webm":      ".webm",
-	"application/pdf": ".pdf",
 }
 
 // mediaEndpoints are the download endpoints a media URL may name.
@@ -215,21 +189,21 @@ func (r *run) downloadMedia(ctx context.Context, ssSystem int, g *apiGame, p *pr
 			continue
 		}
 		rel, err := r.storeMedia(ctx, ssSystem, g.ID, kind, m)
-		if errors.Is(err, ErrNotFound) || errors.Is(err, errBadMedia) {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, mediastore.ErrBadMedia) {
 			log.Debug().Err(err).Str("game", g.ID).Str("kind", kind.name).Msg("screenscraper: media skipped")
 			continue
 		}
 		if err != nil {
-			if out.err == nil || errors.Is(err, errLowSpace) || fatal(err) {
+			if out.err == nil || errors.Is(err, mediastore.ErrLowSpace) || fatal(err) {
 				out.err = err
 			}
-			if errors.Is(err, errLowSpace) || fatal(err) || ctx.Err() != nil {
+			if errors.Is(err, mediastore.ErrLowSpace) || fatal(err) || ctx.Err() != nil {
 				return out
 			}
 			continue
 		}
 		out.props = append(out.props, database.MediaProperty{
-			TypeTag: tags.PropertyTypeTag(kind.property), Text: config.ImagePath(ImageDir + "/" + rel),
+			TypeTag: tags.PropertyTypeTag(kind.property), Text: r.store.PropertyText(rel),
 		})
 	}
 	return out
@@ -238,8 +212,7 @@ func (r *run) downloadMedia(ctx context.Context, ssSystem int, g *apiGame, p *pr
 // storeMedia returns the slash path, under the scraper's folder, of one
 // media file, downloading it unless the same file is already stored. Files
 // are named after the server's digest and, for images, the size asked for,
-// so a changed file or a changed max_image_size downloads again. Older
-// files stay until cleanDirs, since another row may still point at one.
+// so a changed file or a changed max_image_size downloads again.
 func (r *run) storeMedia(
 	ctx context.Context, ssSystem int, gameID string, kind *mediaKind, m *apiMedia,
 ) (string, error) {
@@ -255,23 +228,17 @@ func (r *run) storeMedia(
 		stem += "-" + strconv.Itoa(r.maxImageSize)
 	}
 	relDir := strconv.Itoa(ssSystem) + "/" + gameID
-	dir := filepath.Join(r.root, strconv.Itoa(ssSystem), gameID)
 	if !r.opts.Force {
-		for mime, ext := range fileTypes {
-			if !kind.accepts(mime) {
-				continue
-			}
-			if st, err := r.fs.Stat(filepath.Join(dir, stem+ext)); err == nil && st.Size() > 0 {
-				return relDir + "/" + stem + ext, nil
-			}
+		if rel, ok := r.store.Cached(relDir, stem, kind.accepts()); ok {
+			return rel, nil
 		}
 	}
-	if !r.hasSpaceFor(0) {
-		return "", errLowSpace
+	if !r.store.HasSpace() {
+		return "", mediastore.ErrLowSpace
 	}
 	endpoint, values, ok := mediaRequest(m.URL)
 	if !ok {
-		return "", fmt.Errorf("%w: unexpected media link", errBadMedia)
+		return "", fmt.Errorf("%w: unexpected media link", mediastore.ErrBadMedia)
 	}
 	limit := int64(imageMaxBytes)
 	if kind.sized {
@@ -284,122 +251,12 @@ func (r *run) storeMedia(
 	if err := r.gate.refused(); err != nil {
 		return "", err
 	}
-	if err := r.fs.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", dir, err)
-	}
-	tmpFile, err := afero.TempFile(r.fs, dir, stem+".*.part")
-	if err != nil {
-		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
-	}
-	tmp := tmpFile.Name()
-	head, n, err := r.client.download(ctx, endpoint, values, limit, tmpFile)
-	if closeErr := tmpFile.Close(); err == nil && closeErr != nil {
-		err = fmt.Errorf("write %s: %w", tmp, closeErr)
-	}
-	ext, err := r.checkDownload(kind, head, n, err)
-	if err != nil {
-		_ = r.fs.Remove(tmp)
-		return "", err
-	}
-	final := filepath.Join(dir, stem+ext)
-	if err := r.fs.Rename(tmp, final); err != nil {
-		_ = r.fs.Remove(tmp)
-		return "", fmt.Errorf("replace %s: %w", final, err)
-	}
-	r.touchedMu.Lock()
-	if r.touched == nil {
-		r.touched = map[string]struct{}{}
-	}
-	r.touched[relDir] = struct{}{}
-	r.touchedMu.Unlock()
-	return relDir + "/" + stem + ext, nil
-}
-
-// takeDirs returns and clears the folders downloaded into since the last
-// call.
-func (r *run) takeDirs() map[string]struct{} {
-	r.touchedMu.Lock()
-	defer r.touchedMu.Unlock()
-	dirs := r.touched
-	r.touched = nil
-	return dirs
-}
-
-// cleanDirs removes the files no row points at from the folders this run
-// downloaded into: copies a newer file or size replaced, and leftovers of
-// an interrupted download. Run it only after the rows are saved. Two rows
-// for one game can use different files, so a file is kept while any media,
-// title or folder property names it.
-func (r *run) cleanDirs(ctx context.Context) {
-	dirs := r.takeDirs()
-	if len(dirs) == 0 {
-		return
-	}
-	prefix := config.ImagePath(ImageDir) + "/"
-	texts, err := r.db.PropertyTextsWithPrefix(ctx, prefix)
-	if err != nil {
-		log.Warn().Err(err).Msg("screenscraper: unused media not cleaned up")
-		return
-	}
-	used := make(map[string]struct{}, len(texts))
-	for _, t := range texts {
-		used[t] = struct{}{}
-	}
-	for relDir := range dirs {
-		dir := filepath.Join(r.root, filepath.FromSlash(relDir))
-		entries, err := afero.ReadDir(r.fs, dir)
+	//nolint:wrapcheck // the store's and client's errors are already labelled
+	return r.store.Save(relDir, stem, kind.accepts(), func(w io.Writer) ([]byte, int64, error) {
+		head, n, err := r.client.download(ctx, endpoint, values, limit, w)
 		if err != nil {
-			continue
+			r.gate.refuse(err)
 		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			if _, ok := used[config.ImagePath(ImageDir+"/"+relDir+"/"+e.Name())]; ok {
-				continue
-			}
-			if err := r.fs.Remove(filepath.Join(dir, e.Name())); err != nil {
-				log.Debug().Err(err).Msg("screenscraper: unused media not removed")
-			}
-		}
-	}
-}
-
-// checkDownload vets a finished download and returns its file extension.
-// The file is already on disk, so the free-space check is that the reserve
-// is still intact.
-func (r *run) checkDownload(kind *mediaKind, head []byte, n int64, err error) (string, error) {
-	if err != nil {
-		r.gate.refuse(err)
-		return "", err
-	}
-	if n < minMediaBytes {
-		return "", fmt.Errorf("%w: short reply", errBadMedia)
-	}
-	mime := http.DetectContentType(head)
-	ext, ok := fileTypes[mime]
-	if !ok {
-		return "", fmt.Errorf("%w: unsupported file type", errBadMedia)
-	}
-	if !kind.accepts(mime) {
-		return "", fmt.Errorf("%w: %s is not a %s file", errBadMedia, mime, kind.name)
-	}
-	if !r.hasSpaceFor(0) {
-		return "", errLowSpace
-	}
-	return ext, nil
-}
-
-// hasSpaceFor reports whether the folder can take size more bytes and keep
-// freeSpaceFloor free. Once it cannot, downloads stop for the run.
-func (r *run) hasSpaceFor(size uint64) bool {
-	if r.freeSpace == nil {
-		return true
-	}
-	free, err := r.freeSpace(r.root)
-	if err != nil || free >= freeSpaceFloor && free-freeSpaceFloor >= size {
-		return true
-	}
-	log.Warn().Uint64("freeMB", free/(1024*1024)).Msg("screenscraper: not enough free space for media")
-	return false
+		return head, n, err
+	})
 }

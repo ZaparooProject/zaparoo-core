@@ -160,6 +160,7 @@ const (
 	TagTypeRelease       TagType = "release"       // Distribution/release status (homebrew, unreleased, reissue, etc.)
 	TagTypeProperty      TagType = "property"      // Static content property (description, artwork paths, video paths)
 	TagTypeRating        TagType = "rating"        // Numeric rating (scraped, stored as integer 0-100)
+	TagTypeCriticRating  TagType = "criticrating"  // Critics' aggregate score (scraped, integer 0-100)
 	TagTypeAgeRating     TagType = "agerating"     // Content rating board and level (esrb:t, pegi:12)
 	TagTypeTheme         TagType = "theme"         // Subject (sports:golf, horror); parent written with child
 	TagTypeUser          TagType = "user"
@@ -314,6 +315,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagGameGenreAction, TagGameGenreActionPlatformer, TagGameGenreActionMaze,
 		TagGameGenreActionBlockbreaker, TagGameGenreActionRunAndGun, TagGameGenreActionHackAndSlash,
 		TagGameGenreActionMetroidvania, TagGameGenreActionRoguelite,
+		// Arcade-style games, IGDB's Arcade genre
+		TagGameGenreArcade,
 		// Adventure
 		TagGameGenreAdventure, TagGameGenreAdventurePointClick, TagGameGenreAdventureVisualNovel,
 		TagGameGenreAdventureSurvivalHorror, TagGameGenreAdventureText,
@@ -362,7 +365,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagGameGenreShmupDanmaku,    // Bullet hell
 		// Shooting
 		TagGameGenreShooting, TagGameGenreShootingGallery, TagGameGenreShootingRail,
-		TagGameGenreShootingFPS, TagGameGenreShootingTPS,
+		TagGameGenreShootingFPS, TagGameGenreShootingTPS, TagGameGenreShootingBattleRoyale,
 		// Puzzle
 		TagGameGenrePuzzle, TagGameGenrePuzzleDrop, TagGameGenrePuzzleMind,
 		// Simulation
@@ -903,7 +906,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagSearchFranchiseKingdomHearts, TagSearchFranchiseLemmings, TagSearchFranchiseLittleBigPlanet,
 		TagSearchFranchiseLooneyTunes, TagSearchFranchiseLordOfTheRings, TagSearchFranchiseMacross,
 		TagSearchFranchiseMaddenNFL, TagSearchFranchiseMarvelVsCapcom, TagSearchFranchiseMetalGear,
-		TagSearchFranchiseMetalSlug, TagSearchFranchiseMicroMachines, TagSearchFranchiseGundam,
+		TagSearchFranchiseMetalSlug, TagSearchFranchiseMetroid, TagSearchFranchiseMicroMachines,
+		TagSearchFranchiseGundam,
 		TagSearchFranchiseMonacoGP, TagSearchFranchiseMonkeyIsland, TagSearchFranchiseNASCAR,
 		TagSearchFranchiseNCAAFootball, TagSearchFranchiseNFLBlitz, TagSearchFranchiseNFLQuarterbackClub,
 		TagSearchFranchiseNHL, TagSearchFranchiseNaruto, TagSearchFranchiseNeedForSpeed, TagSearchFranchisePGATour,
@@ -911,10 +915,11 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagSearchFranchisePowerStone, TagSearchFranchisePrinceOfPersia, TagSearchFranchiseProjectDiva,
 		TagSearchFranchiseQuake, TagSearchFranchiseRayman, TagSearchFranchiseReady2Rumble,
 		TagSearchFranchiseResidentEvil, TagSearchFranchiseSSX, TagSearchFranchiseSaintsRow,
-		TagSearchFranchiseSambaDeAmigo, TagSearchFranchiseScoobyDoo, TagSearchFranchiseSegaRally,
-		TagSearchFranchiseSegaWorldwideSoccer, TagSearchFranchiseSonic, TagSearchFranchiseSouthPark,
-		TagSearchFranchiseSpectralSouls, TagSearchFranchiseSpiderMan, TagSearchFranchiseStarWars,
-		TagSearchFranchiseSuperSmashBros, TagSearchFranchiseTekken, TagSearchFranchiseTenchu,
+		TagSearchFranchiseSambaDeAmigo, TagSearchFranchiseSamuraiShodown, TagSearchFranchiseScoobyDoo,
+		TagSearchFranchiseSegaRally, TagSearchFranchiseSegaWorldwideSoccer, TagSearchFranchiseShining,
+		TagSearchFranchiseSonic, TagSearchFranchiseSouthPark, TagSearchFranchiseSpectralSouls,
+		TagSearchFranchiseSpiderMan, TagSearchFranchiseStarWars, TagSearchFranchiseStreetsOfRage,
+		TagSearchFranchiseSuperSmashBros, TagSearchFranchiseTales, TagSearchFranchiseTekken, TagSearchFranchiseTenchu,
 		TagSearchFranchiseTestDrive, TagSearchFranchiseKingOfFighters, TagSearchFranchiseZelda,
 		TagSearchFranchiseSimpsons, TagSearchFranchiseSims, TagSearchFranchiseTombRaider,
 		TagSearchFranchiseTonyHawk, TagSearchFranchiseValhallaKnights, TagSearchFranchiseValkyriaChronicles,
@@ -1133,10 +1138,11 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	},
 
 	TagTypeRelease: {
-		// Closed canonical type — all values come from allTagMappings or classifyUnmappedParen.
+		// Closed canonical type. Filename values come from allTagMappings or
+		// classifyUnmappedParen; indie comes only from scrapers.
 		TagReleaseHomebrew, TagReleaseUnreleased, TagReleasePublicDomain,
 		TagReleaseReissue, TagReleaseClassics, TagReleasePromo,
-		TagReleaseNotForResale, TagReleaseKiosk,
+		TagReleaseNotForResale, TagReleaseKiosk, TagReleaseIndie,
 	},
 
 	TagTypeRegion: {
@@ -1274,6 +1280,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPerspectiveIsometric, TagPerspectiveFixedcamera,
 		// Sidescrolling with sub-categories
 		TagPerspectiveSidescrollHorizontal, TagPerspectiveSidescrollVertical,
+		// Side view without scrolling, text-only and audio-only games
+		TagPerspectiveSideview, TagPerspectiveText, TagPerspectiveAudio,
 	},
 
 	TagTypeArt: {
@@ -1321,6 +1329,18 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyGameDatabaseContains,
 		TagPropertyGameID,
 		TagPropertyScreenScraperID,
+		TagPropertyHasheousID,
+		TagPropertyIGDBID,
+		TagPropertyRetroAchievementsID,
+		TagPropertySteamGridDBID,
+		TagPropertyLaunchBoxID,
+		TagPropertyTheGamesDBID,
+		TagPropertyGiantBombID,
+		TagPropertyMobyGamesID,
+		TagPropertySteamID,
+		TagPropertyGOGID,
+		TagPropertyEpicID,
+		TagPropertyWikipedia,
 		TagPropertyHashCRC32,
 		TagPropertyHashMD5,
 		TagPropertyHashSHA1,
@@ -1341,12 +1361,13 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	TagTypeTheme: themeValues,
 
 	// Types with a format rule and no list. Listed so seeding creates them.
-	TagTypeRating:  {},
-	TagTypeSeason:  {},
-	TagTypeEpisode: {},
-	TagTypeIssue:   {},
-	TagTypeVolume:  {},
-	TagTypeUser:    {},
+	TagTypeRating:       {},
+	TagTypeCriticRating: {},
+	TagTypeSeason:       {},
+	TagTypeEpisode:      {},
+	TagTypeIssue:        {},
+	TagTypeVolume:       {},
+	TagTypeUser:         {},
 
 	TagTypeUnknown: {TagUnknown},
 }

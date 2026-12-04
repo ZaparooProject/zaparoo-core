@@ -84,7 +84,9 @@ func TestTrivialReturns(t *testing.T) {
 	require.NoError(t, p.ScanHook(nil))
 	assert.False(t, p.ManagedByPackageManager())
 	assert.Equal(t, platforms.NoOpConsoleManager{}, p.ConsoleManager())
-	assert.Len(t, p.Scrapers(nil), 6)
+	scrapers := p.Scrapers(nil)
+	assert.Len(t, scrapers, 7)
+	assert.Contains(t, scrapers, "hasheous")
 	p.SetTrackedProcess(nil)
 }
 

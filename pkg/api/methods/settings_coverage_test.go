@@ -182,6 +182,8 @@ var configKeyAPI = map[string]any{
 	"scraper.libretro_thumbnails.base_url": fileOnly("Core fetches images from this host"),
 	"scraper.max_image_size":               settingsField("scraperMaxImageSize"),
 	"scraper.media":                        settingsField("scraperMedia"),
+	"scraper.hasheous.base_url":            settingsField("hasheousBaseUrl"),
+	"scraper.hasheous.media":               settingsField("hasheousMedia"),
 	"scraper.screenscraper.base_url":       settingsField("screenScraperBaseUrl"),
 	"scraper.screenscraper.media":          settingsField("screenScraperMedia"),
 

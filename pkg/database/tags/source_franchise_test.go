@@ -50,6 +50,15 @@ func TestLookupFranchiseResolvesSourceSpellings(t *testing.T) {
 		{raw: "Teenage Mutant Ninja Turtles", want: TagSearchFranchiseTeenageMutantNinjaTurtles},
 		{raw: "Mega Man", want: TagSearchFranchiseMegaMan},
 		{raw: "Rockman", want: TagSearchFranchiseMegaMan},
+		{raw: "Mario Bros.", want: TagSearchFranchiseMario},
+		{raw: "Metroid", want: TagSearchFranchiseMetroid},
+		{raw: "Streets of Rage", want: TagSearchFranchiseStreetsOfRage},
+		{raw: "Bare Knuckle", want: TagSearchFranchiseStreetsOfRage},
+		{raw: "Tales of", want: TagSearchFranchiseTales},
+		{raw: "Samurai Shodown", want: TagSearchFranchiseSamuraiShodown},
+		{raw: "Samurai Spirits", want: TagSearchFranchiseSamuraiShodown},
+		{raw: "Shining", want: TagSearchFranchiseShining},
+		{raw: "Shining Force", want: TagSearchFranchiseShining},
 	} {
 		got, ok := LookupFranchise(tc.raw)
 		if assert.True(t, ok, "%q should resolve", tc.raw) {

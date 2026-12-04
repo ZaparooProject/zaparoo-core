@@ -116,6 +116,7 @@ func TestLookupAgeRating(t *testing.T) {
 		{"JV", "+12 ans", "jv:12"},
 		{"DJCTQ", "L", "classind:l"},
 		{"GRB", "All", "grac:all"},
+		{"GRAC", "19+", "grac:18"},
 		{"CERO", "free", "cero:a"},
 		{"MDA", "PG 13", "mda:pg-13"},
 		{"MTRCB", "R-13", "mtrcb:r-13"},

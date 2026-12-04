@@ -27,32 +27,24 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
 
-const (
-	// batchSize is how many rows are written in one transaction.
-	batchSize = 32
-	// propsChunk is how many rows' properties are read at once.
-	propsChunk = 256
-)
-
-// batchInterval bounds how long a row waits for its batch, so a slow run
-// still commits its progress regularly. A variable so tests can shorten it.
-var batchInterval = time.Second
+// propsChunk is how many rows' properties are read at once.
+const propsChunk = 256
 
 // NewPlatformScraper returns the ScreenScraper scraper. It talks to a public
 // server, so it only runs when asked and is never an automatic scraper.
@@ -131,9 +123,8 @@ func newScraper(d *deps) platforms.Scraper {
 				clock:          d.clock,
 				gate:           &quotaGate{clock: d.clock, gen: statusGeneration()},
 				unmapped:       &scraper.UnmappedValues{},
-				freeSpace:      d.freeSpace,
+				store:          mediastore.New(fs, root, ImageDir, d.freeSpace),
 				mediaWanted:    wanted,
-				root:           root,
 				defaultRegions: cfg.DefaultRegions(),
 				defaultLangs:   cfg.DefaultLangs(),
 				opts:           opts,
@@ -147,27 +138,22 @@ func newScraper(d *deps) platforms.Scraper {
 }
 
 type run struct {
-	db        database.MediaDBI
-	fs        afero.Fs
-	clock     clockwork.Clock
-	client    *client
-	pace      *pacer
-	gate      *quotaGate
-	unmapped  *scraper.UnmappedValues
-	freeSpace func(string) (uint64, error)
+	db       database.MediaDBI
+	fs       afero.Fs
+	clock    clockwork.Clock
+	client   *client
+	pace     *pacer
+	gate     *quotaGate
+	unmapped *scraper.UnmappedValues
+	store    *mediastore.Store
 	// mediaWanted is the set of [scraper] media kinds to download.
-	mediaWanted map[string]bool
-	// touched holds the slash folders, under root, this run downloaded
-	// into, for cleanDirs.
-	touched        map[string]struct{}
-	root           string
+	mediaWanted    map[string]bool
 	mediaType      slugs.MediaType
 	defaultRegions []string
 	defaultLangs   []string
 	opts           scraper.ScrapeOptions
 	workers        int
 	maxImageSize   int
-	touchedMu      syncutil.Mutex
 	// hashing is off on resource-constrained platforms.
 	hashing bool
 }
@@ -295,7 +281,7 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer r.unmapped.LogSummary(ScraperID)
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
-		if fatal(err) || errors.Is(err, errLowSpace) {
+		if fatal(err) || errors.Is(err, mediastore.ErrLowSpace) {
 			recordError(r.clock.Now(), r.gate.gen, err)
 		}
 		ch <- scraper.ScrapeUpdate{
@@ -356,20 +342,20 @@ type result struct {
 // the server is not asked again; only a forced run retries it.
 func (r *run) scrapeRow(ctx context.Context, ssSystem int, j *job) result {
 	out := result{row: j.row}
-	info := r.inspect(&j.row, j.props)
+	info := filehash.Inspect(r.fs, j.row.Path, j.props, r.hashing)
 	m, err := r.match(ctx, ssSystem, &j.row, j.props, &info)
 	if errors.Is(err, ErrNotFound) {
 		// A metadata-only miss keeps no sentinel, so a later run that
 		// downloads art still asks again.
 		out.write = &database.ScrapeWrite{
-			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: info.hashProps(),
+			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: info.Props(),
 		}
 		r.markDone(out.write)
 		return out
 	}
 	if err != nil {
 		out.err = err
-		if hashes := info.hashProps(); len(hashes) > 0 {
+		if hashes := info.Props(); len(hashes) > 0 {
 			// Keep the hashing work; the row stays pending.
 			out.write = &database.ScrapeWrite{FillMissing: r.opts.FillMissing, MediaProps: hashes}
 		}
@@ -378,9 +364,10 @@ func (r *run) scrapeRow(ctx context.Context, ssSystem int, j *job) result {
 	out.matched = true
 	p := r.prefsFor(&j.row)
 	write := r.buildMetadata(m, &p)
+	write.TagSource = ScraperID
 	write.FillMissing = r.opts.FillMissing
 	write.SkipImages = r.opts.SkipImages
-	write.MediaProps = append(write.MediaProps, info.hashProps()...)
+	write.MediaProps = append(write.MediaProps, info.Props()...)
 	if !r.opts.SkipImages && len(r.mediaWanted) > 0 {
 		media := r.downloadMedia(ctx, ssSystem, m.game, &p)
 		write.MediaProps = append(write.MediaProps, media.props...)
@@ -483,13 +470,13 @@ func (r *run) scrapeSystem(
 		close(results)
 	}()
 
-	batch := &writeBatch{db: r.db, clock: r.clock}
+	batch := scraper.NewWriteBatch(r.db, r.clock)
 	drain := func() {
 		cancel()
 		for range results { //nolint:revive // drain so the workers exit
 		}
 	}
-	ticker := r.clock.NewTicker(batchInterval)
+	ticker := r.clock.NewTicker(scraper.BatchInterval)
 	defer ticker.Stop()
 	var stopErr error
 loop:
@@ -503,8 +490,8 @@ loop:
 			res = got
 		case <-ticker.Chan():
 			// A slow run still commits what it has.
-			if batch.due() {
-				if err := batch.flush(ctx); err != nil {
+			if batch.Due() {
+				if err := batch.Flush(ctx); err != nil {
 					drain()
 					return c, fmt.Errorf("screenscraper: %w", err)
 				}
@@ -516,12 +503,12 @@ loop:
 			continue
 		}
 		c.processed++
-		if fatal(res.err) || errors.Is(res.err, errLowSpace) {
+		if fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace) {
 			// Store this row with what it got, then stop the run.
 			stopErr = res.err
 		}
 		if res.write != nil {
-			if err := batch.add(ctx, database.ScrapeWriteTarget{
+			if err := batch.Add(ctx, database.ScrapeWriteTarget{
 				MediaDBID: res.row.DBID, MediaTitleDBID: res.row.MediaTitleDBID, Write: res.write,
 			}); err != nil {
 				drain()
@@ -547,18 +534,18 @@ loop:
 			if res.write == nil {
 				continue
 			}
-			batch.pending = append(batch.pending, database.ScrapeWriteTarget{
+			batch.Queue(database.ScrapeWriteTarget{
 				MediaDBID: res.row.DBID, MediaTitleDBID: res.row.MediaTitleDBID, Write: res.write,
 			})
 		}
 	}
 	// Work that finished is kept even when the run was cancelled.
-	if err := batch.flush(ctx); err != nil {
+	if err := batch.Flush(ctx); err != nil {
 		// Rows may not be saved, so no file is cleaned up.
-		_ = r.takeDirs()
+		r.store.Forget()
 		return c, fmt.Errorf("screenscraper: %w", err)
 	}
-	r.cleanDirs(context.WithoutCancel(ctx))
+	r.store.CleanDirs(context.WithoutCancel(ctx), r.db)
 	if stopErr != nil {
 		return c, stopErr
 	}
@@ -566,55 +553,4 @@ loop:
 		return c, fmt.Errorf("screenscraper: %w", err)
 	}
 	return c, feedErr
-}
-
-// writeBatch collects rows and writes them together, so one transaction and
-// one title disambiguation pass cover many rows. It flushes at batchSize rows
-// or once its oldest row has waited batchInterval.
-type writeBatch struct {
-	started time.Time
-	db      database.MediaDBI
-	clock   clockwork.Clock
-	pending []database.ScrapeWriteTarget
-}
-
-func (b *writeBatch) add(ctx context.Context, target database.ScrapeWriteTarget) error {
-	if len(b.pending) == 0 {
-		b.started = b.clock.Now()
-	}
-	b.pending = append(b.pending, target)
-	if b.due() {
-		return b.flush(ctx)
-	}
-	return nil
-}
-
-func (b *writeBatch) due() bool {
-	return len(b.pending) >= batchSize ||
-		(len(b.pending) > 0 && b.clock.Since(b.started) >= batchInterval)
-}
-
-// flush writes the pending rows. They are finished work, so the write does
-// not inherit a cancellation: a cancelled run still keeps them.
-func (b *writeBatch) flush(parent context.Context) error {
-	if len(b.pending) == 0 {
-		return nil
-	}
-	ctx := context.WithoutCancel(parent)
-	targets := b.pending
-	b.pending = nil
-	if batcher, ok := b.db.(database.ScrapeResultBatchApplier); ok {
-		batchErr := batcher.ApplyScrapeResults(ctx, targets)
-		if batchErr == nil {
-			return nil
-		}
-		log.Warn().Err(batchErr).Int("targets", len(targets)).
-			Msg("screenscraper: batch write failed, falling back to per-record writes")
-	}
-	for _, target := range targets {
-		if err := b.db.ApplyScrapeResult(ctx, target.MediaDBID, target.MediaTitleDBID, target.Write); err != nil {
-			return fmt.Errorf("write media %d: %w", target.MediaDBID, err)
-		}
-	}
-	return nil
 }

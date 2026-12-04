@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/scrapertest"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -456,6 +457,11 @@ func TestScrapeMatchLadder(t *testing.T) {
 		scrapertest.RequireValidWrite(t, w)
 		requireWriteHasNoSecret(t, w)
 		assert.Equal(t, scraper.SentinelTagInfo(ScraperID), w.Sentinel, "row %d", id)
+		if id == 6 {
+			assert.Empty(t, w.TagSource, "a miss must not withdraw what an earlier match wrote")
+		} else {
+			assert.Equal(t, ScraperID, w.TagSource, "row %d", id)
+		}
 		assert.Contains(t, w.MediaTags, scraper.RunTagInfo(ScraperID, "r1"), "row %d", id)
 	}
 	ssID := tags.PropertyTypeTag(tags.TagPropertyScreenScraperID)
@@ -700,7 +706,7 @@ func TestScrapeLowSpaceStopsRun(t *testing.T) {
 	h.ss.games["200"].medias = []fakeMedia{{typ: "box-2D", region: "us", md5: "dd", body: pngBody}}
 	h.freeSpace = func(string) (uint64, error) { return 0, nil }
 	last := h.scrape(t, db, scraper.ScrapeOptions{})
-	require.ErrorIs(t, last.FatalErr, errLowSpace)
+	require.ErrorIs(t, last.FatalErr, mediastore.ErrLowSpace)
 	assert.Empty(t, h.ss.calls("mediaJeu.php"))
 	write := db.byMedia()[1]
 	require.NotNil(t, write, "the row keeps its metadata")

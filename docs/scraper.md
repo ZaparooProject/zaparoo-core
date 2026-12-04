@@ -10,6 +10,7 @@ Current scraper implementations:
 - `mister-arcade` imports the MiSTer arcade catalog's metadata onto indexed `.mra` rows, keyed by the MAME set name declared inside each descriptor. It is registered on MiSTer and MiSTeX, reads the catalog those platforms already cache and embed, and runs automatically after arcade indexing.
 - `libretro-thumbnails` downloads box art, screenshots and title screens from the libretro thumbnail server (`https://thumbnails.libretro.com`, or a mirror set with `[scraper.libretro_thumbnails] base_url`), the source RetroArch uses, for systems with a libretro playlist. A file matches its thumbnail by name, after libretro's rule of replacing ``&*/:`<>?\|`` with `_`: an arcade set archive by the game MAME names it (`dkong.zip` by "Donkey Kong (US set 1)", from `pkg/database/arcadenames`) and then its own name, a ScummVM launch file by ScummVM's title for its game ID (`pkg/database/scummvmnames`) and then its own name, any other file by its own name. Failing that it matches by its indexed title slug, ranked by shared region, then clean No-Intro names over dump flags, pre-release builds and TOSEC dates. Images and each playlist's name index (refreshed weekly) are kept in the image folder (`[media] image_dir`, `images` under Core's data directory by default) as `libretro/<playlist>/<kind>/`, and recorded as `image-boxart`, `image-screenshot` and `image-titleshot` media properties holding a path relative to that folder, `images://libretro/<playlist>/<kind>/<name>.png`, so the folder can be moved by changing the setting. Core never copies or moves images when the setting changes: copy the folder yourself, or let a fill-missing run download what is absent. A PNG dropped into a `<kind>` folder is matched like a downloaded one. Before each download the run checks the image folder's free space and stops, reporting the reason in the scrape status, when less than 500 MB would be left. Older versions kept these files in `libretro-thumbnails/` under the data directory; Core moves that folder into the image folder once on startup when the two share a filesystem, and leaves it in place otherwise. It downloads from a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `screenscraper` fetches game metadata, images, videos and manuals from [ScreenScraper](https://www.screenscraper.fr) for every system it covers. It needs developer credentials built into Core. A ScreenScraper account saved with `settings.auth.login` is optional and raises the request limits; see [ScreenScraper Behavior](#screenscraper-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
+- `hasheous` looks a file's hashes up on [Hasheous](https://hasheous.org) for its publisher, year, regions, languages and its IDs in other game databases. With the client key built into Core it also reads the game's IGDB data and artwork through the Hasheous IGDB proxy, and finds files their hashes do not link to IGDB by exact title. See [Hasheous Behavior](#hasheous-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
@@ -25,6 +26,9 @@ Current scraper implementations:
 | `pkg/database/scraper/misterdocs/` | MiSTer installed artwork/manual database discovery, parsing, matching, and importing |
 | `pkg/database/scraper/libretrothumbs/` | libretro thumbnail server index, name matching, and image downloader |
 | `pkg/database/scraper/screenscraper/` | ScreenScraper client, quota pacing, match ladder, field mapping and media downloader |
+| `pkg/database/scraper/hasheous/` | Hasheous client, hash lookup, IGDB proxy reads and title search, field mapping and media downloader |
+| `pkg/database/scraper/filehash/` | Scrape-time file hashing and the stored `hash-*` properties, shared by downloading scrapers |
+| `pkg/database/scraper/mediastore/` | Downloaded media files: naming, reuse, scaling, free-space checks and cleanup, shared by downloading scrapers |
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
@@ -168,7 +172,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -181,7 +185,7 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 | Kind | Types | What a value must be |
 |---|---|---|
 | Closed list | every type not listed below, including `genre`, `region`, `lang`, `arcadeboard`, `players`, `input`, `search` | one of the type's values in `CanonicalTagDefinitions` |
-| Strict format | `year`, `builddate`, `rating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
+| Strict format | `year`, `builddate`, `rating`, `criticrating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
 | Free text | `developer`, `publisher`, `credit` only | a company name in the form `NormalizeCompanyName` produces: lower-case words joined by single dashes |
 
 Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
@@ -190,7 +194,7 @@ Company names are the only free text because they are the only values that canno
 
 What this means for a scraper:
 
-- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`) and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
+- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`, `hasheous-id`, `igdb-id`, `retroachievements-id`, `steamgriddb-id`, `launchbox-id`, `thegamesdb-id`, `giantbomb-id`, `mobygames-id`, `steam-id`, `gog-id`, `epic-id`), a Wikipedia article is `property:wikipedia` holding its URL, and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
 - **Map or drop.** A scraper maps its source's wording onto an existing canonical value, through a table in its package or a shared lookup (`tags.LookupRegionWord`, `LookupLanguageWord`, `LookupArcadeBoard`, `LookupFranchise`). A source value with no mapping is dropped, never stored as it was written. Genres follow the GameDataBase taxonomy (`shmup:v`, `action:platformer`, `parlor:pinball`), series are `search:franchise:<name>`, and boards are `arcadeboard:<vendor>:<board>`.
 - **Say what was dropped.** Record each dropped value with `scraper.UnmappedValues.Note` and call `LogSummary` once at the end of a run. The summary is logged at info with counts and examples per tag type, so the mapping tables can be grown from what real sources contain.
 - **No labels on shared values.** A closed or format value is one row shared by every title that carries it, so it has no per-source display name. Only free-text tags keep the source's spelling as a label (`t-and-e-soft` labelled `T&E Soft`).
@@ -813,4 +817,62 @@ Region and language preference is the file name's own tags, then `[media] defaul
 Within a type the preferred region wins, and disc art prefers the first disc. The server's media link is never fetched as sent: Core keeps only its endpoint (one of the three media endpoints) and its system, game and media selectors, and sends the request to the configured server with its own credentials. A reply shorter than 64 bytes (`NOMEDIA`, `CRCOK`) or of an unexpected file type is skipped. Images are capped at 16 MB, videos and manuals at 256 MB.
 
 Files are stored under the image folder as `screenscraper/<system ID>/<game ID>/<kind>-<digest>-<size>.<ext>`, named after the server's MD5 for the file and, for images, the `max_image_size` it was fetched at, and recorded as `images://screenscraper/...`. Videos and manuals have no size part. A file already on disk is reused unless the run is forced. Each file must be the format its kind expects: an image for image kinds, a video for `video` and a PDF for `manual`. Two rows for one game can use different files, such as region-specific box art, so older files are not removed when a new one arrives. Once a system's rows are saved, the run removes the files no stored property names from the game folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free. `media.asset` serves `images://` manuals from the image folder only.
+
+## Hasheous Behavior
+
+`hasheous` is a manual, downloading scraper. It supports fill-missing and metadata-only runs. Data from IGDB is shown through the Hasheous IGDB proxy; IGDB requires that it be credited as the source ("Data from IGDB").
+
+### Client Key
+
+The hash lookup is free and needs no key. IGDB data needs Core's Hasheous client key, injected at build time from a CI secret (`-X` ldflag on `clientKey`). A build from source has none and gets the hash lookup only. The key is sent only in the `X-Client-API-Key` header, only to the configured server's IGDB proxy, never to an image request and never on a redirect to another host. Errors name the endpoint only and never hold the key or a request URL. If the server refuses the key, the run logs one warning, turns IGDB off for the rest of the run and keeps the free data.
+
+`[scraper.hasheous] base_url` points the scraper at another server, such as a test fake. It must be `http` or `https`. A server set there receives the client key.
+
+### Pacing
+
+Requests go one at a time, one second apart, inside the server's default limit of 60 a minute. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth refusal ends the run. A first scrape of a game with IGDB data takes about eight requests, fewer once company, franchise and age rating names are cached for the run.
+
+### Matching
+
+1. The file's MD5, SHA1 and CRC32, computed during the scrape as for `screenscraper` (never during indexing, up to 128 MB, reused while size and modification time match).
+2. The IGDB game is the one the hash match names, else a stored `property:igdb-id` from an earlier run.
+3. When neither names a game, including when the hashes matched nothing or the platform does not hash (MiSTer), an IGDB title search on the system's IGDB platform, taking a result only when exactly one game on that platform has the row's title slug. Two different games with the same title are no match.
+
+On a resource-constrained platform with no client key there is nothing to look up, and the scraper refuses to start with `ErrNothingToDo`. A row with no match is marked done; a forced run retries it. A row that fails for any other reason keeps its hashes and stays pending.
+
+### Field Mapping
+
+| Source | Stored as | Notes |
+|---|---|---|
+| hash match `publisher` | `publisher` | `NormalizeCompanyName` |
+| signature `year`, IGDB `first_release_date` | `year` | Earliest |
+| signature countries, languages | media `region`, `lang` | From the first of No-Intro, Redump, TOSEC, MAME, FBNeo and WHDLoad that has a match; the country name is tried before its code, since Hasheous writes Asia as `AS` |
+| hash match `id` | `property:hasheous-id` | Media level |
+| mapped cross IDs | `property:<source>-id`, `property:wikipedia` | Media level; Libretro IDs, IDs with unexpected characters and non-Wikipedia URLs are dropped |
+| IGDB `id` | `property:igdb-id` | Media level |
+| IGDB `involved_companies` | `developer`, `publisher` | `NormalizeCompanyName` |
+| IGDB `genres` | `genre`, `release` | By ID. Hack and slash/Beat 'em up is `brawler` from a side view, `action:hackandslash` in third person or isometric, otherwise `action`. Tactical is `rpg:s` when the game is also an RPG, otherwise dropped. Indie is `release:indie`, Arcade `genre:arcade`. MOBA is not mapped |
+| IGDB `themes` | `theme`, `genre` | By English name through `tags.LookupTheme`; Action, Educational, Party and 4X are genres |
+| IGDB `game_modes` | `players`, `genre` | Single player `1`, co-op `coop`, split screen `splitscreen`, MMO `mmo`, battle royale `shooting:battleroyale`; plain multiplayer adds nothing |
+| IGDB `player_perspectives` | `perspective`, `search:vr` | |
+| IGDB `rating` | `rating` | Rounded |
+| IGDB `aggregated_rating` | `criticrating` | Rounded |
+| IGDB `age_ratings` | `agerating` | Last rating per board; `RP` and testing ratings are skipped |
+| IGDB `franchises`, `franchise` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted franchises are dropped |
+| IGDB `summary` | `property:description` | 4000 characters at most |
+
+AI-written descriptions and tags in the hash reply are not used.
+
+### Media
+
+`[scraper] media` (or `[scraper.hasheous] media`) lists what is downloaded; the default is box art, screenshot, title screen and wheel. IGDB images come at their original size and are scaled down to `[scraper] max_image_size` after download.
+
+| Kind | Source | Property |
+|---|---|---|
+| `boxart` | IGDB cover | `image-boxart` |
+| `screenshot` | first IGDB screenshot | `image-screenshot` |
+| `fanart` | first IGDB artwork | `image-fanart` |
+| `wheel` | Hasheous logo | `image-wheel` |
+
+The logo comes with the free hash lookup, so a build without a client key still downloads a wheel. Images are capped at 16 MB and stored under the image folder as `hasheous/<system ID>/<Hasheous ID or igdb-<IGDB ID>>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://hasheous/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the game folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.
 

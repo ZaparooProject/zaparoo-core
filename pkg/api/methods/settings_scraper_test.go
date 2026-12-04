@@ -180,3 +180,89 @@ func TestHandleSettingsUpdate_ScreenScraperBaseURLNeedsLocalOrAdmin(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:9/api2", cfg.ScraperScreenScraperBaseURL())
 }
+
+func TestHandleSettingsUpdate_HasheousSettingsRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cfg, err := config.NewConfig(dir, config.Values{})
+	require.NoError(t, err)
+
+	resp := readLocalSettings(t, cfg)
+	assert.Nil(t, resp.HasheousMedia)
+	require.NotNil(t, resp.HasheousBaseURL)
+	assert.Equal(t, config.DefaultHasheousBaseURL, *resp.HasheousBaseURL)
+
+	_, err = HandleSettingsUpdate(scraperSettingsEnv(t, cfg, `{
+		"hasheousMedia": ["fanart"],
+		"hasheousBaseUrl": " http://127.0.0.1:9 "
+	}`))
+	require.NoError(t, err)
+
+	resp = readLocalSettings(t, cfg)
+	require.NotNil(t, resp.HasheousMedia)
+	assert.Equal(t, []string{"fanart"}, *resp.HasheousMedia)
+	require.NotNil(t, resp.HasheousBaseURL)
+	assert.Equal(t, "http://127.0.0.1:9", *resp.HasheousBaseURL)
+
+	reloaded, err := config.NewConfig(dir, config.Values{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"fanart"}, reloaded.ScraperMedia("hasheous"))
+	assert.Equal(t, "http://127.0.0.1:9", reloaded.ScraperHasheousBaseURL())
+
+	_, err = HandleSettingsUpdate(scraperSettingsEnv(t, cfg, `{
+		"hasheousMediaReset": true,
+		"hasheousBaseUrl": ""
+	}`))
+	require.NoError(t, err)
+	resp = readLocalSettings(t, cfg)
+	assert.Nil(t, resp.HasheousMedia)
+	assert.Equal(t, config.DefaultHasheousBaseURL, *resp.HasheousBaseURL)
+
+	member := scraperSettingsEnv(t, cfg, "")
+	member.IsLocal = false
+	member.ClientRole = string(permissions.RoleMember)
+	assert.Nil(t, readSettings(t, &member).HasheousBaseURL, "only local or admin clients see the address")
+}
+
+func TestHandleSettingsUpdate_HasheousSettingsRejected(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"unknown kind":       `{"hasheousMedia": ["thumbnail"]}`,
+		"ftp address":        `{"hasheousBaseUrl": "ftp://example.com"}`,
+		"address with user":  `{"hasheousBaseUrl": "https://u@example.com"}`,
+		"address with query": `{"hasheousBaseUrl": "https://example.com/?x=1"}`,
+	}
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+			require.NoError(t, err)
+			_, err = HandleSettingsUpdate(scraperSettingsEnv(t, cfg, params))
+			require.Error(t, err)
+			assert.Nil(t, cfg.ScraperHasheousMediaSetting())
+			assert.Equal(t, config.DefaultHasheousBaseURL, cfg.ScraperHasheousBaseURL())
+		})
+	}
+}
+
+func TestHandleSettingsUpdate_HasheousBaseURLNeedsLocalOrAdmin(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	for _, role := range []string{"", string(permissions.RoleMember)} {
+		env := scraperSettingsEnv(t, cfg, `{"hasheousBaseUrl": "http://127.0.0.1:9"}`)
+		env.IsLocal = false
+		env.ClientRole = role
+		_, err = HandleSettingsUpdate(env)
+		require.Error(t, err)
+		assert.Equal(t, config.DefaultHasheousBaseURL, cfg.ScraperHasheousBaseURL())
+	}
+
+	env := scraperSettingsEnv(t, cfg, `{"hasheousBaseUrl": "http://127.0.0.1:9"}`)
+	env.IsLocal = false
+	env.ClientRole = string(permissions.RoleAdmin)
+	_, err = HandleSettingsUpdate(env)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9", cfg.ScraperHasheousBaseURL())
+}

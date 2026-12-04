@@ -244,10 +244,13 @@ jobs:
       - name: Build
         env:
           GOFLAGS: "-buildvcs=false"
-          # ScreenScraper developer credentials, linked into the binary. A
-          # build without them leaves the ScreenScraper scraper off.
+          # ScreenScraper developer credentials and the Hasheous client key,
+          # linked into the binary. A build without the ScreenScraper ones
+          # leaves that scraper off; one without the Hasheous key gets only
+          # the free hash lookup.
           SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
           SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
+          HASHEOUS_CLIENT_API_KEY: ${{ secrets.HASHEOUS_CLIENT_API_KEY }}
         run: APP_VERSION=${VERSION} task ${{matrix.platform}}:build-${{matrix.arch}}
       - name: Upload unsigned Windows exe
         if: matrix.platform == 'windows' && !inputs.test_build
