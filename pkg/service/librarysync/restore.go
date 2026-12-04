@@ -418,10 +418,19 @@ func (d *deckSettle) deck(deckID string) error {
 	if errors.Is(err, database.ErrDeckNotFound) {
 		local = nil
 	}
+	row := p.rows[deckID]
+	if local != nil && row != nil && row.RejectedHash != "" {
+		if content := localDeckContent(local); content.hash() == row.RejectedHash {
+			// The account had already refused exactly this deck before the
+			// restore, so the difference is not one the restore made. It
+			// stays as it was, kept here and marked as not synced, whether
+			// the account holds another copy of it or has deleted it.
+			return nil
+		}
+	}
 	if remote := d.account.live[deckID]; remote != nil {
 		return d.held(deckID, local, remote)
 	}
-	row := p.rows[deckID]
 	if local == nil {
 		if row != nil {
 			return p.dropRow(deckID)
@@ -456,14 +465,6 @@ func (d *deckSettle) held(deckID string, local *database.Deck, remote *deckSync)
 	}
 	if local != nil && localDeckContent(local).encode() == agreed.Snapshot {
 		return p.saveRow(agreed)
-	}
-	if row := p.rows[deckID]; local != nil && row != nil && row.RejectedHash != "" {
-		if content := localDeckContent(local); content.hash() == row.RejectedHash {
-			// The account had already refused exactly this deck before the
-			// restore, so the difference is not one the restore made. It
-			// stays as it was: kept here, and marked as not synced.
-			return nil
-		}
 	}
 	// The account keeps its copy when it was chosen, when it locked the
 	// deck, and when the backup lacks the deck without ever having known

@@ -690,3 +690,31 @@ func TestSettleRestore_GameTheAccountHadAlreadyRefusedIsLeftAlone(t *testing.T) 
 	pending, _ := f.restorePending(t)
 	assert.Zero(t, pending.Outcome.Games)
 }
+
+// A deck the account deleted, kept here for its edits and then refused when
+// it was pushed back, sits on the device marked as not synced. That was so
+// before the restore, so choosing the account must not delete it.
+func TestSettleRestore_RefusedDeckTheAccountDeletedIsLeftAlone(t *testing.T) {
+	f := newSyncFixture(t)
+	f.createDeck(t, "0123456789ab", "Mine", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	f.syncDecks(t)
+	f.editDeck(t, "0123456789ab", func(deck *database.Deck) {
+		deck.Items = append(deck.Items, database.DeckItem{Kind: database.DeckItemKindCard, CardID: "NOSUCHCARD00"})
+	})
+	remote := f.online.deck("0123456789ab")
+	remote.Deleted = true
+	remote.Items = nil
+	f.online.putDeck(remote)
+	f.syncDecks(t)
+	row := f.deckSyncRow(t, "0123456789ab")
+	require.NotEmpty(t, row.RejectedHash, "the account refuses to bring the deck back with an unknown card")
+	require.Positive(t, row.Revision)
+	f.pendRestore(t, database.LibraryRestoreModeAccount, backupDecks("0123456789ab"))
+
+	f.syncDecks(t)
+
+	assert.Len(t, f.localDeck(t, "0123456789ab").Items, 2, "the deck is still here")
+	pending, _ := f.restorePending(t)
+	assert.Zero(t, pending.Outcome.DecksDeleted)
+}
