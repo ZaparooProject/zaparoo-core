@@ -319,6 +319,16 @@ func (s *userFieldsSync) syncTags(ctx context.Context) error {
 				wantIDs = append(wantIDs, tagDBID)
 			}
 		}
+		if owned {
+			// The user's values are the user's: no scraper may withdraw them.
+			if _, execErr := s.tx.ExecContext(ctx, `
+				DELETE FROM MediaTitleTagWriters
+				WHERE MediaTitleDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`,
+				s.want.TitleDBID, typeDBID,
+			); execErr != nil {
+				return fmt.Errorf("release scraper claims on user %s tags: %w", tagType, execErr)
+			}
+		}
 		haveIDs, err := s.titleTagIDs(ctx, typeDBID)
 		if err != nil {
 			return err

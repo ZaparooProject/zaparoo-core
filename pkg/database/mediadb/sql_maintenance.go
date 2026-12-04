@@ -112,6 +112,9 @@ func sqlTruncate(ctx context.Context, db *sql.DB) error {
 	delete from MediaProperties;
 	delete from MediaTitleProperties;
 	delete from MediaBlobs;
+	delete from MediaTitleTagWriters;
+	delete from MediaTagWriters;
+	delete from ScrapeSources;
 	delete from MediaTitleTags;
 	delete from MediaTags;
 	delete from MediaLinks;
@@ -244,6 +247,22 @@ func sqlTruncateSystems(ctx context.Context, db *sql.DB, systemIDs []string) err
 		"DELETE FROM DirectoryProperties WHERE SystemDBID IN (%s)",
 		dbidPlaceholders), systemDBIDs...); err != nil {
 		return fmt.Errorf("failed to delete DirectoryProperties: %w", err)
+	}
+	// Tag claims hang off the links deleted below; a claim left behind with
+	// foreign keys off would hand a later link to a scraper that never wrote it.
+	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders
+	if _, err = conn.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM MediaTagWriters WHERE MediaDBID IN (SELECT DBID FROM Media WHERE SystemDBID IN (%s))",
+		dbidPlaceholders), systemDBIDs...); err != nil {
+		return fmt.Errorf("failed to delete MediaTagWriters: %w", err)
+	}
+	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders
+	if _, err = conn.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM MediaTitleTagWriters"+
+			" WHERE MediaTitleDBID IN (SELECT DBID FROM MediaTitles WHERE SystemDBID IN (%[1]s))"+
+			" OR MediaDBID IN (SELECT DBID FROM Media WHERE SystemDBID IN (%[1]s))",
+		dbidPlaceholders), append(append([]any{}, systemDBIDs...), systemDBIDs...)...); err != nil {
+		return fmt.Errorf("failed to delete MediaTitleTagWriters: %w", err)
 	}
 	// MediaTags references Media(DBID) — must route through Media.SystemDBID.
 	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders
@@ -448,7 +467,19 @@ func sqlCleanMediaOrphans(ctx context.Context, db *sql.DB) (int64, error) {
 		_, _ = conn.ExecContext(context.Background(), "PRAGMA foreign_keys = ON")
 	}()
 
-	// Delete file-level child rows for missing Media.
+	// Delete file-level child rows for missing Media, the tag claims first:
+	// with foreign keys off, a claim left behind would hand a later link to a
+	// scraper that never wrote it.
+	if _, err = conn.ExecContext(ctx,
+		"DELETE FROM MediaTagWriters WHERE MediaDBID IN (SELECT DBID FROM Media WHERE IsMissing = 1)",
+	); err != nil {
+		return 0, fmt.Errorf("failed to delete MediaTagWriters for missing media: %w", err)
+	}
+	if _, err = conn.ExecContext(ctx,
+		"DELETE FROM MediaTitleTagWriters WHERE MediaDBID IN (SELECT DBID FROM Media WHERE IsMissing = 1)",
+	); err != nil {
+		return 0, fmt.Errorf("failed to delete MediaTitleTagWriters for missing media: %w", err)
+	}
 	if _, err = conn.ExecContext(ctx,
 		"DELETE FROM MediaTags WHERE MediaDBID IN (SELECT DBID FROM Media WHERE IsMissing = 1)",
 	); err != nil {
@@ -486,6 +517,11 @@ func sqlCleanMediaOrphans(ctx context.Context, db *sql.DB) (int64, error) {
 	deleted, _ := res.RowsAffected()
 
 	// Delete title-level child rows for orphaned MediaTitles.
+	if _, err = conn.ExecContext(ctx,
+		"DELETE FROM MediaTitleTagWriters WHERE MediaTitleDBID IN (SELECT DBID FROM _cmo_orphan_titles)",
+	); err != nil {
+		return 0, fmt.Errorf("failed to delete MediaTitleTagWriters for orphaned titles: %w", err)
+	}
 	if _, err = conn.ExecContext(ctx,
 		"DELETE FROM MediaTitleTags WHERE MediaTitleDBID IN (SELECT DBID FROM _cmo_orphan_titles)",
 	); err != nil {

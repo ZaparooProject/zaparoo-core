@@ -160,6 +160,20 @@ A user can edit a title's name, description and common tags and a file's images 
 
 Tag exclusivity is controlled by `TagTypes.IsExclusive`. Exclusive types replace existing values for that type; additive types accumulate distinct values. The scraper write path groups tags by type and applies that behavior in `upsertTags`.
 
+### Tag ownership
+
+An additive tag a source stops reporting would otherwise stay forever, so MediaDB records which source wrote each tag link. `ScrapeSources` names the sources; `MediaTagWriters` holds one row per media tag link and source, and `MediaTitleTagWriters` one row per title tag link, source and media row, because several files of one title can each carry the same title tag from the same source. Writer rows cascade away with their link, their media row or their source.
+
+A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that source's earlier tags on its media row and title (`applyWithScrapeTagClaims` in `mediadb/scrape_tag_writers.go`). In the same transaction it releases the source's previous claims, applies the write, claims every tag link the write carries, then deletes each previous link that no source claims any more. A media link is only deleted while `Scraped = 1`. Withdrawing a disambiguating tag such as `region` recomputes the title's disambiguation. The `scraper.<id>` sentinel and `scraper-run.<id>` markers are never claimed.
+
+A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
+
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+
+Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
+
+A forced run (`force: true`) re-scrapes every row, so it is how a user clears a source's stale tags across a library. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
+
 ### Tag rules
 
 Tags are meant to be as stable as practical: a filter written today must mean the same thing next year, on every device, whichever source the metadata came from. So a scraper does not decide what tags exist. Every tag type has a rule in `pkg/database/tags/rules.go` (`TagRules`), and every type is exactly one of three kinds:

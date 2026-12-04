@@ -193,7 +193,7 @@ type writeBuilder struct {
 
 func newWriteBuilder(runID string, unmapped *scraper.UnmappedValues) *writeBuilder {
 	b := &writeBuilder{
-		write:    &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID)},
+		write:    &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID), TagSource: scraperID},
 		seen:     make(map[typedValue]struct{}),
 		unmapped: unmapped,
 	}

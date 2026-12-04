@@ -528,7 +528,7 @@ func (s *scraperImpl) buildTargets(
 		done bool
 	}
 	chosen := make(map[int64]choice)
-	titleWritten := make(map[int64]struct{})
+	titleTags := make(map[int64][]database.TagInfo)
 	for i := range rows {
 		row := &rows[i]
 		rec := bySetRow[i]
@@ -548,9 +548,14 @@ func (s *scraperImpl) buildTargets(
 			continue
 		}
 		b := newWriteBuilder(opts.RunID, s.unmapped)
-		if _, written := titleWritten[row.titleDBID]; !written {
-			titleWritten[row.titleDBID] = struct{}{}
+		// The title's properties are written once, but every row carries its
+		// tags: each row's write claims them, and a row that left them out
+		// would withdraw what it claimed before.
+		if written, ok := titleTags[row.titleDBID]; ok {
+			b.write.TitleTags = slices.Clone(written)
+		} else {
 			b.addTitle(&rec.row, &rec.parsed)
+			titleTags[row.titleDBID] = b.write.TitleTags
 		}
 		if bySetRow[i] != nil {
 			b.addSet(&rec.parsed)

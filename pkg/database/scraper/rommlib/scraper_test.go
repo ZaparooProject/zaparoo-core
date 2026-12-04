@@ -266,6 +266,7 @@ func TestScrapeWritesMetadataAndArtwork(t *testing.T) {
 	rich := writes[100]
 	require.NotNil(t, rich)
 	assert.Equal(t, scraper.SentinelTagInfo(ScraperID), rich.Sentinel)
+	assert.Equal(t, ScraperID, rich.TagSource)
 	assert.Equal(t, []string{"1994"}, titleTags(rich, tags.TagTypeYear))
 	assert.Equal(t, []string{"2"}, titleTags(rich, tags.TagTypePlayers))
 	assert.Equal(t, []string{"88"}, titleTags(rich, tags.TagTypeRating))

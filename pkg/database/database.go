@@ -1223,11 +1223,22 @@ type ScrapeWrite struct {
 	// replace every key that source asserted for the media row, so an empty
 	// list withdraws them.
 	VersionKeySource string
-	MediaTags        []TagInfo
-	TitleTags        []TagInfo
-	TitleProps       []MediaProperty
-	MediaProps       []MediaProperty
-	VersionKeys      []VersionKey
+	// TagSource names the writer of MediaTags and TitleTags. When set on a
+	// write that is not FillMissing, the write claims its tags for that source
+	// and withdraws the tags the source claimed for this media row before,
+	// and for its title from this media row, that it no longer reports. Set
+	// it only on a write that carries everything the source knows about the
+	// record; a write that leaves tags out on purpose would withdraw them.
+	TagSource string
+	// KeepMediaTagTypes names media tag types this write did not look at.
+	// The source's earlier claims of those types on the media row stay, so
+	// a match that cannot see the file keeps what the file match found.
+	KeepMediaTagTypes []string
+	MediaTags         []TagInfo
+	TitleTags         []TagInfo
+	TitleProps        []MediaProperty
+	MediaProps        []MediaProperty
+	VersionKeys       []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,

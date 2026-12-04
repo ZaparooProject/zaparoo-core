@@ -2147,7 +2147,10 @@ func (db *MediaDB) ApplyScrapeResult(
 	}()
 
 	writeCtx := newScrapeWriteTxContext(tx)
-	if err := applyScrapeWriteTarget(ctx, writeCtx, target); err != nil {
+	dropped, err := applyWithScrapeTagClaims(ctx, writeCtx, []database.ScrapeWriteTarget{target}, func() error {
+		return applyScrapeWriteTarget(ctx, writeCtx, target)
+	})
+	if err != nil {
 		return err
 	}
 	if err := replaceScrapeVersionKeys(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
@@ -2166,7 +2169,7 @@ func (db *MediaDB) ApplyScrapeResult(
 	// Scraped media tags can change which tags distinguish a title's variants
 	// (see scrapeDisambiguationTitles). Refresh after commit (the scrape ran on
 	// its own tx, not db.tx). Non-fatal.
-	if !writesDisambiguatingTag(target.Write) {
+	if !writesDisambiguatingTag(target.Write) && len(dropped) == 0 {
 		return nil
 	}
 	if disErr := db.RecomputeTitleDisambiguation(ctx, []int64{mediaTitleDBID}); disErr != nil {
@@ -2211,7 +2214,12 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	}()
 
 	writeCtx := newScrapeWriteTxContext(tx)
-	stats, err := applyScrapeWriteTargetsBulk(ctx, writeCtx, targets)
+	var stats scrapeBatchSQLStats
+	dropped, err := applyWithScrapeTagClaims(ctx, writeCtx, targets, func() error {
+		var applyErr error
+		stats, applyErr = applyScrapeWriteTargetsBulk(ctx, writeCtx, targets)
+		return applyErr
+	})
 	if err != nil {
 		return err
 	}
@@ -2239,6 +2247,11 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	// Refresh the affected titles after commit (the batch ran on its own tx).
 	// Non-fatal.
 	titleIDs := scrapeDisambiguationTitles(targets)
+	for _, id := range dropped {
+		if !slices.Contains(titleIDs, id) {
+			titleIDs = append(titleIDs, id)
+		}
+	}
 	stats.DisambiguationTitles = len(titleIDs)
 	if len(titleIDs) > 0 {
 		disambiguationStart := time.Now()

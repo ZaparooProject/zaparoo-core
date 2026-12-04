@@ -23,6 +23,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/rs/zerolog/log"
@@ -33,11 +34,18 @@ var errSlugCacheSuperseded = errors.New("slug search cache build superseded")
 // mu protects publication and worker registration, never SQL work. buildMu
 // serializes full builds, selective refreshes and persisted loads. Invalidation
 // can proceed during a build; generation prevents its old snapshot resurfacing.
+//
+// writing counts SetCachedSlugResolution calls in flight. Callers run them
+// detached from the request that resolved the slug, so Close waits for them:
+// a write still opening a connection after Close would recreate the database
+// files under whatever removes them next.
 type slugCacheLifecycle struct {
 	worker     *slugCacheRecovery
+	writesIdle *sync.Cond
 	buildMu    syncutil.Mutex
 	mu         syncutil.Mutex
 	generation uint64
+	writing    int
 	enabled    bool
 	dirty      bool
 	closed     bool
@@ -154,6 +162,43 @@ func (db *MediaDB) stopSlugCacheRecovery(closing bool) {
 	s.mu.Unlock()
 	if worker != nil {
 		<-worker.done
+	}
+}
+
+// beginSlugCacheWrite registers a cache write, or reports false once Close
+// has begun. endSlugCacheWrite must follow a true result.
+func (db *MediaDB) beginSlugCacheWrite() bool {
+	s := &db.slugCacheState
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.writing++
+	return true
+}
+
+func (db *MediaDB) endSlugCacheWrite() {
+	s := &db.slugCacheState
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writing--
+	if s.writing == 0 && s.writesIdle != nil {
+		s.writesIdle.Broadcast()
+	}
+}
+
+// waitForSlugCacheWrites waits for the cache writes registered before
+// stopSlugCacheRecovery(true) closed registration.
+func (db *MediaDB) waitForSlugCacheWrites() {
+	s := &db.slugCacheState
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writesIdle == nil {
+		s.writesIdle = sync.NewCond(&s.mu)
+	}
+	for s.writing > 0 {
+		s.writesIdle.Wait()
 	}
 }
 

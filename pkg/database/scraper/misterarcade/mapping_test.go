@@ -79,6 +79,7 @@ func TestBuildWriteMapsEveryReadColumn(t *testing.T) {
 	write := validWrite(t, &entry, "", unmapped)
 
 	assert.Equal(t, scraper.SentinelTagInfo(scraperID), write.Sentinel)
+	assert.Equal(t, scraperID, write.TagSource)
 	assert.Equal(t, []string{"1990"}, tagValues(write.TitleTags, tags.TagTypeYear))
 	assert.Equal(t, []string{"capcom"}, tagValues(write.TitleTags, tags.TagTypeDeveloper))
 	assert.Equal(t, []string{"shmup:v", "shmup"},
