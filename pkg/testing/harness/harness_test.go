@@ -41,6 +41,7 @@ func TestOfflineByDefault(t *testing.T) {
 	assert.Equal(t, fakeset.Unreachable, in.Config.OnlineBaseURL())
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperLibretroThumbnailsBaseURL())
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperScreenScraperBaseURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperHasheousBaseURL())
 
 	_, err := helpers.UploadLog(in.Platform)
 	require.Error(t, err)
@@ -63,6 +64,7 @@ func TestFakeURLsSurviveSettingsReload(t *testing.T) {
 	assert.Equal(t, in.Fakes.URLs[fakeset.Online], in.Config.OnlineBaseURL())
 	assert.Equal(t, in.Fakes.URLs[fakeset.Libretro], in.Config.ScraperLibretroThumbnailsBaseURL())
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperScreenScraperBaseURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperHasheousBaseURL())
 	defaults := in.Config.LookupLauncherDefaults(romm.LauncherID, nil)
 	assert.Equal(t, in.Fakes.URLs[fakeset.RomM], defaults.ServerURL)
 }

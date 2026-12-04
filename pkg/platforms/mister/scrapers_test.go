@@ -19,6 +19,7 @@ func TestScrapers_RegisterMiSTerScrapers(t *testing.T) {
 	require.Contains(t, scrapers, "mister-docs")
 	require.Contains(t, scrapers, "libretro-thumbnails")
 	require.Contains(t, scrapers, "screenscraper")
+	require.Contains(t, scrapers, "hasheous")
 	require.Contains(t, scrapers, "gamedatabase")
 	assert.NotNil(t, scrapers["gamelist.xml"].Scrape)
 	assert.NotNil(t, scrapers["media-folder"].Scrape)

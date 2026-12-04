@@ -182,6 +182,59 @@ func TestScraperScreenScraperBaseURL(t *testing.T) {
 	assert.Equal(t, DefaultScreenScraperBaseURL, (*Instance)(nil).ScraperScreenScraperBaseURL())
 }
 
+func TestScraperHasheousBaseURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{name: "unset", want: DefaultHasheousBaseURL},
+		{
+			name: "self hosted", want: "http://127.0.0.1:8080",
+			toml: "[scraper.hasheous]\nbase_url = \"http://127.0.0.1:8080/\"\n",
+		},
+		{
+			name: "query", want: DefaultHasheousBaseURL,
+			toml: "[scraper.hasheous]\nbase_url = \"https://example.test/?key=x\"\n",
+		},
+		{ //nolint:gosec // test URL with fake userinfo
+			name: "userinfo", want: DefaultHasheousBaseURL,
+			toml: "[scraper.hasheous]\nbase_url = \"https://user:pass@example.test\"\n",
+		},
+		{
+			name: "not http", want: DefaultHasheousBaseURL,
+			toml: "[scraper.hasheous]\nbase_url = \"file:///tmp\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.want, cfg.ScraperHasheousBaseURL())
+		})
+	}
+	assert.Equal(t, DefaultHasheousBaseURL, (*Instance)(nil).ScraperHasheousBaseURL())
+}
+
+func TestScraperMedia_HasheousOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.hasheous]\nmedia = [\"fanart\", \"wheel\"]\n",
+	))
+	assert.Equal(t, []string{"fanart", "wheel"}, cfg.ScraperMedia("hasheous"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("screenscraper"), "an override is per scraper")
+	assert.Equal(t, []string{"fanart", "wheel"}, cfg.ScraperHasheousMediaSetting())
+
+	cfg.SetScraperHasheousMedia(nil)
+	assert.Nil(t, cfg.ScraperHasheousMediaSetting())
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("hasheous"))
+}
+
 func TestScraperMedia(t *testing.T) {
 	t.Parallel()
 
@@ -277,6 +330,8 @@ func TestScraperMediaSettings_SetSaveLoad(t *testing.T) {
 	cfg.SetScraperScreenScraperMedia([]string{})
 	cfg.SetScraperMaxImageSize(800)
 	cfg.SetScraperScreenScraperBaseURL("http://127.0.0.1:9000/api2")
+	cfg.SetScraperHasheousMedia([]string{"fanart"})
+	cfg.SetScraperHasheousBaseURL("http://127.0.0.1:9001")
 	require.NoError(t, cfg.Save())
 
 	reloaded, err := NewConfig(configDir, BaseDefaults)
@@ -286,6 +341,9 @@ func TestScraperMediaSettings_SetSaveLoad(t *testing.T) {
 	assert.Equal(t, []string{}, reloaded.ScraperScreenScraperMediaSetting())
 	assert.Equal(t, 800, reloaded.ScraperMaxImageSize())
 	assert.Equal(t, "http://127.0.0.1:9000/api2", reloaded.ScraperScreenScraperBaseURL())
+	assert.Equal(t, []string{"fanart"}, reloaded.ScraperMedia("hasheous"))
+	assert.Equal(t, "http://127.0.0.1:9001", reloaded.ScraperHasheousBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9001", reloaded.ScraperHasheousBaseURLSetting())
 
 	reloaded.SetScraperMedia(nil)
 	reloaded.SetScraperScreenScraperMedia(nil)
@@ -310,4 +368,6 @@ func TestScraperConfig_ExistingInstallUnchanged(t *testing.T) {
 	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("screenscraper"))
 	assert.Equal(t, DefaultScraperMaxImageSize, cfg.ScraperMaxImageSize())
 	assert.Equal(t, DefaultScreenScraperBaseURL, cfg.ScraperScreenScraperBaseURL())
+	assert.Equal(t, DefaultHasheousBaseURL, cfg.ScraperHasheousBaseURL())
+	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("hasheous"))
 }

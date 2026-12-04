@@ -29,6 +29,11 @@ var franchiseSpellings = map[string]TagValue{
 	// Console-era spellings from gamelist family fields.
 	"Mario Kart":                   TagSearchFranchiseMario,
 	"Mario Party":                  TagSearchFranchiseMario,
+	"Mario Bros.":                  TagSearchFranchiseMario,
+	"Tales of":                     TagSearchFranchiseTales,
+	"Samurai Spirits":              TagSearchFranchiseSamuraiShodown,
+	"Bare Knuckle":                 TagSearchFranchiseStreetsOfRage,
+	"Shining Force":                TagSearchFranchiseShining,
 	"Ghost'n Goblins":              TagSearchFranchiseGhostsNGoblins,
 	"Ecco":                         TagSearchFranchiseEccoTheDolphin,
 	"Hot Shots Golf":               TagSearchFranchiseEverybodysGolf,

@@ -181,4 +181,9 @@ func TestBuildMetadata_IDMatchKeepsFileTags(t *testing.T) {
 	assert.Empty(t, byID.MediaTags)
 	assert.ElementsMatch(t,
 		[]string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}, byID.KeepMediaTagTypes)
+
+	noLangs := r.buildMetadata(matched{game: &apiGame{ID: "1234", Rom: &apiRom{Regions: "jp"}}, byFile: true}, &p)
+	assert.Contains(t, tagStrings(noLangs.MediaTags), "region:jp")
+	assert.Equal(t, []string{string(tags.TagTypeLang)}, noLangs.KeepMediaTagTypes,
+		"a blank language field keeps the languages an earlier match found")
 }

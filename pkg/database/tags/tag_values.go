@@ -120,6 +120,7 @@ const (
 	TagGameGenreActionMetroidvania      TagValue = "action:metroidvania"
 	TagGameGenreActionRoguelite         TagValue = "action:roguelite"
 	TagGameGenreAdventure               TagValue = "adventure"
+	TagGameGenreArcade                  TagValue = "arcade"
 	TagGameGenreAdventurePointClick     TagValue = "adventure:pointandclick"
 	TagGameGenreAdventureVisualNovel    TagValue = "adventure:visualnovel"
 	TagGameGenreAdventureSurvivalHorror TagValue = "adventure:survivalhorror"
@@ -173,6 +174,7 @@ const (
 	TagGameGenreShootingRail            TagValue = "shooting:rail"
 	TagGameGenreShootingFPS             TagValue = "shooting:fps"
 	TagGameGenreShootingTPS             TagValue = "shooting:tps"
+	TagGameGenreShootingBattleRoyale    TagValue = "shooting:battleroyale"
 	TagGameGenrePuzzle                  TagValue = "puzzle"
 	TagGameGenrePuzzleDrop              TagValue = "puzzle:drop"
 	TagGameGenrePuzzleMind              TagValue = "puzzle:mind"
@@ -486,6 +488,7 @@ const (
 	TagReleasePromo        TagValue = "promo"
 	TagReleaseNotForResale TagValue = "not-for-resale"
 	TagReleaseKiosk        TagValue = "kiosk"
+	TagReleaseIndie        TagValue = "indie"
 )
 
 // Dump tag values
@@ -2023,6 +2026,9 @@ const (
 	TagPerspectiveFixedcamera          TagValue = "fixedcamera"
 	TagPerspectiveSidescrollHorizontal TagValue = "sidescroll:horizontal"
 	TagPerspectiveSidescrollVertical   TagValue = "sidescroll:vertical"
+	TagPerspectiveSideview             TagValue = "sideview"
+	TagPerspectiveText                 TagValue = "text"
+	TagPerspectiveAudio                TagValue = "audio"
 )
 
 // Art style tag values
@@ -2158,6 +2164,18 @@ const (
 	TagPropertyGameDatabaseID       TagValue = "gamedatabase-id"       // GameDataBase title identity
 	TagPropertyGameDatabaseContains TagValue = "gamedatabase-contains" // JSON array of raw compilation member IDs
 	TagPropertyScreenScraperID      TagValue = "screenscraper-id"      // ScreenScraper game ID
+	TagPropertyHasheousID           TagValue = "hasheous-id"           // Hasheous game ID
+	TagPropertyIGDBID               TagValue = "igdb-id"               // IGDB game ID
+	TagPropertyRetroAchievementsID  TagValue = "retroachievements-id"  // RetroAchievements game ID
+	TagPropertySteamGridDBID        TagValue = "steamgriddb-id"        // SteamGridDB game ID
+	TagPropertyLaunchBoxID          TagValue = "launchbox-id"          // LaunchBox Games Database ID
+	TagPropertyTheGamesDBID         TagValue = "thegamesdb-id"         // TheGamesDB game ID
+	TagPropertyGiantBombID          TagValue = "giantbomb-id"          // Giant Bomb game ID
+	TagPropertyMobyGamesID          TagValue = "mobygames-id"          // MobyGames game ID
+	TagPropertySteamID              TagValue = "steam-id"              // Steam app ID
+	TagPropertyGOGID                TagValue = "gog-id"                // GOG product ID
+	TagPropertyEpicID               TagValue = "epic-id"               // Epic Games Store ID
+	TagPropertyWikipedia            TagValue = "wikipedia"             // Wikipedia article URL
 )
 
 // Patch labels, the canonical names for the patch families ROM-hack
@@ -2243,6 +2261,7 @@ const (
 	TagSearchFranchiseMarvelVsCapcom        TagValue = "franchise:marvelvscapcom"
 	TagSearchFranchiseMetalGear             TagValue = "franchise:metalgear"
 	TagSearchFranchiseMetalSlug             TagValue = "franchise:metalslug"
+	TagSearchFranchiseMetroid               TagValue = "franchise:metroid"
 	TagSearchFranchiseMicroMachines         TagValue = "franchise:micromachines"
 	TagSearchFranchiseGundam                TagValue = "franchise:gundam"
 	TagSearchFranchiseMonacoGP              TagValue = "franchise:monacogp"
@@ -2268,15 +2287,19 @@ const (
 	TagSearchFranchiseSSX                   TagValue = "franchise:ssx"
 	TagSearchFranchiseSaintsRow             TagValue = "franchise:saintsrow"
 	TagSearchFranchiseSambaDeAmigo          TagValue = "franchise:sambadeamigo"
+	TagSearchFranchiseSamuraiShodown        TagValue = "franchise:samuraishodown"
 	TagSearchFranchiseScoobyDoo             TagValue = "franchise:scoobydoo"
 	TagSearchFranchiseSegaRally             TagValue = "franchise:segarally"
 	TagSearchFranchiseSegaWorldwideSoccer   TagValue = "franchise:segaworldwidesoccer"
+	TagSearchFranchiseShining               TagValue = "franchise:shining"
 	TagSearchFranchiseSonic                 TagValue = "franchise:sonic"
 	TagSearchFranchiseSouthPark             TagValue = "franchise:southpark"
 	TagSearchFranchiseSpectralSouls         TagValue = "franchise:spectralsouls"
 	TagSearchFranchiseSpiderMan             TagValue = "franchise:spiderman"
 	TagSearchFranchiseStarWars              TagValue = "franchise:starwars"
+	TagSearchFranchiseStreetsOfRage         TagValue = "franchise:streetsofrage"
 	TagSearchFranchiseSuperSmashBros        TagValue = "franchise:supersmashbros"
+	TagSearchFranchiseTales                 TagValue = "franchise:tales"
 	TagSearchFranchiseTekken                TagValue = "franchise:tekken"
 	TagSearchFranchiseTenchu                TagValue = "franchise:tenchu"
 	TagSearchFranchiseTestDrive             TagValue = "franchise:testdrive"

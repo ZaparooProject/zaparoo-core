@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,7 +95,7 @@ func TestFatalErrors(t *testing.T) {
 	} {
 		assert.True(t, fatal(err), "%v", err)
 	}
-	for _, err := range []error{ErrNotFound, ErrBusy, ErrRateLimited, errBadMedia, errors.New("x")} {
+	for _, err := range []error{ErrNotFound, ErrBusy, ErrRateLimited, mediastore.ErrBadMedia, errors.New("x")} {
 		assert.False(t, fatal(err), "%v", err)
 	}
 }

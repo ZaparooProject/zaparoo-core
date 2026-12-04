@@ -299,7 +299,13 @@ type SettingsResponse struct {
 	ScreenScraperBaseURL *string `json:"screenScraperBaseUrl,omitempty"`
 	// ScreenScraperMedia is the ScreenScraper media override, omitted when
 	// it follows scraperMedia.
-	ScreenScraperMedia      *[]string          `json:"screenScraperMedia,omitempty"`
+	ScreenScraperMedia *[]string `json:"screenScraperMedia,omitempty"`
+	// HasheousBaseURL is the configured server address; local or admin
+	// clients only.
+	HasheousBaseURL *string `json:"hasheousBaseUrl,omitempty"`
+	// HasheousMedia is the Hasheous media override, omitted when it follows
+	// scraperMedia.
+	HasheousMedia           *[]string          `json:"hasheousMedia,omitempty"`
 	UpdateChannel           string             `json:"updateChannel"`
 	AudioMidiSoundFont      string             `json:"audioMidiSoundFont"`
 	ReadersScanMode         string             `json:"readersScanMode"`

@@ -345,6 +345,14 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		// without it, keep what an earlier file match found.
 		write.KeepMediaTagTypes = []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}
 	} else {
+		// A blank field is unknown, not an empty list: keep what an
+		// earlier match found for it.
+		if strings.TrimSpace(g.Rom.Regions) == "" {
+			write.KeepMediaTagTypes = append(write.KeepMediaTagTypes, string(tags.TagTypeRegion))
+		}
+		if strings.TrimSpace(g.Rom.Langues) == "" {
+			write.KeepMediaTagTypes = append(write.KeepMediaTagTypes, string(tags.TagTypeLang))
+		}
 		for _, code := range strings.Split(g.Rom.Regions, ",") {
 			if v, ok := fromSSRegion(code); ok {
 				media.add(tags.TagTypeRegion, v, "")
