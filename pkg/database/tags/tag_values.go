@@ -2157,6 +2157,8 @@ const (
 	TagPropertyImageBezel       TagValue = "image-bezel"       // Bezel overlay framing the screen (filesystem path)
 	TagPropertyImageMix         TagValue = "image-mix"         // Box, screenshot and logo composite (filesystem path)
 	TagPropertyImagePhysical    TagValue = "image-physical"    // Cartridge, disc or tape label art (filesystem path)
+	TagPropertyImageFlyer       TagValue = "image-flyer"       // Promotional flyer (filesystem path)
+	TagPropertyImageCabinet     TagValue = "image-cabinet"     // Arcade cabinet photo or artwork (filesystem path)
 	// File hashes, lowercase hex, computed during a scrape that matches by
 	// hash. TagPropertyHashStat records the file size and modification time
 	// they were computed for ("size:unixnano"), so an unchanged file is not

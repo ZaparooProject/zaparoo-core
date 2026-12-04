@@ -303,25 +303,9 @@ type UpdateSettingsParams struct {
 	ScraperMedia *[]string `json:"scraperMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
 	// ScraperMediaReset restores the default [scraper] media when true.
 	ScraperMediaReset *bool `json:"scraperMediaReset,omitempty"`
-	// ScreenScraperMedia is [scraper.screenscraper] media, overriding
-	// scraperMedia for that scraper.
-	ScreenScraperMedia *[]string `json:"screenScraperMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
-	// ScreenScraperMediaReset removes the ScreenScraper override when true.
-	ScreenScraperMediaReset *bool `json:"screenScraperMediaReset,omitempty"`
 	// ScraperMaxImageSize is [scraper] max_image_size in pixels, 64-4096; 0
 	// restores the default.
 	ScraperMaxImageSize *int `json:"scraperMaxImageSize,omitempty" validate:"omitempty,gte=0,lte=4096"`
-	// ScreenScraperBaseURL is [scraper.screenscraper] base_url; "" restores
-	// the default.
-	ScreenScraperBaseURL *string `json:"screenScraperBaseUrl,omitempty" validate:"omitempty,max=4096"`
-	// HasheousMedia is [scraper.hasheous] media, overriding scraperMedia for
-	// that scraper.
-	HasheousMedia *[]string `json:"hasheousMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
-	// HasheousMediaReset removes the Hasheous override when true.
-	HasheousMediaReset *bool `json:"hasheousMediaReset,omitempty"`
-	// HasheousBaseURL is [scraper.hasheous] base_url; "" restores the
-	// default.
-	HasheousBaseURL *string `json:"hasheousBaseUrl,omitempty" validate:"omitempty,max=4096"`
 	AdminSettingsParams
 }
 

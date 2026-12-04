@@ -13,6 +13,7 @@ Current scraper implementations:
 - `hasheous` looks a file's hashes up on [Hasheous](https://hasheous.org) for its publisher, year, regions, languages and its IDs in other game databases. With the client key built into Core it also reads the game's IGDB data and artwork through the Hasheous IGDB proxy, and finds files their hashes do not link to IGDB by exact title. See [Hasheous Behavior](#hasheous-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
 - `mame` fills in what MAME's own machine list says about arcade sets, from data embedded with the arcade set names: players, controls and button count, vertical screens, the set a clone belongs to and MAME's driver status. It matches set archives and MiSTer `.mra` descriptors by MAME set name only, needs no network, runs automatically after indexing, and is registered on every platform.
+- `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `romm` imports a RomM server's metadata (release year, developers, publishers, genres, players, rating, regions, languages, summary) and cover and screenshot images, for games indexed from that server and for the device's own copies of games the server holds. It is registered on every platform and runs automatically after indexing while a RomM server is configured.
@@ -904,3 +905,52 @@ AI-written descriptions and tags in the hash reply are not used.
 
 The logo comes with the free hash lookup, so a build without a client key still downloads a wheel. Images are capped at 16 MB and stored under the image folder as `hasheous/<system ID>/<Hasheous ID or igdb-<IGDB ID>>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://hasheous/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the game folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.
 
+## ArcadeDB Behavior
+
+`arcadedb` is a manual, downloading scraper backed by [ArcadeDB](https://adb.arcadeitalia.net), run by motoschifo. Game histories come from [arcade-history.com](https://www.arcade-history.com); the credit ArcadeDB sends with each history is kept at the end of the description. It supports fill-missing and metadata-only runs and covers the same systems as `mame`.
+
+`[scraper.arcadedb] base_url` points the scraper at another server, such as a test fake. It must be `http` or `https`.
+
+### Requests
+
+The service answers one set per request (`service_scraper.php?ajax=query_mame&game_name=<set>`). Requests go one at a time, half a second apart. A rate-limited or maintenance reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth refusal ends the run. Each set is asked about once per run, so the sets of several files share one request. A downloaded file must come from the configured server's host over the same scheme or stronger; a reply linking anywhere else is ignored. Errors name the endpoint only.
+
+### Matching
+
+A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it, read through the MiSTer and MiSTeX set-name cache when the platform keeps one. Set names must be 1 to 32 lower-case letters, digits or underscores; anything else is not sent. A row with no set name, or whose set the service does not know, is marked done; a forced run asks again.
+
+### Field Mapping
+
+| ArcadeDB | Stored as | Notes |
+|---|---|---|
+| Set name | `MediaProperties: mame-setname` | |
+| `year` | `MediaTitleTags: year` | A plain four-digit year only; `19xx` is dropped |
+| `manufacturer` | `MediaTitleTags: developer` | The first maker named, without MAME's licence note (`Capcom (Romstar license)` is Capcom); bootleg and unknown makers are dropped. `NormalizeCompanyName` |
+| `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`. Unlisted categories are reported as unmapped |
+| `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`; series the list lacks are dropped |
+| `nplayers`, `players` | `MediaTitleTags: players` | Each count and its play mode (`alt`, `simultaneous`) from the nplayers modes, else the plain player count |
+| `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional and mahjong panel have values of their own |
+| `input_buttons` | `MediaTitleTags: input:buttons:N` | When above zero |
+| `screen_resolution` rotation | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0, 180 and a vertical screen with no rotation write nothing |
+| `rate` | `MediaTitleTags: rating` | 1 to 100; 0 means unrated and is skipped |
+| `history` | `MediaTitleProperties: description` | The opening "… published N years ago" line is dropped, as its age goes stale, and so is the "CONTRIBUTE" section, which only links to the edit page; cut to 4000 characters at most at a paragraph or word break, then the history credit |
+| `cloneof` | `MediaTags: mameparent` | A parent set gets none |
+| `languages` | `MediaTags: lang` | |
+| `status` | `MediaTags: mamestatus` | Only on set archives, as for `mame`. `TEST` and `UNKNOWN` are not mapped |
+
+Button labels and colours, the YouTube video ID, the short title and the icon are not used.
+
+### Media
+
+`[scraper] media` (or `[scraper.arcadedb] media`) lists what is downloaded; the default is box art, screenshot, title screen and wheel, of which ArcadeDB has screenshots and title screens. The service has no logo, box art, bezel or manual images.
+
+| Kind | Source | Property |
+|---|---|---|
+| `screenshot` | `url_image_ingame` | `image-screenshot` |
+| `titleshot` | `url_image_title` | `image-titleshot` |
+| `marquee` | `url_image_marquee` | `image-marquee` |
+| `flyer` | `url_image_flyer` | `image-flyer` |
+| `cabinet` | `url_image_cabinet` | `image-cabinet` |
+| `video` | `url_video_shortplay`, else `url_video_shortplay_hd` | `video` |
+
+Images come at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`; videos are capped at 256 MB. Files are stored under the image folder as `arcadedb/<system ID>/<set>/<kind>-<set>[-<size>].<ext>`, recorded as `images://arcadedb/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.

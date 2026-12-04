@@ -64,6 +64,7 @@ const (
 	reasonWrites         = "Core writes files into this folder"
 	reasonHost           = "scans would be sent to a host the caller picks; shown, never written"
 	reasonCustom         = "custom launcher commands run on the host; launchers.custom shows them read-only"
+	reasonScraperSource  = "a per-source scraper option; clients offer the general scraper settings"
 )
 
 // configKeyAPI classifies every config.toml key. A new key fails
@@ -178,14 +179,16 @@ var configKeyAPI = map[string]any{
 	"readers.scan.on_scan":                      adminField("readersScanOnScan"),
 	"readers.scan_history":                      adminField("readersScanHistory"),
 
+	"scraper.arcadedb.base_url":            fileOnly(reasonScraperSource),
+	"scraper.arcadedb.media":               fileOnly(reasonScraperSource),
 	"scraper.gamelist_xml.custom_path":     fileOnly(reasonRoots),
 	"scraper.libretro_thumbnails.base_url": fileOnly("Core fetches images from this host"),
 	"scraper.max_image_size":               settingsField("scraperMaxImageSize"),
 	"scraper.media":                        settingsField("scraperMedia"),
-	"scraper.hasheous.base_url":            settingsField("hasheousBaseUrl"),
-	"scraper.hasheous.media":               settingsField("hasheousMedia"),
-	"scraper.screenscraper.base_url":       settingsField("screenScraperBaseUrl"),
-	"scraper.screenscraper.media":          settingsField("screenScraperMedia"),
+	"scraper.hasheous.base_url":            fileOnly(reasonScraperSource),
+	"scraper.hasheous.media":               fileOnly(reasonScraperSource),
+	"scraper.screenscraper.base_url":       fileOnly(reasonScraperSource),
+	"scraper.screenscraper.media":          fileOnly(reasonScraperSource),
 
 	"service.allow_run":                    fileOnly(reasonAllowList),
 	"service.allowed_ips":                  fileOnly(reasonAllowList),

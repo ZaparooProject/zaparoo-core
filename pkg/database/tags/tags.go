@@ -1356,6 +1356,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyImageBezel,
 		TagPropertyImageMix,
 		TagPropertyImagePhysical,
+		TagPropertyImageFlyer,
+		TagPropertyImageCabinet,
 		TagPropertyLauncherOverride,
 		TagPropertyMAMESetName,
 		TagPropertyUserFields,

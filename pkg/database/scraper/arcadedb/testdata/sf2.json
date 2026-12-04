@@ -1,0 +1,41 @@
+{
+  "release": 6,
+  "result": [
+    {
+      "index": 1,
+      "url": "https://adb.arcadeitalia.net/?mame=sf2",
+      "game_name": "sf2",
+      "title": "Street Fighter II: The World Warrior (World 910522)",
+      "cloneof": "",
+      "manufacturer": "Capcom",
+      "url_image_ingame": "https://adb.arcadeitalia.net/media/mame/machines/sf2/ingame",
+      "url_image_title": "https://adb.arcadeitalia.net/media/mame/machines/sf2/title",
+      "url_image_marquee": "https://adb.arcadeitalia.net/media/mame/machines/sf2/marquee",
+      "url_image_cabinet": "https://adb.arcadeitalia.net/media/mame/machines/sf2/cabinet",
+      "url_image_flyer": "https://adb.arcadeitalia.net/media/mame/machines/sf2/flyer",
+      "url_icon": "https://adb.arcadeitalia.net/media/mame/machines/sf2/icon",
+      "genre": "Fighter / Versus",
+      "players": 2,
+      "year": "1991",
+      "status": "GOOD",
+      "history": "Arcade Video game published 40 years ago:\r\n\r\nStreet Fighter II: The World Warrior (World 910522) test history.\r\nSecond line.\r\n",
+      "history_copyright_long": "Information provided by\nArcade History\nhttp://www.arcade-history.com\n(C) Copyright Alexis Bousiges",
+      "history_copyright_short": "(C) arcade-history.com",
+      "youtube_video_id": "DOstKou2heo",
+      "url_video_shortplay": "https://adb.arcadeitalia.net/media/mame/machines/sf2/video",
+      "url_video_shortplay_hd": "https://adb.arcadeitalia.net/media/mame/machines/sf2/video-hd",
+      "emulator_id": 1034,
+      "emulator_name": "Mame 0.289 (jul-31 2026)",
+      "languages": "English",
+      "rate": 90,
+      "short_title": "Street Fighter II: The World Warrior",
+      "nplayers": "2P sim",
+      "input_controls": "joystick (8-way)",
+      "input_buttons": 6,
+      "buttons_colors": "P1_COIN:White:;P1_START:White:;P1_BUTTON1:Red:Light Punch;P1_BUTTON2:Blue:Middle Punch;P1_BUTTON3:White:Heavy Punch;P1_BUTTON4:Red:Light Kick;P1_BUTTON5:Blue:Middle Kick;P1_BUTTON6:White:Heavy Kick;P1_JOYSTICK:Black:;P2_COIN:White:;P2_START:White:;P2_BUTTON1:Red:;P2_BUTTON2:Blue:;P2_BUTTON3:White:;P2_BUTTON4:Red:;P2_BUTTON5:Blue:;P2_BUTTON6:White:;P2_JOYSTICK:Black:;P1_JOYSTICK_UP:Black:Jump;P1_JOYSTICK_DOWN:Black:Crouch;P1_JOYSTICK_LEFT:Black:Left;P1_JOYSTICK_RIGHT:Black:Right",
+      "serie": "Street Fighter",
+      "screen_orientation": "Horizontal",
+      "screen_resolution": "384x224px @59.637405Hz"
+    }
+  ]
+}

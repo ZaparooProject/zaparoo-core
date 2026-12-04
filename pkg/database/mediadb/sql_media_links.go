@@ -60,6 +60,8 @@ var linkedMediaCopiesProperty = map[tags.TagValue]bool{
 	tags.TagPropertyImageBezel:           true,
 	tags.TagPropertyImageMix:             true,
 	tags.TagPropertyImagePhysical:        true,
+	tags.TagPropertyImageFlyer:           true,
+	tags.TagPropertyImageCabinet:         true,
 	tags.TagPropertyScreenScraperID:      true,
 	tags.TagPropertyHasheousID:           true,
 	tags.TagPropertyIGDBID:               true,
