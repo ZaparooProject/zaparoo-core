@@ -65,20 +65,22 @@ type sourceDevice struct {
 
 //nolint:tagliatelle // Wire shape follows the Zaparoo Online device API.
 type backupResponse struct {
-	CreatedAt        time.Time                  `json:"created_at"`
-	CoreVersion      *string                    `json:"core_version,omitempty"`
-	Platform         *string                    `json:"platform,omitempty"`
-	RestoredAt       *time.Time                 `json:"restored_at,omitempty"`
-	SourceDevice     *sourceDevice              `json:"source_device,omitempty"`
-	Categories       map[string]categorySummary `json:"categories"`
-	BackupType       string                     `json:"backup_type"`
-	ManifestHash     string                     `json:"manifest_hash"`
-	ManifestRootHash string                     `json:"manifest_root_hash"`
-	ID               string                     `json:"id"`
-	Manifest         json.RawMessage            `json:"manifest,omitempty"`
-	SchemaVersion    int                        `json:"schema_version"`
-	SizeBytes        int64                      `json:"size_bytes"`
-	Deduplicated     bool                       `json:"deduplicated,omitempty"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	LibraryDecksSince *int64                     `json:"library_decks_since,omitempty"`
+	LibraryStateSince *int64                     `json:"library_state_since,omitempty"`
+	RestoredAt        *time.Time                 `json:"restored_at,omitempty"`
+	SourceDevice      *sourceDevice              `json:"source_device,omitempty"`
+	Categories        map[string]categorySummary `json:"categories"`
+	CoreVersion       *string                    `json:"core_version,omitempty"`
+	Platform          *string                    `json:"platform,omitempty"`
+	ID                string                     `json:"id"`
+	ManifestHash      string                     `json:"manifest_hash"`
+	ManifestRootHash  string                     `json:"manifest_root_hash"`
+	BackupType        string                     `json:"backup_type"`
+	Manifest          json.RawMessage            `json:"manifest,omitempty"`
+	SchemaVersion     int                        `json:"schema_version"`
+	SizeBytes         int64                      `json:"size_bytes"`
+	Deduplicated      bool                       `json:"deduplicated,omitempty"`
 }
 
 // canonicalManifest returns the canonical manifest and its sha256 hex, the
@@ -135,6 +137,7 @@ func (s *Server) toResponse(b *Backup, deviceID string, withManifest bool) backu
 		RestoredAt: b.RestoredAt, Categories: summaries, ManifestHash: b.ManifestHash,
 		ManifestRootHash: b.ManifestRootHash, BackupType: b.BackupType, ID: b.ID,
 		SchemaVersion: schemaVersion, SizeBytes: b.SizeBytes,
+		LibraryStateSince: b.LibraryStateSince, LibraryDecksSince: b.LibraryDecksSince,
 	}
 	if dev := s.state.Devices[b.DeviceID]; dev != nil {
 		devPlatform := dev.Platform
@@ -234,10 +237,12 @@ func (s *Server) handleRestoreComplete(w http.ResponseWriter, r *http.Request, _
 
 //nolint:tagliatelle // Wire shape follows the Zaparoo Online device API.
 type snapshotRequest struct {
-	CoreVersion   *string                    `json:"core_version"`
-	Categories    map[string][]ManifestEntry `json:"categories"`
-	BackupType    string                     `json:"backup_type"`
-	SchemaVersion int                        `json:"schema_version"`
+	CoreVersion       *string                    `json:"core_version"`
+	LibraryStateSince *int64                     `json:"library_state_since"`
+	LibraryDecksSince *int64                     `json:"library_decks_since"`
+	Categories        map[string][]ManifestEntry `json:"categories"`
+	BackupType        string                     `json:"backup_type"`
+	SchemaVersion     int                        `json:"schema_version"`
 }
 
 func (s *Server) handleBackupCommit(w http.ResponseWriter, r *http.Request, deviceID string) {
@@ -254,6 +259,8 @@ func (s *Server) handleBackupCommit(w http.ResponseWriter, r *http.Request, devi
 //nolint:tagliatelle // Wire shape follows the Zaparoo Online device API.
 type deltaRequest struct {
 	CoreVersion          *string                    `json:"core_version"`
+	LibraryStateSince    *int64                     `json:"library_state_since"`
+	LibraryDecksSince    *int64                     `json:"library_decks_since"`
 	Upsert               map[string][]ManifestEntry `json:"upsert"`
 	Remove               map[string][]string        `json:"remove"`
 	BaseManifestRootHash string                     `json:"base_manifest_root_hash"`
@@ -306,6 +313,7 @@ func (s *Server) handleBackupDelta(w http.ResponseWriter, r *http.Request, devic
 	s.commit(w, deviceID, r.Header.Get(headerPlatform), &snapshotRequest{
 		CoreVersion: body.CoreVersion, Categories: categories,
 		BackupType: body.BackupType, SchemaVersion: body.SchemaVersion,
+		LibraryStateSince: body.LibraryStateSince, LibraryDecksSince: body.LibraryDecksSince,
 	})
 }
 
@@ -341,7 +349,17 @@ func (s *Server) commit(w http.ResponseWriter, deviceID, platform string, body *
 		return
 	}
 	_, manifestHash := canonicalManifest(body.Categories)
+	if (body.LibraryStateSince != nil && *body.LibraryStateSince < 0) ||
+		(body.LibraryDecksSince != nil && *body.LibraryDecksSince < 0) {
+		writeErrorFields(w, http.StatusBadRequest, "validation_error", "library position cannot be negative",
+			map[string]string{"library_state_since": "min 0"})
+		return
+	}
 	if latest := s.latestBackup(deviceID); latest != nil && latest.ManifestHash == manifestHash {
+		// The same files under a later library position: the position moves
+		// forward, and never back.
+		latest.LibraryStateSince = laterPosition(latest.LibraryStateSince, body.LibraryStateSince)
+		latest.LibraryDecksSince = laterPosition(latest.LibraryDecksSince, body.LibraryDecksSince)
 		resp := s.toResponse(latest, deviceID, true)
 		resp.Deduplicated = true
 		fakectl.WriteJSON(w, http.StatusOK, resp)
@@ -362,6 +380,7 @@ func (s *Server) commit(w http.ResponseWriter, deviceID, platform string, body *
 		ID: s.nextID("backup-"), DeviceID: deviceID, Platform: platform,
 		BackupType: body.BackupType, ManifestHash: manifestHash,
 		ManifestRootHash: rootHash(manifestHash), SizeBytes: size,
+		LibraryStateSince: body.LibraryStateSince, LibraryDecksSince: body.LibraryDecksSince,
 	}
 	s.state.Backups = append(s.state.Backups, b)
 	fakectl.WriteJSON(w, http.StatusCreated, s.toResponse(b, deviceID, true))
@@ -533,4 +552,13 @@ func (s *Server) handlePackGet(w http.ResponseWriter, r *http.Request, _ string)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
+}
+
+// laterPosition returns whichever library position is further on, treating a
+// missing one as not reported.
+func laterPosition(stored, sent *int64) *int64 {
+	if sent == nil || (stored != nil && *stored >= *sent) {
+		return stored
+	}
+	return sent
 }

@@ -26,6 +26,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	backupsvc "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/backup"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 )
@@ -156,11 +157,52 @@ func HandleBackupInspect(env requests.RequestEnv) (any, error) {
 	if params.Name == "" {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
-	backup, err := newBackupManager(&env).Inspect(env.Context, params.Name)
+	mgr := newBackupManager(&env)
+	backup, err := mgr.Inspect(env.Context, params.Name)
 	if err != nil {
 		return nil, backupMethodError("inspect backup", err)
 	}
+	mgr.PreviewLibrarySync(env.Context, &backup)
 	return backup, nil
+}
+
+// HandleBackupRemoteInspect returns one remote backup with how much the
+// account's library has changed since it was taken, so a client can show what
+// restoring it would have to settle before asking which side should win.
+//
+//nolint:gocritic // API dispatch requires RequestEnv by value.
+func HandleBackupRemoteInspect(env requests.RequestEnv) (any, error) {
+	if err := requireBackupAccess(&env); err != nil {
+		return nil, err
+	}
+	var params models.BackupRemoteInspectParams
+	if err := json.Unmarshal(env.Params, &params); err != nil {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
+	}
+	if params.ID == "" {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is required")
+	}
+	backup, err := newBackupManager(&env).InspectRemote(env.Context, params.ID)
+	if err != nil {
+		return nil, backupMethodError("inspect remote backup", err)
+	}
+	return backup, nil
+}
+
+// libraryRestoreMode reads the side a restore settles account-owned library
+// data in favor of. A value this Core does not know is refused rather than
+// read as the default: a client asking for something else must not be told
+// its restore went the way it wanted.
+func libraryRestoreMode(raw string) (string, error) {
+	if raw == "" {
+		return database.LibraryRestoreModeAccount, nil
+	}
+	if !database.ValidLibraryRestoreMode(raw) {
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: librarySync must be %q or %q",
+			database.LibraryRestoreModeAccount, database.LibraryRestoreModeBackup)
+	}
+	return raw, nil
 }
 
 //nolint:gocritic // API dispatch requires RequestEnv by value.
@@ -217,14 +259,18 @@ func HandleBackupRestore(env requests.RequestEnv) (any, error) {
 	if err := requireBackupAccess(&env); err != nil {
 		return nil, err
 	}
-	var params models.BackupNameParams
+	var params models.BackupRestoreParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
-	restore, err := newBackupManager(&env).Restore(env.Context, params.Name)
+	mode, err := libraryRestoreMode(params.LibrarySync)
+	if err != nil {
+		return nil, err
+	}
+	restore, err := newBackupManager(&env).WithLibraryRestoreMode(mode).Restore(env.Context, params.Name)
 	if err != nil {
 		return nil, backupMethodError("restore backup", err)
 	}
@@ -278,7 +324,11 @@ func HandleBackupRemoteRestore(env requests.RequestEnv) (any, error) {
 	if params.ID == "" {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is required")
 	}
-	restore, err := newBackupManager(&env).RestoreRemote(env.Context, params.ID)
+	mode, err := libraryRestoreMode(params.LibrarySync)
+	if err != nil {
+		return nil, err
+	}
+	restore, err := newBackupManager(&env).WithLibraryRestoreMode(mode).RestoreRemote(env.Context, params.ID)
 	if err != nil {
 		return nil, backupMethodError("restore remote backup", err)
 	}

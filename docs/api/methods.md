@@ -5078,6 +5078,7 @@ Backup methods use the following shared response objects. Authentication credent
 | categories | object                                  | No       | Map from category name to [backup category status](#backup-category-status-object). |
 | warnings   | [BackupWarning](#backup-warning-object)[] | No       | Files omitted from backup. |
 | error      | string                                  | No       | Safe error summary when available. |
+| librarySync | [LibrarySyncPreview](#library-sync-preview-object) | No | How much the linked account's library changed since the backup was taken. Returned by `settings.backup.inspect` only. |
 
 ##### Backup category status object
 
@@ -5113,6 +5114,29 @@ Backup methods use the following shared response objects. Authentication credent
 | sourceDevice | object | No       | Source device: `id`, `name`, `linked`, `current`, and optional `platform`. IDs are opaque. |
 | incompatible | boolean | No      | Whether backup uses a newer schema and cannot be restored by this Core version. |
 | manifest     | object | No       | Remote manifest when endpoint includes it. |
+| librarySync  | [LibrarySyncPreview](#library-sync-preview-object) | No | How much the linked account's library changed since the backup was taken. Returned by `settings.backup.remote.inspect` only. |
+
+##### Library sync preview object
+
+With Library sync on, favorites, likes, play later and decks belong to the linked account, and a restore puts back an older copy of them. The preview counts what the account changed after the backup was taken, which is what restoring it has to settle one way or the other (see `librarySync` on [settings.backup.restore](#settingsbackuprestore)). It counts changes on the account; it does not compare them with what the backup holds, so a change later reversed still counts.
+
+| Key          | Type    | Required | Description |
+| :----------- | :------ | :------- | :---------- |
+| available    | boolean | Yes      | Whether the counts could be worked out. |
+| reason       | string  | No       | Why not, when `available` is false. See below. |
+| gamesChanged | number  | Yes      | Games whose favorite, like, dislike or play later state changed on the account. |
+| decksChanged | number  | Yes      | Decks created or changed on the account and still held there. |
+| decksDeleted | number  | Yes      | Decks deleted on the account. |
+
+| Reason          | Meaning |
+| :-------------- | :------ |
+| `sync_off`      | Library sync is off on this device, so a restore settles nothing with the account. |
+| `not_recorded`  | The backup does not say how far the account had been read. Backups made by an older Core, and backups made while Library sync was off, are like this. |
+| `other_link`    | The backup was taken while the device was linked differently. |
+| `unlinked`      | The device is not linked to an account. |
+| `unsupported`   | The account's endpoint cannot count changes. |
+| `account_reset` | The account's library was erased after the backup was taken. |
+| `unreachable`   | The account could not be reached. |
 
 Local backups are ZIP archives using known categories (`zaparoo`, `settings`, `inputs`, `saves`, and `savestates`), exact platform matching, SHA-256 payload verification, and fixed entry, path, and manifest limits. Restores stage and verify every payload before device mutation. Remote files larger than a 64 MiB transfer pack are skipped and reported, and server quota is checked before upload.
 
@@ -5201,7 +5225,7 @@ An array of objects with `name`, `createdAt`, `size`, and optional device-local 
 
 **Access:** Localhost or admin.
 
-Read and validate local backup manifest metadata without hashing every payload.
+Read and validate local backup manifest metadata without hashing every payload. With Library sync on, the result also previews how much the linked account's library changed since the backup was taken, which asks the account and so can take as long as a network request.
 
 #### Parameters
 
@@ -5211,7 +5235,7 @@ Read and validate local backup manifest metadata without hashing every payload.
 
 #### Result
 
-A [local backup object](#local-backup-object). Successful inspection reports `integrity: "unchecked"`; restore performs full payload verification before mutation.
+A [local backup object](#local-backup-object) with `librarySync` set. Successful inspection reports `integrity: "unchecked"`; restore performs full payload verification before mutation.
 
 #### Example
 
@@ -5233,7 +5257,13 @@ A [local backup object](#local-backup-object). Successful inspection reports `in
     "createdAt": "2026-07-10T12:00:00Z",
     "size": 1048576,
     "status": "success",
-    "integrity": "unchecked"
+    "integrity": "unchecked",
+    "librarySync": {
+      "available": true,
+      "gamesChanged": 3,
+      "decksChanged": 1,
+      "decksDeleted": 0
+    }
   }
 }
 ```
@@ -5279,11 +5309,21 @@ Returns `null` on success.
 
 Transactionally restore a local backup. Restore is rejected while media is active or launching. Core creates a pre-restore safety backup, writes the response, then restarts.
 
+The device keeps its own Library sync setting, paired clients, device ID and encryption requirement; the backup's are not restored.
+
+With Library sync on, favorites, likes, play later and decks belong to the linked account, and the backup holds an older copy of them. `librarySync` chooses which copy is kept wherever the two differ. The choice is applied to the whole library by the first sync after the restart, and nothing else syncs until then, so a device that is offline settles it when it next reaches the account. An inbox message reports what changed.
+
+- `account` keeps the account's copy. Restored favorites and decks that differ from the account are replaced with the account's, decks the account deleted are removed again, and nothing is sent.
+- `backup` sends the backup's copy to the account, and every other device follows it. Decks created on the account after the backup are deleted there, and decks deleted after it are brought back. A deck the account has locked keeps the account's copy. A deck brought back gets its image back only when the backup holds the cover file.
+
+A game or deck that was never on the account is kept either way and synced as new. Restoring `preRestoreBackup` with `librarySync: "backup"` puts the account back as it was before the restore.
+
 #### Parameters
 
-| Key  | Type   | Required | Description |
-| :--- | :----- | :------- | :---------- |
-| name | string | Yes      | Local backup filename from `settings.backup.list`. |
+| Key         | Type   | Required | Description |
+| :---------- | :----- | :------- | :---------- |
+| name        | string | Yes      | Local backup filename from `settings.backup.list`. |
+| librarySync | string | No       | `account` (default) or `backup`. Any other value is an error. |
 
 #### Result
 
@@ -5291,6 +5331,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
 | :-------------- | :---------------------------------------- | :------- | :---------- |
 | restoredFrom    | [LocalBackup](#local-backup-object)       | Yes      | Backup restored after full validation. |
 | preRestoreBackup | [LocalBackup](#local-backup-object)      | No       | Safety backup created before mutation. |
+| librarySync     | string                                    | Yes      | The side that was applied: `account` or `backup`. A Core older than this parameter ignores it and omits this key, so a client that asked for `backup` and finds the key missing knows the account's copy was kept. |
 
 #### Example
 
@@ -5299,7 +5340,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
   "jsonrpc": "2.0",
   "id": "backup-restore-1",
   "method": "settings.backup.restore",
-  "params": {"name": "backup-20260710-120000-manual.zip"}
+  "params": {"name": "backup-20260710-120000-manual.zip", "librarySync": "account"}
 }
 ```
 
@@ -5308,6 +5349,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
   "jsonrpc": "2.0",
   "id": "backup-restore-1",
   "result": {
+    "librarySync": "account",
     "restoredFrom": {
       "name": "backup-20260710-120000-manual.zip",
       "createdAt": "2026-07-10T12:00:00Z",
@@ -5500,11 +5542,11 @@ None.
 }
 ```
 
-### settings.backup.remote.restore
+### settings.backup.remote.inspect
 
 **Access:** Localhost or admin.
 
-Transactionally restore an opaque remote backup ID. Listing and restoring existing backups remain available when uploads are unavailable. Restore is rejected while media is active or launching. Core writes response, then restarts.
+Return one remote backup with a preview of how much the linked account's library changed since it was taken. Nothing is downloaded: the preview is counted on the account from the position the backup recorded.
 
 #### Parameters
 
@@ -5514,10 +5556,64 @@ Transactionally restore an opaque remote backup ID. Listing and restoring existi
 
 #### Result
 
+A [remote backup object](#remote-backup-object) with `librarySync` set and without `manifest`.
+
+#### Example
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "backup-remote-inspect-1",
+  "method": "settings.backup.remote.inspect",
+  "params": {"id": "01J2BACKUP"}
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "backup-remote-inspect-1",
+  "result": {
+    "id": "01J2BACKUP",
+    "backupType": "manual",
+    "schemaVersion": 1,
+    "createdAt": "2026-07-10T12:00:00Z",
+    "sizeBytes": 1048576,
+    "manifestHash": "sha256:example",
+    "categories": {},
+    "librarySync": {
+      "available": false,
+      "reason": "not_recorded",
+      "gamesChanged": 0,
+      "decksChanged": 0,
+      "decksDeleted": 0
+    }
+  }
+}
+```
+
+### settings.backup.remote.restore
+
+**Access:** Localhost or admin.
+
+Transactionally restore an opaque remote backup ID. Listing and restoring existing backups remain available when uploads are unavailable. Restore is rejected while media is active or launching. Core writes response, then restarts.
+
+`librarySync` works as it does for [settings.backup.restore](#settingsbackuprestore).
+
+#### Parameters
+
+| Key         | Type   | Required | Description |
+| :---------- | :----- | :------- | :---------- |
+| id          | string | Yes      | Opaque backup ID from `settings.backup.remote.list`. |
+| librarySync | string | No       | `account` (default) or `backup`. Any other value is an error. |
+
+#### Result
+
 | Key             | Type                                      | Required | Description |
 | :-------------- | :---------------------------------------- | :------- | :---------- |
 | restoredFrom    | [RemoteBackup](#remote-backup-object)     | Yes      | Remote backup restored after full validation. |
 | preRestoreBackup | [LocalBackup](#local-backup-object)      | No       | Local safety backup created before mutation. |
+| librarySync     | string                                    | Yes      | The side that was applied: `account` or `backup`. Missing from a Core older than the parameter. |
 
 #### Example
 
@@ -5535,6 +5631,7 @@ Transactionally restore an opaque remote backup ID. Listing and restoring existi
   "jsonrpc": "2.0",
   "id": "backup-remote-restore-1",
   "result": {
+    "librarySync": "account",
     "restoredFrom": {
       "id": "01J2BACKUP",
       "backupType": "manual",

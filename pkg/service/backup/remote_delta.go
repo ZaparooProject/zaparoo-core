@@ -64,6 +64,8 @@ const (
 //nolint:tagliatelle,govet // Remote API contract uses snake_case JSON fields.
 type remoteDeltaRequest struct {
 	CoreVersion          *string                          `json:"core_version,omitempty"`
+	LibraryStateSince    *int64                           `json:"library_state_since,omitempty"`
+	LibraryDecksSince    *int64                           `json:"library_decks_since,omitempty"`
 	Upsert               map[string][]remoteManifestEntry `json:"upsert"`
 	Remove               map[string][]string              `json:"remove"`
 	BaseManifestRootHash string                           `json:"base_manifest_root_hash"`
@@ -387,6 +389,7 @@ func (m *Manager) sendRemoteDelta(
 		Upsert:               changes.upsert,
 		Remove:               changes.remove,
 	}
+	request.LibraryStateSince, request.LibraryDecksSince = m.remoteLibrarySyncPosition(client)
 	body, err := json.Marshal(&request)
 	if err != nil {
 		return remoteBackupResponse{}, false, fmt.Errorf("encoding remote backup delta: %w", err)

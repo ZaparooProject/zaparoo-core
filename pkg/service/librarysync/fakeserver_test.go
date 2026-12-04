@@ -957,6 +957,10 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		before := *deck
+		if deck.Deleted {
+			// The account drops a deck's image when the deck is deleted.
+			deck.ImageURL = nil
+		}
 		if code := f.applyImageChange(record, deck); code != "" {
 			*deck = before
 			result(i, "rejected", code, nil)

@@ -88,7 +88,7 @@ func (p *deckPass) settleUnneededRemoval(deck *database.Deck) (string, error) {
 // staged now is left pending for a later pass.
 func (p *deckPass) attachCover(ctx context.Context, pending *pendingDeck) {
 	if pending.coverPending == "" || pending.record.Deleted || pushIsCreate(p.rows[pending.deckID]) ||
-		p.covers.held[pending.deckID] {
+		p.reviving[pending.deckID] || p.covers.held[pending.deckID] {
 		return
 	}
 	switch pending.coverPending {

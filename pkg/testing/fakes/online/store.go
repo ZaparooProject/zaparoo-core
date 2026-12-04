@@ -119,17 +119,19 @@ type ManifestEntry struct {
 
 // Backup is one committed backup snapshot.
 type Backup struct {
-	CreatedAt        time.Time                  `json:"createdAt"`
-	RestoredAt       *time.Time                 `json:"restoredAt,omitempty"`
-	CoreVersion      *string                    `json:"coreVersion,omitempty"`
-	Categories       map[string][]ManifestEntry `json:"categories"`
-	ID               string                     `json:"id"`
-	DeviceID         string                     `json:"deviceId"`
-	Platform         string                     `json:"platform"`
-	BackupType       string                     `json:"backupType"`
-	ManifestHash     string                     `json:"manifestHash"`
-	ManifestRootHash string                     `json:"manifestRootHash"`
-	SizeBytes        int64                      `json:"sizeBytes"`
+	CreatedAt         time.Time                  `json:"createdAt"`
+	RestoredAt        *time.Time                 `json:"restoredAt,omitempty"`
+	CoreVersion       *string                    `json:"coreVersion,omitempty"`
+	Categories        map[string][]ManifestEntry `json:"categories"`
+	LibraryDecksSince *int64                     `json:"libraryDecksSince,omitempty"`
+	LibraryStateSince *int64                     `json:"libraryStateSince,omitempty"`
+	Platform          string                     `json:"platform"`
+	BackupType        string                     `json:"backupType"`
+	ManifestHash      string                     `json:"manifestHash"`
+	ManifestRootHash  string                     `json:"manifestRootHash"`
+	DeviceID          string                     `json:"deviceId"`
+	ID                string                     `json:"id"`
+	SizeBytes         int64                      `json:"sizeBytes"`
 }
 
 // PlaySession is one play session a device synced.
@@ -190,6 +192,7 @@ type store struct {
 	StateFloor   int64                              `json:"stateFloor"`
 	DeckRev      int64                              `json:"deckRevision"`
 	DeckFloor    int64                              `json:"deckFloor"`
+	DeckLimit    int                                `json:"deckLimit,omitempty"`
 	Sequence     int64                              `json:"sequence"`
 	NextOrdinal  uint32                             `json:"nextOrdinal"`
 	Account      Account                            `json:"account"`

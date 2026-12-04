@@ -1628,6 +1628,10 @@ type UserDBI interface {
 	UpsertDeckSync(rows []DeckSyncRow) error
 	DeleteDeckSync(deckIDs []string) error
 	ClearDeckSync() error
+	// ReplaceLibrarySyncBookkeeping swaps every Library sync base row and
+	// the DeviceState entries that go with them for the given set, in one
+	// transaction.
+	ReplaceLibrarySyncBookkeeping(bookkeeping *LibrarySyncBookkeeping) error
 	UpdateZapLinkHost(host string, zapscript int) error
 	GetZapLinkHost(host string) (supported, found bool, err error)
 	GetSupportedZapLinkHosts() ([]string, error)

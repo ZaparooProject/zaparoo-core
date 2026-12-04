@@ -94,6 +94,11 @@ type InventoryResult struct {
 // date with the current index. An index generation already committed is only
 // checked against the account once an hour; force checks it now.
 func (s *Service) SyncInventory(ctx context.Context, force bool) (InventoryResult, error) {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return InventoryResult{}, err
+	}
+	defer leave()
 	s.inventoryMu.Lock()
 	defer s.inventoryMu.Unlock()
 
@@ -682,6 +687,11 @@ func (s *Service) recordTooLarge(
 // sync was turned off since it was last committed. A device that is no
 // longer linked has nothing left to drop.
 func (s *Service) DeleteInventory(ctx context.Context) (bool, error) {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer leave()
 	s.inventoryMu.Lock()
 	defer s.inventoryMu.Unlock()
 

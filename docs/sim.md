@@ -496,6 +496,8 @@ n, next, err := in.Events.Wait(ctx, 0, "media.started", "systemId=SNES")
 
 Other helpers: `WaitReaders(ctx, names...)`, `Reader(name)`, `Close()` (safe to call twice), and `harness.Decode[T](notification)`. `StartTimeout` (2m) bounds boot, including fixtures and indexing.
 
+`Restart(ctx)` stops the service if it is still running and starts it again on the same root, readers and fakes, the way a platform's launcher re-executes Core. `config.toml` and both databases are read as they were left. It replaces `Platform`, `Config`, `API`, `Control` and `Events`, so read them from the instance again afterwards. After a restore, call `WaitRestartRequested(ctx)` first: Core stops on its own once the response is written, and that call reports whether it asked to be started again.
+
 ### testscript
 
 Scenarios live in `pkg/platforms/sim/testdata/scripts/*.txtar` and run from `TestScripts` in `script_test.go` (part of `task test`). To run one:
@@ -533,10 +535,18 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `sounds [-wait NAME] [-timeout D]` | Print the sounds since the last `sounds`, one per line, and reset. A sound can play after the notification you waited for, so `-wait` first waits until that sound has played. |
 | `status` | Print the control status as JSON. |
 | `hold-owner [-timeout D]` | Wait until a token owns hold-mode exit. A launch records its owner after `media.started`, so wait with this before a `remove` that must stop the media or a re-tap that must not relaunch it. |
+| `sim-restart [-wait]` | Start the service again on the same root, readers and fakes. `-wait` first waits for the service to stop asking for a restart, as it does after a restore. Both cursors start over. |
+| `backup` | Create a local backup and set `$BACKUP` to its name. |
+| `api-until [-timeout D] PATTERN METHOD [JSON...]` | Repeat an API call until its result matches the regular expression, then print it like `api`. For state a background pass settles, such as Library sync. |
+| `online link` | Link the device to the fake account (needs `sim-start -fakes online`). Library sync is off afterwards, as after any link. |
+| `online state`, `online decks` | Print the account's personal state rows or decks as JSON. |
+| `online state-put JSON`, `online deck-put JSON` | Store a state row or deck the way another device's write would. A deck with `"deleted": true` is deleted. |
+| `online wait-state [-timeout D] SLUG KEY=VALUE...` | Wait until the account's row for the game with that `core_slug` has each top-level JSON field equal to its value, such as `favorite=true intent=play_later`. |
+| `online wait-deck [-timeout D] ID KEY=VALUE...` | The same for a deck. |
 
-Only `api`, `api-wait`, `notification`, `event` and `card-file -check` accept `!`. `notification` and `event` time out after 15s unless `-timeout` is given.
+Only `api`, `api-wait`, `notification`, `event` and `card-file -check` accept `!`. `api-until` and the `online wait-*` commands time out after 150s unless `-timeout` is given: a sync pass that finds the media database busy is asked again a minute later. `notification` and `event` time out after 15s unless `-timeout` is given.
 
-Existing scenarios: `faults`, `hold_api_launch_remove`, `hold_playlist_remove`, `launch_guard`, `launch_modifier_hold`, `launch_random_hold`, `library`, `lifecycles`, `preemption`, `scrape`, `tap_launch_remove`, `write_card`.
+Existing scenarios: `faults`, `hold_api_launch_remove`, `hold_playlist_remove`, `launch_guard`, `launch_modifier_hold`, `launch_random_hold`, `library`, `lifecycles`, `preemption`, `restore_library_sync`, `scrape`, `tap_launch_remove`, `write_card`.
 
 ```
 sim-start -scan-mode hold

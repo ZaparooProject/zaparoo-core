@@ -152,8 +152,11 @@ type RemoteRunInfo struct {
 //
 //nolint:govet // JSON response shape is grouped for API readability.
 type RemoteRestoreInfo struct {
-	PreRestoreBackup *Info            `json:"preRestoreBackup,omitempty"`
-	RestoredFrom     RemoteBackupInfo `json:"restoredFrom"`
+	PreRestoreBackup *Info `json:"preRestoreBackup,omitempty"`
+	// LibrarySync is the side account-owned library data settles in favor
+	// of, so a client can tell its choice was understood.
+	LibrarySync  string           `json:"librarySync"`
+	RestoredFrom RemoteBackupInfo `json:"restoredFrom"`
 }
 
 // RemoteListInfo contains remote backups and quota usage.
@@ -185,6 +188,13 @@ type RemoteBackupInfo struct {
 	// Incompatible marks snapshots committed with a newer schema version
 	// than this Core supports: they list fine but refuse to restore.
 	Incompatible bool `json:"incompatible,omitempty"`
+	// LibrarySync is how much the account's library changed since the
+	// snapshot was taken. Set only when a snapshot is inspected.
+	LibrarySync *LibrarySyncPreview `json:"librarySync,omitempty"`
+	// syncedState and syncedDecks are the library position recorded with
+	// the snapshot, kept for previewing a restore of it.
+	syncedState *int64
+	syncedDecks *int64
 }
 
 // RemoteBackupSourceDevice identifies the account device that created a
@@ -220,10 +230,15 @@ type remoteManifest struct {
 
 //nolint:tagliatelle,govet // Remote API contract uses snake_case JSON fields.
 type remoteSnapshotRequest struct {
-	CoreVersion   *string                          `json:"core_version,omitempty"`
-	Categories    map[string][]remoteManifestEntry `json:"categories"`
-	BackupType    string                           `json:"backup_type"`
-	SchemaVersion int                              `json:"schema_version"`
+	CoreVersion *string `json:"core_version,omitempty"`
+	// LibraryStateSince and LibraryDecksSince record how far this device
+	// had read the account's library. An endpoint that does not keep them
+	// ignores them.
+	LibraryStateSince *int64                           `json:"library_state_since,omitempty"`
+	LibraryDecksSince *int64                           `json:"library_decks_since,omitempty"`
+	Categories        map[string][]remoteManifestEntry `json:"categories"`
+	BackupType        string                           `json:"backup_type"`
+	SchemaVersion     int                              `json:"schema_version"`
 }
 
 type remoteCheckRequest struct {
@@ -278,12 +293,16 @@ type remoteBackupResponse struct {
 	ManifestHash string                           `json:"manifest_hash"`
 	// ManifestRootHash identifies the committed file set as the base of a
 	// later delta commit. Servers without delta commits omit it.
-	ManifestRootHash string    `json:"manifest_root_hash,omitempty"`
-	BackupType       string    `json:"backup_type"`
-	CreatedAt        time.Time `json:"created_at"`
-	ID               string    `json:"id"`
-	SchemaVersion    int       `json:"schema_version"`
-	SizeBytes        int64     `json:"size_bytes"`
+	ManifestRootHash string `json:"manifest_root_hash,omitempty"`
+	// LibraryStateSince and LibraryDecksSince are the library position the
+	// committing device recorded. Absent from endpoints that do not keep it.
+	LibraryStateSince *int64    `json:"library_state_since,omitempty"`
+	LibraryDecksSince *int64    `json:"library_decks_since,omitempty"`
+	BackupType        string    `json:"backup_type"`
+	CreatedAt         time.Time `json:"created_at"`
+	ID                string    `json:"id"`
+	SchemaVersion     int       `json:"schema_version"`
+	SizeBytes         int64     `json:"size_bytes"`
 	// Deduplicated is set on commit responses whose manifest matched this
 	// existing snapshot: the run succeeded with no changes to store.
 	Deduplicated bool `json:"deduplicated,omitempty"`
@@ -662,9 +681,10 @@ func (m *Manager) RestoreRemote(ctx context.Context, id string) (RemoteRestoreIn
 	}
 	preInfo := pre
 	restoreSucceeded = true
-	m.notifyRestoreLibrarySync()
 	m.notifyRestoreCompletedDetached(requestCtx)
-	return RemoteRestoreInfo{PreRestoreBackup: &preInfo, RestoredFrom: remoteBackupToInfo(&resp)}, nil
+	return RemoteRestoreInfo{
+		PreRestoreBackup: &preInfo, RestoredFrom: remoteBackupToInfo(&resp), LibrarySync: m.LibraryRestoreMode(),
+	}, nil
 }
 
 // restoreStaging holds hash-verified payloads on disk, keyed by content hash,
@@ -1124,6 +1144,7 @@ func (m *Manager) createRemoteSnapshot(ctx context.Context, backupType string) (
 		CoreVersion:   &config.AppVersion,
 		Categories:    remoteCategories(files),
 	}
+	request.LibraryStateSince, request.LibraryDecksSince = m.remoteLibrarySyncPosition(client)
 	if verifyErr := verifyRemoteSources(ctx, files, m.pauser); verifyErr != nil {
 		return RemoteRunInfo{}, verifyErr
 	}
@@ -2738,6 +2759,8 @@ func remoteBackupToInfo(resp *remoteBackupResponse) RemoteBackupInfo {
 		CreatedAt:     resp.CreatedAt,
 		VerifiedAt:    resp.VerifiedAt,
 		RestoredAt:    resp.RestoredAt,
+		syncedState:   resp.LibraryStateSince,
+		syncedDecks:   resp.LibraryDecksSince,
 	}
 	if info.Categories == nil {
 		info.Categories = map[string]remoteCategorySummary{}

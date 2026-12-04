@@ -44,13 +44,13 @@ import (
 
 const (
 	// DeviceStateKeyStateSince is the pull cursor for personal state.
-	DeviceStateKeyStateSince = "library_state_since"
+	DeviceStateKeyStateSince = database.DeviceStateKeyLibraryStateSince
 	// DeviceStateKeyStateLink records the endpoint and device link the
 	// personal state bookkeeping belongs to.
-	DeviceStateKeyStateLink = "library_state_link"
+	DeviceStateKeyStateLink = database.DeviceStateKeyLibraryStateLink
 	// DeviceStateKeyStateMatchGeneration is the index generation the last
 	// attempt to find copies of unmatched games ran against.
-	DeviceStateKeyStateMatchGeneration = "library_state_match_generation"
+	DeviceStateKeyStateMatchGeneration = database.DeviceStateKeyLibraryStateMatchGeneration
 
 	statePushBatch     = 500
 	statePullLimit     = 500
@@ -213,22 +213,7 @@ func desiredFields(game *localGame, base *database.LibraryStateSyncRow) stateFie
 	}
 	held := baseFields(base)
 	if base.Unmatched {
-		desired := held
-		if local.Favorite {
-			desired.Favorite = true
-		}
-		if local.Intent != database.LibraryIntentNone {
-			desired.Intent = local.Intent
-		}
-		if local.Reaction != database.LibraryReactionNone {
-			desired.Reaction = local.Reaction
-		}
-		if local.Reaction == database.LibraryReactionDisliked {
-			desired.Favorite = false
-		} else if desired.Favorite && desired.Reaction == database.LibraryReactionDisliked {
-			desired.Reaction = database.LibraryReactionNone
-		}
-		return desired
+		return layerFields(held, local)
 	}
 	if !knownIntent(held.Intent) && local.Intent == database.LibraryIntentNone {
 		local.Intent = held.Intent
@@ -237,6 +222,27 @@ func desiredFields(game *localGame, base *database.LibraryStateSyncRow) stateFie
 		local.Reaction = held.Reaction
 	}
 	return local
+}
+
+// layerFields is held with every value local sets laid over it: nothing held
+// is turned off, and the one forbidden pair resolves in favor of local.
+func layerFields(held, local stateFields) stateFields {
+	layered := held
+	if local.Favorite {
+		layered.Favorite = true
+	}
+	if local.Intent != database.LibraryIntentNone {
+		layered.Intent = local.Intent
+	}
+	if local.Reaction != database.LibraryReactionNone {
+		layered.Reaction = local.Reaction
+	}
+	if local.Reaction == database.LibraryReactionDisliked {
+		layered.Favorite = false
+	} else if layered.Favorite && layered.Reaction == database.LibraryReactionDisliked {
+		layered.Reaction = database.LibraryReactionNone
+	}
+	return layered
 }
 
 // mergeFields keeps every field the device changed since the base and takes
@@ -320,6 +326,11 @@ func syncedSystemMediaType(systemID string) (slugs.MediaType, bool) {
 // changed there first, so local bases are current, then pushes what changed
 // here.
 func (s *Service) SyncState(ctx context.Context) (StateResult, error) {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return StateResult{}, err
+	}
+	defer leave()
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 
@@ -339,14 +350,21 @@ func (s *Service) SyncState(ctx context.Context) (StateResult, error) {
 		return StateResult{}, err
 	}
 	pass := &statePass{svc: s, client: client, changed: make(map[string]bool)}
-	if err := pass.checkLink(); err != nil {
+	if linkErr := pass.checkLink(); linkErr != nil {
+		return StateResult{}, linkErr
+	}
+	if loadErr := pass.loadBases(); loadErr != nil {
+		return StateResult{}, loadErr
+	}
+	if loadErr := pass.loadGames(ctx); loadErr != nil {
+		return StateResult{}, loadErr
+	}
+	pending, settling, err := s.restoreToSettle(func(p *database.LibraryRestorePending) bool { return p.StateDone })
+	if err != nil {
 		return StateResult{}, err
 	}
-	if err := pass.loadBases(); err != nil {
-		return StateResult{}, err
-	}
-	if err := pass.loadGames(ctx); err != nil {
-		return StateResult{}, err
+	if settling {
+		return pass.result, pass.settleRestore(ctx, &pending)
 	}
 	if err := pass.rematchUnmatched(ctx); err != nil {
 		return pass.result, err
@@ -376,6 +394,10 @@ type statePass struct {
 	// so a row whose file is gone is not looked up again on every reload.
 	unresolved map[string]struct{}
 	result     StateResult
+	// settling is set while a restore is settled: rows from the account
+	// then only refresh the bases, and no local flag moves until the pass
+	// has decided which side each game takes.
+	settling bool
 }
 
 func (p *statePass) userDB() database.UserDBI {
@@ -530,16 +552,9 @@ func (p *statePass) pull(ctx context.Context) error {
 	}
 	since, _ := strconv.ParseInt(raw, 10, 64)
 	for range statePullMaxPages {
-		var page statePullResponse
-		query := url.Values{}
-		query.Set("since", strconv.FormatInt(since, 10))
-		query.Set("limit", strconv.Itoa(statePullLimit))
-		err := p.client.RetryRateLimited(ctx, func() error {
-			page = statePullResponse{}
-			return p.client.DoJSON(ctx, http.MethodGet, pathState+"?"+query.Encode(), nil, &page)
-		})
+		page, err := fetchStatePage(ctx, p.client, since)
 		if err != nil {
-			return fmt.Errorf("pull library state: %w", err)
+			return err
 		}
 		if page.Reset {
 			if resetErr := p.dropSyncedState(ctx); resetErr != nil {
@@ -565,6 +580,23 @@ func (p *statePass) pull(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// fetchStatePage reads one page of the account's personal state rows changed
+// after since.
+func fetchStatePage(ctx context.Context, client *backup.OnlineClient, since int64) (statePullResponse, error) {
+	var page statePullResponse
+	query := url.Values{}
+	query.Set("since", strconv.FormatInt(since, 10))
+	query.Set("limit", strconv.Itoa(statePullLimit))
+	err := client.RetryRateLimited(ctx, func() error {
+		page = statePullResponse{}
+		return client.DoJSON(ctx, http.MethodGet, pathState+"?"+query.Encode(), nil, &page)
+	})
+	if err != nil {
+		return statePullResponse{}, fmt.Errorf("pull library state: %w", err)
+	}
+	return page, nil
 }
 
 // dropSyncedState forgets the bookkeeping after the account erased its
@@ -599,6 +631,9 @@ func (p *statePass) applyServerRow(ctx context.Context, row *stateRow, conflict 
 	if base == nil && game == nil && server.isDefault() {
 		// A cleared game this device never held needs no bookkeeping.
 		return nil
+	}
+	if p.settling {
+		return p.adoptBase(ctx, row, &identity, base, game)
 	}
 	held := baseFields(base)
 	desired := desiredFields(game, base)
