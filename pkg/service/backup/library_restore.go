@@ -82,9 +82,10 @@ func (m *Manager) snapshotLibrarySync() (*database.LibrarySyncBookkeeping, error
 	}
 	for i := range bookkeeping.DeckRows {
 		// A refusal names deck items by their row IDs, which belong to the
-		// database being replaced.
-		row := &bookkeeping.DeckRows[i]
-		row.RejectedCode, row.RejectedHash, row.RejectedItems = "", "", nil
+		// database being replaced. The refusal itself is kept: it is how a
+		// deck the account already turned down is told from one the restore
+		// changed.
+		bookkeeping.DeckRows[i].RejectedItems = nil
 	}
 	return bookkeeping, nil
 }

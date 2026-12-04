@@ -107,9 +107,9 @@ func TestCarryLibrarySync_LiveBookkeepingReplacesTheBackups(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, decks, 1)
 	assert.Equal(t, int64(40), decks[0].Revision)
-	assert.Empty(t, decks[0].RejectedCode, "a refusal names item rows of the replaced database")
-	assert.Empty(t, decks[0].RejectedHash)
-	assert.Empty(t, decks[0].RejectedItems)
+	assert.Equal(t, "invalid_script", decks[0].RejectedCode, "the refusal itself is kept")
+	assert.Equal(t, "h", decks[0].RejectedHash)
+	assert.Empty(t, decks[0].RejectedItems, "but it names item rows of the replaced database")
 
 	since, _, err := restored.GetDeviceState(database.DeviceStateKeyLibraryStateSince)
 	require.NoError(t, err)

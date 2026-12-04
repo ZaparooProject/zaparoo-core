@@ -199,6 +199,14 @@ func (p *statePass) settleRestore(ctx context.Context, pending *database.Library
 		return err
 	}
 	backupWins := pending.Mode == database.LibraryRestoreModeBackup
+	// A game the account had already refused before the restore differs
+	// from its base without the restore having made the difference.
+	// dirtyItems leaves those out, so only what it lists is settled.
+	_, dirtyKeys := p.dirtyItems()
+	restored := make(map[string]bool, len(dirtyKeys))
+	for _, key := range dirtyKeys {
+		restored[key] = true
+	}
 	keys := make([]string, 0, len(p.bases))
 	for key := range p.bases {
 		keys = append(keys, key)
@@ -212,7 +220,7 @@ func (p *statePass) settleRestore(ctx context.Context, pending *database.Library
 		base := p.bases[key]
 		held := baseFields(base)
 		desired := desiredFields(p.games[key], base)
-		if desired == held {
+		if desired == held || !restored[key] {
 			continue
 		}
 		games++
@@ -448,6 +456,14 @@ func (d *deckSettle) held(deckID string, local *database.Deck, remote *deckSync)
 	}
 	if local != nil && localDeckContent(local).encode() == agreed.Snapshot {
 		return p.saveRow(agreed)
+	}
+	if row := p.rows[deckID]; local != nil && row != nil && row.RejectedHash != "" {
+		if content := localDeckContent(local); content.hash() == row.RejectedHash {
+			// The account had already refused exactly this deck before the
+			// restore, so the difference is not one the restore made. It
+			// stays as it was: kept here, and marked as not synced.
+			return nil
+		}
 	}
 	// The account keeps its copy when it was chosen, when it locked the
 	// deck, and when the backup lacks the deck without ever having known

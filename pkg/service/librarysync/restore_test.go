@@ -651,3 +651,42 @@ func TestSettleRestore_AccountRemovesADeckWhoseDeletionWasNeverPulled(t *testing
 	require.ErrorIs(t, err, database.ErrDeckNotFound)
 	assert.True(t, f.online.deck("0123456789ab").Deleted)
 }
+
+// A deck the account had already refused differs from the account's copy
+// without the restore having made the difference. Choosing the account must
+// not take it as something the restore put back and replace it.
+func TestSettleRestore_DeckTheAccountHadAlreadyRefusedIsLeftAlone(t *testing.T) {
+	f := newSyncFixture(t)
+	f.createDeck(t, "0123456789ab", "Mine", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	f.editDeck(t, "0123456789ab", func(deck *database.Deck) {
+		deck.Items = append(deck.Items, database.DeckItem{Kind: database.DeckItemKindCard, CardID: "NOSUCHCARD00"})
+	})
+	f.syncDecks(t)
+	require.NotEmpty(t, f.deckSyncRow(t, "0123456789ab").RejectedHash, "the account refuses the unknown card")
+	f.pendRestore(t, database.LibraryRestoreModeAccount, backupDecks("0123456789ab"))
+	f.online.resetCalls()
+
+	f.syncDecks(t)
+
+	assert.Len(t, f.localDeck(t, "0123456789ab").Items, 2, "the deck keeps the edit the account turned down")
+	assert.NotEmpty(t, f.deckSyncRow(t, "0123456789ab").RejectedCode, "and still shows as not synced")
+	pending, _ := f.restorePending(t)
+	assert.Zero(t, pending.Outcome.Decks)
+}
+
+func TestSettleRestore_GameTheAccountHadAlreadyRefusedIsLeftAlone(t *testing.T) {
+	f := newSyncFixture(t, metroidUSA)
+	f.online.setRejectState("invalid_identity")
+	f.setLocalFlag(t, metroidUSA, database.MediaUserFlagFavorite, true)
+	f.syncState(t)
+	f.online.setRejectState("")
+	f.pendRestore(t, database.LibraryRestoreModeAccount)
+	f.online.resetCalls()
+
+	f.syncState(t)
+
+	assert.True(t, f.localRow(t, metroidUSA).IsFavorite, "a favorite the account refused is still the user's")
+	pending, _ := f.restorePending(t)
+	assert.Zero(t, pending.Outcome.Games)
+}
