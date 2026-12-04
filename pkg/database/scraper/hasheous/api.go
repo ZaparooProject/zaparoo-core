@@ -239,7 +239,8 @@ func (f *flexDate) UnmarshalJSON(b []byte) error {
 	if err := secs.UnmarshalJSON(b); err != nil {
 		return nil //nolint:nilerr // an unreadable date is no date
 	}
-	if secs > 0 {
+	// Zero is IGDB's unknown; a negative count is a date before 1970.
+	if secs != 0 {
 		f.t = time.Unix(int64(secs), 0).UTC()
 	}
 	return nil

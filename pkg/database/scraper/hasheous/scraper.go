@@ -122,6 +122,15 @@ func newScraper(d *deps) platforms.Scraper {
 			if d.key != nil {
 				key = d.key()
 			}
+			base := d.baseURL
+			if base == "" {
+				base = cfg.ScraperHasheousBaseURL()
+			}
+			if key != "" && !keyTransportSafe(base) {
+				log.Warn().Msg("hasheous: base_url is plain http to a public host; " +
+					"IGDB data is off so the client key is not sent")
+				key = ""
+			}
 			hashing := pl == nil || !pl.Settings().ResourceConstrained
 			if !hashing && key == "" {
 				return ErrNothingToDo
@@ -129,17 +138,17 @@ func newScraper(d *deps) platforms.Scraper {
 			if fs == nil {
 				fs = afero.NewOsFs()
 			}
-			base := d.baseURL
-			if base == "" {
-				base = cfg.ScraperHasheousBaseURL()
-			}
 			root := d.dir
 			if root == "" {
 				root = Dir(cfg, pl)
 			}
+			// A metadata-only run wants no media, so it resolves no image
+			// references either.
 			wanted := make(map[string]bool)
-			for _, kind := range cfg.ScraperMedia(ScraperID) {
-				wanted[kind] = true
+			if !opts.SkipImages {
+				for _, kind := range cfg.ScraperMedia(ScraperID) {
+					wanted[kind] = true
+				}
 			}
 			r := &run{
 				db:           db.MediaDB,
@@ -465,10 +474,10 @@ func (r *run) scrapeRow(
 	}
 	out.matched = true
 	write := r.buildMetadata(reply, game)
-	if !r.igdbOff.Load() && !r.hashMissed(&info) {
-		// Only a write that asked IGDB and, where the file is hashed, the
-		// hash lookup carries every tag the source has, so only that one
-		// may withdraw the tags it no longer reports.
+	if game != nil && !r.igdbOff.Load() && !r.hashMissed(&info) {
+		// Only a write that read IGDB data and, where the file is hashed,
+		// the hash lookup carries every tag the source has, so only that
+		// one may withdraw the tags it no longer reports.
 		write.TagSource = ScraperID
 	}
 	write.FillMissing = r.opts.FillMissing

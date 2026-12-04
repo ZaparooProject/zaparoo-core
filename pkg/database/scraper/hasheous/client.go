@@ -126,13 +126,26 @@ func newClient(hc *http.Client, clock clockwork.Clock, base, key string, gap tim
 			return errors.New("too many redirects")
 		}
 		// Image replies redirect to object storage: the key never follows a
-		// request to another host.
-		if req.URL.Host != host {
+		// request to another host, nor one downgraded to plain http.
+		if req.URL.Host != host || !keyURLSafe(req.URL) {
 			req.Header.Del(keyHeader)
 		}
 		return nil
 	}
 	return &client{hc: &own, clock: clock, base: base, host: host, key: key, gap: gap}
+}
+
+// keyURLSafe reports whether the client key may travel to u: https to any
+// host, or plain http only to localhost or a private IP literal, the same
+// rule as the other remote services.
+func keyURLSafe(u *url.URL) bool {
+	return u.Scheme == "https" || (u.Scheme == "http" && config.IsAllowedHTTPRemoteHost(u.Hostname()))
+}
+
+// keyTransportSafe is keyURLSafe for a base URL.
+func keyTransportSafe(base string) bool {
+	u, err := url.Parse(strings.TrimSpace(base))
+	return err == nil && keyURLSafe(u)
 }
 
 // pace waits until the gap since the last request has passed.

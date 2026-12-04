@@ -477,6 +477,8 @@ func TestScrapeMatchLadder(t *testing.T) {
 	assert.NotEmpty(t, charlie[tags.PropertyTypeTag(tags.TagPropertyHashSHA1)])
 	assert.Contains(t, tagStrings(writes[3].MediaTags), "region:us", "a file match sets the file's region")
 	assert.NotContains(t, tagStrings(writes[4].MediaTags), "region:jp", "a serial match does not")
+	assert.ElementsMatch(t, []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)},
+		writes[4].KeepMediaTagTypes, "a serial match keeps the file's earlier region and language")
 
 	// Ladder order, one worker: stored ID, then XML ID, then the file, the
 	// serial and the title search.

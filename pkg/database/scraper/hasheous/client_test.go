@@ -66,6 +66,26 @@ func TestClientKeyNeverFollowsRedirectToAnotherHost(t *testing.T) {
 	assert.Empty(t, otherKey)
 }
 
+func TestKeyTransportSafe(t *testing.T) {
+	t.Parallel()
+	for base, want := range map[string]bool{
+		"https://hasheous.org":     true,
+		"https://203.0.113.5:8443": true,
+		"http://hasheous.org":      false,
+		"http://203.0.113.5":       false,
+		"http://127.0.0.1:5000":    true,
+		"http://localhost:5000":    true,
+		"http://10.0.0.5":          true,
+		"http://192.168.1.20:8080": true,
+		"ftp://hasheous.org":       false,
+		"hasheous.org":             false,
+		"":                         false,
+	} {
+		assert.Equal(t, want, keyTransportSafe(base), base)
+	}
+	assert.True(t, keyTransportSafe(" https://hasheous.org "), "a base URL is trimmed")
+}
+
 func TestClientDownloadSendsNoKey(t *testing.T) {
 	t.Parallel()
 	var got atomic.Value

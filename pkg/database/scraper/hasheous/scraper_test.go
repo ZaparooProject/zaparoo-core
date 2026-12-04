@@ -682,6 +682,55 @@ func TestScrapeNothingToDoOnConstrainedPlatformWithoutKey(t *testing.T) {
 	require.ErrorIs(t, err, ErrNothingToDo)
 }
 
+// A key must never go over plain http to a public host, so such a base URL
+// runs without IGDB: on a platform that cannot hash, that leaves nothing to do.
+func TestScrapeKeyNotSentOverPublicHTTP(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testKey)
+	h.url = "http://hasheous.example.com"
+	pl := mocks.NewMockPlatform()
+	pl.On("Settings").Return(platforms.Settings{ResourceConstrained: true})
+	err := h.scraper().Scrape(t.Context(), h.cfg, pl, h.fs, &database.Database{MediaDB: &fakeDB{}},
+		scraper.ScrapeOptions{}, platforms.ScraperCustomOptions{}, make(chan scraper.ScrapeUpdate, 1))
+	require.ErrorIs(t, err, ErrNothingToDo)
+}
+
+// A hash match whose IGDB game is gone has no IGDB tags, so the write must
+// not withdraw the ones an earlier run added.
+func TestScrapeMissingIGDBGameKeepsEarlierTags(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testKey)
+	h.srv.byMD5[md5Hex(romBytes)] = lookupFixture
+	delete(h.srv.objects, "Game:358")
+	require.NoError(t, afero.WriteFile(h.fs, "/roms/nes/Super Mario Bros. (World).nes", []byte(romBytes), 0o600))
+	db := &fakeDB{media: []database.MediaWithFullPath{row(1, "Super Mario Bros. (World).nes")}}
+
+	last := h.scrape(t, db, nil, scraper.ScrapeOptions{SkipImages: true})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 1, last.Matched)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Len(t, h.srv.calls("/api/v1/MetadataProxy/IGDB/Game"), 1)
+	assert.Empty(t, w.TagSource)
+}
+
+// A run that skips images resolves no IGDB image references either.
+func TestScrapeSkipImagesResolvesNoImages(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testKey)
+	h.cfg.SetScraperHasheousMedia([]string{"boxart", "screenshot", "fanart", "wheel"})
+	h.srv.byMD5[md5Hex(romBytes)] = lookupFixture
+	require.NoError(t, afero.WriteFile(h.fs, "/roms/nes/Super Mario Bros. (World).nes", []byte(romBytes), 0o600))
+	db := &fakeDB{media: []database.MediaWithFullPath{row(1, "Super Mario Bros. (World).nes")}}
+
+	last := h.scrape(t, db, nil, scraper.ScrapeOptions{SkipImages: true})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 1, last.Matched)
+	assert.Empty(t, h.srv.calls("/api/v1/MetadataProxy/IGDB/Artwork"))
+	assert.Empty(t, h.srv.calls("/api/v1/MetadataProxy/IGDB/Image/"))
+	assert.Empty(t, h.srv.calls("/api/v1/images/"))
+}
+
 func TestScrapeConstrainedPlatformSearchesWithoutHashing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testKey)
