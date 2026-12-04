@@ -121,6 +121,7 @@ var TagRules = map[TagType]TagRule{
 	TagTypeArcadeBoard:   {Kind: KindClosed},
 	TagTypeCabinet:       {Kind: KindClosed},
 	TagTypeProtection:    {Kind: KindClosed},
+	TagTypeMameStatus:    {Kind: KindClosed},
 	TagTypeCompatibility: {Kind: KindClosed},
 	TagTypeSupplement:    {Kind: KindClosed},
 	TagTypeDistribution:  {Kind: KindClosed},

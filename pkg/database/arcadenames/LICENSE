@@ -1,9 +1,11 @@
 names.tsv.zst: arcade set names, descriptions, years and manufacturers
+details.tsv.zst: the parent set, screen rotation, player count, controls,
+button count and driver status of the same sets
 
 Source: the machine list (mameNNNNlx.zip) published with each MAME release,
 https://github.com/mamedev/mame/releases. The MAME version is recorded on the
-first line of the file. scripts/arcadenames regenerates it from that list and
-is the preferred form for modifying it.
+first line of each file. scripts/arcadenames regenerates both from that list
+and is the preferred form for modifying them.
 
 Only the fields named above are taken, for runnable arcade machines. They
 come from the machine definitions in MAME's driver sources.

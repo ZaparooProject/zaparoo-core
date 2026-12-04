@@ -12,6 +12,7 @@ Current scraper implementations:
 - `screenscraper` fetches game metadata, images, videos and manuals from [ScreenScraper](https://www.screenscraper.fr) for every system it covers. It needs developer credentials built into Core. A ScreenScraper account saved with `settings.auth.login` is optional and raises the request limits; see [ScreenScraper Behavior](#screenscraper-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `hasheous` looks a file's hashes up on [Hasheous](https://hasheous.org) for its publisher, year, regions, languages and its IDs in other game databases. With the client key built into Core it also reads the game's IGDB data and artwork through the Hasheous IGDB proxy, and finds files their hashes do not link to IGDB by exact title. See [Hasheous Behavior](#hasheous-behavior). It talks to a public server, so it never runs automatically after indexing. It is registered on every platform.
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
+- `mame` fills in what MAME's own machine list says about arcade sets, from data embedded with the arcade set names: players, controls and button count, vertical screens, the set a clone belongs to and MAME's driver status. It matches set archives and MiSTer `.mra` descriptors by MAME set name only, needs no network, runs automatically after indexing, and is registered on every platform.
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `romm` imports a RomM server's metadata (release year, developers, publishers, genres, players, rating, regions, languages, summary) and cover and screenshot images, for games indexed from that server and for the device's own copies of games the server holds. It is registered on every platform and runs automatically after indexing while a RomM server is configured.
@@ -37,6 +38,9 @@ Current scraper implementations:
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
 | `pkg/database/gamedatabase/` | Embedded GameDataBase bundles, one per platform, and their streaming reader |
 | `scripts/gamedatabase/` | Generator for the embedded bundles from a pinned upstream commit |
+| `pkg/database/scraper/mame/` | MAME machine-list mapping and set-name matching for arcade archives and descriptors |
+| `pkg/database/arcadenames/` | Embedded arcade set names and MAME machine details, keyed by set name |
+| `scripts/arcadenames/` | Generator for the embedded arcade data from a MAME release's machine list |
 | `pkg/platforms/mister/arcade_scraper.go` | MiSTer/MiSTeX catalog and set-name-cache adapters for `mister-arcade` |
 | `pkg/platforms/shared/esmedia/` | Shared EmulationStation media-folder path resolver |
 | `pkg/platforms/*` | Platform scraper registration through `Platform.Scrapers` |
@@ -61,7 +65,7 @@ Scrapers(*config.Instance) map[string]platforms.Scraper
 
 ### Ordinary Jobs After Indexing
 
-A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite and `mister-arcade` opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, and `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
+A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite and `mister-arcade` opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file, and `mame` does for the same reason. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
 
 Index jobs run in each scraper's `AutoScrapeOrder`, lowest first, then by scraper ID. They only fill what is missing, so the order decides which source keeps a single-valued field two of them offer:
 
@@ -69,10 +73,11 @@ Index jobs run in each scraper's `AutoScrapeOrder`, lowest first, then by scrape
 |---|---|---|
 | 100 | `scraper.AutoOrderDevice` | `mister-arcade`, `pinup-popper`, `playnite`, the Android apps scraper: sources that describe this device's own library |
 | 150 | `scraper.AutoOrderLibraryServer` | `romm`: a game library server the user runs, curated by its owner |
-| 200 | `scraper.AutoOrderCatalog` | `gamedatabase`: a general catalog matched by name |
+| 175 | `scraper.AutoOrderReference` | `mame`: the reference general catalogs copy their arcade hardware facts from |
+| 200 | `scraper.AutoOrderCatalog` | `gamedatabase`: a general catalog matched by name or set name |
 | 300 | `scraper.AutoOrderDocuments` | `mister-docs`: documents and artwork that also carry some game facts |
 
-On MiSTer that is `mister-arcade`, then `gamedatabase`, then `mister-docs`. The order is read from the registered scrapers each time jobs are queued, never stored with a job, and jobs already waiting are sorted together with new ones: a job left from an earlier index cannot run ahead of a scraper that should precede it. Jobs a user requested keep their order and run before index jobs.
+On MiSTer that is `mister-arcade`, then `mame`, then `gamedatabase`, then `mister-docs`. The order is read from the registered scrapers each time jobs are queued, never stored with a job, and jobs already waiting are sorted together with new ones: a job left from an earlier index cannot run ahead of a scraper that should precede it. Jobs a user requested keep their order and run before index jobs.
 
 The sequence is **index → existing optimization → ordinary scraping**. Successful indexing persists eligible jobs before its final notification. The existing service recovery watcher starts them after optimization releases its write lease; there is no separate automatic-job worker. All jobs use the same scrape pauser, gameplay throttling, progress notifications and executor.
 
@@ -86,6 +91,8 @@ Indexing is only a trigger, not a durable parent workflow: use `media.scrape.can
 
 Index-triggered jobs only fill missing metadata. A property is missing when no row of that type exists—not when its text is empty or its artwork file has disappeared. Existing exclusive tag values remain; additive tags may gain values. Nothing is automatically replaced or deleted.
 
+A few additive types hold value families that state one fact, so a fill-missing write treats each family as one value: `search:tate:*` (which way the screen turns) and `input:buttons:*` (the button count). A row that already holds a value of the family gains no other, and within a batch the first offer wins. Sources disagree on these (GameDataBase and MAME give 1942 opposite rotations), and two values would answer filters for both. The families are listed in `tags.SingleValueFamily`. Manual and force writes do not apply this rule.
+
 These checks and inserts share the existing single/batch scrape transaction. A batch is written with multi-row statements under either policy: a fill-missing batch reads which rows already hold a value for each exclusive tag type once, inserts tag links with `INSERT OR IGNORE` and properties with `ON CONFLICT DO NOTHING`, and stores what the one-target-at-a-time policy stores for the same targets in the same order (the first target to offer a shared title's field wins it). Fill-missing runs reconsider rows carrying a permanent scraper sentinel, so later indexes can fill newly available fields. Per-run markers still skip committed work within a resumed job. Popper orders targets by media path to make shared-title fills deterministic. Manual non-force and force write policies remain unchanged.
 
 ### Metadata-Only Runs
@@ -98,11 +105,11 @@ A metadata-only write leaves out the scraper sentinel, and the run does not stor
 
 ### Unchanged Systems
 
-A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, PinUP Popper and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on any run over whole systems. It joins the state of the scraper's source with the system's library revision.
+A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, `mame`, PinUP Popper and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on any run over whole systems. It joins the state of the scraper's source with the system's library revision.
 
 The library revision (`LibraryRevision:<system>` in `DBConfig`, read with `MediaDBI.LibraryRevision`) is a counter the index reconcile bumps, in its own transaction, when it inserted or renamed a title, inserted or changed a media row, flagged media missing, or added or removed a tag link for that system. Indexing a system whose files did not change leaves it where it was. Reading it is one keyed lookup, which matters on SD-card storage where even an index-only count of a large system takes minutes at background priority.
 
-For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
+For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For `mame` it is the MAME release the embedded data was built from. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
 
 A manual or force run never consults the fingerprint and always does the full work, then stores a fresh one. That is also the way out when a source changed in a way the fingerprint cannot see, or when another tool removed metadata the scraper had filled. Truncating a system, or the whole database, deletes the fingerprints of the rows it removes, so rebuilt rows are always scraped again.
 
@@ -172,7 +179,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -545,6 +552,7 @@ go test ./pkg/database/mediadb/ -run 'Scrape|Property|Blob|Sentinel|MediaImage'
 go test ./pkg/api/methods/ -run 'Scrape|MediaImage|MediaMeta'
 go test ./pkg/platforms/mister/ -run 'Arcade'
 go test ./pkg/database/gamedatabase/ ./scripts/gamedatabase/
+go test ./pkg/database/arcadenames/ ./scripts/arcadenames/
 ```
 
 ## MiSTer Arcade Catalog Behavior
@@ -680,6 +688,26 @@ A tag `#type:sub>child` becomes the Core value `sub:child` of the same type. Val
 | `#compilation:id:id` | `MediaTitleTags: multigame:compilation`, `MediaTitleProperties: gamedatabase-contains` | JSON array of unique raw member IDs in source order. Malformed IDs are reported and dropped |
 | `#mamerom:parent>set` | `MediaProperties: mame-setname`, `MediaTags: mameparent` | On the file the set matched. A parent set gets no `mameparent` |
 | Region, `#lang`, `#rev`, `#set`, `#alt`, `#disc`, `#unfinished`, `#unlicensed`, `#reboxed`, `#rerelease` | not imported | They describe one release or dump. A title match cannot know which one a file is; the filename parser can |
+
+## MAME Behavior
+
+`pkg/database/arcadenames` embeds two tables built from the machine list published with a MAME release (`mameNNNNlx.zip`): `names.tsv.zst`, which indexing uses to name arcade sets, and `details.tsv.zst`, which this scraper reads. `scripts/arcadenames` regenerates both from a newer release and leaves a file alone when its contents did not change. Both record the MAME version on their first line; the version is the scraper's source state, so a build with newer data reconsiders every arcade system once.
+
+The scraper covers every system `arcadenames.IsArcadeSystem` accepts. A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it, read through the MiSTer and MiSTeX set-name cache when the platform keeps one. A file whose set the data does not list is skipped. Files are matched in path order; when several files share a title, the title's tags come from the parent set if one of them is it, otherwise from the first file, and every file of the title carries the same title tags so none withdraws them.
+
+| MAME | Destination | Notes |
+|---|---|---|
+| Set name | `MediaProperties: mame-setname` | On the file the set matched |
+| `cloneof` | `MediaTags: mameparent` | A parent set gets none |
+| `driver status` | `MediaTags: mamestatus` | Exclusive: `good`, `imperfect` or `preliminary`. Only on set archives: a `.mra` runs on a MiSTer core, whose accuracy MAME's driver status says nothing about |
+| `input players` | `MediaTitleTags: players` | The count, when above zero |
+| `control type` and `ways` | `MediaTitleTags: input` | A joystick by its ways (`joystick:8`, `joystick:4`, `joystick:2h`, `joystick:2v`, `joystick:3`), a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal (`pedals:1`), `positional` and a mahjong panel (`keyboard:mahjong`) have values of their own. Joystick ways with no value of their own (16, half-8, 1, strange2) write a plain `joystick`. Hanafuda and gambling panels and the mouse have no value and are dropped |
+| `control buttons` | `MediaTitleTags: input:buttons:N` | The most buttons any player control has, leaving out keyboard-like panels (mahjong, hanafuda, gambling) |
+| `display rotate` | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0 and 180 are not vertical |
+
+The scraper runs before `gamedatabase` after an index, so its rotation and button count are the ones a title keeps when the two disagree (see Fill-Missing Policy).
+
+Category, series and player-mode lists (catver, series, nplayers) are not part of MAME's machine list and are not embedded.
 
 ## PinUP Popper Behavior
 
