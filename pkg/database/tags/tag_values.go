@@ -55,8 +55,13 @@ const (
 	TagInputButtons6              TagValue = "buttons:6"
 	TagInputButtons7              TagValue = "buttons:7"
 	TagInputButtons8              TagValue = "buttons:8"
+	TagInputButtons10             TagValue = "buttons:10"
 	TagInputButtons11             TagValue = "buttons:11"
 	TagInputButtons12             TagValue = "buttons:12"
+	TagInputButtons13             TagValue = "buttons:13"
+	TagInputButtons14             TagValue = "buttons:14"
+	TagInputButtons15             TagValue = "buttons:15"
+	TagInputButtons16             TagValue = "buttons:16"
 	TagInputButtons19             TagValue = "buttons:19"
 	TagInputButtons20             TagValue = "buttons:20"
 	TagInputButtons23             TagValue = "buttons:23"
@@ -847,6 +852,13 @@ const (
 	TagProtectionMC8123    TagValue = "mc-8123"
 	TagProtectionEncrypted TagValue = "encrypted"
 	TagProtectionDecrypted TagValue = "decrypted"
+)
+
+// MAME status tag values (MAME's driver status for a set)
+const (
+	TagMameStatusGood        TagValue = "good"
+	TagMameStatusImperfect   TagValue = "imperfect"
+	TagMameStatusPreliminary TagValue = "preliminary"
 )
 
 // Arcade board tag values

@@ -45,6 +45,7 @@ var CanonicalIsExclusive = map[TagType]bool{
 	TagTypeMedia:       true,
 	TagTypeArcadeBoard: true,
 	TagTypeProtection:  true, // one copy-protection state per romset (cabinet stays additive)
+	TagTypeMameStatus:  true, // one MAME driver status per set
 
 	// Sequential ordering types
 	TagTypeSeason:  true,
@@ -74,6 +75,27 @@ func IsExclusiveType(t TagType) bool {
 	return CanonicalIsExclusive[t]
 }
 
+// singleValueFamilies lists the value families of additive types that state
+// one fact, so a row holds one value of each: a screen is turned one way and
+// a control panel has one button count. Sources disagree on these, and two
+// values would answer filters for both.
+var singleValueFamilies = map[TagType][]string{ //nolint:gochecknoglobals // Static lookup table.
+	TagTypeSearch: {"tate:"},
+	TagTypeInput:  {"buttons:"},
+}
+
+// SingleValueFamily returns the family a value belongs to when its type holds
+// one value of that family per row. Fill-missing scrape writes leave the
+// family alone once a row holds a value of it.
+func SingleValueFamily(t TagType, value string) (string, bool) {
+	for _, family := range singleValueFamilies[t] {
+		if strings.HasPrefix(value, family) {
+			return family, true
+		}
+	}
+	return "", false
+}
+
 // IsUserOwnedType returns true for tag types that users can mutate directly.
 // Scanner reconciliation must preserve these even when generated metadata changes.
 func IsUserOwnedType(t TagType) bool {
@@ -86,7 +108,7 @@ func IsUserOwnedType(t TagType) bool {
 func IsScannerOwnedType(t TagType) bool {
 	switch t {
 	case TagTypeUser, TagTypeProperty, TagTypeRating, TagTypeCriticRating, TagTypeGenre,
-		TagTypeMameParent, TagTypeAgeRating, TagTypeTheme:
+		TagTypeMameParent, TagTypeMameStatus, TagTypeAgeRating, TagTypeTheme:
 		return false
 	default:
 	}

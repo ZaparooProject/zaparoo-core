@@ -37,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -565,9 +566,11 @@ func (*Base) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	screenScraper := screenscraper.NewPlatformScraper()
 	hasheousScraper := hasheous.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(nil)
+	mameData := mame.NewPlatformScraper(nil)
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
+		mameData.ID:   mameData,
 		rommServer.ID: rommServer,
 	}
 }

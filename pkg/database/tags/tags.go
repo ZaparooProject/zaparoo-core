@@ -136,6 +136,7 @@ const (
 	TagTypeUnlicensed    TagType = "unlicensed"    // Unlicensed/bootleg/hacks
 	TagTypePatch         TagType = "patch"         // Applied ROM patches and modifications
 	TagTypeMameParent    TagType = "mameparent"    // MAME parent ROM relationship
+	TagTypeMameStatus    TagType = "mamestatus"    // MAME's driver status for a set (good, imperfect, preliminary)
 	TagTypeRegion        TagType = "region"        // Release region
 	TagTypeYear          TagType = "year"          // Release year
 	TagTypeBuildDate     TagType = "builddate"     // Romset/build date (YYYY-MM-DD); MiSTer arcade YYMMDD
@@ -274,8 +275,9 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		// Buttons - number of in-game action buttons
 		// Note: pneumatic = air-pressure activated button (arcade boxing games)
 		TagInputButtons1, TagInputButtons2, TagInputButtons3, TagInputButtons4, TagInputButtons5, TagInputButtons6,
-		TagInputButtons7, TagInputButtons8, TagInputButtons11, TagInputButtons12, TagInputButtons19, TagInputButtons20,
-		TagInputButtons23, TagInputButtons27, TagInputButtonsPneumatic,
+		TagInputButtons7, TagInputButtons8, TagInputButtons10, TagInputButtons11, TagInputButtons12,
+		TagInputButtons13, TagInputButtons14, TagInputButtons15, TagInputButtons16, TagInputButtons19,
+		TagInputButtons20, TagInputButtons23, TagInputButtons27, TagInputButtonsPneumatic,
 
 		// Pedals - foot controls
 		TagInputPedals1, TagInputPedals2,
@@ -1119,6 +1121,12 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 
 	TagTypeMameParent: {
 		// MAME parent setnames; format rule, no list.
+	},
+
+	TagTypeMameStatus: {
+		// MAME's driver status for a set; describes MAME's emulation, so it is
+		// written only on set archives, never on a MiSTer .mra.
+		TagMameStatusGood, TagMameStatusImperfect, TagMameStatusPreliminary,
 	},
 
 	TagTypeDeveloper: {

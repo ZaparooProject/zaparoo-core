@@ -3420,6 +3420,57 @@ func TestApplyScrapeFillMissingPadsNumericTagValues(t *testing.T) {
 	}
 }
 
+// TestApplyScrapeFillMissingKeepsOneValuePerSingleValueFamily covers a title
+// two sources describe differently: one says the screen turns clockwise and has
+// two buttons, the next anticlockwise with three. A fill-missing write keeps the
+// first source's rotation and button count, and still adds values outside those
+// families. Within one batch the first offer wins.
+func TestApplyScrapeFillMissingKeepsOneValuePerSingleValueFamily(t *testing.T) {
+	t.Parallel()
+	sentinel := database.TagInfo{Type: "scraper.test", Tag: "scraped"}
+	first := &database.ScrapeWrite{
+		FillMissing: true, Sentinel: sentinel,
+		TitleTags: []database.TagInfo{
+			{Type: "search", Tag: "tate:cw"},
+			{Type: "input", Tag: "buttons:2"},
+		},
+	}
+	second := &database.ScrapeWrite{
+		FillMissing: true, Sentinel: sentinel,
+		TitleTags: []database.TagInfo{
+			{Type: "search", Tag: "tate:ccw"},
+			{Type: "search", Tag: "franchise:19xx"},
+			{Type: "input", Tag: "buttons:3"},
+			{Type: "input", Tag: "joystick:8"},
+		},
+	}
+	want := []string{"tate:cw", "franchise:19xx", "buttons:0002", "joystick:0008"}
+	for _, mode := range []string{"single", "batch", "one-batch"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			db, cleanup := setupScraperTestDB(t)
+			defer cleanup()
+			switch mode {
+			case "single":
+				require.NoError(t, db.ApplyScrapeResult(t.Context(), 1, 1, first))
+				require.NoError(t, db.ApplyScrapeResult(t.Context(), 1, 1, second))
+			case "batch":
+				for _, write := range []*database.ScrapeWrite{first, second} {
+					require.NoError(t, db.ApplyScrapeResults(t.Context(), []database.ScrapeWriteTarget{
+						{MediaDBID: 1, MediaTitleDBID: 1, Write: write},
+					}))
+				}
+			default:
+				require.NoError(t, db.ApplyScrapeResults(t.Context(), []database.ScrapeWriteTarget{
+					{MediaDBID: 1, MediaTitleDBID: 1, Write: first},
+					{MediaDBID: 1, MediaTitleDBID: 1, Write: second},
+				}))
+			}
+			assert.ElementsMatch(t, want, storedTagValues(t, db, "MediaTitleTags", "MediaTitleDBID", 1))
+		})
+	}
+}
+
 // storedTagValues reads the raw stored Tag strings linked to one entity.
 func storedTagValues(t *testing.T, db *MediaDB, table, column string, id int64) []string {
 	t.Helper()

@@ -48,6 +48,7 @@ func TestIsScannerOwnedType(t *testing.T) {
 		{tagType: TagTypeRating, owned: false},
 		{tagType: TagTypeGenre, owned: false},
 		{tagType: TagTypeMameParent, owned: false},
+		{tagType: TagTypeMameStatus, owned: false},
 		{tagType: ScraperType("igdb"), owned: false},
 		{tagType: ScraperRunType("igdb"), owned: false},
 		// An unknown type is scanner-owned by default: new scanner tag types
@@ -67,7 +68,29 @@ func TestIsExclusiveType(t *testing.T) {
 
 	assert.True(t, IsExclusiveType(TagTypeYear), "one authoritative release year")
 	assert.True(t, IsExclusiveType(TagTypeDeveloper))
+	assert.True(t, IsExclusiveType(TagTypeMameStatus), "one MAME driver status per set")
 	assert.False(t, IsExclusiveType(TagTypeRegion), "media can carry several regions")
 	assert.False(t, IsExclusiveType(TagTypeLang))
 	assert.False(t, IsExclusiveType(TagType("unknown-type")), "unknown types default to additive")
+}
+
+func TestSingleValueFamily(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		tagType TagType
+		value   string
+		family  string
+	}{
+		{TagTypeSearch, "tate:cw", "tate:"},
+		{TagTypeSearch, "tate:ccw", "tate:"},
+		{TagTypeInput, "buttons:0003", "buttons:"},
+		{TagTypeSearch, "franchise:tate", ""},
+		{TagTypeInput, "joystick:0008", ""},
+		{TagTypePlayers, "tate:cw", ""},
+	}
+	for _, c := range cases {
+		family, ok := SingleValueFamily(c.tagType, c.value)
+		assert.Equal(t, c.family, family, "%s:%s", c.tagType, c.value)
+		assert.Equal(t, c.family != "", ok, "%s:%s", c.tagType, c.value)
+	}
 }

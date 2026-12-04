@@ -53,6 +53,10 @@ const (
 	// AutoOrderLibraryServer is for a server the user keeps their own game
 	// library on, whose metadata they have already curated.
 	AutoOrderLibraryServer = 150
+	// AutoOrderReference is for the reference data of the software that runs
+	// the media, such as an emulator's own list of the machines it emulates.
+	// General catalogs copy their hardware facts from it, so it runs first.
+	AutoOrderReference = 175
 	// AutoOrderCatalog is for a general catalog of games matched by name.
 	AutoOrderCatalog = 200
 	// AutoOrderDocuments is for a source of documents and artwork that also

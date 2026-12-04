@@ -173,8 +173,14 @@ func TestAppScraperSkipsASystemWhoseAppsHaveNotChanged(t *testing.T) {
 	db.revision++
 	run(fill)
 	require.Len(t, db.writes, 2)
+	recorded := db.fingerprints[systemdefs.SystemAndroid]
 	run(scraper.ScrapeOptions{})
 	require.Len(t, db.writes, 3)
+
+	// A manual run passes over rows it already wrote, so it records nothing.
+	db.revision++
+	run(scraper.ScrapeOptions{})
+	require.Equal(t, recorded, db.fingerprints[systemdefs.SystemAndroid])
 }
 
 func TestAppScraperRetriesASystemWithAnIconItCouldNotGet(t *testing.T) {
@@ -326,6 +332,7 @@ func TestAppScraperIncludesProfileLaunchers(t *testing.T) {
 	require.Contains(t, s.AutoScrapeLaunchers, installedAppsNonGameID)
 	require.Contains(t, p.Scrapers(nil), appScraperID)
 	require.Contains(t, p.Scrapers(nil), "gamedatabase")
+	require.Contains(t, p.Scrapers(nil), "mame")
 }
 
 // Both installed-apps systems are covered, so a non-game app still gets its
