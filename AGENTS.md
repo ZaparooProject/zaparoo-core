@@ -82,6 +82,7 @@ Core stores media paths with forward slashes on every OS. PR CI runs the full su
 
 - Publish OTA metadata, alter a rollout, rotate trust keys, tag a release or run deployment workflows without explicit approval.
 - Read, print or commit `.env`, API keys, private signing material, local databases, logs with user data or generated runtime state.
+- Put slow work in a database migration. Migrations run at startup and block Core until they finish, on hardware as slow as a MiSTer, and a failed one leaves the database unopenable. A migration must be instant: no `VACUUM`, no `REINDEX`, no table rebuilds, no `INSERT ... SELECT` copies, no `UPDATE` or `DELETE` backfills over existing rows. Do that work outside the migration, without blocking startup, or design it away. `TestMigrationsDoNoSlowWork` in `pkg/database/` enforces this.
 
 ## High-risk areas
 
