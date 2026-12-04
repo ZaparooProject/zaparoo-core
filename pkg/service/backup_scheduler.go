@@ -238,6 +238,23 @@ func remoteBackupSchedulerLoop(
 	}
 	recoveryMgr.RecoverInterruptedRuns()
 
+	// Play-history sync reuses the heartbeat pacing state: interval on
+	// success, exponential backoff on failure. Session starts, active-session
+	// heartbeats, and completed sessions request immediate passes through this
+	// same serialized path. Requests coalesce, remain pending across failures,
+	// and never bypass retry backoff. A backup run takes a pass first, so the
+	// history it marks as synced is already in the snapshot it uploads.
+	playSync := newPlaySyncRunner(cfg, pl, db, st)
+	beforeRemoteBackup := func(runCtx context.Context) {
+		playSync.run(runCtx, drainPlaySyncRequest(playSyncRequests))
+	}
+	if st != nil {
+		coordinator := st.BackupCoordinator()
+		coordinator.SetBeforeRemoteBackup(beforeRemoteBackup)
+		defer coordinator.SetBeforeRemoteBackup(nil)
+	}
+	tryPlaySync := func() { playSync.run(ctx, false) }
+
 	var scheduled atomic.Bool
 	queueRun := func(auto bool) {
 		scheduled.Store(true)
@@ -248,6 +265,7 @@ func remoteBackupSchedulerLoop(
 			remoteBackupIdleMaxWait,
 			func(taskCtx context.Context) {
 				defer scheduled.Store(false)
+				beforeRemoteBackup(taskCtx)
 				runRemoteBackup(taskCtx, cfg, pl, db, st, pauser, auto)
 			},
 		)
@@ -334,65 +352,6 @@ func remoteBackupSchedulerLoop(
 		}
 	}
 
-	// Play-history sync reuses the heartbeat pacing state: interval on
-	// success, exponential backoff on failure. Session starts, active-session
-	// heartbeats, and completed sessions request immediate passes through this
-	// same serialized path. Requests coalesce, remain pending across failures,
-	// and never bypass retry backoff.
-	playSyncState := intervalState{backoff: remoteHeartbeatInitialBackoff}
-	playSyncPending := false
-	refusedSessions := backupsvc.NewRefusedSessions()
-	var idlePlaySyncConfiguration playSyncConfiguration
-	tryPlaySync := func() {
-		now := time.Now()
-		mgr := backupsvc.NewManager(cfg, pl, db).
-			WithCoordinator(st.BackupCoordinator()).WithInbox(st.Inbox()).
-			WithRefusedSessions(refusedSessions)
-		configuration := currentPlaySyncConfiguration(cfg)
-		if !configuration.eligible() {
-			playSyncState.idle = true
-			playSyncState.nextAttempt = time.Time{}
-			playSyncState.backoff = remoteHeartbeatInitialBackoff
-			idlePlaySyncConfiguration = configuration
-			return
-		}
-		if playSyncState.idle && configuration == idlePlaySyncConfiguration {
-			return
-		}
-		playSyncState.idle = false
-		if !playSyncDue(&playSyncState, now, playSyncPending) {
-			return
-		}
-		info, err := mgr.SyncPlayHistory(ctx)
-		if err != nil {
-			expected := recordPlaySyncError(&playSyncState, now, err)
-			if expected {
-				idlePlaySyncConfiguration = configuration
-			}
-			if onlineFailureRequiresWarning(err, expected) {
-				event := log.Warn().Err(err).
-					Dur("retry_in", playSyncState.nextAttempt.Sub(now))
-				// A validation refusal names the fields it refused. Without
-				// them the log says only "Request validation failed", and a
-				// single unacceptable row stops the whole device's sync with
-				// nothing to act on.
-				if apiErr, ok := backupsvc.AsAPIError(err); ok && len(apiErr.Fields) > 0 {
-					event = event.Interface("rejected_fields", apiErr.Fields)
-				}
-				event.Msg("play history sync failed")
-			} else {
-				log.Debug().Err(err).Msg("play history sync not run")
-			}
-			return
-		}
-		playSyncState.recordSuccess(now, remoteHeartbeatInitialBackoff)
-		idlePlaySyncConfiguration = playSyncConfiguration{}
-		playSyncPending = false
-		if info.Uploaded > 0 {
-			log.Info().Int("sessions", info.Uploaded).Msg("play history sync completed")
-		}
-	}
-
 	tryHeartbeat()
 	trySchedule()
 	tryStaleNotice()
@@ -407,8 +366,7 @@ func remoteBackupSchedulerLoop(
 			tryStaleNotice()
 			tryPlaySync()
 		case <-playSyncRequests:
-			playSyncPending = true
-			tryPlaySync()
+			playSync.run(ctx, true)
 		case <-mediaStopped:
 			armAutoBackup()
 		case <-autoBackupTimer.C:
@@ -416,6 +374,142 @@ func remoteBackupSchedulerLoop(
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// drainPlaySyncRequest takes a queued play-sync request, if any, without
+// waiting, and reports whether there was one.
+func drainPlaySyncRequest(requests <-chan struct{}) bool {
+	select {
+	case <-requests:
+		return true
+	default:
+		return false
+	}
+}
+
+// playSyncRunner runs play-history sync passes for the scheduler loop and
+// for backup runs. Passes are serialized by gate, a one-slot semaphore that
+// a waiter can give up on, so a backup run never uploads a snapshot while a
+// pass is still marking history as synced. mu guards the pacing state and
+// is never held across the network call.
+type playSyncRunner struct {
+	cfg               *config.Instance
+	pl                platforms.Platform
+	db                *database.Database
+	st                *state.State
+	refusedSessions   *backupsvc.RefusedSessions
+	gate              chan struct{}
+	state             intervalState
+	idleConfiguration playSyncConfiguration
+	// requested counts immediate-pass requests and served the requests a
+	// successful pass covered: one is pending while requested > served. A
+	// request that arrives during a pass stays pending after it.
+	requested uint64
+	served    uint64
+	mu        syncutil.Mutex
+}
+
+func newPlaySyncRunner(
+	cfg *config.Instance, pl platforms.Platform, db *database.Database, st *state.State,
+) *playSyncRunner {
+	return &playSyncRunner{
+		cfg:             cfg,
+		pl:              pl,
+		db:              db,
+		st:              st,
+		refusedSessions: backupsvc.NewRefusedSessions(),
+		gate:            make(chan struct{}, 1),
+		state:           intervalState{backoff: remoteHeartbeatInitialBackoff},
+	}
+}
+
+// run takes one play-history sync pass when one is due. request marks an
+// immediate pass as wanted, which skips the success interval but not the
+// failure backoff. Errors are logged; a backup run that calls this goes
+// ahead whatever the outcome.
+func (p *playSyncRunner) run(ctx context.Context, request bool) {
+	if request {
+		p.mu.Lock()
+		p.requested++
+		p.mu.Unlock()
+	}
+	select {
+	case p.gate <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-p.gate }()
+
+	now := time.Now()
+	configuration := currentPlaySyncConfiguration(p.cfg)
+	covered, due := p.begin(now, configuration)
+	if !due {
+		return
+	}
+	mgr := backupsvc.NewManager(p.cfg, p.pl, p.db).WithRefusedSessions(p.refusedSessions)
+	if p.st != nil {
+		mgr.WithCoordinator(p.st.BackupCoordinator()).WithInbox(p.st.Inbox())
+	}
+	info, err := mgr.SyncPlayHistory(ctx)
+	p.finish(now, configuration, covered, err)
+	if err != nil {
+		return
+	}
+	if info.Uploaded > 0 {
+		log.Info().Int("sessions", info.Uploaded).Msg("play history sync completed")
+	}
+}
+
+// begin reports whether a pass should run now, updating the idle state, and
+// the request count the pass covers.
+func (p *playSyncRunner) begin(now time.Time, configuration playSyncConfiguration) (covered uint64, due bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !configuration.eligible() {
+		p.state.idle = true
+		p.state.nextAttempt = time.Time{}
+		p.state.backoff = remoteHeartbeatInitialBackoff
+		p.idleConfiguration = configuration
+		return 0, false
+	}
+	if p.state.idle && configuration == p.idleConfiguration {
+		return 0, false
+	}
+	p.state.idle = false
+	return p.requested, playSyncDue(&p.state, now, p.requested > p.served)
+}
+
+// finish records the outcome of a pass started at now that covered the
+// requests counted up to covered.
+func (p *playSyncRunner) finish(
+	now time.Time, configuration playSyncConfiguration, covered uint64, err error,
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil {
+		p.state.recordSuccess(now, remoteHeartbeatInitialBackoff)
+		p.idleConfiguration = playSyncConfiguration{}
+		p.served = max(p.served, covered)
+		return
+	}
+	expected := recordPlaySyncError(&p.state, now, err)
+	if expected {
+		p.idleConfiguration = configuration
+	}
+	if onlineFailureRequiresWarning(err, expected) {
+		event := log.Warn().Err(err).
+			Dur("retry_in", p.state.nextAttempt.Sub(now))
+		// A validation refusal names the fields it refused. Without
+		// them the log says only "Request validation failed", and a
+		// single unacceptable row stops the whole device's sync with
+		// nothing to act on.
+		if apiErr, ok := backupsvc.AsAPIError(err); ok && len(apiErr.Fields) > 0 {
+			event = event.Interface("rejected_fields", apiErr.Fields)
+		}
+		event.Msg("play history sync failed")
+	} else {
+		log.Debug().Err(err).Msg("play history sync not run")
 	}
 }
 

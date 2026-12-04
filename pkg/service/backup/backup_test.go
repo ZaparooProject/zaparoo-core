@@ -38,6 +38,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1183,6 +1184,7 @@ func TestHeartbeatCapabilitiesWithdrawRemoteOperationsWithoutConsent(t *testing.
 	cfg := &config.Instance{}
 	capabilities := HeartbeatCapabilities(cfg)
 	assert.Equal(t, 1, capabilities["backup"])
+	assert.Equal(t, 1, capabilities["backup_object_parts"])
 	assert.NotContains(t, capabilities, "remote_operations")
 
 	cfg.SetRemoteControl(true)
@@ -1786,9 +1788,9 @@ func TestBuildRemotePackStreamsIntoFinalBuffer(t *testing.T) {
 	t.Parallel()
 	file := remotePackFixtureFile(t, 2<<20)
 
-	body, packHash, err := buildRemotePack(context.Background(), []FileRef{file, file}, nil)
+	body, packHash, err := buildRemotePack(context.Background(), wholeObjects(file, file), nil)
 	require.NoError(t, err)
-	expectedSize, err := remotePackEncodedSize([]FileRef{file})
+	expectedSize, err := remotePackEncodedSize(wholeObjects(file))
 	require.NoError(t, err)
 	assert.Len(t, body, int(expectedSize))
 	assert.Equal(t, sha256Hex(body), packHash)
@@ -1849,7 +1851,7 @@ func TestBuildRemotePackRejectsChangedSource(t *testing.T) {
 			file := remotePackFixtureFile(t, size)
 			tt.mutate(t, filepath.Join(file.SourceRoot, file.SourceRel), size)
 
-			_, _, err := buildRemotePack(context.Background(), []FileRef{file}, nil)
+			_, _, err := buildRemotePack(context.Background(), wholeObjects(file), nil)
 			require.ErrorIs(t, err, errRemoteIntegrityRetry)
 		})
 	}
@@ -1872,7 +1874,7 @@ func TestBuildRemotePackRejectsInvalidEncodedSize(t *testing.T) {
 			t.Parallel()
 			file := FileRef{SHA256: strings.Repeat("a", 64), Size: tt.size}
 
-			_, _, err := buildRemotePack(context.Background(), []FileRef{file}, nil)
+			_, _, err := buildRemotePack(context.Background(), wholeObjects(file), nil)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -1889,13 +1891,13 @@ func BenchmarkRemoteBackup_BuildPack_32MiB(b *testing.B) {
 func benchmarkRemoteBackupBuildPack(b *testing.B, size int) {
 	b.Run(fmt.Sprintf("%dMiB", size>>20), func(b *testing.B) {
 		file := remotePackFixtureFile(b, size)
-		expectedSize, err := remotePackEncodedSize([]FileRef{file})
+		expectedSize, err := remotePackEncodedSize(wholeObjects(file))
 		require.NoError(b, err)
 		b.ReportAllocs()
 		b.SetBytes(int64(size))
 		b.ResetTimer()
 		for b.Loop() {
-			body, _, buildErr := buildRemotePack(context.Background(), []FileRef{file}, nil)
+			body, _, buildErr := buildRemotePack(context.Background(), wholeObjects(file), nil)
 			if buildErr != nil {
 				b.Fatal(buildErr)
 			}
@@ -1926,7 +1928,7 @@ func TestRemoteSourceProcessingHonorsCancellation(t *testing.T) {
 	assert.Empty(t, warnings)
 	_, err = hashRemoteFiles(ctx, []FileRef{file}, nil)
 	require.ErrorIs(t, err, context.Canceled)
-	_, _, err = buildRemotePack(ctx, []FileRef{file}, nil)
+	_, _, err = buildRemotePack(ctx, wholeObjects(file), nil)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -3398,7 +3400,7 @@ func TestRemotePackPlanReportsExactUploadBytes(t *testing.T) {
 	plan, err := planRemotePacks(files, missing)
 	require.NoError(t, err)
 	require.Len(t, plan.packs, 1)
-	expected, err := remotePackEncodedSize(plan.packs[0].files)
+	expected, err := remotePackEncodedSize(plan.packs[0].objects)
 	require.NoError(t, err)
 	assert.Equal(t, expected, plan.packs[0].size)
 	assert.Equal(t, expected, plan.uploadBytes)
@@ -3570,27 +3572,34 @@ func TestRemoteUploadKeepsServerQuotaCheckAuthoritative(t *testing.T) {
 	require.ErrorIs(t, err, errRemoteQuotaExceeded)
 }
 
-func TestRemotePackFilesSortsByCategoryThenPath(t *testing.T) {
+func TestRemoteObjectsSortByCategoryPathThenOffset(t *testing.T) {
 	t.Parallel()
-	files := []FileRef{
-		{Category: CategorySavestates, RestorePath: "savestates/z.ss", SHA256: "5"},
-		{Category: CategorySettings, RestorePath: "MiSTer.ini", SHA256: "2"},
-		{Category: CategoryZaparoo, RestorePath: "user.db", SHA256: "1"},
-		{Category: CategorySaves, RestorePath: "saves/b.sav", SHA256: "4"},
-		{Category: CategoryInputs, RestorePath: "config/inputs/a.map", SHA256: "3"},
-		{Category: CategorySaves, RestorePath: "saves/a.sav", SHA256: "6"},
+	chunked := FileRef{Category: CategoryZaparoo, RestorePath: "user.db", SHA256: "1"}
+	objects := []remoteObject{
+		{file: FileRef{Category: CategorySavestates, RestorePath: "savestates/z.ss"}, hash: "5"},
+		{file: FileRef{Category: CategorySettings, RestorePath: "MiSTer.ini"}, hash: "2"},
+		{file: chunked, hash: "b", offset: 4096},
+		{file: FileRef{Category: CategorySaves, RestorePath: "saves/b.sav"}, hash: "4"},
+		{file: chunked, hash: "c", offset: 0},
+		{file: FileRef{Category: CategoryInputs, RestorePath: "config/inputs/a.map"}, hash: "3"},
+		{file: FileRef{Category: CategorySaves, RestorePath: "saves/a.sav"}, hash: "6"},
 	}
 
-	sortRemotePackFiles(files)
+	sortRemoteObjects(objects)
 
+	order := make([]string, 0, len(objects))
+	for i := range objects {
+		order = append(order, objects[i].file.Category+":"+objects[i].file.RestorePath+":"+objects[i].hash)
+	}
 	assert.Equal(t, []string{
-		CategoryZaparoo + ":user.db",
-		CategorySettings + ":MiSTer.ini",
-		CategoryInputs + ":config/inputs/a.map",
-		CategorySaves + ":saves/a.sav",
-		CategorySaves + ":saves/b.sav",
-		CategorySavestates + ":savestates/z.ss",
-	}, remotePackOrder(files))
+		CategoryZaparoo + ":user.db:c",
+		CategoryZaparoo + ":user.db:b",
+		CategorySettings + ":MiSTer.ini:2",
+		CategoryInputs + ":config/inputs/a.map:3",
+		CategorySaves + ":saves/a.sav:6",
+		CategorySaves + ":saves/b.sav:4",
+		CategorySavestates + ":savestates/z.ss:5",
+	}, order)
 }
 
 func TestManagerListRemoteMapsBackupSources(t *testing.T) {
@@ -3735,12 +3744,13 @@ func TestManagerRestoreRemoteStagesViaPacks(t *testing.T) {
 	assert.NotContains(t, string(restoredConfigData), "remote-source-device")
 }
 
-func remotePackOrder(files []FileRef) []string {
-	out := make([]string, 0, len(files))
-	for _, file := range files {
-		out = append(out, file.Category+":"+file.RestorePath)
+// wholeObjects returns the objects of files stored whole.
+func wholeObjects(files ...FileRef) []remoteObject {
+	objects := make([]remoteObject, 0, len(files))
+	for i := range files {
+		objects = append(objects, remoteFileObjects(&files[i])...)
 	}
-	return out
+	return objects
 }
 
 func configureRemoteTestAuth(t *testing.T, mgr *Manager, baseURL string) {
@@ -3858,7 +3868,8 @@ func testCommittedRemoteResponse(
 	manifest := &remoteManifest{Format: remoteManifestFormat, Categories: request.Categories}
 	files := remoteManifestFiles(manifest)
 	var size int64
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		size += file.Size
 	}
 	return remoteBackupResponse{
@@ -5536,7 +5547,7 @@ func TestTrimRemotePlanToQuota(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, []string{CategorySaves, CategoryZaparoo}, planCategories(&plan))
 		require.Len(t, dropped, 1)
-		assert.Equal(t, CategorySettings, dropped[0].Category)
+		assert.Equal(t, CategorySettings, dropped[0].file.Category)
 		var kept int64
 		for i := range plan.packs {
 			kept += plan.packs[i].size
@@ -5692,4 +5703,329 @@ func TestManagerRunRemoteCancelledMidRunIsNotAFailure(t *testing.T) {
 			env.UserDB.AssertNumberOfCalls(t, "AddInboxMessage", 0)
 		})
 	}
+}
+
+// chunkedFixtureFile writes data to a temporary source file and returns its
+// FileRef with the parts the chunker gives it.
+func chunkedFixtureFile(tb testing.TB, category, restorePath string, data []byte) FileRef {
+	tb.Helper()
+	root := tb.TempDir()
+	filePath := filepath.Join(root, "source.bin")
+	require.NoError(tb, os.WriteFile(filePath, data, 0o600))
+	info, err := os.Stat(filePath)
+	require.NoError(tb, err)
+	whole, parts := chunkTestBytes(tb, data)
+	return FileRef{
+		sourceIdentity: newSourceIdentity(info, nil),
+		SourceRoot:     root,
+		SourceRel:      "source.bin",
+		ArchivePath:    filepath.ToSlash(filepath.Join(filesRoot, category, restorePath)),
+		RestorePath:    restorePath,
+		Category:       category,
+		SHA256:         whole,
+		Size:           int64(len(data)),
+		Parts:          parts,
+	}
+}
+
+func TestBuildRemotePackReadsPartRanges(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(21, 1<<20)
+	file := chunkedFixtureFile(t, CategorySaves, "saves/big.sav", data)
+	require.Greater(t, len(file.Parts), 3)
+
+	// Every part but the first, so the pack starts mid-file.
+	objects := remoteFileObjects(&file)[1:]
+	body, _, err := buildRemotePack(context.Background(), objects, nil)
+	require.NoError(t, err)
+
+	payloads := parseTestPack(t, body)
+	require.Len(t, payloads, len(objects))
+	for _, object := range objects {
+		assert.Equal(t, data[object.offset:object.offset+object.size], payloads[object.hash])
+	}
+}
+
+func TestBuildRemotePackRejectsChangedPart(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(22, 1<<20)
+	file := chunkedFixtureFile(t, CategorySaves, "saves/big.sav", data)
+	objects := remoteFileObjects(&file)
+	require.Greater(t, len(objects), 3)
+
+	// Same size, one byte changed inside the second part.
+	changed := bytes.Clone(data)
+	changed[objects[1].offset+10] ^= 0xff
+	require.NoError(t, os.WriteFile(filepath.Join(file.SourceRoot, file.SourceRel), changed, 0o600))
+
+	_, _, err := buildRemotePack(context.Background(), objects, nil)
+
+	require.ErrorIs(t, err, errRemoteIntegrityRetry)
+}
+
+func TestRemoteObjectsOfChunkedFile(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(23, 600<<10)
+	file := chunkedFixtureFile(t, CategorySaves, "saves/big.sav", data)
+	whole := FileRef{Category: CategorySaves, RestorePath: "saves/small.sav", SHA256: sha256Hex([]byte("x")), Size: 1}
+
+	objects := remoteFileObjects(&file)
+	hashes := remoteObjectHashes([]FileRef{file, whole})
+
+	var offset int64
+	for i, object := range objects {
+		assert.Equal(t, file.Parts[i].SHA256, object.hash)
+		assert.Equal(t, offset, object.offset)
+		offset += object.size
+	}
+	assert.Len(t, hashes, len(file.Parts)+1)
+	assert.NotContains(t, hashes, file.SHA256, "a chunked file is checked by its parts")
+	assert.True(t, sort.StringsAreSorted(hashes))
+	assert.True(t, remoteFileHasMissingObject(&file, map[string]struct{}{file.Parts[1].SHA256: {}}))
+	assert.False(t, remoteFileHasMissingObject(&file, map[string]struct{}{file.SHA256: {}}))
+	assert.Equal(t, []FileRef{file}, remoteFilesWithObjects([]FileRef{whole, file}, objects[2:3]))
+}
+
+func TestRemoteChunkable(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		file FileRef
+		want bool
+	}{
+		{
+			name: "large save",
+			file: FileRef{Category: CategorySaves, RestorePath: "saves/a.sav", Size: remoteChunkThreshold},
+			want: true,
+		},
+		{
+			name: "below threshold",
+			file: FileRef{Category: CategorySaves, RestorePath: "saves/a.sav", Size: remoteChunkThreshold - 1},
+		},
+		{
+			name: "user database",
+			file: FileRef{Category: CategoryZaparoo, RestorePath: "user.db", Size: 4 << 20},
+			want: true,
+		},
+		{
+			name: "arcade card",
+			file: FileRef{Category: CategoryZaparoo, RestorePath: config.ArcadeCardsDir + "/card.png", Size: 4 << 20},
+		},
+		{
+			name: "over the single pack limit",
+			file: FileRef{Category: CategorySaves, RestorePath: "saves/huge.bin", Size: remoteMaxPackBytes + 1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, remoteChunkable(&tt.file))
+		})
+	}
+}
+
+func TestValidateRemoteManifestParts(t *testing.T) {
+	t.Parallel()
+	partA := remoteManifestPart{SHA256: sha256Hex([]byte("a")), Size: remoteChunkThreshold / 2}
+	partB := remoteManifestPart{SHA256: sha256Hex([]byte("b")), Size: remoteChunkThreshold / 2}
+	valid := FileRef{
+		Category: CategorySaves, RestorePath: "saves/big.sav", SHA256: sha256Hex([]byte("ab")),
+		Size: remoteChunkThreshold, Parts: []remoteManifestPart{partA, partB},
+	}
+	with := func(change func(*FileRef)) []FileRef {
+		file := valid
+		file.Parts = slices.Clone(valid.Parts)
+		change(&file)
+		return []FileRef{file}
+	}
+	tooMany := make([]FileRef, 0, 3)
+	for i := range 3 {
+		file := valid
+		file.RestorePath = fmt.Sprintf("saves/%d.sav", i)
+		file.Size = remoteMaxFileParts
+		file.Parts = slices.Repeat([]remoteManifestPart{{SHA256: partA.SHA256, Size: 1}}, remoteMaxFileParts)
+		tooMany = append(tooMany, file)
+	}
+	tests := []struct {
+		name   string
+		files  []FileRef
+		schema int
+		ok     bool
+	}{
+		{name: "valid", files: []FileRef{valid}, schema: remoteSchemaVersionParts, ok: true},
+		{name: "whole entries in schema 1", files: with(func(f *FileRef) { f.Parts = nil }), schema: 1, ok: true},
+		{name: "parts in schema 1", files: []FileRef{valid}, schema: remoteSchemaVersionWhole},
+		{name: "below threshold", files: with(func(f *FileRef) {
+			f.Size = remoteChunkThreshold - 2
+			f.Parts[1].Size -= 2
+		}), schema: remoteSchemaVersionParts},
+		{name: "one part", files: with(func(f *FileRef) {
+			f.Parts = []remoteManifestPart{{SHA256: partA.SHA256, Size: f.Size}}
+		}), schema: remoteSchemaVersionParts},
+		{name: "too many parts in one entry", files: with(func(f *FileRef) {
+			f.Size = remoteMaxFileParts + 1
+			f.Parts = slices.Repeat([]remoteManifestPart{{SHA256: partA.SHA256, Size: 1}}, remoteMaxFileParts+1)
+		}), schema: remoteSchemaVersionParts},
+		{name: "too many parts in the commit", files: tooMany, schema: remoteSchemaVersionParts},
+		{name: "uppercase hash", files: with(func(f *FileRef) {
+			f.Parts[0].SHA256 = strings.ToUpper(f.Parts[0].SHA256)
+		}), schema: remoteSchemaVersionParts},
+		{name: "empty content hash", files: with(func(f *FileRef) {
+			f.Parts[0].SHA256 = remoteEmptyContentSHA256
+		}), schema: remoteSchemaVersionParts},
+		{name: "zero size part", files: with(func(f *FileRef) {
+			f.Parts = append(f.Parts, remoteManifestPart{SHA256: partA.SHA256})
+		}), schema: remoteSchemaVersionParts},
+		{name: "part over the size limit", files: with(func(f *FileRef) {
+			f.Size = remoteMaxPartSize + 2
+			f.Parts = []remoteManifestPart{
+				{SHA256: partA.SHA256, Size: remoteMaxPartSize + 1}, {SHA256: partB.SHA256, Size: 1},
+			}
+		}), schema: remoteSchemaVersionParts},
+		{name: "sizes do not sum", files: with(func(f *FileRef) { f.Size++ }), schema: remoteSchemaVersionParts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateRemoteManifestParts(tt.files, tt.schema)
+			if tt.ok {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestRemoteCommitSchemaVersion(t *testing.T) {
+	t.Parallel()
+	whole := FileRef{Category: CategorySaves, RestorePath: "saves/a.sav", Size: 1}
+	chunked := FileRef{
+		Category: CategorySaves, RestorePath: "saves/b.sav", Size: 2,
+		Parts: []remoteManifestPart{{Size: 1}, {Size: 1}},
+	}
+	partsBase := &remoteDeltaState{Backup: remoteBackupResponse{SchemaVersion: remoteSchemaVersionParts}}
+	wholeBase := &remoteDeltaState{Backup: remoteBackupResponse{SchemaVersion: remoteSchemaVersionWhole}}
+
+	assert.Equal(t, remoteSchemaVersionWhole, remoteCommitSchemaVersion([]FileRef{whole}))
+	assert.Equal(t, remoteSchemaVersionParts, remoteCommitSchemaVersion([]FileRef{whole, chunked}))
+	assert.Equal(t, remoteSchemaVersionWhole, remoteDeltaSchemaVersion([]FileRef{whole}, wholeBase))
+	assert.Equal(t, remoteSchemaVersionParts, remoteDeltaSchemaVersion([]FileRef{whole, chunked}, wholeBase))
+	assert.Equal(t, remoteSchemaVersionParts, remoteDeltaSchemaVersion([]FileRef{whole}, partsBase),
+		"a delta over a chunked snapshot stays on the parts schema")
+}
+
+func TestRemoteCategoriesEncodePartsLast(t *testing.T) {
+	t.Parallel()
+	file := FileRef{
+		Category: CategorySaves, RestorePath: "saves/b.sav", SHA256: sha256Hex([]byte("w")), Size: 3,
+		Parts: []remoteManifestPart{
+			{SHA256: sha256Hex([]byte("p")), Size: 1}, {SHA256: sha256Hex([]byte("q")), Size: 2},
+		},
+	}
+	whole := FileRef{Category: CategorySaves, RestorePath: "saves/a.sav", SHA256: sha256Hex([]byte("a")), Size: 1}
+
+	data, err := json.Marshal(remoteCategories([]FileRef{file, whole}))
+	require.NoError(t, err)
+
+	assert.Equal(t, `{"saves":[`+
+		`{"path":"saves/a.sav","sha256":"`+whole.SHA256+`","size":1},`+
+		`{"path":"saves/b.sav","sha256":"`+file.SHA256+`","size":3,"parts":[`+
+		`{"sha256":"`+file.Parts[0].SHA256+`","size":1},{"sha256":"`+file.Parts[1].SHA256+`","size":2}]}]}`,
+		string(data))
+	files := remoteManifestFiles(&remoteManifest{
+		Format: remoteManifestFormat, Categories: remoteCategories([]FileRef{file}),
+	})
+	require.Len(t, files, 1)
+	assert.Equal(t, file.Parts, files[0].Parts)
+}
+
+func TestTrimRemotePlanDropsChunkedFileByItsParts(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(24, 2<<20)
+	big := chunkedFixtureFile(t, CategorySettings, "settings/big.cfg", data)
+	small := FileRef{
+		Category: CategoryZaparoo, RestorePath: "user.db", SHA256: sha256Hex([]byte("db")), Size: 2,
+	}
+	files := []FileRef{small, big}
+	missing := stringSet(remoteObjectHashes(files))
+	plan, err := planRemotePacks(files, missing)
+	require.NoError(t, err)
+
+	dropped, ok := trimRemotePlanToQuota(&plan, 4096)
+
+	require.True(t, ok)
+	require.NotEmpty(t, dropped)
+	assert.Equal(t, []FileRef{big}, remoteFilesWithObjects(files, dropped))
+	assert.Equal(t, []string{CategoryZaparoo}, planCategories(&plan))
+}
+
+func TestAssembleStagedParts(t *testing.T) {
+	t.Parallel()
+	data := cdcTestData(25, 700<<10)
+	whole, parts := chunkTestBytes(t, data)
+	file := FileRef{
+		Category: CategorySaves, RestorePath: "saves/big.sav", SHA256: whole, Size: int64(len(data)), Parts: parts,
+	}
+	stage := func(t *testing.T) *restoreStaging {
+		t.Helper()
+		staging := &restoreStaging{dir: t.TempDir()}
+		var offset int64
+		for _, part := range parts {
+			require.NoError(t, os.WriteFile(staging.path(part.SHA256), data[offset:offset+part.Size], 0o600))
+			offset += part.Size
+		}
+		return staging
+	}
+
+	t.Run("writes the whole file and removes its parts", func(t *testing.T) {
+		t.Parallel()
+		staging := stage(t)
+
+		require.NoError(t, assembleStagedParts(context.Background(), staging, []FileRef{file, file}))
+
+		// #nosec G304 -- the path is inside a test-owned temporary directory.
+		assembled, err := os.ReadFile(staging.path(whole))
+		require.NoError(t, err)
+		assert.Equal(t, data, assembled)
+		for _, part := range parts {
+			assert.NoFileExists(t, staging.path(part.SHA256))
+		}
+	})
+
+	t.Run("keeps a part another entry restores directly", func(t *testing.T) {
+		t.Parallel()
+		staging := stage(t)
+		direct := FileRef{
+			Category: CategorySaves, RestorePath: "saves/part.bin", SHA256: parts[0].SHA256, Size: parts[0].Size,
+		}
+
+		require.NoError(t, assembleStagedParts(context.Background(), staging, []FileRef{file, direct}))
+
+		assert.FileExists(t, staging.path(parts[0].SHA256))
+		assert.NoFileExists(t, staging.path(parts[1].SHA256))
+	})
+
+	t.Run("rejects a whole hash mismatch", func(t *testing.T) {
+		t.Parallel()
+		staging := stage(t)
+		wrong := file
+		wrong.SHA256 = sha256Hex([]byte("other"))
+
+		err := assembleStagedParts(context.Background(), staging, []FileRef{wrong})
+
+		require.ErrorContains(t, err, "hash mismatch")
+		assert.NoFileExists(t, staging.path(wrong.SHA256))
+	})
+
+	t.Run("rejects a missing part", func(t *testing.T) {
+		t.Parallel()
+		staging := stage(t)
+		require.NoError(t, os.Remove(staging.path(parts[1].SHA256)))
+
+		err := assembleStagedParts(context.Background(), staging, []FileRef{file})
+
+		require.Error(t, err)
+		assert.NoFileExists(t, staging.path(whole))
+	})
 }

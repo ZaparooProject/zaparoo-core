@@ -41,10 +41,10 @@ import (
 // heartbeatRecorder is a test server that records the backup attempt report
 // carried by each heartbeat and answers with the configured status.
 type heartbeatRecorder struct {
-	me       remoteDeviceMeResponse
 	reports  []map[string]any
 	statuses []int
 	present  []bool
+	me       remoteDeviceMeResponse
 	mu       syncutil.Mutex
 	calls    int
 }

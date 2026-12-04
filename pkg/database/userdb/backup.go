@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -297,9 +298,18 @@ func (db *UserDB) createBackupWithSQL(
 	return info, nil
 }
 
+// transferCopyTimeout bounds building and sanitizing a transfer copy.
+const transferCopyTimeout = 30 * time.Second
+
 // BackupForTransfer creates a validated portable snapshot without paired-client
 // credentials. Cleanup owns the private temporary directory and is safe to call
 // more than once.
+//
+// The snapshot is a page-for-page copy of the live database with every byte
+// that holds no live data zeroed, so a small change to the database changes
+// only a few pages of the copy and the remote backup uploads only the parts
+// around them, while no deleted row leaves the device. If the page copy cannot
+// be built or scrubbed, the copy is rebuilt with VACUUM instead.
 func (db *UserDB) BackupForTransfer(
 	ctx context.Context, reason string,
 ) (database.BackupInfo, func() error, error) {
@@ -323,11 +333,20 @@ func (db *UserDB) BackupForTransfer(
 	}
 
 	transferPath := filepath.Join(transferDir, "user.db")
-	if err = copyFileSyncContext(ctx, afero.NewOsFs(), full.Path, transferPath, 0o600); err != nil {
-		return fail(fmt.Errorf("failed to copy transfer backup: %w", err))
-	}
-	if err = sanitizeTransferBackup(ctx, transferPath); err != nil {
-		return fail(err)
+	if err = db.buildPageCopy(ctx, transferPath); err != nil {
+		if ctx.Err() != nil {
+			return fail(err)
+		}
+		log.Warn().Err(err).Msg("rebuilding user database transfer copy instead of copying its pages")
+		if err = removeTransferCopy(transferPath); err != nil {
+			return fail(err)
+		}
+		if err = copyFileSyncContext(ctx, afero.NewOsFs(), full.Path, transferPath, 0o600); err != nil {
+			return fail(fmt.Errorf("failed to copy transfer backup: %w", err))
+		}
+		if err = sanitizeTransferBackup(ctx, transferPath, true); err != nil {
+			return fail(err)
+		}
 	}
 	if err = os.Chmod(transferPath, 0o600); err != nil {
 		return fail(fmt.Errorf("failed to secure transfer backup permissions: %w", err))
@@ -344,11 +363,177 @@ func (db *UserDB) BackupForTransfer(
 	return info, cleanup, nil
 }
 
-func sanitizeTransferBackup(parent context.Context, path string) (err error) {
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+// buildPageCopy writes a sanitized page-for-page copy of the live database to
+// path and zeroes its free space. Any error means the copy must not be used.
+func (db *UserDB) buildPageCopy(ctx context.Context, path string) error {
+	if err := db.copyLiveDatabase(ctx, path); err != nil {
+		return err
+	}
+	if err := sanitizeTransferBackup(ctx, path, false); err != nil {
+		return err
+	}
+	return scrubTransferCopy(ctx, path)
+}
+
+// scrubTransferCopy zeroes the free space of the closed copy at path and
+// checks the whole file afterwards.
+func scrubTransferCopy(parent context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(parent, transferCopyTimeout)
 	defer cancel()
 
-	transferDB, err := sql.Open("sqlite3", path+"?_busy_timeout=5000&_journal_mode=DELETE&_mmap_size=0")
+	roots, err := withTransferDB(ctx, path, func(transferDB *sql.DB) ([]uint32, error) {
+		return schemaRoots(ctx, transferDB)
+	})
+	if err != nil {
+		return err
+	}
+	if err = scrubFreeSpace(path, roots); err != nil {
+		return fmt.Errorf("failed to scrub transfer backup: %w", err)
+	}
+	_, err = withTransferDB(ctx, path, func(transferDB *sql.DB) ([]uint32, error) {
+		var result string
+		if checkErr := transferDB.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); checkErr != nil {
+			return nil, fmt.Errorf("failed to check scrubbed transfer backup: %w", checkErr)
+		}
+		if result != "ok" {
+			return nil, fmt.Errorf("scrubbed transfer backup failed integrity_check: %s", result)
+		}
+		return nil, nil
+	})
+	return err
+}
+
+// withTransferDB runs fn on its own connection to the copy at path and closes
+// it before returning.
+func withTransferDB(
+	ctx context.Context, path string, fn func(*sql.DB) ([]uint32, error),
+) (roots []uint32, err error) {
+	transferDB, err := sql.Open("sqlite3", path+"?_busy_timeout=5000&_mmap_size=0&_journal_mode=DELETE")
+	if err != nil {
+		return nil, fmt.Errorf("failed to open transfer backup: %w", err)
+	}
+	transferDB.SetMaxOpenConns(1)
+	defer func() {
+		if closeErr := transferDB.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to close transfer backup: %w", closeErr))
+		}
+	}()
+	if err = transferDB.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("failed to open transfer backup: %w", err)
+	}
+	return fn(transferDB)
+}
+
+// removeTransferCopy deletes a failed copy and any journal beside it.
+func removeTransferCopy(path string) error {
+	for _, name := range []string{path, path + "-journal", path + "-wal", path + "-shm"} {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove transfer copy: %w", err)
+		}
+	}
+	return nil
+}
+
+// copyLiveDatabase writes a page-for-page copy of the live database to path
+// with the SQLite online backup API. The copy is one consistent snapshot;
+// writers on other connections carry on while it is taken.
+func (db *UserDB) copyLiveDatabase(parent context.Context, path string) (err error) {
+	sqlInstance := db.sql.Load()
+	if sqlInstance == nil {
+		return ErrNullSQL
+	}
+	ctx, cancel := context.WithTimeout(parent, transferCopyTimeout)
+	defer cancel()
+
+	srcConn, err := sqlInstance.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to open user database for transfer copy: %w", err)
+	}
+	defer func() {
+		if closeErr := srcConn.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to release user database connection: %w", closeErr))
+		}
+	}()
+	destDB, err := sql.Open("sqlite3", path+"?_busy_timeout=5000&_mmap_size=0")
+	if err != nil {
+		return fmt.Errorf("failed to create transfer backup: %w", err)
+	}
+	destDB.SetMaxOpenConns(1)
+	defer func() {
+		if closeErr := destDB.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to close transfer backup: %w", closeErr))
+		}
+	}()
+	destConn, err := destDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to open transfer backup: %w", err)
+	}
+	defer func() {
+		if closeErr := destConn.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to release transfer backup connection: %w", closeErr))
+		}
+	}()
+
+	err = destConn.Raw(func(destDriver any) error {
+		dest, ok := destDriver.(*sqlite3.SQLiteConn)
+		if !ok {
+			return fmt.Errorf("transfer backup connection is %T, not SQLite", destDriver)
+		}
+		return srcConn.Raw(func(srcDriver any) error {
+			src, ok := srcDriver.(*sqlite3.SQLiteConn)
+			if !ok {
+				return fmt.Errorf("user database connection is %T, not SQLite", srcDriver)
+			}
+			return runOnlineBackup(ctx, dest, src)
+		})
+	})
+	if err != nil {
+		db.NoteCorruption(err)
+		return fmt.Errorf("failed to copy user database for transfer: %w", err)
+	}
+	return nil
+}
+
+// runOnlineBackup copies every page of src into dest in one step, retrying
+// while the source is locked.
+func runOnlineBackup(ctx context.Context, dest, src *sqlite3.SQLiteConn) (err error) {
+	backup, err := dest.Backup("main", src, "main")
+	if err != nil {
+		return fmt.Errorf("starting online backup: %w", err)
+	}
+	defer func() {
+		if finishErr := backup.Finish(); finishErr != nil {
+			err = errors.Join(err, fmt.Errorf("finishing online backup: %w", finishErr))
+		}
+	}()
+	for {
+		done, stepErr := backup.Step(-1)
+		if stepErr != nil {
+			return fmt.Errorf("copying pages: %w", stepErr)
+		}
+		if done {
+			return nil
+		}
+		// The source was busy or locked; nothing was copied, so try again.
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("copying pages: %w", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// sanitizeTransferBackup removes paired clients and the remote command
+// ledger from the copy at path, with secure_delete on so their bytes are
+// zeroed rather than left in free space. It switches the copy to the DELETE
+// journal so no -wal file sits beside it. vacuum rebuilds the copy as well;
+// without it the caller must scrub the copy's free space, which can still
+// hold rows deleted before the copy was taken.
+func sanitizeTransferBackup(parent context.Context, path string, vacuum bool) (err error) {
+	ctx, cancel := context.WithTimeout(parent, transferCopyTimeout)
+	defer cancel()
+
+	transferDB, err := sql.Open("sqlite3", path+"?_busy_timeout=5000&_mmap_size=0")
 	if err != nil {
 		return fmt.Errorf("failed to open transfer backup: %w", err)
 	}
@@ -359,6 +544,13 @@ func sanitizeTransferBackup(parent context.Context, path string) (err error) {
 		}
 	}()
 
+	var mode string
+	if err = transferDB.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+		return fmt.Errorf("failed to set transfer backup journal mode: %w", err)
+	}
+	if !strings.EqualFold(mode, "delete") {
+		return fmt.Errorf("transfer backup journal mode is %s, not delete", mode)
+	}
 	if _, err = transferDB.ExecContext(ctx, "PRAGMA secure_delete=ON"); err != nil {
 		return fmt.Errorf("failed to enable secure deletion in transfer backup: %w", err)
 	}
@@ -367,6 +559,9 @@ func sanitizeTransferBackup(parent context.Context, path string) (err error) {
 	}
 	if _, err = transferDB.ExecContext(ctx, "DELETE FROM RemoteCommands"); err != nil {
 		return fmt.Errorf("failed to remove remote command ledger from transfer backup: %w", err)
+	}
+	if !vacuum {
+		return nil
 	}
 	if _, err = transferDB.ExecContext(ctx, "VACUUM"); err != nil {
 		return fmt.Errorf("failed to compact transfer backup: %w", err)

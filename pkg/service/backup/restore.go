@@ -1835,7 +1835,8 @@ func newRestoreOperationID() (string, error) {
 }
 
 func hasUserDBRestore(files []FileRef) bool {
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		if file.Category == CategoryZaparoo && file.RestorePath == "user.db" {
 			return true
 		}
