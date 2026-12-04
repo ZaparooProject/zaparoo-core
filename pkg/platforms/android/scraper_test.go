@@ -173,8 +173,14 @@ func TestAppScraperSkipsASystemWhoseAppsHaveNotChanged(t *testing.T) {
 	db.revision++
 	run(fill)
 	require.Len(t, db.writes, 2)
+	recorded := db.fingerprints[systemdefs.SystemAndroid]
 	run(scraper.ScrapeOptions{})
 	require.Len(t, db.writes, 3)
+
+	// A manual run passes over rows it already wrote, so it records nothing.
+	db.revision++
+	run(scraper.ScrapeOptions{})
+	require.Equal(t, recorded, db.fingerprints[systemdefs.SystemAndroid])
 }
 
 func TestAppScraperRetriesASystemWithAnIconItCouldNotGet(t *testing.T) {

@@ -243,15 +243,15 @@ func (s *scraperImpl) scrapeSystem(
 	}
 	state := sourceState()
 	// An index-triggered run ends here when the system's rows are as its last
-	// completed run left them; every run over whole systems records the state
-	// it finishes in.
+	// completed run left them; every fill-missing or forced run over whole
+	// systems records the state it finishes in.
 	if opts.FillMissing && scraper.SystemUnchanged(ctx, s.db, scraperID, systemID, fingerprintVersion, state) {
 		log.Debug().Str("system", systemID).Msg("mame: data and library unchanged, system skipped")
 		ch <- scraper.ScrapeUpdate{SystemID: systemID, TotalSteps: steps, CurrentStep: step + 1}
 		return matchStats{}, nil
 	}
 	defer func() {
-		if err != nil {
+		if err != nil || !scraper.ReadsEveryRow(opts) {
 			return
 		}
 		if rememberErr := scraper.RememberSystem(

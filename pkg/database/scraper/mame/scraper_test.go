@@ -349,6 +349,18 @@ func TestFillMissingSkipsASystemUntilItsLibraryChanges(t *testing.T) {
 	assert.Equal(t, []string{"tate:ccw"}, read(t, db).title(second, tags.TagTypeSearch))
 }
 
+// An ordinary run passes over rows it already wrote, so it must not record the
+// system as complete: after newer data ships, the next fill-missing run would
+// then skip the rows that still need it.
+func TestOrdinaryRunLeavesTheNextFillMissingRunToReadEveryRow(t *testing.T) {
+	t.Parallel()
+	db := newLibrary(t)
+	scantest.IndexMediaPaths(t, db, systemdefs.SystemArcade, rom("galaga.zip"))
+
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{}).Matched)
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{FillMissing: true}).Processed)
+}
+
 func TestOrdinaryRunSkipsWhatItAlreadyScraped(t *testing.T) {
 	t.Parallel()
 	db := newLibrary(t)

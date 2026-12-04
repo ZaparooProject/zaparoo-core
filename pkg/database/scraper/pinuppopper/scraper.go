@@ -164,7 +164,8 @@ func (s *scraperImpl) scrapeLoop(ctx context.Context, opts scraper.ScrapeOptions
 
 	// An index-triggered run ends here when Popper's library, its media
 	// folders and the indexed tables are as its last completed run left
-	// them; every run over the whole system records the state it finishes in.
+	// them; every fill-missing or forced run over the whole system records the
+	// state it finishes in.
 	sourceState := s.sourceState()
 	if opts.Scope == nil && opts.FillMissing && scraper.SystemUnchanged(
 		ctx, s.db, scraperID, systemdefs.SystemPinball, fingerprintVersion, sourceState,
@@ -237,7 +238,7 @@ func (s *scraperImpl) scrapeLoop(ctx context.Context, opts scraper.ScrapeOptions
 	}
 	// A metadata-only run leaves the system unremembered, so the next
 	// index-triggered run still looks for the images it skipped.
-	if opts.Scope == nil && !opts.SkipImages {
+	if opts.Scope == nil && !opts.SkipImages && scraper.ReadsEveryRow(opts) {
 		if rememberErr := scraper.RememberSystem(
 			ctx, s.db, scraperID, systemdefs.SystemPinball, fingerprintVersion, sourceState,
 		); rememberErr != nil {

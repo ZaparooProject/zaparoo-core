@@ -218,8 +218,8 @@ func (s *scraperImpl) scrapeSystem(
 		return matchStats{}, waitErr
 	}
 	// An index-triggered run ends here when the catalog and the system's rows
-	// are as its last completed run left them; every run over whole systems
-	// records the state it finishes in.
+	// are as its last completed run left them; every fill-missing or forced
+	// run over whole systems records the state it finishes in.
 	if opts.Scope == nil {
 		if opts.FillMissing &&
 			scraper.SystemUnchanged(ctx, s.db, scraperID, systemID, fingerprintVersion, s.catalogState) {
@@ -228,7 +228,7 @@ func (s *scraperImpl) scrapeSystem(
 			return matchStats{}, nil
 		}
 		defer func() {
-			if err != nil {
+			if err != nil || !scraper.ReadsEveryRow(opts) {
 				return
 			}
 			if rememberErr := scraper.RememberSystem(

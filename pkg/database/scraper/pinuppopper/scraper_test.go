@@ -351,6 +351,8 @@ func TestScrapeFillMissingSkipsAnUnchangedLibrary(t *testing.T) {
 		}, nil)
 		mediaDB.On("GetScrapeRunMediaIDs", mock.Anything, scraperID, "run", int64(7)).
 			Return(map[int64]struct{}{}, nil)
+		mediaDB.On("GetScrapedMediaIDs", mock.Anything, scraperID, int64(7)).
+			Return(map[int64]struct{}{100: {}}, nil)
 		// Each run gets a fresh mock, so these answer with the values current
 		// when it starts.
 		mediaDB.On("LibraryRevision", mock.Anything, systemdefs.SystemPinball).Return(revision, nil)
@@ -388,6 +390,12 @@ func TestScrapeFillMissingSkipsAnUnchangedLibrary(t *testing.T) {
 	revision++
 	require.Equal(t, 1, run(fill))
 	require.Equal(t, 1, run(scraper.ScrapeOptions{RunID: "run", Force: true}))
+
+	// An ordinary run passes over the table it already wrote and records
+	// nothing, so the next index-triggered run still reads it.
+	revision++
+	require.Zero(t, run(scraper.ScrapeOptions{}))
+	require.Equal(t, 1, run(fill))
 }
 
 func TestScrapeSkipsOtherSystems(t *testing.T) {

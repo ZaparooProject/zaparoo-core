@@ -416,6 +416,18 @@ func TestFillMissingSkipsASystemUntilItsLibraryChanges(t *testing.T) {
 		read(t, db, systemdefs.SystemSNES).titleProperty(second, tags.TagPropertyGameDatabaseID))
 }
 
+// An ordinary run passes over rows it already wrote, so it must not record the
+// system as complete: after newer data ships, the next fill-missing run would
+// then skip the rows that still need it.
+func TestOrdinaryRunLeavesTheNextFillMissingRunToReadEveryRow(t *testing.T) {
+	t.Parallel()
+	db := newLibrary(t)
+	scantest.IndexMediaPaths(t, db, systemdefs.SystemSNES, rom("SNES", "Super Mario World (USA).sfc"))
+
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{}).Matched)
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{FillMissing: true}).Processed)
+}
+
 func TestScrapeMatchesArcadeArchivesBySetName(t *testing.T) {
 	t.Parallel()
 	db := newLibrary(t)

@@ -259,7 +259,7 @@ func scrapeAppsForSystem(
 	}
 	// An app whose icon the host could not supply is asked for again by the
 	// next run, so a system with one is not recorded as complete.
-	if opts.Scope == nil && c.skipped == 0 {
+	if opts.Scope == nil && c.skipped == 0 && scraper.ReadsEveryRow(opts) {
 		if err := scraper.RememberSystem(ctx, db, appScraperID, systemID, appFingerprintVersion, ""); err != nil {
 			log.Debug().Err(err).Msg("android-apps: system fingerprint not stored")
 		}
