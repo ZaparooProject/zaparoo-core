@@ -57,6 +57,12 @@ type pendingWrite struct {
 	titleProp map[string]database.MediaProperty
 	mediaID   int64
 	titleID   int64
+	// metadata is set once a pack record's metadata reached this write. A
+	// write that only carries a manual knows nothing of the game's tags.
+	metadata bool
+	// metadataPartial is set when a pack whose gameinfo failed to load
+	// reached this write, so the write cannot claim the pack's tags.
+	metadataPartial bool
 	// records counts the pack records this write resolves, so write progress
 	// can be reported in the same unit the step's totals use.
 	records int
@@ -191,6 +197,9 @@ func buildPendingWrites(
 			FillMissing: opts.FillMissing,
 			SkipImages:  opts.SkipImages,
 		}
+		if p.metadata && !p.metadataPartial {
+			write.TagSource = scraperID
+		}
 		// Only a scoped run reads its markers back (scraper.LoadScopedSelection).
 		// A run over whole systems restarts the system it was on, so marking
 		// every row would only add a write per game and a bulk delete after.
@@ -235,6 +244,10 @@ func applyArtworkRecord(
 		props[prop.TypeTag] = prop
 	}
 	applyGameMetadata(write, source, record.Key, unmapped)
+	write.metadata = true
+	if source.GameInfoFailed {
+		write.metadataPartial = true
+	}
 	write.records++
 	return true
 }

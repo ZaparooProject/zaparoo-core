@@ -208,6 +208,7 @@ func TestScrapeWritesMetadataAndArtwork(t *testing.T) {
 	require.NotNil(t, afm.Write)
 	assert.Equal(t, int64(1), afm.MediaTitleDBID)
 	assert.Equal(t, scraper.SentinelTagInfo(scraperID), afm.Write.Sentinel)
+	assert.Equal(t, scraperID, afm.Write.TagSource)
 	assert.Empty(t, afm.Write.MediaTags, "no run tag without a run ID")
 	assert.Equal(t, []string{"1995"}, tagValue(afm.Write, string(tags.TagTypeYear)))
 	assert.Equal(t, []string{"4"}, tagValue(afm.Write, string(tags.TagTypePlayers)))

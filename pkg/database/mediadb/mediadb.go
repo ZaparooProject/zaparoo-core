@@ -2533,6 +2533,9 @@ func (db *MediaDB) Close() error {
 	db.sqlMu.Lock()
 	defer db.sqlMu.Unlock()
 	transactionErr := db.rollbackTransactionLocked()
+	// After the rollback, so a cache write waiting on the writer lock the
+	// transaction held can finish. database/sql does not wait for it.
+	db.waitForSlugCacheWrites()
 
 	logSQLTraceSummary()
 	clearUtilityTagCacheFor(sqlDB)

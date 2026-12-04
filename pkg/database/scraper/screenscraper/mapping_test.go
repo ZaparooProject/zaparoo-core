@@ -166,3 +166,19 @@ func TestPickText(t *testing.T) {
 	assert.Equal(t, "J", pickText(list, []string{"br"}, false), "unlisted regions fall back to the first")
 	assert.Empty(t, pickText(nil, nil, false))
 }
+
+func TestBuildMetadata_IDMatchKeepsFileTags(t *testing.T) {
+	t.Parallel()
+	g := &apiGame{ID: "1234", Rom: &apiRom{Regions: "jp", Langues: "ja"}}
+	r := &run{unmapped: newUnmapped(), mediaType: slugs.MediaTypeGame}
+	p := prefs{regions: []string{"us"}, langs: []string{"en"}}
+
+	byFile := r.buildMetadata(matched{game: g, byFile: true}, &p)
+	assert.Contains(t, tagStrings(byFile.MediaTags), "region:jp")
+	assert.Empty(t, byFile.KeepMediaTagTypes)
+
+	byID := r.buildMetadata(matched{game: g}, &p)
+	assert.Empty(t, byID.MediaTags)
+	assert.ElementsMatch(t,
+		[]string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}, byID.KeepMediaTagTypes)
+}

@@ -256,6 +256,9 @@ func addMediaTags(
 		if _, err = tx.ExecContext(ctx, insertMediaTagSQL, mediaDBID, resolved.tagDBID); err != nil {
 			return fmt.Errorf("add media tag %s:%s: %w", ref.Type, ref.Tag, err)
 		}
+		if _, err = releaseMediaTagClaims(ctx, tx, mediaDBID, resolved.tagDBID); err != nil {
+			return err
+		}
 		affectedTagDBIDs[resolved.tagDBID] = struct{}{}
 	}
 	return nil
@@ -451,6 +454,7 @@ func (db *MediaDB) applyMediaTagMembership(
 		want[id] = struct{}{}
 	}
 	touched := make([]int64, 0)
+	released := false
 	for id := range current {
 		if _, keep := want[id]; keep {
 			continue
@@ -463,6 +467,11 @@ func (db *MediaDB) applyMediaTagMembership(
 		touched = append(touched, id)
 	}
 	for id := range want {
+		var claimed bool
+		if claimed, err = releaseMediaTagClaims(ctx, tx, id, resolved.tagDBID); err != nil {
+			return false, err
+		}
+		released = released || claimed
 		if _, has := current[id]; has {
 			continue
 		}
@@ -472,6 +481,14 @@ func (db *MediaDB) applyMediaTagMembership(
 		touched = append(touched, id)
 	}
 	if len(touched) == 0 {
+		// Taking over links the user already had changes no listing, but
+		// the handover still has to be kept.
+		if released {
+			if err = tx.Commit(); err != nil {
+				return false, fmt.Errorf("commit media tag membership transaction: %w", err)
+			}
+			committed = true
+		}
 		return false, nil
 	}
 
@@ -604,4 +621,21 @@ func collectSystemsOfMedia(ctx context.Context, tx *sql.Tx, mediaDBIDs []int64, 
 		return fmt.Errorf("iterate systems of media: %w", err)
 	}
 	return nil
+}
+
+// releaseMediaTagClaims hands a link the user set to the user: no scraper
+// that wrote the same tag may withdraw it later. It reports whether any
+// claim was released.
+func releaseMediaTagClaims(ctx context.Context, tx *sql.Tx, mediaDBID, tagDBID int64) (bool, error) {
+	res, err := tx.ExecContext(ctx,
+		"DELETE FROM MediaTagWriters WHERE MediaDBID = ? AND TagDBID = ?", mediaDBID, tagDBID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("release scraper claims on media tag: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count released scraper claims: %w", err)
+	}
+	return n > 0, nil
 }

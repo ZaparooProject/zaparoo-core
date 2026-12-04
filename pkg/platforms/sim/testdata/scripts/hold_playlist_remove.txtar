@@ -1,11 +1,14 @@
 # A card that starts a playlist in hold mode owns every item the playlist plays
 # by itself, so taking the card off stops the item playing when the exit delay
 # ends, even one that started during the delay.
+#
+# The clock is real: Beta's launch must finish between the advance at 6s and
+# the exit at 10s, and Beta's own advance (12s or later) must come after it.
 
-sim-start -scan-mode hold -exit-delay 3
+sim-start -scan-mode hold -exit-delay 10
 rom snes/Alpha.sfc snes/Beta.sfc snes/Gamma.sfc
 
-tap -uid 04bb11 **playlist.play:$ROMS/snes?advance=2s&countdown=0
+tap -uid 04bb11 **playlist.play:$ROMS/snes?advance=6s&countdown=0
 notification tokens.added uid=04bb11
 notification media.started systemId=SNES mediaName=Alpha
 mark

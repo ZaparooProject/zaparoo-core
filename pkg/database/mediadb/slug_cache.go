@@ -134,6 +134,10 @@ func (db *MediaDB) SetCachedSlugResolution(
 		return fmt.Errorf("%w: %v", ErrUnscoredSlugResolution, resolution.Confidence)
 	}
 
+	if !db.beginSlugCacheWrite() {
+		return ErrNullSQL
+	}
+	defer db.endSlugCacheWrite()
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}

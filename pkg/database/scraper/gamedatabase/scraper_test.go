@@ -355,6 +355,12 @@ func TestScrapeMarksEveryFileOfATitleAndWritesTheTitleOnce(t *testing.T) {
 	assert.True(t, lib.scraped(second))
 	assert.Equal(t, []string{"1991"}, lib.title(first, tags.TagTypeYear))
 
+	var claimers int
+	require.NoError(t, db.UnsafeGetSQLDb().QueryRowContext(context.Background(),
+		`SELECT COUNT(DISTINCT MediaDBID) FROM MediaTitleTagWriters WHERE MediaTitleDBID = ?`,
+		lib.media[first].MediaTitleDBID).Scan(&claimers))
+	assert.Equal(t, 2, claimers, "each file claims the title's tags, so neither write withdraws them")
+
 	again := runScraper(t, db, nil, nil, scraper.ScrapeOptions{})
 	assert.Equal(t, 0, again.Processed, "an ordinary run leaves rows it has already written")
 }

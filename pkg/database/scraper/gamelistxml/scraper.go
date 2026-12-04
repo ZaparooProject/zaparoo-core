@@ -1527,6 +1527,11 @@ func (g *GamelistXMLScraper) scrapeLoop(
 				TitleTags:  mapped.TitleTags,
 				TitleProps: mapped.TitleProps,
 			}
+			if record.MediaLevelWriteSafe {
+				// A match that keeps the entry's media tags out must not
+				// withdraw the ones an earlier write claimed.
+				write.TagSource = id
+			}
 			applyRunOptions(id, opts, write)
 			writeTarget := database.ScrapeWriteTarget{
 				MediaDBID:      record.MatchedMediaDBID,
@@ -2973,6 +2978,7 @@ func (g *GamelistXMLScraper) writeCompanionEntries(
 			}
 			if matched.MediaLevelWriteSafe {
 				write.MediaTags = g.companionChildTags(c)
+				write.TagSource = "gamelist.xml"
 			}
 			applyRunOptions("gamelist.xml", opts, write)
 			titlePayloadKey := companionTitlePayloadKey(write)
@@ -2980,7 +2986,11 @@ func (g *GamelistXMLScraper) writeCompanionEntries(
 				titlePayloadByTitleDBID[media.MediaTitleDBID] = titlePayloadKey
 				stats.UniqueTitleWrites++
 			} else if existingKey == titlePayloadKey {
-				write.TitleTags = nil
+				// A claiming write keeps its title tags: it claims them for
+				// its media row, and leaving them out would withdraw them.
+				if write.TagSource == "" {
+					write.TitleTags = nil
+				}
 				write.TitleProps = nil
 				stats.DuplicateTitles++
 			} else {

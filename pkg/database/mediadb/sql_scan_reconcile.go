@@ -1088,6 +1088,26 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 		return stats, err
 	}
 
+	// A link a scrape wrote first and the scanner now derives too becomes the
+	// scanner's, so no scrape can withdraw a tag the file itself carries. A
+	// fresh system has no scraped links.
+	if !freshSystem {
+		if _, err = execStep("adopt scraped tag links", `
+			UPDATE MediaTags SET Scraped = 0
+			FROM (
+				SELECT m.DBID AS MediaDBID, t.DBID AS TagDBID
+				FROM ScanStageTags st
+				JOIN Media m ON m.SystemDBID = ? AND m.Path = st.Path
+				JOIN TagTypes tt ON tt.Type = st.TagType
+				JOIN Tags t ON t.TypeDBID = tt.DBID AND t.Tag = st.Tag
+			) staged
+			WHERE MediaTags.MediaDBID = staged.MediaDBID
+			  AND MediaTags.TagDBID = staged.TagDBID
+			  AND MediaTags.Scraped = 1`, systemDBID); err != nil {
+			return stats, err
+		}
+	}
+
 	// Stale scanner-owned links on staged media: capture the owning titles,
 	// then delete the links.
 	//

@@ -24,6 +24,7 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/go-zapscript"
@@ -1229,4 +1230,59 @@ func TestGetZapScriptTagsBySystemAndPath_WrongSystem_Integration(t *testing.T) {
 	tags, err := mediaDB.GetZapScriptTagsBySystemAndPath(ctx, "SNES", "/roms/game.nes")
 	require.NoError(t, err)
 	assert.Empty(t, tags, "should return empty for wrong system")
+}
+
+// TestSlugCache_CloseWaitsForDetachedWrite covers the cache write title
+// resolution runs detached from the request. database/sql's Close does not
+// wait for a query in flight, so without the wait the write carried on past
+// Close and could reopen the database files under a caller removing them.
+func TestSlugCache_CloseWaitsForDetachedWrite(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+
+	require.NoError(t, mediaDB.BeginTransaction(false))
+	nes, err := mediaDB.InsertSystem(database.System{SystemID: "NES", Name: "NES"})
+	require.NoError(t, err)
+	title, err := mediaDB.InsertMediaTitle(&database.MediaTitle{
+		SystemDBID: nes.DBID, Slug: "supermariobros", Name: "Super Mario Bros",
+	})
+	require.NoError(t, err)
+	media, err := mediaDB.InsertMedia(database.Media{
+		SystemDBID: nes.DBID, MediaTitleDBID: title.DBID, Path: "/roms/mario.nes",
+	})
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.CommitTransaction())
+
+	// An open write transaction holds SQLite's writer lock, so the cache
+	// write blocks in flight until Close rolls the transaction back.
+	require.NoError(t, mediaDB.BeginTransaction(false))
+	_, err = mediaDB.InsertSystem(database.System{SystemID: "SNES", Name: "SNES"})
+	require.NoError(t, err)
+
+	writeErr := make(chan error, 1)
+	go func() {
+		setErr := mediaDB.SetCachedSlugResolution(context.Background(), "NES", "supermariobros", nil,
+			database.SlugResolution{MediaDBID: media.DBID, Strategy: "exact_match", Confidence: 1})
+		writeErr <- setErr
+	}()
+	require.Eventually(t, func() bool {
+		s := &mediaDB.slugCacheState
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.writing == 1
+	}, 5*time.Second, time.Millisecond)
+
+	require.NoError(t, mediaDB.Close())
+	s := &mediaDB.slugCacheState
+	s.mu.Lock()
+	inFlight := s.writing
+	s.mu.Unlock()
+	assert.Zero(t, inFlight, "Close must not return while a cache write is in flight")
+
+	require.NoError(t, <-writeErr)
+
+	err = mediaDB.SetCachedSlugResolution(context.Background(), "NES", "supermariobros", nil,
+		database.SlugResolution{MediaDBID: media.DBID, Strategy: "exact_match", Confidence: 1})
+	require.ErrorIs(t, err, ErrNullSQL, "a write after Close must not reach the database")
 }

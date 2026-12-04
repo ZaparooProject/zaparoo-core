@@ -340,7 +340,11 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 	// TODO: notgame, cloneof, the rom block's hack/beta/demo flags and
 	// RetroAchievements marker, actions, tips and staff are not mapped.
 
-	if m.byFile && g.Rom != nil {
+	if !m.byFile || g.Rom == nil {
+		// Region and language come only from the file's own rom block;
+		// without it, keep what an earlier file match found.
+		write.KeepMediaTagTypes = []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}
+	} else {
 		for _, code := range strings.Split(g.Rom.Regions, ",") {
 			if v, ok := fromSSRegion(code); ok {
 				media.add(tags.TagTypeRegion, v, "")

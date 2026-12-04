@@ -753,6 +753,47 @@ func TestReconcileStagedSystem_ScraperMediaTagsSurviveReindex(t *testing.T) {
 	}
 }
 
+// A scraper may write a tag before the scanner learns to derive it, such as
+// after a filename parser change. Once the scanner derives it the link is the
+// scanner's, so the scraper dropping the value later does not delete it.
+func TestReconcileStagedSystem_ScannerAdoptsScrapedLink(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	stageVariantTestMedia(t, mediaDB, "NES", map[string][]database.ScanStagedTag{"game": nil, "other": nil})
+
+	var mediaID, titleID int64
+	require.NoError(t, mediaDB.UnsafeGetSQLDb().QueryRowContext(ctx,
+		"SELECT DBID, MediaTitleDBID FROM Media WHERE Path = ?", "/roms/NES/game.bin",
+	).Scan(&mediaID, &titleID))
+	scrape := func(media ...database.TagInfo) {
+		t.Helper()
+		require.NoError(t, mediaDB.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{{
+			MediaDBID: mediaID, MediaTitleDBID: titleID, Write: &database.ScrapeWrite{
+				Sentinel:  database.TagInfo{Type: string(tags.ScraperType("test")), Tag: "scraped"},
+				TagSource: "test",
+				MediaTags: media,
+			},
+		}}))
+	}
+	scrape(database.TagInfo{Type: string(tags.TagTypeRegion), Tag: "us"})
+
+	stageVariantTestMedia(t, mediaDB, "NES", map[string][]database.ScanStagedTag{
+		"game": {variantTestRegion}, "other": nil,
+	})
+	scrape()
+
+	var scraped int
+	require.NoError(t, mediaDB.UnsafeGetSQLDb().QueryRowContext(ctx, `
+		SELECT mt.Scraped FROM MediaTags mt
+		JOIN Tags t ON t.DBID = mt.TagDBID
+		JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+		WHERE mt.MediaDBID = ? AND tt.Type = 'region' AND t.Tag = 'us'`, mediaID,
+	).Scan(&scraped))
+	assert.Equal(t, 0, scraped, "the scanner owns the link and the scrape left it")
+}
+
 // producerScan is one staged path and the sources that reported it.
 type producerScan struct {
 	source    *platforms.MediaSource

@@ -476,7 +476,7 @@ func (idx *index) match(p string) *romm.Rom {
 
 // buildWrite maps one ROM's metadata to tags, a description and artwork.
 func (r *run) buildWrite(ctx context.Context, rom *romm.Rom) *database.ScrapeWrite {
-	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(ScraperID)}
+	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(ScraperID), TagSource: ScraperID}
 	if r.opts.RunID != "" {
 		write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(ScraperID, r.opts.RunID))
 	}
