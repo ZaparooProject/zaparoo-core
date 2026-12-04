@@ -919,3 +919,169 @@ func TestRemoteHeartbeatSendsPendingAttemptPromptly(t *testing.T) {
 		t.Fatal("backup scheduler did not stop after cancellation")
 	}
 }
+
+// blockingPlaySyncEnv is a play-sync setup whose passes block in the user
+// database until release is closed, so a test can act while one is in
+// flight.
+type blockingPlaySyncEnv struct {
+	cfg        *config.Instance
+	pl         *mocks.MockPlatform
+	db         *database.Database
+	st         *stateservice.State
+	userDB     *testhelpers.MockUserDBI
+	passes     chan struct{}
+	release    chan struct{}
+	watermarks *atomic.Int32
+}
+
+func newBlockingPlaySyncEnv(t *testing.T, passes int) *blockingPlaySyncEnv {
+	t.Helper()
+	rootDir := t.TempDir()
+	env := &blockingPlaySyncEnv{
+		passes:     make(chan struct{}, passes),
+		release:    make(chan struct{}),
+		watermarks: &atomic.Int32{},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/device/heartbeat":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/device/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "device-1", "name": "test", "backup_active": false,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/device/play-sessions/watermark":
+			env.watermarks.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"watermark": nil})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, err := config.NewConfig(rootDir, config.BaseDefaults)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SetOnlineBaseURL(server.URL))
+	cfg.SetBackupRemoteEnabled(false)
+	cfg.SetPlaytimeSync(true)
+	config.SetAuthCfgForTesting(map[string]config.CredentialEntry{
+		config.RemoteAuthLookupURL(server.URL): {Bearer: "test-token"},
+	})
+	t.Cleanup(config.ClearAuthCfgForTesting)
+
+	env.pl = mocks.NewMockPlatform()
+	env.pl.On("ID").Return("test-platform").Maybe()
+	env.pl.On("Settings").Return(platforms.Settings{DataDir: rootDir, ConfigDir: rootDir}).Maybe()
+	env.st, _ = stateservice.NewState(env.pl, "test-boot")
+	t.Cleanup(env.st.StopService)
+
+	env.userDB = testhelpers.NewMockUserDBI()
+	env.userDB.On("ResetMediaHistorySyncAfter", (*time.Time)(nil)).Return(nil).Times(passes)
+	env.userDB.On("GetMediaHistorySyncBatch", time.Time{}, int64(0), mock.Anything).
+		Run(func(mock.Arguments) {
+			env.passes <- struct{}{}
+			<-env.release
+		}).
+		Return([]database.MediaHistoryEntry{}, nil).Times(passes)
+	env.db = &database.Database{UserDB: env.userDB}
+	env.cfg = cfg
+	return env
+}
+
+func (e *blockingPlaySyncEnv) waitForPass(t *testing.T) {
+	t.Helper()
+	select {
+	case <-e.passes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for a play sync pass")
+	}
+}
+
+func TestDrainPlaySyncRequest(t *testing.T) {
+	t.Parallel()
+	requests := make(chan struct{}, 1)
+	assert.False(t, drainPlaySyncRequest(requests))
+	requests <- struct{}{}
+	assert.True(t, drainPlaySyncRequest(requests))
+	assert.False(t, drainPlaySyncRequest(requests))
+}
+
+func TestPlaySyncRunnerKeepsRequestFromDuringAPass(t *testing.T) {
+	// No t.Parallel(): the auth config is global.
+	env := newBlockingPlaySyncEnv(t, 2)
+	runner := newPlaySyncRunner(env.cfg, env.pl, env.db, env.st)
+	ctx := context.Background()
+
+	firstDone := make(chan struct{})
+	go func() {
+		runner.run(ctx, false)
+		close(firstDone)
+	}()
+	env.waitForPass(t)
+	secondDone := make(chan struct{})
+	go func() {
+		// A session ends while the first pass is still running.
+		runner.run(ctx, true)
+		close(secondDone)
+	}()
+	require.Eventually(t, func() bool {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return runner.requested == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	close(env.release)
+
+	env.waitForPass(t)
+	<-firstDone
+	<-secondDone
+	assert.Equal(t, int32(2), env.watermarks.Load(), "the request must get its own pass")
+	runner.run(ctx, false)
+	assert.Equal(t, int32(2), env.watermarks.Load(), "a served request must not run again")
+	env.userDB.AssertExpectations(t)
+}
+
+func TestRemoteBackupScheduler_BackupRunWaitsForPlaySync(t *testing.T) {
+	// No t.Parallel(): the auth config is global.
+	env := newBlockingPlaySyncEnv(t, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		remoteBackupSchedulerLoop(
+			ctx, env.cfg, env.pl, env.db, env.st, nil, syncutil.NewPauser(), make(chan struct{}, 1),
+			autoBackupTiming{settle: time.Hour, retry: time.Hour}, make(chan struct{}),
+			func(time.Duration) *time.Ticker { return time.NewTicker(time.Hour) },
+		)
+		close(done)
+	}()
+	// The startup pass is in flight and holds the play-sync gate.
+	env.waitForPass(t)
+
+	hookDone := make(chan struct{})
+	go func() {
+		env.st.BackupCoordinator().BeforeRemoteBackup(ctx)
+		close(hookDone)
+	}()
+	require.Never(t, func() bool {
+		select {
+		case <-hookDone:
+			return true
+		default:
+			return false
+		}
+	}, 200*time.Millisecond, 10*time.Millisecond, "a backup run must not collect while history is being marked synced")
+	close(env.release)
+	select {
+	case <-hookDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("backup run did not continue after play sync finished")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("backup scheduler did not stop after cancellation")
+	}
+	env.userDB.AssertExpectations(t)
+}

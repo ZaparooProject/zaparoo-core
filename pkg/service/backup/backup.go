@@ -120,7 +120,10 @@ type FileRef struct {
 	RestorePath    string `json:"restorePath"`
 	Category       string `json:"category"`
 	SHA256         string `json:"sha256"`
-	Size           int64  `json:"size"`
+	// Parts is the remote representation of a chunked file, in order. Local
+	// backup archives always store whole files and never carry it.
+	Parts []remoteManifestPart `json:"-"`
+	Size  int64                `json:"size"`
 }
 
 type Manifest struct {
@@ -1279,7 +1282,8 @@ func platformArchive(rel string) string {
 func validateFiles(files []FileRef) error {
 	archiveSeen := make(map[string]struct{}, len(files))
 	restoreSeen := make(map[string]struct{}, len(files))
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		if !knownCategory(file.Category) {
 			return fmt.Errorf("unknown backup category: %s", file.Category)
 		}
@@ -1460,7 +1464,8 @@ func writeZipFile(ctx context.Context, zw *zip.Writer, file *FileRef) error {
 
 func sumLogicalSize(files []FileRef) (int64, error) {
 	var total int64
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		if file.Size < 0 {
 			return 0, errors.New("backup file has negative size")
 		}
@@ -1756,7 +1761,8 @@ func stageLocalArchive(
 func uniquePayloadBytes(files []FileRef) (int64, error) {
 	sizes := make(map[string]int64, len(files))
 	var total int64
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		if size, ok := sizes[file.SHA256]; ok {
 			if size != file.Size {
 				return 0, fmt.Errorf("backup manifest has conflicting sizes for %s", file.SHA256)
@@ -1854,7 +1860,8 @@ func validateManifest(
 		return errors.New("backup ZIP payload entries do not match manifest")
 	}
 	declared := make(map[string]struct{}, len(manifest.Files))
-	for _, file := range manifest.Files {
+	for i := range manifest.Files {
+		file := &manifest.Files[i]
 		entry, ok := entries[file.ArchivePath]
 		if !ok {
 			return fmt.Errorf("missing ZIP entry: %s", file.ArchivePath)
@@ -1939,7 +1946,8 @@ func summarize(files []FileRef) map[string]models.BackupCategoryStatus {
 		CategorySaves:      {Enabled: true},
 		CategorySavestates: {Enabled: true},
 	}
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		entry := out[file.Category]
 		entry.Files++
 		entry.Bytes += file.Size

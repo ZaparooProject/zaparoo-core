@@ -20,6 +20,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,11 +28,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/stretchr/testify/assert"
@@ -41,20 +45,33 @@ import (
 // deltaTestServer is a fake backup server that keeps the device's latest
 // snapshot and takes both full and delta commits against it.
 type deltaTestServer struct {
-	t        *testing.T
-	server   *httptest.Server
-	manifest map[string][]remoteManifestEntry
-	objects  map[string]struct{}
-	root     string
+	root string
 	// deltaStatus and deltaCode, when set, answer every delta commit with
 	// that error instead of applying it.
 	deltaCode string
 	deviceID  string
+	// commitStatus and commitCode, when set, answer every full commit with
+	// that error.
+	commitCode string
+	// capabilities is the backup_capabilities list /me reports.
+	capabilities []string
 	// deltaBodies records the raw body of every delta commit received.
-	deltaBodies  [][]byte
-	deltas       []remoteDeltaRequest
-	uploaded     []string
+	deltaBodies [][]byte
+	deltas      []remoteDeltaRequest
+	uploaded    []string
+	t           *testing.T
+	server      *httptest.Server
+	manifest    map[string][]remoteManifestEntry
+	objects     map[string][]byte
+	// restorePack is the pack built for the latest locate request.
+	restorePack *testPackFixture
+	// last is the latest committed snapshot with its manifest, served for
+	// restore.
+	last         remoteBackupResponse
 	mu           syncutil.Mutex
+	commitStatus int
+	// schema is the schema version the latest snapshot was committed with.
+	schema       int
 	deltaStatus  int
 	fullCommits  int
 	backups      int
@@ -64,7 +81,7 @@ type deltaTestServer struct {
 
 func newDeltaTestServer(t *testing.T) *deltaTestServer {
 	t.Helper()
-	s := &deltaTestServer{t: t, objects: make(map[string]struct{}), deviceID: "device-1"}
+	s := &deltaTestServer{t: t, objects: make(map[string][]byte), deviceID: "device-1"}
 	s.server = httptest.NewServer(http.HandlerFunc(s.handle))
 	t.Cleanup(s.server.Close)
 	return s
@@ -82,10 +99,28 @@ func (s *deltaTestServer) commit(backupType string, version int, coreVersion *st
 	}
 	response := testCommittedRemoteResponse(s.t, "backup-"+strconv.Itoa(s.backups), platformids.Mister, &request)
 	s.root = s.rootOf(response.ManifestHash)
+	s.schema = version
 	if !s.omitRootHash {
 		response.ManifestRootHash = s.root
 	}
+	s.last = response
 	return response
+}
+
+// checkEntries reports whether entries are valid for schema version and
+// every object they name is stored.
+func (s *deltaTestServer) checkEntries(version int, categories map[string][]remoteManifestEntry) bool {
+	for _, entries := range categories {
+		for _, entry := range entries {
+			if entry.Parts != nil && version < remoteSchemaVersionParts {
+				return false
+			}
+			for _, part := range entry.Parts {
+				assert.Contains(s.t, s.objects, part.SHA256, "parts must be uploaded first")
+			}
+		}
+	}
+	return true
 }
 
 func (s *deltaTestServer) handle(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +130,9 @@ func (s *deltaTestServer) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/device/heartbeat":
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/device/me":
-		writeJSON(s.t, w, remoteDeviceMeResponse{ID: s.deviceID, Name: "test", BackupActive: true})
+		writeJSON(s.t, w, remoteDeviceMeResponse{
+			ID: s.deviceID, Name: "test", BackupActive: true, BackupCapabilities: s.capabilities,
+		})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/device/backup-objects/check":
 		var req remoteCheckRequest
 		if !assert.NoError(s.t, json.NewDecoder(r.Body).Decode(&req)) {
@@ -115,8 +152,8 @@ func (s *deltaTestServer) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		for hash := range parseTestPack(s.t, body) {
-			s.objects[hash] = struct{}{}
+		for hash, payload := range parseTestPack(s.t, body) {
+			s.objects[hash] = payload
 			s.uploaded = append(s.uploaded, hash)
 		}
 		writeJSON(s.t, w, remotePackResponse{PackHash: sha256Hex(body), CreatedAt: time.Now().UTC()})
@@ -127,16 +164,56 @@ func (s *deltaTestServer) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.fullCommits++
+		if s.commitStatus != 0 {
+			s.writeError(w, s.commitStatus, s.commitCode)
+			return
+		}
+		if !s.checkEntries(req.SchemaVersion, req.Categories) {
+			s.writeError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
 		s.manifest = req.Categories
 		writeJSON(s.t, w, s.commit(req.BackupType, req.SchemaVersion, req.CoreVersion))
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/device/backups/delta":
 		s.handleDelta(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/device/backups":
 		writeJSON(s.t, w, remoteListResponse{StorageUsedBytes: 99, StorageQuotaBytes: 1 << 30})
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/device/backups/"+s.last.ID:
+		writeJSON(s.t, w, s.last)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/device/backup-objects/locate":
+		s.handleLocate(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/device/backup-packs/"):
+		if !assert.NotNil(s.t, s.restorePack) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		assert.Equal(s.t, "/v1/device/backup-packs/"+s.restorePack.packHash, r.URL.Path)
+		_, _ = w.Write(s.restorePack.body)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/device/backups/"+s.last.ID+"/restore-complete":
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		s.t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func (s *deltaTestServer) handleLocate(w http.ResponseWriter, r *http.Request) {
+	var req remoteLocateRequest
+	if !assert.NoError(s.t, json.NewDecoder(r.Body).Decode(&req)) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	payloads := make([][]byte, 0, len(req.Hashes))
+	for _, hash := range req.Hashes {
+		payload, ok := s.objects[hash]
+		if !assert.True(s.t, ok, hash) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		payloads = append(payloads, payload)
+	}
+	s.restorePack = newTestPackFixture(s.t, payloads...)
+	writeJSON(s.t, w, s.restorePack.locateResponse(req.Hashes))
 }
 
 func (s *deltaTestServer) handleDelta(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +243,13 @@ func (s *deltaTestServer) handleDelta(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusConflict, remoteErrorBaseMismatch)
 		return
 	}
+	// A snapshot recorded as chunked stays chunked for every delta on top
+	// of it.
+	if (s.schema >= remoteSchemaVersionParts && req.SchemaVersion < remoteSchemaVersionParts) ||
+		!s.checkEntries(req.SchemaVersion, req.Upsert) {
+		s.writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
 	next := make(map[string][]remoteManifestEntry)
 	for category, entries := range s.manifest {
 		removed := stringSet(req.Remove[category])
@@ -183,7 +267,9 @@ func (s *deltaTestServer) handleDelta(w http.ResponseWriter, r *http.Request) {
 	}
 	for category, entries := range req.Upsert {
 		for _, entry := range entries {
-			assert.Contains(s.t, s.objects, entry.SHA256, "delta upsert must be uploaded first")
+			if entry.Parts == nil {
+				assert.Contains(s.t, s.objects, entry.SHA256, "delta upsert must be uploaded first")
+			}
 			next[category] = append(next[category], entry)
 		}
 	}
@@ -287,7 +373,7 @@ func TestManagerRunRemoteChangedFileSendsDeltaWithOnlyThatFile(t *testing.T) {
 	require.Equal(t, 1, delta)
 	request := server.lastDelta()
 	assert.Equal(t, RemoteBackupTypeScheduled, request.BackupType)
-	assert.Equal(t, remoteSchemaVersion, request.SchemaVersion)
+	assert.Equal(t, remoteSchemaVersionWhole, request.SchemaVersion)
 	assert.Equal(t, map[string][]remoteManifestEntry{
 		CategorySaves: {{
 			Path: deltaTestSaveRestorePath, SHA256: sha256Hex([]byte(changed)), Size: int64(len(changed)),
@@ -776,4 +862,240 @@ func TestManagerRunRemoteTooManyChangesSendsFullCommit(t *testing.T) {
 	full, delta := server.counts()
 	assert.Equal(t, 2, full)
 	assert.Zero(t, delta)
+}
+
+const chunkTestRestorePath = "saves/big.sav"
+
+func chunkTestPath(env *backupTestEnv) string {
+	return filepath.Join(env.RootDir, "saves", "big.sav")
+}
+
+// newChunkTestEnv returns a delta test environment whose server takes parts
+// and a save large enough to chunk.
+func newChunkTestEnv(t *testing.T) (backupTestEnv, *deltaTestServer, []byte) {
+	t.Helper()
+	env, server := newDeltaTestEnv(t)
+	server.capabilities = []string{remoteBackupCapabilityObjectParts}
+	data := cdcTestData(31, 1<<20)
+	require.NoError(t, os.WriteFile(chunkTestPath(&env), data, 0o600))
+	return env, server, data
+}
+
+func (s *deltaTestServer) entry(category, restorePath string) (remoteManifestEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.manifest[category] {
+		if entry.Path == restorePath {
+			return entry, true
+		}
+	}
+	return remoteManifestEntry{}, false
+}
+
+func (s *deltaTestServer) uploadedHashes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.uploaded)
+}
+
+func TestManagerRunRemoteChunksLargeFileAndRestoresIt(t *testing.T) {
+	env, server, data := newChunkTestEnv(t)
+
+	runRemoteDeltaTest(t, &env)
+
+	entry, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	_, wantParts := chunkTestBytes(t, data)
+	assert.Equal(t, sha256Hex(data), entry.SHA256)
+	assert.Equal(t, wantParts, entry.Parts)
+	assert.Equal(t, remoteSchemaVersionParts, server.last.SchemaVersion)
+	uploaded := server.uploadedHashes()
+	assert.NotContains(t, uploaded, entry.SHA256, "a chunked file is uploaded as its parts")
+	for _, part := range entry.Parts {
+		assert.Contains(t, uploaded, part.SHA256)
+	}
+	state := env.Manager.readRemoteDeltaState()
+	require.NotNil(t, state)
+	assert.Equal(t, remoteSchemaVersionParts, state.Backup.SchemaVersion)
+
+	require.NoError(t, os.WriteFile(chunkTestPath(&env), []byte("changed"), 0o600))
+	writeTestFile(t, deltaTestSavePath(&env), "changed\n")
+	_, err := env.Manager.RestoreRemote(context.Background(), server.last.ID)
+	require.NoError(t, err)
+
+	// #nosec G304 -- the path is inside a test-owned temporary directory.
+	restored, err := os.ReadFile(chunkTestPath(&env))
+	require.NoError(t, err)
+	assert.Equal(t, data, restored)
+	// #nosec G304 -- the path is inside a test-owned temporary directory.
+	save, err := os.ReadFile(deltaTestSavePath(&env))
+	require.NoError(t, err)
+	assert.Equal(t, "save-data\n", string(save))
+}
+
+func TestManagerRunRemoteChunkedFileUploadsOnlyChangedParts(t *testing.T) {
+	env, server, data := newChunkTestEnv(t)
+	runRemoteDeltaTest(t, &env)
+	before, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	server.set(func(s *deltaTestServer) { s.uploaded = nil })
+
+	changed := bytes.Clone(data)
+	for i := 500 << 10; i < 500<<10+100; i++ {
+		changed[i] ^= 0xff
+	}
+	require.NoError(t, os.WriteFile(chunkTestPath(&env), changed, 0o600))
+	runRemoteDeltaTest(t, &env)
+
+	full, delta := server.counts()
+	assert.Equal(t, 1, full)
+	require.Equal(t, 1, delta)
+	request := server.lastDelta()
+	assert.Equal(t, remoteSchemaVersionParts, request.SchemaVersion)
+	require.Len(t, request.Upsert[CategorySaves], 1)
+	after := request.Upsert[CategorySaves][0]
+	assert.Equal(t, chunkTestRestorePath, after.Path)
+	assert.Equal(t, sha256Hex(changed), after.SHA256)
+	require.NotEmpty(t, after.Parts)
+
+	known := make(map[string]struct{}, len(before.Parts))
+	for _, part := range before.Parts {
+		known[part.SHA256] = struct{}{}
+	}
+	var newParts []string
+	for _, part := range after.Parts {
+		if _, ok := known[part.SHA256]; !ok {
+			newParts = append(newParts, part.SHA256)
+		}
+	}
+	assert.NotEmpty(t, newParts)
+	assert.LessOrEqual(t, len(newParts), 2)
+	assert.ElementsMatch(t, newParts, server.uploadedHashes(), "only the changed parts upload")
+	state := env.Manager.readRemoteDeltaState()
+	require.NotNil(t, state)
+	assert.Equal(t, remoteSchemaVersionParts, state.Backup.SchemaVersion)
+	assert.Equal(t, after.Parts, state.Files[CategorySaves][slices.IndexFunc(
+		state.Files[CategorySaves], func(e remoteManifestEntry) bool { return e.Path == chunkTestRestorePath },
+	)].Parts)
+}
+
+func TestManagerRunRemoteUnchangedChunkedFileIsNotReadAgain(t *testing.T) {
+	env, server, _ := newChunkTestEnv(t)
+	runRemoteDeltaTest(t, &env)
+	server.set(func(s *deltaTestServer) { s.uploaded = nil })
+	writeTestFile(t, deltaTestSavePath(&env), "changed-save-data\n")
+	var opens atomic.Int32
+	open := env.Manager.sourceOpener
+	env.Manager.sourceOpener = func(ctx context.Context, file *FileRef) (io.ReadCloser, error) {
+		if file.RestorePath == chunkTestRestorePath {
+			opens.Add(1)
+		}
+		return open(ctx, file)
+	}
+
+	runRemoteDeltaTest(t, &env)
+
+	assert.LessOrEqual(t, opens.Load(), int32(1), "the unchanged file is hashed but not chunked again")
+	request := server.lastDelta()
+	assert.Equal(t, remoteSchemaVersionParts, request.SchemaVersion)
+	assert.Equal(t, []string{sha256Hex([]byte("changed-save-data\n"))}, server.uploadedHashes())
+	require.Len(t, request.Upsert[CategorySaves], 1)
+	assert.Equal(t, deltaTestSaveRestorePath, request.Upsert[CategorySaves][0].Path)
+}
+
+func TestManagerRunRemoteRemovingLastChunkedFileSendsWholeSchemaFullCommit(t *testing.T) {
+	env, server, _ := newChunkTestEnv(t)
+	runRemoteDeltaTest(t, &env)
+	require.NoError(t, os.Remove(chunkTestPath(&env)))
+
+	runRemoteDeltaTest(t, &env)
+
+	full, delta := server.counts()
+	assert.Equal(t, 2, full, "a snapshot with no parts left is committed in full")
+	assert.Zero(t, delta)
+	assert.Equal(t, remoteSchemaVersionWhole, server.last.SchemaVersion,
+		"an older Core can restore the replacement snapshot")
+	_, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	assert.False(t, ok)
+	state := env.Manager.readRemoteDeltaState()
+	require.NotNil(t, state)
+	assert.Equal(t, remoteSchemaVersionWhole, state.Backup.SchemaVersion)
+}
+
+func TestManagerRunRemoteWithoutObjectPartsCapabilitySendsWholeFiles(t *testing.T) {
+	env, server, data := newChunkTestEnv(t)
+	server.capabilities = nil
+
+	runRemoteDeltaTest(t, &env)
+
+	entry, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	assert.Nil(t, entry.Parts)
+	assert.Equal(t, remoteSchemaVersionWhole, server.last.SchemaVersion)
+	assert.Contains(t, server.uploadedHashes(), sha256Hex(data))
+}
+
+func TestManagerRunRemoteKeepsWholeFileTheServerAlreadyHolds(t *testing.T) {
+	env, server, _ := newChunkTestEnv(t)
+	server.capabilities = nil
+	runRemoteDeltaTest(t, &env)
+	server.set(func(s *deltaTestServer) {
+		s.capabilities = []string{remoteBackupCapabilityObjectParts}
+		s.uploaded = nil
+	})
+	// An index from before parts were recorded is not used.
+	state := env.Manager.readRemoteDeltaState()
+	require.NotNil(t, state)
+	state.Version = 1
+	encoded, err := json.Marshal(state)
+	require.NoError(t, err)
+	writeTestFile(t, env.Manager.remoteDeltaStatePath(), string(encoded))
+
+	runRemoteDeltaTest(t, &env)
+
+	full, delta := server.counts()
+	assert.Equal(t, 2, full, "an older index means a full commit")
+	assert.Zero(t, delta)
+	entry, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	assert.Nil(t, entry.Parts, "a file the server holds whole stays whole")
+	assert.Empty(t, server.uploadedHashes())
+	assert.Equal(t, remoteSchemaVersionWhole, server.last.SchemaVersion)
+}
+
+func TestManagerRunRemoteNeverChunksArcadeCards(t *testing.T) {
+	env, server, _ := newChunkTestEnv(t)
+	card := cdcTestData(32, 512<<10)
+	require.NoError(t, os.MkdirAll(filepath.Join(env.DataDir, config.ArcadeCardsDir), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(env.DataDir, config.ArcadeCardsDir, "card.bin"), card, 0o600))
+
+	runRemoteDeltaTest(t, &env)
+
+	entry, ok := server.entry(CategoryZaparoo, config.ArcadeCardsDir+"/card.bin")
+	require.True(t, ok)
+	assert.Nil(t, entry.Parts)
+	assert.Contains(t, server.uploadedHashes(), sha256Hex(card))
+	chunked, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	assert.NotEmpty(t, chunked.Parts)
+}
+
+func TestManagerRunRemoteRefusedPartsFallBackToWholeFiles(t *testing.T) {
+	env, server, data := newChunkTestEnv(t)
+	server.commitStatus = http.StatusConflict
+	server.commitCode = "missing_objects"
+
+	_, err := env.Manager.RunRemote(context.Background(), RemoteBackupTypeScheduled)
+
+	require.ErrorIs(t, err, errRemoteMissingObjects)
+	assert.True(t, env.Manager.coordinator.RemotePartsUnsupported())
+
+	server.set(func(s *deltaTestServer) { s.commitStatus = 0 })
+	runRemoteDeltaTest(t, &env)
+
+	entry, ok := server.entry(CategorySaves, chunkTestRestorePath)
+	require.True(t, ok)
+	assert.Nil(t, entry.Parts)
+	assert.Equal(t, remoteSchemaVersionWhole, server.last.SchemaVersion)
+	assert.Contains(t, server.uploadedHashes(), sha256Hex(data))
 }

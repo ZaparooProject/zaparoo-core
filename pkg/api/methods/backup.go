@@ -291,6 +291,9 @@ func HandleBackupRemoteRun(env requests.RequestEnv) (any, error) {
 	// stale pause state left by non-primary media events (same as indexing).
 	if env.State != nil {
 		syncMediaWorkPauserWithActiveMedia(env.Config, env.State.ActiveMedia(), env.BackupPauser)
+		// Sync play history first, as a scheduled run does, so the history
+		// it marks as synced is already in this snapshot.
+		env.State.BackupCoordinator().BeforeRemoteBackup(env.Context)
 	}
 	mgr := newBackupManager(&env)
 	backup, err := mgr.RunRemote(env.Context, backupsvc.RemoteBackupTypeManual)

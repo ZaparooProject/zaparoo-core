@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -38,8 +39,11 @@ import (
 )
 
 const (
-	remoteDeltaStateName    = "remote-index.json"
-	remoteDeltaStateVersion = 1
+	remoteDeltaStateName = "remote-index.json"
+	// remoteDeltaStateVersion 2 records the parts of chunked files. An index
+	// of an older version is not used, so the first run after an upgrade is
+	// a full commit; it still uploads only the objects the server lacks.
+	remoteDeltaStateVersion = 2
 
 	// A delta commit carries at most this many changed paths in a request
 	// body of at most this many bytes. Larger change sets go out as a full
@@ -192,23 +196,40 @@ func (m *Manager) recordRemoteFullCommit(
 	})
 }
 
+// boundRemoteDeltaState returns state when it is of the current version and
+// was recorded under the current link, or nil. Such a state says how each
+// file was last stored, which a run reuses even when it sends a full commit.
+func (m *Manager) boundRemoteDeltaState(
+	state *remoteDeltaState, client *remoteClient, deviceID string,
+) *remoteDeltaState {
+	if state == nil || deviceID == "" ||
+		state.Version != remoteDeltaStateVersion ||
+		state.BaseURL != client.baseURL ||
+		state.DeviceID != deviceID ||
+		state.Platform != m.pl.ID() {
+		return nil
+	}
+	return state
+}
+
 // remoteDeltaBase returns the state a delta commit can build on, or nil when
 // this run must be a full commit: no usable state for the current link, the
 // server is known not to take delta commits, or a full commit is due.
 func (m *Manager) remoteDeltaBase(client *remoteClient, deviceID string) *remoteDeltaState {
-	if deviceID == "" || (m.coordinator != nil && m.coordinator.RemoteDeltaUnsupported()) {
+	return m.remoteDeltaBaseFromState(
+		m.boundRemoteDeltaState(m.readRemoteDeltaState(), client, deviceID), deviceID,
+	)
+}
+
+// remoteDeltaBaseFromState is remoteDeltaBase for a state already read and
+// checked by boundRemoteDeltaState.
+func (m *Manager) remoteDeltaBaseFromState(state *remoteDeltaState, deviceID string) *remoteDeltaState {
+	if state == nil || deviceID == "" || (m.coordinator != nil && m.coordinator.RemoteDeltaUnsupported()) {
 		return nil
 	}
-	state := m.readRemoteDeltaState()
-	if state == nil {
-		return nil
-	}
-	if state.Version != remoteDeltaStateVersion ||
-		state.BaseURL != client.baseURL ||
-		state.DeviceID != deviceID ||
-		state.Platform != m.pl.ID() ||
-		state.Backup.ID == "" ||
-		state.Backup.SchemaVersion != remoteSchemaVersion ||
+	if state.Backup.ID == "" ||
+		state.Backup.SchemaVersion < remoteSchemaVersionWhole ||
+		state.Backup.SchemaVersion > remoteSchemaVersion ||
 		!validRemoteRootHash(state.ManifestRootHash) {
 		return nil
 	}
@@ -216,6 +237,19 @@ func (m *Manager) remoteDeltaBase(client *remoteClient, deviceID string) *remote
 		return nil
 	}
 	return state
+}
+
+// remoteDeltaSchemaVersion is the schema version a delta commit over base
+// declares: the version of the resulting files. The server keeps a snapshot
+// chunked once it is, so a delta over a base committed with parts cannot go
+// back to whole files. ok is false when the resulting files have no parts but
+// the base does; that run needs a full commit so an older Core can restore it.
+func remoteDeltaSchemaVersion(files []FileRef, base *remoteDeltaState) (version int, ok bool) {
+	version = remoteCommitSchemaVersion(files)
+	if base.Backup.SchemaVersion >= remoteSchemaVersionParts && version < remoteSchemaVersionParts {
+		return 0, false
+	}
+	return version, true
 }
 
 // remoteFullCommitDue reports whether the last full commit is older than the
@@ -263,7 +297,8 @@ func diffRemoteIndex(
 			return remoteDeltaChanges{}, false
 		}
 		current[key] = struct{}{}
-		if entry, known := index[key]; known && entry.SHA256 == file.SHA256 && entry.Size == file.Size {
+		if entry, known := index[key]; known && entry.SHA256 == file.SHA256 && entry.Size == file.Size &&
+			slices.Equal(entry.Parts, file.Parts) {
 			continue
 		}
 		changes.upsertFiles = append(changes.upsertFiles, *file)
@@ -306,7 +341,7 @@ func (m *Manager) commitRemoteDelta(
 	var uploaded uploadResult
 	missingSet := map[string]struct{}{}
 	if len(changes.upsertFiles) > 0 {
-		missing, checkErr := client.checkMissing(ctx, uniqueHashes(changes.upsertFiles))
+		missing, checkErr := client.checkMissing(ctx, remoteObjectHashes(changes.upsertFiles))
 		if checkErr != nil {
 			return RemoteRunInfo{}, false, checkErr
 		}
@@ -323,9 +358,6 @@ func (m *Manager) commitRemoteDelta(
 				continue
 			}
 			files = withoutSkippedFiles(files, skipped)
-			for i := range skipped {
-				delete(missingSet, skipped[i].SHA256)
-			}
 		}
 		if changes, ok = diffRemoteIndex(base.Files, files); !ok {
 			return RemoteRunInfo{}, false, nil
@@ -344,7 +376,13 @@ func (m *Manager) commitRemoteDelta(
 	if changes.count == 0 {
 		backup.Deduplicated = true
 	} else {
-		committed, accepted, commitErr := m.sendRemoteDelta(ctx, client, backupType, files, base, &changes, position)
+		schemaVersion, deltaOK := remoteDeltaSchemaVersion(files, base)
+		if !deltaOK {
+			return RemoteRunInfo{}, false, nil
+		}
+		committed, accepted, commitErr := m.sendRemoteDelta(
+			ctx, client, backupType, files, base, &changes, schemaVersion, position,
+		)
 		if commitErr != nil || !accepted {
 			return RemoteRunInfo{}, false, commitErr
 		}
@@ -381,12 +419,13 @@ func (m *Manager) sendRemoteDelta(
 	files []FileRef,
 	base *remoteDeltaState,
 	changes *remoteDeltaChanges,
+	schemaVersion int,
 	position *LibrarySyncPosition,
 ) (backup remoteBackupResponse, accepted bool, err error) {
 	request := remoteDeltaRequest{
 		BaseManifestRootHash: base.ManifestRootHash,
 		BackupType:           backupType,
-		SchemaVersion:        remoteSchemaVersion,
+		SchemaVersion:        schemaVersion,
 		CoreVersion:          &config.AppVersion,
 		Upsert:               changes.upsert,
 		Remove:               changes.remove,
@@ -415,7 +454,7 @@ func (m *Manager) sendRemoteDelta(
 		log.Info().Err(commitErr).Msg("remote backup delta commit refused, sending a full commit")
 		return remoteBackupResponse{}, false, nil
 	}
-	if validateErr := validateRemoteDeltaResponse(&backup, files, m.pl.ID()); validateErr != nil {
+	if validateErr := validateRemoteDeltaResponse(&backup, files, m.pl.ID(), schemaVersion); validateErr != nil {
 		// The server answered, but not with a snapshot this client can
 		// build on. Stop sending deltas until the next start rather than
 		// pay for a delta and a full commit on every run.
@@ -475,9 +514,9 @@ func (m *Manager) setRemoteDeltaUnsupported() {
 // files this run committed. The response carries no manifest, so the totals
 // the server reports for the resulting snapshot are what can be compared.
 func validateRemoteDeltaResponse(
-	resp *remoteBackupResponse, files []FileRef, expectedPlatform string,
+	resp *remoteBackupResponse, files []FileRef, expectedPlatform string, expectedSchema int,
 ) error {
-	if resp.ID == "" || resp.SchemaVersion != remoteSchemaVersion {
+	if resp.ID == "" || resp.SchemaVersion != expectedSchema {
 		return errors.New("remote backup delta response metadata mismatch")
 	}
 	if resp.Platform == nil || *resp.Platform != expectedPlatform {
