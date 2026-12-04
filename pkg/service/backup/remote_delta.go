@@ -297,6 +297,7 @@ func (m *Manager) commitRemoteDelta(
 	files []FileRef,
 	base *remoteDeltaState,
 	warnings []models.BackupWarning,
+	position *LibrarySyncPosition,
 ) (result RemoteRunInfo, done bool, err error) {
 	changes, ok := diffRemoteIndex(base.Files, files)
 	if !ok || changes.count > remoteDeltaMaxChanges {
@@ -343,7 +344,7 @@ func (m *Manager) commitRemoteDelta(
 	if changes.count == 0 {
 		backup.Deduplicated = true
 	} else {
-		committed, accepted, commitErr := m.sendRemoteDelta(ctx, client, backupType, files, base, &changes)
+		committed, accepted, commitErr := m.sendRemoteDelta(ctx, client, backupType, files, base, &changes, position)
 		if commitErr != nil || !accepted {
 			return RemoteRunInfo{}, false, commitErr
 		}
@@ -380,6 +381,7 @@ func (m *Manager) sendRemoteDelta(
 	files []FileRef,
 	base *remoteDeltaState,
 	changes *remoteDeltaChanges,
+	position *LibrarySyncPosition,
 ) (backup remoteBackupResponse, accepted bool, err error) {
 	request := remoteDeltaRequest{
 		BaseManifestRootHash: base.ManifestRootHash,
@@ -389,7 +391,7 @@ func (m *Manager) sendRemoteDelta(
 		Upsert:               changes.upsert,
 		Remove:               changes.remove,
 	}
-	request.LibraryStateSince, request.LibraryDecksSince = m.remoteLibrarySyncPosition(client)
+	request.LibraryStateSince, request.LibraryDecksSince = remoteLibrarySyncPosition(client, position)
 	body, err := json.Marshal(&request)
 	if err != nil {
 		return remoteBackupResponse{}, false, fmt.Errorf("encoding remote backup delta: %w", err)

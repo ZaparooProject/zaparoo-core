@@ -225,6 +225,8 @@ func TestCarryLibrarySync_NeverSyncedLeavesNothingToSettle(t *testing.T) {
 	stale := database.LibraryRestorePending{Mode: database.LibraryRestoreModeBackup}
 	require.NoError(t, database.StoreLibraryRestorePending(restored, &stale))
 	seedLibrarySync(t, restored, testLibraryLink, "10", "10")
+	require.NoError(t, restored.UpsertLibraryStateSync([]database.LibraryStateSyncRow{stateBase("mario", 9, true)}))
+	require.NoError(t, restored.UpsertDeckSync([]database.DeckSyncRow{{DeckID: "aaaaaaaaaaaa", Revision: 4}}))
 
 	mgr := &Manager{database: &database.Database{UserDB: live}}
 	snapshot, err := mgr.snapshotLibrarySync()
@@ -236,9 +238,20 @@ func TestCarryLibrarySync_NeverSyncedLeavesNothingToSettle(t *testing.T) {
 	_, found, err := database.LoadLibraryRestorePending(restored)
 	require.NoError(t, err)
 	assert.False(t, found, "a record from some other restore must not settle this one")
-	since, _, err := restored.GetDeviceState(database.DeviceStateKeyLibraryStateSince)
+	// Bookkeeping the backup carried is rolled-back state. Trusted, it would
+	// have the first pass lay the account's copy over the restored one.
+	_, found, err = restored.GetDeviceState(database.DeviceStateKeyLibraryStateSince)
 	require.NoError(t, err)
-	assert.Equal(t, "10", since, "the backup's own bookkeeping is left for the link check to judge")
+	assert.False(t, found)
+	_, found, err = restored.GetDeviceState(database.DeviceStateKeyLibraryDecksLink)
+	require.NoError(t, err)
+	assert.False(t, found)
+	states, err := restored.ListLibraryStateSync()
+	require.NoError(t, err)
+	assert.Empty(t, states)
+	decks, err := restored.ListDeckSync()
+	require.NoError(t, err)
+	assert.Empty(t, decks)
 }
 
 // withLibrarySyncMocks replaces the test env's never-synced defaults with a
@@ -246,7 +259,7 @@ func TestCarryLibrarySync_NeverSyncedLeavesNothingToSettle(t *testing.T) {
 func withLibrarySyncMocks(env *backupTestEnv, replaceErr error) {
 	kept := env.UserDB.ExpectedCalls[:0]
 	for _, call := range env.UserDB.ExpectedCalls {
-		if call.Method != "GetDeviceState" {
+		if call.Method != "GetDeviceState" && call.Method != "ReplaceLibrarySyncBookkeeping" {
 			kept = append(kept, call)
 		}
 	}
@@ -289,7 +302,9 @@ func TestManagerRestoreReportsTheAccountByDefault(t *testing.T) {
 	restored, err := env.Manager.Restore(context.Background(), info.Name)
 	require.NoError(t, err)
 	assert.Equal(t, database.LibraryRestoreModeAccount, restored.LibrarySync)
-	env.UserDB.AssertNotCalled(t, "ReplaceLibrarySyncBookkeeping", testifymock.Anything)
+	// A device that never synced has nothing to settle, and trusts no
+	// bookkeeping the backup carried.
+	env.UserDB.AssertNumberOfCalls(t, "ReplaceLibrarySyncBookkeeping", 1)
 }
 
 func TestManagerRestoreFailsWhenBookkeepingCannotBeCarried(t *testing.T) {
@@ -549,12 +564,12 @@ func TestRemoteLibrarySyncPosition_OnlyUnderTheCommittingLink(t *testing.T) {
 	require.NoError(t, err)
 
 	seedLibrarySync(t, userDB, "https://online.test#someoneelse", "10", "20")
-	state, decks := mgr.remoteLibrarySyncPosition(client)
+	state, decks := remoteLibrarySyncPosition(client, mgr.librarySyncPosition())
 	assert.Nil(t, state, "cursors read under another link mean nothing to this account")
 	assert.Nil(t, decks)
 
 	seedLibrarySync(t, userDB, client.libraryLink(), "10", "20")
-	state, decks = mgr.remoteLibrarySyncPosition(client)
+	state, decks = remoteLibrarySyncPosition(client, mgr.librarySyncPosition())
 	require.NotNil(t, state)
 	require.NotNil(t, decks)
 	assert.Equal(t, int64(10), *state)

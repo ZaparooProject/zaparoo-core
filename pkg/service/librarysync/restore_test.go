@@ -143,6 +143,7 @@ func TestSettleRestore_BackupReplacesAccountState(t *testing.T) {
 
 	// Settled: an ordinary pass finds nothing left to say.
 	f.online.resetCalls()
+	f.syncDecks(t)
 	f.syncState(t)
 	assert.Zero(t, f.online.count(postState))
 }
@@ -175,6 +176,7 @@ func TestSettleRestore_BackupThatNeverSyncedOnlyAdds(t *testing.T) {
 	f.pendRestore(t, database.LibraryRestoreModeBackup, backupNeverSynced)
 
 	f.syncState(t)
+	f.syncDecks(t)
 	f.syncState(t)
 
 	assert.True(t, f.localRow(t, metroidUSA).IsFavorite, "the account's favorite is kept and comes back")
@@ -257,6 +259,7 @@ func TestSettleRestore_GameNeverOnTheAccountIsLeftForTheNextPass(t *testing.T) {
 	assert.True(t, f.localRow(t, zelda).IsFavorite, "there is no account copy to replace it with")
 	assert.Nil(t, f.online.stateRow("Game", "NES", "zelda"))
 
+	f.syncDecks(t)
 	f.syncState(t)
 	assert.NotNil(t, f.online.stateRow("Game", "NES", "zelda"), "the ordinary pass offers it as new")
 }
@@ -402,6 +405,7 @@ func TestSettleRestore_DeckNeverOnTheAccountIsKept(t *testing.T) {
 	assert.Equal(t, []string{"**a"}, itemScripts(f.localDeck(t, "0123456789ab")))
 	assert.Nil(t, f.online.deck("0123456789ab"))
 
+	f.syncState(t)
 	f.syncDecks(t)
 	assert.NotNil(t, f.online.deck("0123456789ab"), "the ordinary pass offers it as new")
 }
@@ -486,6 +490,7 @@ func TestSettleRestore_BackupBringsBackADeckTheAccountDeleted(t *testing.T) {
 	assert.Equal(t, 1, pending.Outcome.DecksRevived)
 
 	f.online.resetCalls()
+	f.syncState(t)
 	f.syncDecks(t)
 	assert.Zero(t, f.online.count(postDecks))
 }
@@ -742,4 +747,118 @@ func TestSettleRestore_ARefusedReviveIsNotCountedAsBroughtBack(t *testing.T) {
 	require.Len(t, messages, 1)
 	assert.NotContains(t, messages[0].Body, "brought back")
 	assert.Contains(t, messages[0].Body, "did not take 1 item; kept on this device only")
+}
+
+// With one half settled and the other not, nothing ordinary syncs: the
+// library is only half decided.
+func TestSettleRestore_OrdinarySyncWaitsForBothHalves(t *testing.T) {
+	f := newSyncFixture(t, metroidUSA)
+	f.setLocalFlag(t, metroidUSA, database.MediaUserFlagFavorite, true)
+	f.syncState(t)
+	f.pendRestore(t, database.LibraryRestoreModeAccount)
+	f.syncState(t)
+	f.setLocalFlag(t, metroidUSA, database.MediaUserFlagLiked, true)
+	f.online.resetCalls()
+
+	_, err := f.svc.SyncState(f.ctx)
+
+	require.ErrorIs(t, err, librarysync.ErrRestoreUnsettled)
+	assert.True(t, librarysync.IsDeferredError(err), "the pass is asked again, not counted as done")
+	assert.Zero(t, f.online.count(postState))
+
+	f.syncDecks(t)
+	f.syncState(t)
+	row := f.online.stateRow("Game", "NES", "metroid")
+	assert.Equal(t, "liked", row.Reaction, "the edit goes once both are settled")
+}
+
+func TestSettleRestore_AccountKeepsItsImageOverARestoredCoverChange(t *testing.T) {
+	f := newSyncFixture(t)
+	covers := withDeckCovers(t, f)
+	f.createDeck(t, "0123456789ab", "Covered", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	// The backup holds a cover change that never reached the account.
+	f.setCover(t, covers, "0123456789ab")
+	f.pendRestore(t, database.LibraryRestoreModeAccount, backupDecks("0123456789ab"))
+
+	f.settleBoth(t)
+	f.syncDecks(t)
+
+	assert.Empty(t, f.localDeck(t, "0123456789ab").CoverPending)
+	assert.Nil(t, f.online.deck("0123456789ab").ImageURL, "choosing the account sends no cover either")
+}
+
+func TestSettleRestore_ARefusedDeckIsNotCountedAsSent(t *testing.T) {
+	f := newSyncFixtureWithInbox(t)
+	f.createDeck(t, "0123456789ab", "Mine", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	f.editDeck(t, "0123456789ab", func(deck *database.Deck) {
+		deck.Items = append(deck.Items, database.DeckItem{Kind: database.DeckItemKindCard, CardID: "NOSUCHCARD00"})
+	})
+	// Marked unsettled before any pass sees the edit, as a restore leaves it.
+	f.pendRestore(t, database.LibraryRestoreModeBackup, backupDecks("0123456789ab"))
+
+	f.settleBoth(t)
+
+	messages := f.restoreInboxMessages(t)
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0].Body, "Nothing from the backup changed your Zaparoo account.")
+	assert.Contains(t, messages[0].Body, "did not take 1 item")
+	assert.NotContains(t, messages[0].Body, "other devices will follow")
+}
+
+// A newer row from the account must not wipe the note that the account had
+// refused what this device offered for the game.
+func TestSettleRestore_ANewerAccountRowKeepsTheRefusal(t *testing.T) {
+	f := newSyncFixture(t, metroidUSA)
+	f.setLocalFlag(t, metroidUSA, database.MediaUserFlagFavorite, true)
+	f.syncState(t)
+	f.online.setRejectState("invalid_state")
+	f.setLocalFlag(t, metroidUSA, database.MediaUserFlagPlayLater, true)
+	f.syncState(t)
+	f.online.setRejectState("")
+	// The account's row moves on elsewhere, without touching play later.
+	f.online.putStateRow(&fakeStateRow{
+		MediaType: "Game", SystemID: "NES", CoreSlug: "metroid", Favorite: true, Reaction: "liked",
+	})
+	f.pendRestore(t, database.LibraryRestoreModeAccount)
+
+	f.syncState(t)
+
+	local := f.localRow(t, metroidUSA)
+	assert.True(t, local.IsPlayLater, "the refused edit is still the user's")
+	assert.True(t, local.IsLiked, "and the account's change arrives as it would on any pass")
+}
+
+func TestRestorePending(t *testing.T) {
+	f := newSyncFixture(t)
+	assert.False(t, f.svc.RestorePending())
+	f.pendRestore(t, database.LibraryRestoreModeAccount)
+	assert.True(t, f.svc.RestorePending(), "the scheduler settles a restore without its startup delay")
+}
+
+// A deck the account locked and then deleted cannot be brought back, and
+// there is no copy of it to take either.
+func TestSettleRestore_LockedDeckTheAccountDeletedIsNotBroughtBack(t *testing.T) {
+	f := newSyncFixture(t)
+	f.createDeck(t, "0123456789ab", "Old", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	f.syncDecks(t)
+	remote := f.online.deck("0123456789ab")
+	remote.Deleted = true
+	remote.IsLocked = true
+	remote.Items = nil
+	f.online.putDeck(remote)
+	f.syncDecks(t)
+	f.createDeck(t, "0123456789ab", "Old", scriptDeckItem("A", "**a"))
+	f.pendRestore(t, database.LibraryRestoreModeBackup, backupDecks("0123456789ab"))
+
+	f.syncDecks(t)
+
+	assert.True(t, f.online.deck("0123456789ab").Deleted)
+	_, err := f.db.UserDB.GetDeck("0123456789ab")
+	require.ErrorIs(t, err, database.ErrDeckNotFound)
+	pending, _ := f.restorePending(t)
+	assert.Zero(t, pending.Outcome.DecksRevived)
+	assert.Equal(t, 1, pending.Outcome.Refused)
 }

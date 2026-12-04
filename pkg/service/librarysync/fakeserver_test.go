@@ -888,8 +888,8 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 		}
 		deck := f.decks[deckID]
 		if record.ImageUploadID != "" && record.RemoveImage {
-			writeFakeError(w, http.StatusBadRequest, "validation_error")
-			return
+			result(i, "rejected", "invalid_deck", nil)
+			continue
 		}
 		if record.BaseRevision == 0 && (record.ImageUploadID != "" || record.RemoveImage) {
 			result(i, "rejected", "image_needs_existing_deck", nil)
@@ -905,8 +905,8 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if record.Name == nil || *record.Name == "" {
-				writeFakeError(w, http.StatusBadRequest, "validation_error")
-				return
+				result(i, "rejected", "invalid_deck", nil)
+				continue
 			}
 			var items []fakeDeckItem
 			if record.Items != nil {

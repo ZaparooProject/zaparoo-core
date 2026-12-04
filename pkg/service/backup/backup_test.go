@@ -224,7 +224,7 @@ func newBackupTestEnvWithClients(
 	userDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
 	// A device that never synced: no bookkeeping to carry across a restore.
 	userDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
-	userDB.On("DeleteDeviceState", testifymock.AnythingOfType("string")).Return(nil).Maybe()
+	userDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 
 	mgr := NewManager(cfg, pl, &database.Database{UserDB: userDB})
 	return backupTestEnv{
@@ -2600,7 +2600,7 @@ func TestApplyRestoreRollsBackUserDBAfterRestoreFailure(t *testing.T) {
 	env.UserDB.ExpectedCalls = nil
 	env.UserDB.On("ListClients").Return([]database.Client{}, nil)
 	env.UserDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
-	env.UserDB.On("DeleteDeviceState", testifymock.AnythingOfType("string")).Return(nil).Maybe()
+	env.UserDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 	rollbackName := "backup-20260717-120000-000000001-auto.db"
 	env.UserDB.On("Backup", "restore-rollback", false).Return(database.BackupInfo{
 		Name: rollbackName, Path: env.UserSnapshot, Valid: true,

@@ -290,6 +290,9 @@ func (in *Instance) boot(ctx context.Context, configure func(*config.Instance) e
 // WaitRestartRequested waits for the service to stop on its own asking to be
 // started again, as it does after a restore, and reports whether it asked.
 func (in *Instance) WaitRestartRequested(ctx context.Context) (bool, error) {
+	if in.result == nil {
+		return false, errors.New("the service is not running")
+	}
 	select {
 	case <-in.result.Done:
 		return in.result.RestartRequested(), nil

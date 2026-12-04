@@ -125,7 +125,7 @@ func newBackupManager(t *testing.T, srv *online.Server, baseURL string) *backup.
 	userDB.On("ListClients").Return([]database.Client(nil), nil).Maybe()
 	userDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
 	userDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
-	userDB.On("DeleteDeviceState", testifymock.AnythingOfType("string")).Return(nil).Maybe()
+	userDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 
 	require.NoError(t, cfg.SetOnlineBaseURL(baseURL))
 	cfg.SetBackupRemoteEnabled(true)

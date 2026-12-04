@@ -183,9 +183,12 @@ type stagedLocalArchive struct {
 }
 
 type fileCollection struct {
-	Cleanup  func() error
-	Files    []FileRef
-	Warnings []models.BackupWarning
+	Cleanup func() error
+	// LibrarySync is the library position read just before the user
+	// database was captured.
+	LibrarySync *LibrarySyncPosition
+	Files       []FileRef
+	Warnings    []models.BackupWarning
 }
 
 type statusFile struct {
@@ -369,6 +372,7 @@ func (m *Manager) createBackup(ctx context.Context, preRestore bool) (result Inf
 	finalPath := filepath.Join(backupDir, name)
 	tmpPath := finalPath + ".tmp"
 	manifest := m.newManifest(now, files, collection.Warnings)
+	manifest.LibrarySync = collection.LibrarySync
 	// Self-check against the restore-side policy before writing anything:
 	// a backup the validator would reject is unusable, and failing here
 	// surfaces collector/validator drift at create time instead of leaving
@@ -780,7 +784,6 @@ func (m *Manager) newManifest(
 		Categories:  summarize(files),
 		Warnings:    warnings,
 		Files:       files,
-		LibrarySync: m.librarySyncPosition(),
 	}
 }
 
@@ -816,6 +819,11 @@ func (m *Manager) collectFiles(ctx context.Context, reason, scope string) (fileC
 	if m.database == nil || m.database.UserDB == nil {
 		return fileCollection{}, errors.Join(errors.New("database is not available"), platformCleanup())
 	}
+	// Read before the capture: a sync pass running alongside can only move
+	// the position on, and a position behind the captured database merely
+	// counts a change twice in a preview, where one ahead of it would hide
+	// a change the backup does not hold.
+	position := m.librarySyncPosition()
 	userBackup, cleanup, err := m.database.UserDB.BackupForTransfer(ctx, reason)
 	if err != nil {
 		return fileCollection{}, errors.Join(
@@ -865,7 +873,9 @@ func (m *Manager) collectFiles(ctx context.Context, reason, scope string) (fileC
 	if collector.err != nil {
 		return fileCollection{}, errors.Join(collector.err, cleanupAll())
 	}
-	return fileCollection{Files: collector.files, Warnings: collector.warnings, Cleanup: cleanupAll}, nil
+	return fileCollection{
+		Files: collector.files, Warnings: collector.warnings, Cleanup: cleanupAll, LibrarySync: position,
+	}, nil
 }
 
 // zaparooBackupDefinitions describes which Zaparoo-owned files backups

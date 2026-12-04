@@ -21,8 +21,6 @@ package backup
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -96,10 +94,23 @@ func (m *Manager) snapshotLibrarySync() (*database.LibrarySyncBookkeeping, error
 func (m *Manager) carryLibrarySync(live *database.LibrarySyncBookkeeping) error {
 	userDB := m.database.UserDB
 	if live == nil {
-		// Nothing to settle against. A record the backup itself carried
-		// describes some other restore.
-		if err := userDB.DeleteDeviceState(database.DeviceStateKeyLibraryRestorePending); err != nil {
-			return fmt.Errorf("clearing restored library restore record: %w", err)
+		// This device has never synced under a link, so there is no
+		// standing with the account to settle against, and the choice of a
+		// side has nothing to act on. What the backup carried describes
+		// another time or another device: left in place it would be trusted
+		// by the first pass, which would then lay the account's copy over
+		// the restored one unasked. Without it the first pass meets the
+		// account as a device new to it does, and keeps both sides.
+		cleared := &database.LibrarySyncBookkeeping{DeviceState: map[string]string{
+			database.DeviceStateKeyLibraryStateSince:           "",
+			database.DeviceStateKeyLibraryStateLink:            "",
+			database.DeviceStateKeyLibraryStateMatchGeneration: "",
+			database.DeviceStateKeyLibraryDecksSince:           "",
+			database.DeviceStateKeyLibraryDecksLink:            "",
+			database.DeviceStateKeyLibraryRestorePending:       "",
+		}}
+		if err := userDB.ReplaceLibrarySyncBookkeeping(cleared); err != nil {
+			return fmt.Errorf("clearing restored library sync bookkeeping: %w", err)
 		}
 		return nil
 	}
@@ -245,15 +256,13 @@ func (m *Manager) librarySyncPosition() *LibrarySyncPosition {
 // libraryLink names the endpoint and device link a client talks under, the
 // same way Library sync labels its bookkeeping.
 func (c *remoteClient) libraryLink() string {
-	sum := sha256.Sum256([]byte(c.bearer))
-	return c.baseURL + "#" + hex.EncodeToString(sum[:8])
+	return c.baseURL + "#" + (&OnlineClient{client: c}).CredentialTag()
 }
 
 // remoteLibrarySyncPosition is the position to send with a snapshot commit:
 // only cursors read under the link the snapshot is committed under, since
 // the account they are sent to is the one that has to make sense of them.
-func (m *Manager) remoteLibrarySyncPosition(client *remoteClient) (stateSince, decksSince *int64) {
-	position := m.librarySyncPosition()
+func remoteLibrarySyncPosition(client *remoteClient, position *LibrarySyncPosition) (stateSince, decksSince *int64) {
 	if position == nil || position.Link != client.libraryLink() {
 		return nil, nil
 	}

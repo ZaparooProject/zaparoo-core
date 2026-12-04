@@ -385,19 +385,15 @@ func (s *Service) SyncState(ctx context.Context) (StateResult, error) {
 
 // statePass holds one pass's view of the bookkeeping and local rows.
 type statePass struct {
-	svc     *Service
-	client  *backup.OnlineClient
-	bases   map[string]*database.LibraryStateSyncRow
-	games   map[string]*localGame
-	changed map[string]bool
-	// unresolved remembers the rows this pass could not name from the index,
-	// so a row whose file is gone is not looked up again on every reload.
+	svc        *Service
+	client     *backup.OnlineClient
+	bases      map[string]*database.LibraryStateSyncRow
+	games      map[string]*localGame
+	changed    map[string]bool
 	unresolved map[string]struct{}
+	refused    map[string]bool
 	result     StateResult
-	// settling is set while a restore is settled: rows from the account
-	// then only refresh the bases, and no local flag moves until the pass
-	// has decided which side each game takes.
-	settling bool
+	settling   bool
 }
 
 func (p *statePass) userDB() database.UserDBI {
@@ -632,7 +628,7 @@ func (p *statePass) applyServerRow(ctx context.Context, row *stateRow, conflict 
 		// A cleared game this device never held needs no bookkeeping.
 		return nil
 	}
-	if p.settling {
+	if p.settling && !p.refused[key] {
 		return p.adoptBase(ctx, row, &identity, base, game)
 	}
 	held := baseFields(base)

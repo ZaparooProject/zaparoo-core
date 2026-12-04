@@ -59,6 +59,9 @@ var (
 	// ErrNotSettled reports a pass deferred because the media database is
 	// being indexed or optimized.
 	ErrNotSettled = errors.New("media database is not settled")
+	// ErrRestoreUnsettled reports a pass that waited because the other half
+	// of a restored library is still to be settled with the account.
+	ErrRestoreUnsettled = errors.New("a restored library is still being settled")
 	// ErrRestoring reports a pass skipped because a backup restore is
 	// replacing the user database, or has and the service is yet to restart.
 	ErrRestoring = errors.New("a backup restore is in progress")
@@ -70,6 +73,7 @@ var (
 // backoff, because waiting for the next pass is the whole remedy.
 func IsIdleError(err error) bool {
 	return errors.Is(err, ErrDisabled) || errors.Is(err, ErrNotSettled) || errors.Is(err, ErrRestoring) ||
+		errors.Is(err, ErrRestoreUnsettled) ||
 		errors.Is(err, mediadb.ErrTransactionActive) || errors.Is(err, mediadb.ErrNullSQL) ||
 		backup.IsRemoteUnlinkedError(err)
 }
@@ -210,7 +214,8 @@ func (s *Service) HintNeedsPull(kind string, revision int64) bool {
 // writer, or between connections. Whatever the pass was asked to carry is
 // still waiting, so it has to be asked again soon rather than counted as done.
 func IsDeferredError(err error) bool {
-	return errors.Is(err, ErrNotSettled) || errors.Is(err, mediadb.ErrTransactionActive) ||
+	return errors.Is(err, ErrNotSettled) || errors.Is(err, ErrRestoreUnsettled) ||
+		errors.Is(err, mediadb.ErrTransactionActive) ||
 		errors.Is(err, mediadb.ErrNullSQL)
 }
 

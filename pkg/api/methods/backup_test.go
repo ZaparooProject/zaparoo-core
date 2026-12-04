@@ -89,7 +89,7 @@ func newBackupTestEnv(t *testing.T) requests.RequestEnv {
 	mockUserDB.On("ListClients").Return([]database.Client{}, nil).Maybe()
 	mockUserDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
 	mockUserDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
-	mockUserDB.On("DeleteDeviceState", testifymock.AnythingOfType("string")).Return(nil).Maybe()
+	mockUserDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 	mockPlatform := mocks.NewMockPlatform()
 	mockPlatform.On("ID").Return("mock-platform")
 	mockPlatform.On("Settings").Return(platforms.Settings{
@@ -383,6 +383,19 @@ func TestHandleBackupRemoteInspect_MissingID(t *testing.T) {
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
 	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+}
+
+func TestHandleBackupRemoteInspect_NotLinked(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{"id":"backup-1"}`)
+
+	_, err := HandleBackupRemoteInspect(env)
+	require.Error(t, err, "a device with no account has no remote backup to inspect")
+
+	env.Params = json.RawMessage(`{`)
+	_, err = HandleBackupRemoteInspect(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
 }
 
 func TestHandleBackupStatus_AllowsNonLocal(t *testing.T) {

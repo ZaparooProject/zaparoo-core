@@ -5118,7 +5118,7 @@ Backup methods use the following shared response objects. Authentication credent
 
 ##### Library sync preview object
 
-With Library sync on, favorites, likes, play later and decks belong to the linked account, and a restore puts back an older copy of them. The preview counts what the account changed after the backup was taken, which is what restoring it has to settle one way or the other (see `librarySync` on [settings.backup.restore](#settingsbackuprestore)). It counts changes on the account; it does not compare them with what the backup holds, so a change later reversed still counts.
+With Library sync on, favorites, likes, play later and decks belong to the linked account, and a restore puts back an older copy of them. The preview counts what the account changed after the position the backup recorded: how far this device had read the account when the backup was taken. That is what restoring it has to settle one way or the other (see `librarySync` on [settings.backup.restore](#settingsbackuprestore)). It counts changes on the account; it does not compare them with what the backup holds, so a change later reversed still counts, and so does one made before the backup that the device had not read yet.
 
 | Key          | Type    | Required | Description |
 | :----------- | :------ | :------- | :---------- |
@@ -5316,7 +5316,9 @@ With Library sync on, favorites, likes, play later and decks belong to the linke
 - `account` keeps the account's copy. Restored favorites and decks that differ from the account are replaced with the account's, decks the account deleted are removed again, and nothing is sent.
 - `backup` sends the backup's copy to the account, and every other device follows it. Decks created on the account after the backup are deleted there, and decks deleted after it are brought back. A deck the account has locked keeps the account's copy. A deck brought back gets its image back only when the backup holds the cover file.
 
-A game or deck that was never on the account is kept either way and synced as new. Restoring `preRestoreBackup` with `librarySync: "backup"` puts the account back as it was before the restore.
+A game or deck that was never on the account is kept either way and synced as new, and so is one the account had already refused. A device that has never synced has nothing to settle: the choice does not apply, and its first sync keeps both sides.
+
+Restoring `preRestoreBackup` with `librarySync: "backup"` sends the account what this device held before the restore. That undoes the restore as far as this device knew the account: a change made on the account that the device had not read by then is not in that backup, and is replaced too.
 
 #### Parameters
 

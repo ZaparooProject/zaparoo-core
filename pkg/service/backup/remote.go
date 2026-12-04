@@ -1101,7 +1101,8 @@ func (m *Manager) createRemoteSnapshot(ctx context.Context, backupType string) (
 		return RemoteRunInfo{}, err
 	}
 	if base := m.remoteDeltaBase(client, deviceID); base != nil {
-		delta, done, deltaErr := m.commitRemoteDelta(ctx, client, backupType, files, base, collection.Warnings)
+		delta, done, deltaErr := m.commitRemoteDelta(
+			ctx, client, backupType, files, base, collection.Warnings, collection.LibrarySync)
 		if deltaErr != nil {
 			return RemoteRunInfo{}, deltaErr
 		}
@@ -1144,7 +1145,7 @@ func (m *Manager) createRemoteSnapshot(ctx context.Context, backupType string) (
 		CoreVersion:   &config.AppVersion,
 		Categories:    remoteCategories(files),
 	}
-	request.LibraryStateSince, request.LibraryDecksSince = m.remoteLibrarySyncPosition(client)
+	request.LibraryStateSince, request.LibraryDecksSince = remoteLibrarySyncPosition(client, collection.LibrarySync)
 	if verifyErr := verifyRemoteSources(ctx, files, m.pauser); verifyErr != nil {
 		return RemoteRunInfo{}, verifyErr
 	}

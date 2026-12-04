@@ -61,7 +61,13 @@ func (s *Service) restoreToSettle(
 	if !found {
 		return database.LibraryRestorePending{}, false, nil
 	}
-	return pending, !done(&pending), nil
+	if done(&pending) {
+		// This half is settled and the other is not. Ordinary sync waits
+		// for both, so that nothing is pushed or pulled around a library
+		// that is only half decided.
+		return database.LibraryRestorePending{}, false, ErrRestoreUnsettled
+	}
+	return pending, true, nil
 }
 
 // finishRestoreHalf records one settled half. The record is read again under
@@ -141,11 +147,12 @@ func restoreSettledMessage(pending *database.LibraryRestorePending) (title, body
 	if len(parts) == 0 && outcome.KeptAccount == 0 && outcome.Refused == 0 {
 		return "", ""
 	}
-	body = "Favorites, likes, play later and decks from the backup were sent to your Zaparoo account"
 	if len(parts) > 0 {
-		body += " (" + strings.Join(parts, ", ") + ")"
+		body = "Favorites, likes, play later and decks from the backup were sent to your Zaparoo account (" +
+			strings.Join(parts, ", ") + "), and your other devices will follow."
+	} else {
+		body = "Nothing from the backup changed your Zaparoo account."
 	}
-	body += ", and your other devices will follow."
 	if outcome.KeptAccount > 0 {
 		body += " " + plural(outcome.KeptAccount, "deck is", "decks are") +
 			" locked on the account and kept the account's copy."
@@ -154,7 +161,10 @@ func restoreSettledMessage(pending *database.LibraryRestorePending) (title, body
 		body += " The account did not take " + plural(outcome.Refused, "item", "items") +
 			"; kept on this device only."
 	}
-	body += " Restoring the backup made just before this restore, choosing the backup again, puts the account back."
+	if len(parts) > 0 {
+		body += " Restoring the backup made just before this restore, choosing the backup again, sends back " +
+			"what this device held then."
+	}
 	return "Restore replaced your account's library", body
 }
 
@@ -182,6 +192,7 @@ func (p *statePass) adoptBase(
 	case base != nil:
 		next.Unmatched = base.Unmatched && !server.isDefault()
 		next.SentPreferredTags = base.SentPreferredTags
+		next.RejectedCode, next.RejectedHash = base.RejectedCode, base.RejectedHash
 	case game == nil:
 		copies, err := p.findCopies(ctx, identity)
 		if err != nil {
@@ -198,20 +209,27 @@ func (p *statePass) adoptBase(
 func (p *statePass) settleRestore(ctx context.Context, pending *database.LibraryRestorePending) error {
 	p.settling = true
 	defer func() { p.settling = false }()
+	// A game the account had already refused an edit for differs from its
+	// base without the restore having made the difference. It is found
+	// before the pull, while the refusal still describes the base it was
+	// made against: dirtyItems leaves out exactly those games.
+	_, dirtyKeys := p.dirtyItems()
+	dirty := make(map[string]bool, len(dirtyKeys))
+	for _, key := range dirtyKeys {
+		dirty[key] = true
+	}
+	p.refused = make(map[string]bool)
+	for key, base := range p.bases {
+		if !dirty[key] && desiredFields(p.games[key], base) != baseFields(base) {
+			p.refused[key] = true
+		}
+	}
 	// Bring every base up to what the account holds now, so each game is
 	// compared with the account and not with what this device last saw.
 	if err := p.pull(ctx); err != nil {
 		return err
 	}
 	backupWins := pending.Mode == database.LibraryRestoreModeBackup
-	// A game the account had already refused before the restore differs
-	// from its base without the restore having made the difference.
-	// dirtyItems leaves those out, so only what it lists is settled.
-	_, dirtyKeys := p.dirtyItems()
-	restored := make(map[string]bool, len(dirtyKeys))
-	for _, key := range dirtyKeys {
-		restored[key] = true
-	}
 	keys := make([]string, 0, len(p.bases))
 	for key := range p.bases {
 		keys = append(keys, key)
@@ -225,7 +243,7 @@ func (p *statePass) settleRestore(ctx context.Context, pending *database.Library
 		base := p.bases[key]
 		held := baseFields(base)
 		desired := desiredFields(p.games[key], base)
-		if desired == held || !restored[key] {
+		if desired == held || p.refused[key] {
 			continue
 		}
 		games++
@@ -305,7 +323,9 @@ func (p *deckPass) fetchAccountDecks(ctx context.Context) (*accountDecks, error)
 				return nil
 			}
 		}
-		return nil
+		// A deck missing from a partial listing would pass for one the
+		// account deleted.
+		return errors.New("the account's deck list did not end within the page limit")
 	}
 	// A pull from the start lists every deck the account holds, in full,
 	// and no deleted ones.
@@ -324,9 +344,19 @@ func (p *deckPass) fetchAccountDecks(ctx context.Context) (*accountDecks, error)
 	if since <= 0 {
 		return account, nil
 	}
+	// The second read reaches past the first, so the cursor stored afterwards
+	// is past it too. Whatever it returns replaces what the first read held:
+	// a deck changed or deleted in between is settled as it stands now.
 	if err := collect(since, func(remote *deckSync) {
-		if deckID, normErr := database.NormalizeDeckID(remote.DeckID); normErr == nil && remote.Deleted {
+		deckID, normErr := database.NormalizeDeckID(remote.DeckID)
+		switch {
+		case normErr != nil:
+		case remote.Deleted:
 			account.deleted[deckID] = remote.Revision
+			delete(account.live, deckID)
+		default:
+			account.live[deckID] = remote
+			delete(account.deleted, deckID)
 		}
 	}); err != nil {
 		return nil, err
@@ -387,10 +417,8 @@ func (p *deckPass) settleRestore(ctx context.Context, pending *database.LibraryR
 			return err
 		}
 	}
-	outcome := settle.outcome
+	outcome := settle.accepted()
 	outcome.Refused += p.result.Rejected
-	// A deck still waiting to come back was not taken by the account.
-	outcome.DecksRevived -= len(p.reviving)
 	log.Info().Str("mode", pending.Mode).Int("decks", outcome.Decks).Int("deleted", outcome.DecksDeleted).
 		Int("revived", outcome.DecksRevived).Int("rejected", p.result.Rejected).Msg("restored decks settled")
 	return p.svc.finishRestoreHalf(func(record *database.LibraryRestorePending) {
@@ -410,7 +438,39 @@ type deckSettle struct {
 	pending  *database.LibraryRestorePending
 	account  *accountDecks
 	inBackup map[string]bool
+	noImage  map[string]bool
+	sent     []string
+	removed  []string
+	revived  []string
 	outcome  database.LibraryRestoreOutcome
+}
+
+// accepted returns the outcome with what the account took from the backup
+// counted in, read from the bookkeeping the push left behind.
+func (d *deckSettle) accepted() database.LibraryRestoreOutcome {
+	p := d.pass
+	outcome := d.outcome
+	for _, deckID := range d.sent {
+		if row := p.rows[deckID]; row != nil && row.RejectedCode == "" && !row.Locked {
+			outcome.Decks++
+		}
+	}
+	for _, deckID := range d.removed {
+		// A delete the account applied leaves no row behind.
+		if p.rows[deckID] == nil {
+			outcome.DecksDeleted++
+		}
+	}
+	for _, deckID := range d.revived {
+		if p.reviving[deckID] {
+			continue
+		}
+		outcome.DecksRevived++
+		if d.noImage[deckID] {
+			outcome.DecksWithoutImage++
+		}
+	}
+	return outcome
 }
 
 func (d *deckSettle) backupWins() bool {
@@ -472,6 +532,13 @@ func (d *deckSettle) held(deckID string, local *database.Deck, remote *deckSync)
 		DeckID: deckID, Snapshot: server.encode(), Revision: remote.Revision, Locked: remote.IsLocked,
 	}
 	if local != nil && localDeckContent(local).encode() == agreed.Snapshot {
+		if !d.backupWins() && local.CoverPending != "" {
+			// The cover change is the backup's too, and the account was
+			// chosen: the account's image stays.
+			if err := p.discardCoverChange(deckID, remote); err != nil {
+				return err
+			}
+		}
 		return p.saveRow(agreed)
 	}
 	// The account keeps its copy when it was chosen, when it locked the
@@ -480,9 +547,9 @@ func (d *deckSettle) held(deckID string, local *database.Deck, remote *deckSync)
 	keepAccount := !d.backupWins() || remote.IsLocked || (local == nil && !d.pending.BackupSyncedDecks)
 	if !keepAccount {
 		if local == nil {
-			d.outcome.DecksDeleted++
+			d.removed = append(d.removed, deckID)
 		} else {
-			d.outcome.Decks++
+			d.sent = append(d.sent, deckID)
 		}
 		// With the account's current copy as the base, the push that follows
 		// sends the backup's deck, or its absence, as a change made here.
@@ -508,7 +575,7 @@ func (d *deckSettle) held(deckID string, local *database.Deck, remote *deckSync)
 // backup, under its own ID so the cards written for it keep working.
 func (d *deckSettle) revive(deckID string, local *database.Deck, row *database.DeckSyncRow, revision int64) error {
 	p := d.pass
-	d.outcome.DecksRevived++
+	d.revived = append(d.revived, deckID)
 	p.reviving[deckID] = true
 	if err := d.reviveCover(local); err != nil {
 		return err
@@ -539,7 +606,7 @@ func (d *deckSettle) reviveCover(local *database.Deck) error {
 	}
 	if !hasFile {
 		if local.RemoteImageURL() != "" || local.CoverFile != "" {
-			d.outcome.DecksWithoutImage++
+			d.markNoImage(local.DeckID)
 		}
 		return nil
 	}
@@ -552,7 +619,14 @@ func (d *deckSettle) reviveCover(local *database.Deck) error {
 	}); err != nil {
 		// The deck still comes back; only its image stays behind.
 		log.Warn().Err(err).Str("deck", local.DeckID).Msg("cover of a revived deck could not be queued")
-		d.outcome.DecksWithoutImage++
+		d.markNoImage(local.DeckID)
 	}
 	return nil
+}
+
+func (d *deckSettle) markNoImage(deckID string) {
+	if d.noImage == nil {
+		d.noImage = make(map[string]bool)
+	}
+	d.noImage[deckID] = true
 }
