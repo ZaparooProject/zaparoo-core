@@ -391,9 +391,9 @@ func readM3UFile(path string) ([]playlistEntry, error) {
 }
 
 // zapScriptSpecials are the characters that mean something to the ZapScript
-// parser in a launch: arguments, commands, expressions, titles, JSON and
-// traits.
-const zapScriptSpecials = "^?&=|*[]{}@#:,\"'"
+// parser in a launch: arguments, commands, expressions, titles, JSON,
+// traits and memory.
+const zapScriptSpecials = "^?&=|*[]{}@#$:,\"'"
 
 // literalLaunch escapes a file path or URL so it runs as a launch of exactly
 // that location. A stream URL keeps its query string instead of having it
