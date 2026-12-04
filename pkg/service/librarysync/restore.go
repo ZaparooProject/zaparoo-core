@@ -92,6 +92,7 @@ func (s *Service) finishRestoreHalf(mark func(*database.LibraryRestorePending)) 
 	log.Info().Str("mode", pending.Mode).Int("games", outcome.Games).Int("decks", outcome.Decks).
 		Int("decksDeleted", outcome.DecksDeleted).Int("decksRevived", outcome.DecksRevived).
 		Int("decksWithoutImage", outcome.DecksWithoutImage).Int("keptAccount", outcome.KeptAccount).
+		Int("refused", outcome.Refused).
 		Msg("restored library settled with the account")
 	s.notifyRestoreSettled(&pending)
 	return nil
@@ -137,7 +138,7 @@ func restoreSettledMessage(pending *database.LibraryRestorePending) (title, body
 		}
 		parts = append(parts, revived)
 	}
-	if len(parts) == 0 && outcome.KeptAccount == 0 {
+	if len(parts) == 0 && outcome.KeptAccount == 0 && outcome.Refused == 0 {
 		return "", ""
 	}
 	body = "Favorites, likes, play later and decks from the backup were sent to your Zaparoo account"
@@ -146,8 +147,12 @@ func restoreSettledMessage(pending *database.LibraryRestorePending) (title, body
 	}
 	body += ", and your other devices will follow."
 	if outcome.KeptAccount > 0 {
-		body += " " + plural(outcome.KeptAccount, "item", "items") +
-			" kept the account's copy because the account did not take the change."
+		body += " " + plural(outcome.KeptAccount, "deck is", "decks are") +
+			" locked on the account and kept the account's copy."
+	}
+	if outcome.Refused > 0 {
+		body += " The account did not take " + plural(outcome.Refused, "item", "items") +
+			"; kept on this device only."
 	}
 	body += " Restoring the backup made just before this restore, choosing the backup again, puts the account back."
 	return "Restore replaced your account's library", body
@@ -266,7 +271,7 @@ func (p *statePass) settleRestore(ctx context.Context, pending *database.Library
 	return p.svc.finishRestoreHalf(func(record *database.LibraryRestorePending) {
 		record.StateDone = true
 		record.Outcome.Games += games
-		record.Outcome.KeptAccount += rejected
+		record.Outcome.Refused += rejected
 	})
 }
 
@@ -383,7 +388,9 @@ func (p *deckPass) settleRestore(ctx context.Context, pending *database.LibraryR
 		}
 	}
 	outcome := settle.outcome
-	outcome.KeptAccount += p.result.Rejected
+	outcome.Refused += p.result.Rejected
+	// A deck still waiting to come back was not taken by the account.
+	outcome.DecksRevived -= len(p.reviving)
 	log.Info().Str("mode", pending.Mode).Int("decks", outcome.Decks).Int("deleted", outcome.DecksDeleted).
 		Int("revived", outcome.DecksRevived).Int("rejected", p.result.Rejected).Msg("restored decks settled")
 	return p.svc.finishRestoreHalf(func(record *database.LibraryRestorePending) {
@@ -393,6 +400,7 @@ func (p *deckPass) settleRestore(ctx context.Context, pending *database.LibraryR
 		record.Outcome.DecksRevived += outcome.DecksRevived
 		record.Outcome.DecksWithoutImage += outcome.DecksWithoutImage
 		record.Outcome.KeptAccount += outcome.KeptAccount
+		record.Outcome.Refused += outcome.Refused
 	})
 }
 

@@ -103,9 +103,12 @@ type LibraryRestoreOutcome struct {
 	// DecksWithoutImage is how many revived decks came back without the
 	// image the account held for them.
 	DecksWithoutImage int `json:"decksWithoutImage,omitempty"`
-	// KeptAccount is how many games and decks kept the account's copy even
-	// though the backup was chosen, because the account refused the change.
+	// KeptAccount is how many decks kept the account's copy even though the
+	// backup was chosen, because the account has them locked.
 	KeptAccount int `json:"keptAccount,omitempty"`
+	// Refused is how many games and decks the account would not take from
+	// the backup. They stay on this device, marked as not synced.
+	Refused int `json:"refused,omitempty"`
 }
 
 // LibraryRestorePending records a restore whose account-owned data has not

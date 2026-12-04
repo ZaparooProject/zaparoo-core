@@ -718,3 +718,28 @@ func TestSettleRestore_RefusedDeckTheAccountDeletedIsLeftAlone(t *testing.T) {
 	pending, _ := f.restorePending(t)
 	assert.Zero(t, pending.Outcome.DecksDeleted)
 }
+
+func TestSettleRestore_ARefusedReviveIsNotCountedAsBroughtBack(t *testing.T) {
+	f := newSyncFixtureWithInbox(t)
+	f.createDeck(t, "0123456789ab", "Old", scriptDeckItem("A", "**a"))
+	f.syncDecks(t)
+	f.syncDecks(t)
+	remote := f.online.deck("0123456789ab")
+	remote.Deleted = true
+	remote.Items = nil
+	f.online.putDeck(remote)
+	f.syncDecks(t)
+	// The backup's deck names a card the account does not know.
+	f.createDeck(t, "0123456789ab", "Old", scriptDeckItem("A", "**a"),
+		database.DeckItem{Kind: database.DeckItemKindCard, CardID: "NOSUCHCARD00"})
+	f.pendRestore(t, database.LibraryRestoreModeBackup, backupDecks("0123456789ab"))
+
+	f.settleBoth(t)
+
+	assert.True(t, f.online.deck("0123456789ab").Deleted, "the account did not take the deck back")
+	assert.Len(t, f.localDeck(t, "0123456789ab").Items, 2, "it stays on the device")
+	messages := f.restoreInboxMessages(t)
+	require.Len(t, messages, 1)
+	assert.NotContains(t, messages[0].Body, "brought back")
+	assert.Contains(t, messages[0].Body, "did not take 1 item; kept on this device only")
+}
