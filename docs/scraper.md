@@ -168,11 +168,11 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
-A forced run (`force: true`) re-scrapes every row, so it is how a user clears a source's stale tags across a library. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
+A forced run (`force: true`) re-scrapes every row, so it clears a source's stale tags from every row that still gets a complete match. A row the forced run misses or fails on gets no write, so it keeps its tags. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
 
 ### Tag rules
 

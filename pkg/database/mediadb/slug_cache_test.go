@@ -30,7 +30,6 @@ import (
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1261,19 +1260,10 @@ func TestSlugCache_CloseWaitsForDetachedWrite(t *testing.T) {
 	_, err = mediaDB.InsertSystem(database.System{SystemID: "SNES", Name: "SNES"})
 	require.NoError(t, err)
 
-	var order []string
-	var orderMu syncutil.Mutex
-	record := func(step string) {
-		orderMu.Lock()
-		order = append(order, step)
-		orderMu.Unlock()
-	}
-
 	writeErr := make(chan error, 1)
 	go func() {
 		setErr := mediaDB.SetCachedSlugResolution(context.Background(), "NES", "supermariobros", nil,
 			database.SlugResolution{MediaDBID: media.DBID, Strategy: "exact_match", Confidence: 1})
-		record("write")
 		writeErr <- setErr
 	}()
 	require.Eventually(t, func() bool {
@@ -1284,10 +1274,13 @@ func TestSlugCache_CloseWaitsForDetachedWrite(t *testing.T) {
 	}, 5*time.Second, time.Millisecond)
 
 	require.NoError(t, mediaDB.Close())
-	record("close")
+	s := &mediaDB.slugCacheState
+	s.mu.Lock()
+	inFlight := s.writing
+	s.mu.Unlock()
+	assert.Zero(t, inFlight, "Close must not return while a cache write is in flight")
 
 	require.NoError(t, <-writeErr)
-	assert.Equal(t, []string{"write", "close"}, order)
 
 	err = mediaDB.SetCachedSlugResolution(context.Background(), "NES", "supermariobros", nil,
 		database.SlugResolution{MediaDBID: media.DBID, Strategy: "exact_match", Confidence: 1})

@@ -234,6 +234,31 @@ func TestScrapeTagClaims_NeverWithdrawsUnclaimedLinks(t *testing.T) {
 	assert.Equal(t, []string{"genre:sports"}, linkedTitleTags(t, db, 1))
 }
 
+func TestScrapeTagClaims_NeverWithdrawsAnUnclaimedExclusiveValue(t *testing.T) {
+	t.Parallel()
+	for name, apply := range scrapeApplyPaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, cleanup := setupScraperTestDB(t)
+			defer cleanup()
+			ctx := context.Background()
+
+			// The scanner's link for a one-value type, which the exclusive
+			// write replaces with the same value.
+			_, err := db.sql.Load().ExecContext(ctx, `
+				INSERT INTO TagTypes (DBID, Type, IsExclusive) VALUES (10, 'region', 1);
+				INSERT INTO Tags (DBID, TypeDBID, Tag) VALUES (10, 10, 'jp');
+				INSERT INTO MediaTags (MediaDBID, TagDBID, Scraped) VALUES (1, 10, 0);`)
+			require.NoError(t, err)
+
+			require.NoError(t, apply(ctx, db, claimTarget(1, 1, "test", []database.TagInfo{region("jp")}, nil)))
+			require.NoError(t, apply(ctx, db, claimTarget(1, 1, "test", nil, nil)))
+
+			assert.Equal(t, []string{"region:jp"}, linkedMediaTags(t, db, 1))
+		})
+	}
+}
+
 func TestScrapeTagClaims_TitleClaimsAreKeptPerMediaRow(t *testing.T) {
 	t.Parallel()
 	db, cleanup := setupScrapeBulkTestDB(t)
@@ -318,6 +343,33 @@ func TestScrapeTagClaims_UserFieldTakesTheTypeFromTheSource(t *testing.T) {
 		claimTarget(1, 1, "test", nil, nil),
 	}))
 	assert.Equal(t, []string{"genre:action"}, linkedTitleTags(t, db, 1))
+}
+
+func TestScrapeTagClaims_UnchangedUserFieldStillReleasesClaims(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userGenre := &database.MediaUserTitleFields{
+		TitleDBID: 1,
+		Tags:      map[string][]database.MediaUserTagValue{"genre": {{Tag: "action"}}},
+	}
+	_, err := db.SyncMediaUserFields(ctx, userGenre)
+	require.NoError(t, err)
+	// A claim on the user's value, with the values and marker already in
+	// line, leaves the claim release as the sync's only change.
+	_, err = db.sql.Load().ExecContext(ctx, `
+		INSERT INTO ScrapeSources (SourceID) VALUES ('test');
+		INSERT INTO MediaTitleTagWriters (MediaTitleDBID, TagDBID, SourceDBID, MediaDBID)
+		SELECT x.MediaTitleDBID, x.TagDBID, s.DBID, 1
+		FROM MediaTitleTags x, ScrapeSources s WHERE x.MediaTitleDBID = 1 AND s.SourceID = 'test'`)
+	require.NoError(t, err)
+	require.Equal(t, 1, countRows(t, db, "MediaTitleTagWriters"))
+
+	_, err = db.SyncMediaUserFields(ctx, userGenre)
+	require.NoError(t, err)
+	assert.Zero(t, countRows(t, db, "MediaTitleTagWriters"))
 }
 
 func TestScrapeTagClaims_ReplacedLinkDropsItsClaims(t *testing.T) {

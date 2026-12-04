@@ -161,6 +161,22 @@ func TestBuildPendingWrites_MapsExactArtworkMetadataAndManual(t *testing.T) {
 	assert.Equal(t, scraperID, write.TagSource)
 }
 
+func TestBuildPendingWrites_FailedGameInfoClaimsNoTags(t *testing.T) {
+	t.Parallel()
+
+	records := []sourceRecords{{
+		Artwork: []artworkRecord{{
+			Name: "Game (USA)", Key: "Game", ImagePath: filepath.Join("docs", "SNES", "Artwork", "Game.jpg"),
+		}},
+		GameInfoFailed: true,
+	}}
+
+	matched := buildValidWrites(t, records, "")
+	require.Len(t, matched.Targets, 1)
+	assert.Empty(t, matched.Targets[0].Write.TagSource,
+		"a pack whose gameinfo failed to load must not withdraw the tags it gave before")
+}
+
 func TestBuildPendingWrites_SkipImagesStagesMetadataOnly(t *testing.T) {
 	t.Parallel()
 

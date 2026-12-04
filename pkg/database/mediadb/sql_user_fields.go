@@ -321,13 +321,20 @@ func (s *userFieldsSync) syncTags(ctx context.Context) error {
 		}
 		if owned {
 			// The user's values are the user's: no scraper may withdraw them.
-			if _, execErr := s.tx.ExecContext(ctx, `
+			released, execErr := s.tx.ExecContext(ctx, `
 				DELETE FROM MediaTitleTagWriters
 				WHERE MediaTitleDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`,
 				s.want.TitleDBID, typeDBID,
-			); execErr != nil {
+			)
+			if execErr != nil {
 				return fmt.Errorf("release scraper claims on user %s tags: %w", tagType, execErr)
 			}
+			n, rowsErr := released.RowsAffected()
+			if rowsErr != nil {
+				return fmt.Errorf("count released claims on user %s tags: %w", tagType, rowsErr)
+			}
+			// A release with nothing else to change still has to commit.
+			s.result.Changed = s.result.Changed || n > 0
 		}
 		haveIDs, err := s.titleTagIDs(ctx, typeDBID)
 		if err != nil {
