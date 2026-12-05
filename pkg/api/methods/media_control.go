@@ -115,6 +115,13 @@ func HandleMediaControl(env requests.RequestEnv) (any, error) { //nolint:gocriti
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"control action %q failed: %w", params.Action, err)
 		}
+		if zapscript.IsLoggedRunError(err) {
+			// The command runner has reported this failure; the response keeps
+			// its internal category, only the second log entry goes.
+			return nil, &models.ClientError{
+				Err: fmt.Errorf("control action %q failed: %w", params.Action, err),
+			}
+		}
 		return nil, fmt.Errorf("control action %q failed: %w", params.Action, err)
 	}
 	// Media state is cleared by the launcher's own stop control, so the ZapScript

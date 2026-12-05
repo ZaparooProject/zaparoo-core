@@ -50,8 +50,11 @@ var errNoAnswer = errors.New("RF transmission error")
 // the tag's native commands the way the tag would.
 type fakeDevice struct {
 	pollErr error
-	type2   *tagsim.Type2
-	classic *tagsim.Classic
+	// tagCmdErr fails every tag command, as when the tag leaves the field
+	// after the poll found it.
+	tagCmdErr error
+	type2     *tagsim.Type2
+	classic   *tagsim.Classic
 	// failReads is how many more reads fail, as they do while a tag is still
 	// being placed.
 	failReads int
@@ -102,6 +105,9 @@ func (d *fakeDevice) InitiatorSelectPassiveTarget(nfc.Modulation, []byte) (nfc.T
 }
 
 func (d *fakeDevice) InitiatorTransceiveBytes(tx, rx []byte, _ int) (int, error) {
+	if d.tagCmdErr != nil {
+		return 0, d.tagCmdErr
+	}
 	if d.halted {
 		return 0, errNoAnswer
 	}
@@ -392,6 +398,26 @@ func TestWriteTag(t *testing.T) {
 		assert.Equal(t, nfctag.KeyNDEF, tag.KeyA(1))
 	})
 
+	t.Run("tag pulled away during the write", func(t *testing.T) {
+		t.Parallel()
+		dev := &fakeDevice{type2: tagsim.NewType2(tagsim.PagesNTAG215), tagCmdErr: nfc.Error(nfc.ERFTRANS)}
+
+		res := write(testReader(dev), &WriteRequest{Text: "hello"})
+
+		require.ErrorIs(t, res.Err, readers.ErrTagRemoved)
+		require.ErrorIs(t, res.Err, nfc.Error(nfc.ERFTRANS))
+	})
+
+	t.Run("tag fault is not a removal", func(t *testing.T) {
+		t.Parallel()
+		dev := &fakeDevice{type2: tagsim.NewType2(tagsim.PagesNTAG215), tagCmdErr: nfc.Error(nfc.ECHIP)}
+
+		res := write(testReader(dev), &WriteRequest{Text: "hello"})
+
+		require.Error(t, res.Err)
+		require.NotErrorIs(t, res.Err, readers.ErrTagRemoved)
+	})
+
 	t.Run("unsupported tag", func(t *testing.T) {
 		t.Parallel()
 		dev := &fakeDevice{desfire: true}
@@ -488,6 +514,11 @@ func TestLogWriteError(t *testing.T) {
 		},
 		{name: "no tag presented", err: readers.ErrTagNotDetected, level: "warn"},
 		{name: "unsupported tag", err: readers.ErrUnsupportedTagType, level: "warn"},
+		{
+			name:  "tag pulled away",
+			err:   fmt.Errorf("failed to write to tag: %w: %w", readers.ErrTagRemoved, nfc.Error(nfc.ERFTRANS)),
+			level: "warn",
+		},
 		{
 			name:  "poll fault",
 			err:   fmt.Errorf("failed to poll for tag: %w", nfc.Error(nfc.ECHIP)),

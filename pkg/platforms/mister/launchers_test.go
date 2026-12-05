@@ -23,10 +23,9 @@ package mister
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,40 +43,32 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMGLLaunchErrorReporting(t *testing.T) {
-	// Logging tests replace the global logger and must remain serial.
+// An MGL launch failure is returned, not logged, so the command runner
+// reports it once. These pin which failures it reports below Error.
+func TestMGLLaunchErrorClassification(t *testing.T) {
+	t.Parallel()
 	missingPath := filepath.Join(t.TempDir(), "missing.mgl")
 	missingErr := mgls.LaunchBasicFile(missingPath)
 	require.ErrorIs(t, missingErr, zapscript.ErrFileNotFound)
 
 	for _, tt := range []struct {
-		err   error
-		name  string
-		level string
+		err      error
+		name     string
+		expected bool
 	}{
-		{name: "missing requested MGL", err: missingErr, level: "warn"},
-		{name: "MGL inside a zip", err: mgls.ErrLaunchFileInZip, level: "warn"},
-		{name: "missing internal file", err: os.ErrNotExist, level: "error"},
-		{name: "permission failure", err: os.ErrPermission, level: "error"},
+		{name: "missing requested MGL", err: missingErr, expected: true},
+		{name: "MGL inside a zip", err: mgls.ErrLaunchFileInZip, expected: true},
+		{name: "missing internal file", err: os.ErrNotExist, expected: false},
+		{name: "permission failure", err: os.ErrPermission, expected: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			originalLogger := log.Logger
-			log.Logger = zerolog.New(&buf)
-			t.Cleanup(func() { log.Logger = originalLogger })
-
-			logMGLLaunchError(tt.err)
-
-			var entry map[string]any
-			require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
-			assert.Equal(t, tt.level, entry["level"])
-			assert.Equal(t, tt.err.Error(), entry["error"])
+			t.Parallel()
+			wrapped := fmt.Errorf("failed to launch generic file: %w", tt.err)
+			assert.Equal(t, tt.expected, zapscript.IsExpectedRunError(wrapped))
 		})
 	}
 }

@@ -24,13 +24,16 @@ along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 package cores
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	slashpath "path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -115,6 +118,10 @@ func hookWSC(cfg *config.Instance, system *Core, _ string) (string, error) {
 }
 
 func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
+	return hookAo486WithFS(afero.NewOsFs(), system, path)
+}
+
+func hookAo486WithFS(fs afero.Fs, system *Core, path string) (string, error) {
 	mglDef, err := PathToMGLDef(system, path)
 	if err != nil {
 		return "", err
@@ -127,7 +134,6 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 	}
 
 	dir := filepath.Dir(path)
-	filename := filepath.Base(path)
 
 	// exception for Top 300 pack which uses 2 disks
 	if strings.HasSuffix(path, "IDE 0-1 Top 300 DOS Games.vhd") {
@@ -152,25 +158,18 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 		return mgl, nil
 	}
 
-	files, err := os.ReadDir(dir)
+	// if there's a CD image in the same folder, mount it too
+	cdPath, err := ao486SiblingCD(fs, path)
 	if err != nil {
-		return "", fmt.Errorf("failed to read directory: %w", err)
+		return "", err
 	}
-
-	// if there's an iso in the same folder, mount it too
-	var isoMgl strings.Builder
-	for _, file := range files {
-		fileName := strings.ToLower(file.Name())
-		if (strings.HasSuffix(fileName, ".iso") || strings.HasSuffix(fileName, ".chd")) && file.Name() != filename {
-			_, _ = fmt.Fprintf(&isoMgl, "\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
-				mglDef.Delay,
-				mglDef.Method,
-				4,
-				"../../../../.."+filepath.Join(dir, file.Name()))
-			break
-		}
+	if cdPath != "" {
+		mgl += fmt.Sprintf("\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
+			mglDef.Delay,
+			mglDef.Method,
+			4,
+			"../../../../.."+cdPath)
 	}
-	mgl += isoMgl.String()
 
 	mgl += fmt.Sprintf(
 		"\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
@@ -183,6 +182,71 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 	mgl += "\t<reset delay=\"1\"/>\n"
 
 	return mgl, nil
+}
+
+// ao486SiblingCD returns the first .iso or .chd beside an ao486 disk image,
+// or "" when there is none. A disk image inside a zip is looked for among
+// the zip's entries, since MiSTer Main mounts images from inside a zip.
+func ao486SiblingCD(fs afero.Fs, diskPath string) (string, error) {
+	isCD := func(name string) bool {
+		ext := strings.ToLower(slashpath.Ext(name))
+		return ext == ".iso" || ext == ".chd"
+	}
+
+	if zipPath, inner, ok := splitZipPath(diskPath); ok {
+		names, err := zipEntryNames(fs, zipPath)
+		if err != nil {
+			return "", err
+		}
+		innerDir := slashpath.Dir(inner)
+		for _, name := range names {
+			if slashpath.Dir(name) == innerDir && name != inner && isCD(name) {
+				return zipPath + "/" + name, nil
+			}
+		}
+		return "", nil
+	}
+
+	dir := filepath.Dir(diskPath)
+	files, err := afero.ReadDir(fs, dir)
+	if err != nil {
+		return "", fmt.Errorf("failed to read directory: %w", err)
+	}
+	for _, file := range files {
+		if !file.IsDir() && file.Name() != filepath.Base(diskPath) && isCD(file.Name()) {
+			return filepath.Join(dir, file.Name()), nil
+		}
+	}
+	return "", nil
+}
+
+// zipEntryNames returns the names of the files in a zip, sorted.
+func zipEntryNames(fs afero.Fs, zipPath string) ([]string, error) {
+	file, err := fs.Open(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open zip: %w", err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			log.Debug().Err(closeErr).Str("path", zipPath).Msg("failed to close zip")
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat zip: %w", err)
+	}
+	reader, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read zip: %w", err)
+	}
+	names := make([]string, 0, len(reader.File))
+	for _, f := range reader.File {
+		if !f.FileInfo().IsDir() {
+			names = append(names, f.Name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func amigaVisionLaunchParts(path string) (amigaVisionLaunchTarget, bool) {

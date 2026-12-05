@@ -127,7 +127,7 @@ func RunControlScript(
 			&env,
 		)
 		if err != nil {
-			return fmt.Errorf("control command %q failed: %w", cmd.Name, err)
+			return fmt.Errorf("control command %q failed: %w", cmd.Name, &loggedRunError{err: err})
 		}
 	}
 

@@ -20,6 +20,9 @@
 package service
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -29,10 +32,14 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/runfailure"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript/titles"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestIsExpectedLaunchError verifies that expected user/operational launch
@@ -126,6 +133,56 @@ func TestIsExpectedLaunchError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.expected, zapscript.IsExpectedRunError(tt.err))
+		})
+	}
+}
+
+// TestLogRunFailureLevels pins that one failed run reaches Error once: the
+// command runner reports a command's failure itself, so the run's own log of
+// it stays below Error, and a cancelled run is not a failure at all.
+func TestLogRunFailureLevels(t *testing.T) {
+	commandErr := errors.New("failed to open console for script")
+	for _, tt := range []struct {
+		err   error
+		name  string
+		level string
+	}{
+		{
+			name:  "command failure already logged by the runner",
+			err:   &runfailure.CommandError{Name: "mister.script", Err: commandErr, Logged: true},
+			level: "warn",
+		},
+		{
+			name:  "command failure the runner did not log",
+			err:   &runfailure.CommandError{Name: "launch", Err: commandErr},
+			level: "error",
+		},
+		{
+			name: "cancelled run",
+			err: &runfailure.CommandError{
+				Name: "launch", Err: fmt.Errorf("acquiring media launch gate: %w", context.Canceled),
+			},
+			level: "debug",
+		},
+		{name: "expected condition", err: state.ErrLaunchInProgress, level: "warn"},
+		{name: "unexpected failure", err: errLaunchPanicked, level: "error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			originalLogger := log.Logger
+			originalLevel := zerolog.GlobalLevel()
+			log.Logger = zerolog.New(&buf)
+			zerolog.SetGlobalLevel(zerolog.TraceLevel)
+			t.Cleanup(func() {
+				log.Logger = originalLogger
+				zerolog.SetGlobalLevel(originalLevel)
+			})
+
+			logRunFailure(tt.err, "error launching token")
+
+			var entry map[string]any
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+			assert.Equal(t, tt.level, entry["level"])
 		})
 	}
 }

@@ -21,6 +21,7 @@ package zapscript
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	gozapscript "github.com/ZaparooProject/go-zapscript"
@@ -116,6 +117,25 @@ func TestRunControlScript_MultiCommand(t *testing.T) {
 	require.NoError(t, err)
 	mockPlatform.AssertCalled(t, "KeyboardPress", "{f2}")
 	mockPlatform.AssertCalled(t, "KeyboardPress", "{f5}")
+}
+
+// A failing command has been logged by RunCommand, so the control script's
+// error says so; a refused script never ran a command and does not.
+func TestRunControlScript_CommandFailureIsLogged(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+	keyErr := errors.New("no keyboard")
+	mockPlatform.On("KeyboardPress", "{f2}").Return(keyErr)
+
+	err := RunControlScript(context.Background(), mockPlatform, &config.Instance{}, nil, "**input.keyboard:{f2}", nil)
+	require.ErrorIs(t, err, keyErr)
+	assert.True(t, IsLoggedRunError(err))
+
+	err = RunControlScript(context.Background(), mockPlatform, &config.Instance{}, nil, "**launch:/path/to/game", nil)
+	require.ErrorIs(t, err, ErrControlCommandNotAllowed)
+	assert.False(t, IsLoggedRunError(err))
 }
 
 func TestRunControlScript_RejectsLaunchCommands(t *testing.T) {

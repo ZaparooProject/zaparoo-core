@@ -66,7 +66,7 @@ func AsAPIError(err error) (*APIError, bool) {
 // IsRateLimitedError reports a request the server kept refusing with a rate
 // limit after every retry.
 func IsRateLimitedError(err error) bool {
-	return errors.Is(err, errRemoteRateLimited)
+	return errors.Is(err, ErrRemoteRateLimited)
 }
 
 // OnlineClient sends authenticated device requests to a Zaparoo Online

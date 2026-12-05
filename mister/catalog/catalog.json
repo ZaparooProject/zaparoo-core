@@ -5871,7 +5871,10 @@
         ".img",
         ".ima",
         ".vfd",
-        ".vhd"
+        ".vhd",
+        ".iso",
+        ".cue",
+        ".chd"
       ],
       "slots": [
         {
@@ -5895,6 +5898,19 @@
           "label": "IDE 0-0",
           "extensions": [
             ".vhd"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "s",
+            "delay": 1,
+            "index": 4
+          },
+          "label": "IDE 1-0",
+          "extensions": [
+            ".iso",
+            ".cue",
+            ".chd"
           ]
         }
       ]

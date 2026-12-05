@@ -343,6 +343,11 @@ func TestHandleMediaControl_ScriptFailureNotifiesRunFailed(t *testing.T) {
 		Params:        json.RawMessage(`{"action": "quick_save"}`),
 	})
 	require.Error(t, err)
+	// The command runner logged the failure; the API must not log it at Error
+	// again, but the response keeps the internal category.
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Empty(t, clientErr.Category)
 
 	var got *models.RunFailedParams
 	for got == nil {

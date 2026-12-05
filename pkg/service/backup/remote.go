@@ -108,14 +108,26 @@ const (
 	remoteRateLimitMaxWait     = 2 * time.Minute
 )
 
+// Remote backup conditions that come from the account, the server or the
+// backup itself rather than from a fault in Core.
 var (
-	errRemoteNotAvailable   = errors.New("remote backup is not available for this account")
-	errRemoteQuotaExceeded  = errors.New("remote backup quota exceeded")
-	errRemoteUnlinked       = errors.New("remote backup is unlinked")
-	errRemoteRateLimited    = errors.New("remote backup rate limited")
+	// ErrRemoteNotAvailable reports that the account has no remote backup.
+	ErrRemoteNotAvailable = errors.New("remote backup is not available for this account")
+	// ErrRemoteQuotaExceeded reports that the account's storage is full.
+	ErrRemoteQuotaExceeded = errors.New("remote backup quota exceeded")
+	// ErrRemoteUnlinked reports that the device holds no usable online
+	// credential.
+	ErrRemoteUnlinked = errors.New("remote backup is unlinked")
+	// ErrRemoteRateLimited reports that the server kept refusing for rate.
+	ErrRemoteRateLimited = errors.New("remote backup rate limited")
+	// ErrRemoteNewerSchema reports a backup written by a newer Core than
+	// this one.
+	ErrRemoteNewerSchema = errors.New("backup requires a newer Core version")
+)
+
+var (
 	errRemoteIntegrityRetry = errors.New("remote backup integrity mismatch")
 	errRemoteMissingObjects = errors.New("remote backup snapshot references missing objects")
-	errRemoteNewerSchema    = errors.New("backup requires a newer Core version")
 	// errRemotePayloadTooLarge and errRemoteBackupTooLarge keep the text these
 	// codes have always logged with.
 	errRemotePayloadTooLarge = errors.New("remote backup payload too large")
@@ -131,7 +143,7 @@ var (
 // credential exists. Background schedulers use this to avoid warning on
 // devices that have intentionally never linked or have since unlinked.
 func IsRemoteUnlinkedError(err error) bool {
-	return errors.Is(err, errRemoteUnlinked)
+	return errors.Is(err, ErrRemoteUnlinked)
 }
 
 // RemoteRunInfo describes one completed remote backup run.
@@ -532,7 +544,7 @@ type remotePackPlan struct {
 
 // remoteRateLimitedError is a 429 from the backup server. retryAfter is the
 // server-requested wait (zero when the header is absent). errors.Is matches
-// the errRemoteRateLimited sentinel.
+// the ErrRemoteRateLimited sentinel.
 type remoteRateLimitedError struct {
 	retryAfter time.Duration
 }
@@ -586,7 +598,7 @@ func (m *Manager) RunRemote(ctx context.Context, backupType string) (RemoteRunIn
 			LastStatus: StatusFailed,
 			LastError:  safeStatusError(err),
 		}
-		if errors.Is(err, errRemoteUnlinked) {
+		if errors.Is(err, ErrRemoteUnlinked) {
 			failed.Unlinked = true
 		}
 		if statusErr := m.writeRemoteStatus(failed); statusErr != nil {
@@ -661,14 +673,14 @@ func (m *Manager) ListRemote(ctx context.Context) (RemoteListInfo, error) {
 // treated as success so local cleanup can finish.
 func (m *Manager) RevokeRemoteLink(ctx context.Context) error {
 	client, err := m.newRemoteClient()
-	if errors.Is(err, errRemoteUnlinked) {
+	if errors.Is(err, ErrRemoteUnlinked) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if err := client.doJSON(ctx, http.MethodDelete, "/v1/device/me", nil, nil); err != nil &&
-		!errors.Is(err, errRemoteUnlinked) {
+		!errors.Is(err, ErrRemoteUnlinked) {
 		return err
 	}
 	return nil
@@ -720,7 +732,7 @@ func (m *Manager) RestoreRemote(ctx context.Context, id string) (RemoteRestoreIn
 	if resp.SchemaVersion > remoteSchemaVersion {
 		return RemoteRestoreInfo{}, fmt.Errorf(
 			"%w: backup schema version %d is newer than supported version %d",
-			errRemoteNewerSchema, resp.SchemaVersion, remoteSchemaVersion,
+			ErrRemoteNewerSchema, resp.SchemaVersion, remoteSchemaVersion,
 		)
 	}
 	manifest, err := validateRemoteManifestResponse(&resp, m.pl.ID())
@@ -1336,7 +1348,7 @@ func (m *Manager) createRemoteSnapshot(ctx context.Context, backupType string) (
 		return RemoteRunInfo{}, err
 	}
 	if availability != RemoteAvailabilityAvailable {
-		return RemoteRunInfo{}, errRemoteNotAvailable
+		return RemoteRunInfo{}, ErrRemoteNotAvailable
 	}
 	deviceID := me.ID
 	collection, err := m.collectFiles(ctx, "remote-"+backupType, m.cfg.BackupScope())
@@ -1758,13 +1770,13 @@ func (m *Manager) chunkSourceFile(ctx context.Context, file *FileRef) ([]remoteM
 
 func (m *Manager) newRemoteClient() (*remoteClient, error) {
 	if m.coordinator != nil && m.coordinator.RemoteUnlinked() {
-		return nil, errRemoteUnlinked
+		return nil, ErrRemoteUnlinked
 	}
 	if m.readStatus().Remote.Unlinked {
 		if m.coordinator != nil {
 			m.coordinator.SetRemoteUnlinked(true)
 		}
-		return nil, errRemoteUnlinked
+		return nil, ErrRemoteUnlinked
 	}
 	return m.newAuthenticatedRemoteClient(m.cfg.OnlineBaseURL(), m.markRemoteUnlinkedIfCurrent)
 }
@@ -1781,7 +1793,7 @@ func (m *Manager) newAuthenticatedRemoteClient(
 	lookupURL := config.RemoteAuthLookupURL(baseURL)
 	entry := config.LookupAuth(config.GetAuthCfg(), lookupURL)
 	if entry == nil || entry.Bearer == "" {
-		return nil, errRemoteUnlinked
+		return nil, ErrRemoteUnlinked
 	}
 	bearer := entry.Bearer
 	retryWaits := defaultRateLimitWaits
@@ -1831,14 +1843,14 @@ func (m *Manager) notifyRemoteFailure(err error) {
 	var busy *BusyError
 	var title, body, category string
 	switch {
-	case errors.Is(err, errRemoteNotAvailable):
+	case errors.Is(err, ErrRemoteNotAvailable):
 		title = "Remote backup not available"
 		body = "Remote backup is not available for this account. Local backups still work."
 		category = inboxservice.CategoryBackupRemoteNotAvailable
-	case errors.Is(err, errRemoteQuotaExceeded):
+	case errors.Is(err, ErrRemoteQuotaExceeded):
 		title, body = remoteQuotaMessage(err)
 		category = inboxservice.CategoryBackupRemoteQuotaExceeded
-	case errors.Is(err, errRemoteUnlinked):
+	case errors.Is(err, ErrRemoteUnlinked):
 		title = "Remote backup needs relinking"
 		body = "Remote backup could not run because this device is not linked. " +
 			"Relink your online account to resume remote backups."
@@ -2110,7 +2122,7 @@ func (m *Manager) updateRemoteDeviceAvailability(
 	seq := deviceCheckSeq.Add(1)
 	me, err = client.deviceMe(ctx)
 	if err != nil {
-		if !errors.Is(err, errRemoteUnlinked) {
+		if !errors.Is(err, ErrRemoteUnlinked) {
 			m.setRemoteAvailability(client, seq, RemoteAvailabilityUnknown, time.Now().UTC(), nil)
 		}
 		return RemoteAvailabilityUnknown, nil, err
@@ -2444,15 +2456,15 @@ type remoteQuotaError struct {
 func (e *remoteQuotaError) Error() string {
 	return fmt.Sprintf(
 		"%s: needs %s, %s free of %s",
-		errRemoteQuotaExceeded.Error(),
+		ErrRemoteQuotaExceeded.Error(),
 		formatBackupBytes(e.Required), formatBackupBytes(e.remaining()), formatBackupBytes(e.Quota),
 	)
 }
 
-// Is keeps errors.Is(err, errRemoteQuotaExceeded) true for every caller that
+// Is keeps errors.Is(err, ErrRemoteQuotaExceeded) true for every caller that
 // only needs to know the run hit the quota.
 func (*remoteQuotaError) Is(target error) bool {
-	return errors.Is(target, errRemoteQuotaExceeded)
+	return errors.Is(target, ErrRemoteQuotaExceeded)
 }
 
 func (e *remoteQuotaError) remaining() int64 {
@@ -2775,9 +2787,9 @@ func (c *remoteClient) uploadMissing(
 	return c.uploadPackPlan(ctx, &plan, pauser)
 }
 
-func (*remoteRateLimitedError) Error() string { return errRemoteRateLimited.Error() }
+func (*remoteRateLimitedError) Error() string { return ErrRemoteRateLimited.Error() }
 
-func (*remoteRateLimitedError) Is(target error) bool { return errors.Is(errRemoteRateLimited, target) }
+func (*remoteRateLimitedError) Is(target error) bool { return errors.Is(ErrRemoteRateLimited, target) }
 
 var defaultRateLimitWaits = rateLimitWaits{
 	minWait:     remoteRateLimitMinWait,
@@ -2980,9 +2992,9 @@ func remoteStatusError(resp *http.Response) error {
 	}
 	switch apiErr.Error.Code {
 	case "not_available":
-		result.sentinel = errRemoteNotAvailable
+		result.sentinel = ErrRemoteNotAvailable
 	case "quota_exceeded":
-		result.sentinel = errRemoteQuotaExceeded
+		result.sentinel = ErrRemoteQuotaExceeded
 	case "payload_too_large":
 		result.sentinel = errRemotePayloadTooLarge
 	case "missing_objects":
@@ -2993,7 +3005,7 @@ func remoteStatusError(resp *http.Response) error {
 		result.sentinel = errRemoteIntegrityRetry
 	}
 	if result.sentinel == nil && resp.StatusCode == http.StatusUnauthorized {
-		result.sentinel = errRemoteUnlinked
+		result.sentinel = ErrRemoteUnlinked
 	}
 	if result.Message == "" {
 		result.Message = strings.TrimSpace(string(body))

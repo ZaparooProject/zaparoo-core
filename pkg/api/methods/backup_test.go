@@ -574,6 +574,19 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 			contains: "backup not found",
 			category: models.ErrorCategoryNotFound,
 		},
+		{
+			err:      fmt.Errorf("%w: schema 9 > supported 4", backupsvc.ErrRemoteNewerSchema),
+			contains: "backup requires a newer Core version",
+			category: models.ErrorCategoryUnsupported,
+		},
+		{
+			err:      backupsvc.ErrRemoteNotAvailable,
+			contains: "not available for this account",
+			category: models.ErrorCategoryUnavailable,
+		},
+		{err: backupsvc.ErrRemoteUnlinked, contains: "unlinked", category: models.ErrorCategoryUnavailable},
+		{err: backupsvc.ErrRemoteQuotaExceeded, contains: "quota exceeded", category: models.ErrorCategoryTooLarge},
+		{err: backupsvc.ErrRemoteRateLimited, contains: "rate limited", category: models.ErrorCategoryBusy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.contains, func(t *testing.T) {

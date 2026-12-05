@@ -46,6 +46,9 @@ import (
 type CommandError struct {
 	Err  error
 	Name string
+	// Logged is set when the command runner already logged Err at the level
+	// it deserves, so the run's own failure log must not report it again.
+	Logged bool
 }
 
 func (e *CommandError) Error() string {

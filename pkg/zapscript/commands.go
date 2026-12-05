@@ -151,6 +151,11 @@ func IsExpectedRunError(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A repair error tells the user what to install, such as a missing
+	// MiSTer core or emulator, so it is the device's setup and not a bug.
+	if _, ok := errors.AsType[*platforms.LaunchRepairError](err); ok {
+		return true
+	}
 	for _, target := range expectedRunErrors {
 		if errors.Is(err, target) {
 			return true
@@ -742,6 +747,76 @@ func RunCommand(
 	opts *RunCommandOptions,
 	exprEnv *zapscript.ArgExprEnv,
 ) (platforms.CmdResult, error) {
+	logCmd := commandLogText(cmd)
+	res, err := executeCommand(
+		serviceCtx, pl, cfg, plsc, token, cmd, totalCmds, currentIndex, db, opts, exprEnv, &logCmd,
+	)
+	if err != nil {
+		logCommandError(err, logCmd)
+	}
+	return res, err
+}
+
+// commandLogText is how a command appears in the log: its name alone when
+// its arguments may hold secrets.
+func commandLogText(cmd zapscript.Command) string { //nolint:gocritic // value matches the runner's command type
+	if isSensitiveCommand(cmd.Name) {
+		return cmd.Name
+	}
+	return cmd.String()
+}
+
+// logCommandError logs a failed command once, at the level its cause
+// deserves. Every failure of RunCommand passes through here, so callers that
+// learn of the failure from a *runfailure.CommandError marked Logged must not
+// report it at Error again.
+func logCommandError(err error, logCmd string) {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
+	case errors.Is(err, ErrDelaySuperseded):
+		// Reported once, at info, by the script runner it ends.
+	case IsExpectedRunError(err), IsLoggedRunError(err):
+		log.Warn().Err(err).Msgf("error running command: %s", logCmd)
+	default:
+		log.Error().Err(err).Msgf("error running command: %s", logCmd)
+	}
+}
+
+// loggedRunError marks a command failure RunCommand has already logged, so a
+// caller that returns it on does not report the same failure again.
+type loggedRunError struct {
+	err error
+}
+
+func (e *loggedRunError) Error() string { return e.err.Error() }
+
+func (e *loggedRunError) Unwrap() error { return e.err }
+
+// IsLoggedRunError reports whether err carries a command failure RunCommand
+// has already logged.
+func IsLoggedRunError(err error) bool {
+	_, ok := errors.AsType[*loggedRunError](err)
+	return ok
+}
+
+// executeCommand is RunCommand without the failure log. logCmd starts as the
+// command as given and is replaced by the command that actually ran once a
+// zap link has resolved to it.
+func executeCommand(
+	serviceCtx context.Context,
+	pl platforms.Platform,
+	cfg *config.Instance,
+	plsc playlists.PlaylistController,
+	token tokens.Token, //nolint:gocritic // single-use parameter in command handler
+	cmd zapscript.Command,
+	totalCmds int,
+	currentIndex int,
+	db *database.Database,
+	opts *RunCommandOptions,
+	exprEnv *zapscript.ArgExprEnv,
+	logCmd *string,
+) (platforms.CmdResult, error) {
 	if opts == nil {
 		opts = &RunCommandOptions{}
 	}
@@ -967,12 +1042,8 @@ func RunCommand(
 		env.LauncherCtx = opts.LauncherManager.GetContext()
 	}
 
-	logCmd := cmd.String()
-	if isSensitiveCommand(cmd.Name) {
-		logCmd = cmd.Name
-	}
-
-	log.Info().Msgf("running command: %s", logCmd)
+	*logCmd = commandLogText(cmd)
+	log.Info().Msgf("running command: %s", *logCmd)
 	res, err := cmdFn(pl, env)
 	if playlistFile, ok := errors.AsType[*playlistFileLaunchError](err); ok {
 		// The playlist's first item launches from the playlist queue and
@@ -989,16 +1060,6 @@ func RunCommand(
 		err = nil
 	}
 	if err != nil {
-		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
-		case errors.Is(err, ErrDelaySuperseded):
-			// Reported once, at info, by the script runner it ends.
-		case IsExpectedRunError(err):
-			log.Warn().Err(err).Msgf("error running command: %s", logCmd)
-		default:
-			log.Error().Err(err).Msgf("error running command: %s", logCmd)
-		}
 		return platforms.CmdResult{}, err
 	}
 

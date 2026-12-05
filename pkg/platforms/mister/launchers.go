@@ -26,7 +26,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker/activegame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
 )
 
@@ -256,7 +255,6 @@ func launchWithOptions(
 		if filepath.Ext(strings.ToLower(path)) == ".mgl" {
 			err := mgls.LaunchBasicFile(path)
 			if err != nil {
-				logMGLLaunchError(err)
 				return nil, fmt.Errorf("failed to launch generic file: %w", err)
 			}
 			err = activegame.SetActiveGame(path)
@@ -793,22 +791,11 @@ func launchAltCoreWithDefinition(
 	}
 }
 
-func logMGLLaunchError(err error) {
-	// A missing file, or one MiSTer cannot load from where it is, is the
-	// user's media rather than a launcher fault.
-	if zapscript.IsExpectedRunError(err) {
-		log.Warn().Err(err).Msg("error launching mgl")
-	} else {
-		log.Error().Err(err).Msg("error launching mgl")
-	}
-}
-
 func launchDOS() func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
 	return func(cfg *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
 		if filepath.Ext(strings.ToLower(path)) == ".mgl" {
 			err := mgls.LaunchBasicFile(path)
 			if err != nil {
-				logMGLLaunchError(err)
 				return nil, fmt.Errorf("failed to launch generic file: %w", err)
 			}
 			err = activegame.SetActiveGame(path)
