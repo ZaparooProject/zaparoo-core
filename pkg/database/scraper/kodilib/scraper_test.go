@@ -448,7 +448,8 @@ func TestScrapeMovie(t *testing.T) {
 	assert.Equal(t, []string{"4k"}, mediaTags(w, tags.TagTypeResolution))
 	assert.Equal(t, []string{"dolbyvision"}, mediaTags(w, tags.TagTypeHDR))
 	assert.Equal(t, []string{"7-1", "5-1"}, mediaTags(w, tags.TagTypeAudioChannels))
-	assert.Equal(t, []string{"en", "de"}, mediaTags(w, tags.TagTypeLang))
+	assert.Equal(t, []string{"en", "de"}, mediaTags(w, tags.TagTypeAudioLang))
+	assert.Empty(t, mediaTags(w, tags.TagTypeLang), "a sound track's language is not the title's language")
 	assert.Equal(t, []string{"en", "fr"}, mediaTags(w, tags.TagTypeSubtitle))
 
 	poster := propText(w.MediaProps, tags.TagPropertyImagePoster)

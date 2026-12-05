@@ -413,7 +413,7 @@ func (b *writeBuilder) streams(s *kodi.StreamDetails) {
 			// TODO: channel counts with no common layout (3, 4, 5, 10+) are dropped.
 			b.note(tags.TagTypeAudioChannels, strconv.Itoa(a.Channels))
 		}
-		b.language(tags.TagTypeLang, a.Language)
+		b.language(tags.TagTypeAudioLang, a.Language)
 	}
 	for _, sub := range s.Subtitle {
 		b.language(tags.TagTypeSubtitle, sub.Language)

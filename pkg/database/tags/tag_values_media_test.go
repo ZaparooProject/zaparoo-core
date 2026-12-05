@@ -166,6 +166,7 @@ func TestLookupLanguageCode(t *testing.T) {
 		assert.True(t, ok, raw)
 		assert.Equal(t, want, got, raw)
 		assert.True(t, IsCanonicalValue(TagTypeSubtitle, got), raw)
+		assert.True(t, IsCanonicalValue(TagTypeAudioLang, got), raw)
 	}
 	for _, raw := range []string{"und", "zxx", ""} {
 		_, ok := LookupLanguageCode(raw)

@@ -157,6 +157,7 @@ var TagRules = map[TagType]TagRule{
 	TagTypeResolution:    {Kind: KindClosed},
 	TagTypeHDR:           {Kind: KindClosed},
 	TagTypeAudioChannels: {Kind: KindClosed},
+	TagTypeAudioLang:     {Kind: KindClosed},
 	TagTypeSubtitle:      {Kind: KindClosed},
 
 	TagTypeYear:         {Kind: KindFormat, Format: isYear, AlsoListed: true},

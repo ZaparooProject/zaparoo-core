@@ -65,6 +65,7 @@ func TestIsScannerOwnedType(t *testing.T) {
 		{tagType: TagTypeResolution, owned: false},
 		{tagType: TagTypeHDR, owned: false},
 		{tagType: TagTypeAudioChannels, owned: false},
+		{tagType: TagTypeAudioLang, owned: false},
 		{tagType: TagTypeSubtitle, owned: false},
 		{tagType: ScraperType("igdb"), owned: false},
 		{tagType: ScraperRunType("igdb"), owned: false},

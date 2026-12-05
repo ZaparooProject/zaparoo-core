@@ -139,9 +139,9 @@ func TestStreamsDropUnknownValues(t *testing.T) {
 	assert.Equal(t, []string{"1080p"}, mediaTags(b.write, tags.TagTypeResolution), "the first picture only")
 	assert.Empty(t, mediaTags(b.write, tags.TagTypeHDR))
 	assert.Equal(t, []string{"2-0"}, mediaTags(b.write, tags.TagTypeAudioChannels), "one value per layout")
-	assert.Empty(t, mediaTags(b.write, tags.TagTypeLang))
+	assert.Empty(t, mediaTags(b.write, tags.TagTypeAudioLang))
 	assert.Equal(t, 1, unmapped.Count(tags.TagTypeHDR))
-	assert.Equal(t, 1, unmapped.Count(tags.TagTypeLang), "und is not a language to report")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioLang), "und is not a language to report")
 }
 
 func TestEpisodeWithoutShow(t *testing.T) {

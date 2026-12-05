@@ -182,6 +182,7 @@ const (
 	TagTypeResolution    TagType = "resolution"    // Video resolution class of a file (1080p, 4k)
 	TagTypeHDR           TagType = "hdr"           // HDR format of a file's video (hdr10, dolbyvision)
 	TagTypeAudioChannels TagType = "audiochannels" // Channel layout of a file's audio tracks (5-1)
+	TagTypeAudioLang     TagType = "audiolang"     // Language of a file's audio tracks, as lang values
 	TagTypeSubtitle      TagType = "subtitle"      // Subtitle language of a file, as lang values
 	TagTypeUser          TagType = "user"
 )
@@ -1424,8 +1425,9 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	TagTypeResolution:    resolutionValues,
 	TagTypeHDR:           hdrValues,
 	TagTypeAudioChannels: audioChannelValues,
-	// Subtitle languages share lang's values.
-	TagTypeSubtitle: langValues,
+	// Audio track and subtitle languages share lang's values.
+	TagTypeAudioLang: langValues,
+	TagTypeSubtitle:  langValues,
 
 	// Types with a format rule and no list. Listed so seeding creates them.
 	TagTypeRating:       {},

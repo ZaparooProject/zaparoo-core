@@ -113,7 +113,7 @@ func IsScannerOwnedType(t TagType) bool {
 		TagTypeFilmGenre, TagTypeMusicGenre, TagTypeMusicStyle, TagTypeMusicTheme,
 		TagTypeMusicMood, TagTypeDirector, TagTypeWriter, TagTypeCast, TagTypeArtist,
 		TagTypeAlbumArtist, TagTypeAlbum, TagTypeCountry, TagTypeResolution, TagTypeHDR,
-		TagTypeAudioChannels, TagTypeSubtitle:
+		TagTypeAudioChannels, TagTypeAudioLang, TagTypeSubtitle:
 		return false
 	default:
 	}
