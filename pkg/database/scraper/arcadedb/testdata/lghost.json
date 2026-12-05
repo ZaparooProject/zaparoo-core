@@ -1,0 +1,41 @@
+{
+  "release": 6,
+  "result": [
+    {
+      "index": 1,
+      "url": "https://adb.arcadeitalia.net/?mame=lghost",
+      "game_name": "lghost",
+      "title": "Laser Ghost (World) (FD1094 317-0166)",
+      "cloneof": "",
+      "manufacturer": "Sega",
+      "url_image_ingame": "https://adb.arcadeitalia.net/media/mame/machines/lghost/ingame",
+      "url_image_title": "https://adb.arcadeitalia.net/media/mame/machines/lghost/title",
+      "url_image_marquee": "https://adb.arcadeitalia.net/media/mame/machines/lghost/marquee",
+      "url_image_cabinet": "https://adb.arcadeitalia.net/media/mame/machines/lghost/cabinet",
+      "url_image_flyer": "https://adb.arcadeitalia.net/media/mame/machines/lghost/flyer",
+      "url_icon": "https://adb.arcadeitalia.net/media/mame/machines/lghost/icon",
+      "genre": "Shooter / Gun",
+      "players": 3,
+      "year": "1990",
+      "status": "GOOD",
+      "history": "Arcade Video game published 40 years ago:\r\n\r\nLaser Ghost (World) (FD1094 317-0166) test history.\r\nSecond line.\r\n",
+      "history_copyright_long": "Information provided by\nArcade History\nhttp://www.arcade-history.com\n(C) Copyright Alexis Bousiges",
+      "history_copyright_short": "(C) arcade-history.com",
+      "youtube_video_id": "ayig0rhhvKM",
+      "url_video_shortplay": "https://adb.arcadeitalia.net/media/mame/machines/lghost/video",
+      "url_video_shortplay_hd": "https://adb.arcadeitalia.net/media/mame/machines/lghost/video-hd",
+      "emulator_id": 1034,
+      "emulator_name": "Mame 0.289 (jul-31 2026)",
+      "languages": "English",
+      "rate": 0,
+      "short_title": "Laser Ghost",
+      "nplayers": "3P sim",
+      "input_controls": "lightgun",
+      "input_buttons": 2,
+      "buttons_colors": "P1_COIN:Red:;P1_START:Red:;P1_BUTTON1:Red:Laser Gun;P1_BUTTON2:Red:Special Weapon;P1_STICK:White:;P2_COIN:Red:;P2_START:Red:;P2_BUTTON1:Red:;P2_BUTTON2:Red:;P2_STICK:White:;P3_COIN:Red:;P3_START:Red:;P3_BUTTON1:Red:;P3_BUTTON2:Red:;P3_STICK:White:;P1_LIGHTGUN_X::Aim Left;P1_LIGHTGUN_X_EXT::Aim Right;P1_LIGHTGUN_Y::Aim Up;P1_LIGHTGUN_Y_EXT::Aim Down",
+      "serie": "",
+      "screen_orientation": "Horizontal",
+      "screen_resolution": "320x224px @57.23Hz"
+    }
+  ]
+}

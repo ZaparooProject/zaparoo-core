@@ -228,10 +228,8 @@ func TestScraperMedia_HasheousOverride(t *testing.T) {
 	))
 	assert.Equal(t, []string{"fanart", "wheel"}, cfg.ScraperMedia("hasheous"))
 	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("screenscraper"), "an override is per scraper")
-	assert.Equal(t, []string{"fanart", "wheel"}, cfg.ScraperHasheousMediaSetting())
 
 	cfg.SetScraperHasheousMedia(nil)
-	assert.Nil(t, cfg.ScraperHasheousMediaSetting())
 	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("hasheous"))
 }
 
@@ -332,18 +330,18 @@ func TestScraperMediaSettings_SetSaveLoad(t *testing.T) {
 	cfg.SetScraperScreenScraperBaseURL("http://127.0.0.1:9000/api2")
 	cfg.SetScraperHasheousMedia([]string{"fanart"})
 	cfg.SetScraperHasheousBaseURL("http://127.0.0.1:9001")
+	cfg.SetScraperArcadeDBBaseURL("http://127.0.0.1:9002")
 	require.NoError(t, cfg.Save())
 
 	reloaded, err := NewConfig(configDir, BaseDefaults)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"boxart", "manual"}, reloaded.ScraperMedia("other"))
 	assert.Equal(t, []string{}, reloaded.ScraperMedia("screenscraper"), "an empty override survives a save")
-	assert.Equal(t, []string{}, reloaded.ScraperScreenScraperMediaSetting())
 	assert.Equal(t, 800, reloaded.ScraperMaxImageSize())
 	assert.Equal(t, "http://127.0.0.1:9000/api2", reloaded.ScraperScreenScraperBaseURL())
 	assert.Equal(t, []string{"fanart"}, reloaded.ScraperMedia("hasheous"))
 	assert.Equal(t, "http://127.0.0.1:9001", reloaded.ScraperHasheousBaseURL())
-	assert.Equal(t, "http://127.0.0.1:9001", reloaded.ScraperHasheousBaseURLSetting())
+	assert.Equal(t, "http://127.0.0.1:9002", reloaded.ScraperArcadeDBBaseURL())
 
 	reloaded.SetScraperMedia(nil)
 	reloaded.SetScraperScreenScraperMedia(nil)
@@ -370,4 +368,51 @@ func TestScraperConfig_ExistingInstallUnchanged(t *testing.T) {
 	assert.Equal(t, DefaultScreenScraperBaseURL, cfg.ScraperScreenScraperBaseURL())
 	assert.Equal(t, DefaultHasheousBaseURL, cfg.ScraperHasheousBaseURL())
 	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("hasheous"))
+}
+
+func TestScraperArcadeDBBaseURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{name: "unset", want: DefaultArcadeDBBaseURL},
+		{
+			name: "mirror", want: "http://127.0.0.1:8080",
+			toml: "[scraper.arcadedb]\nbase_url = \"http://127.0.0.1:8080/\"\n",
+		},
+		{
+			name: "query", want: DefaultArcadeDBBaseURL,
+			toml: "[scraper.arcadedb]\nbase_url = \"https://example.test/?key=x\"\n",
+		},
+		{
+			name: "not http", want: DefaultArcadeDBBaseURL,
+			toml: "[scraper.arcadedb]\nbase_url = \"file:///tmp\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.want, cfg.ScraperArcadeDBBaseURL())
+		})
+	}
+	assert.Equal(t, DefaultArcadeDBBaseURL, (*Instance)(nil).ScraperArcadeDBBaseURL())
+}
+
+func TestScraperMedia_ArcadeDBOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.arcadedb]\nmedia = [\"flyer\", \"cabinet\", \"marquee\"]\n",
+	))
+	assert.Equal(t, []string{"flyer", "cabinet", "marquee"}, cfg.ScraperMedia("arcadedb"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("hasheous"), "an override is per scraper")
+
+	cfg.SetScraperArcadeDBMedia(nil)
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("arcadedb"))
 }

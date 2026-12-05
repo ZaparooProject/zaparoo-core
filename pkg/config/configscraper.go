@@ -36,6 +36,7 @@ type Scraper struct {
 	GamelistXML        ScraperGamelistXML        `toml:"gamelist_xml,omitempty"`
 	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
 	Hasheous           ScraperHasheous           `toml:"hasheous,omitempty"`
+	ArcadeDB           ScraperArcadeDB           `toml:"arcadedb,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -55,6 +56,14 @@ type ScraperHasheous struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the server address, such as a self-hosted instance.
+	BaseURL string `toml:"base_url,omitempty"`
+}
+
+// ScraperArcadeDB is [scraper.arcadedb].
+type ScraperArcadeDB struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the server address, such as a test server.
 	BaseURL string `toml:"base_url,omitempty"`
 }
 
@@ -144,13 +153,6 @@ func (c *Instance) ScraperScreenScraperBaseURL() string {
 	return scraperBaseURL(raw, DefaultScreenScraperBaseURL, "scraper.screenscraper")
 }
 
-// ScraperScreenScraperBaseURLSetting is base_url as written, "" when unset.
-func (c *Instance) ScraperScreenScraperBaseURLSetting() string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.vals.Scraper.ScreenScraper.BaseURL
-}
-
 // SetScraperScreenScraperBaseURL sets base_url; "" restores the default.
 func (c *Instance) SetScraperScreenScraperBaseURL(baseURL string) {
 	c.mu.Lock()
@@ -173,18 +175,33 @@ func (c *Instance) ScraperHasheousBaseURL() string {
 	return scraperBaseURL(raw, DefaultHasheousBaseURL, "scraper.hasheous")
 }
 
-// ScraperHasheousBaseURLSetting is base_url as written, "" when unset.
-func (c *Instance) ScraperHasheousBaseURLSetting() string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.vals.Scraper.Hasheous.BaseURL
-}
-
 // SetScraperHasheousBaseURL sets base_url; "" restores the default.
 func (c *Instance) SetScraperHasheousBaseURL(baseURL string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.vals.Scraper.Hasheous.BaseURL = baseURL
+}
+
+// DefaultArcadeDBBaseURL is the public Arcade Database server.
+const DefaultArcadeDBBaseURL = "https://adb.arcadeitalia.net"
+
+// ScraperArcadeDBBaseURL is [scraper.arcadedb] base_url, or the public
+// server when unset or invalid.
+func (c *Instance) ScraperArcadeDBBaseURL() string {
+	if c == nil {
+		return DefaultArcadeDBBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.ArcadeDB.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultArcadeDBBaseURL, "scraper.arcadedb")
+}
+
+// SetScraperArcadeDBBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperArcadeDBBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.ArcadeDB.BaseURL = baseURL
 }
 
 // Media kinds a downloading scraper can fetch.
@@ -204,6 +221,8 @@ const (
 	ScraperMediaMix        = "mix"
 	ScraperMediaVideo      = "video"
 	ScraperMediaManual     = "manual"
+	ScraperMediaFlyer      = "flyer"
+	ScraperMediaCabinet    = "cabinet"
 )
 
 // ScraperMediaKinds is every valid [scraper] media value.
@@ -211,7 +230,7 @@ var ScraperMediaKinds = []string{
 	ScraperMediaBoxart, ScraperMediaBoxart3D, ScraperMediaBoxartBack, ScraperMediaBoxartSide,
 	ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel, ScraperMediaMarquee,
 	ScraperMediaFanart, ScraperMediaMap, ScraperMediaPhysical, ScraperMediaBezel,
-	ScraperMediaMix, ScraperMediaVideo, ScraperMediaManual,
+	ScraperMediaMix, ScraperMediaVideo, ScraperMediaManual, ScraperMediaFlyer, ScraperMediaCabinet,
 }
 
 // DefaultScraperMedia is what downloading scrapers fetch when [scraper]
@@ -268,6 +287,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.ScreenScraper.Media
 	case "hasheous":
 		return c.vals.Scraper.Hasheous.Media
+	case "arcadedb":
+		return c.vals.Scraper.ArcadeDB.Media
 	default:
 		return nil
 	}
@@ -310,17 +331,6 @@ func (c *Instance) SetScraperMedia(kinds []string) {
 	c.vals.Scraper.Media = &v
 }
 
-// ScraperScreenScraperMediaSetting returns [scraper.screenscraper] media as
-// written, nil when unset.
-func (c *Instance) ScraperScreenScraperMediaSetting() []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.vals.Scraper.ScreenScraper.Media == nil {
-		return nil
-	}
-	return slices.Clone(*c.vals.Scraper.ScreenScraper.Media)
-}
-
 // SetScraperScreenScraperMedia sets [scraper.screenscraper] media; nil
 // removes the override.
 func (c *Instance) SetScraperScreenScraperMedia(kinds []string) {
@@ -334,17 +344,6 @@ func (c *Instance) SetScraperScreenScraperMedia(kinds []string) {
 	c.vals.Scraper.ScreenScraper.Media = &v
 }
 
-// ScraperHasheousMediaSetting returns [scraper.hasheous] media as written,
-// nil when unset.
-func (c *Instance) ScraperHasheousMediaSetting() []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.vals.Scraper.Hasheous.Media == nil {
-		return nil
-	}
-	return slices.Clone(*c.vals.Scraper.Hasheous.Media)
-}
-
 // SetScraperHasheousMedia sets [scraper.hasheous] media; nil removes the
 // override.
 func (c *Instance) SetScraperHasheousMedia(kinds []string) {
@@ -356,6 +355,19 @@ func (c *Instance) SetScraperHasheousMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.Hasheous.Media = &v
+}
+
+// SetScraperArcadeDBMedia sets [scraper.arcadedb] media; nil removes the
+// override.
+func (c *Instance) SetScraperArcadeDBMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.ArcadeDB.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.ArcadeDB.Media = &v
 }
 
 // ScraperMaxImageSize is [scraper] max_image_size, or the default when unset

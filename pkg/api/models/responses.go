@@ -286,26 +286,14 @@ type BrowseIndexResults struct {
 type SettingsResponse struct {
 	// AdminSettings is set for a local or admin client only.
 	*AdminSettings
-	BackupRemoteEnabled    *bool   `json:"backupRemoteEnabled,omitempty"`
-	BackupRemoteAutoBackup *bool   `json:"backupRemoteAutoBackup,omitempty"`
-	PlaytimeSyncEnabled    *bool   `json:"playtimeSyncEnabled,omitempty"`
-	LibrarySyncEnabled     *bool   `json:"librarySyncEnabled,omitempty"`
-	RemoteControlEnabled   *bool   `json:"remoteControlEnabled,omitempty"`
-	BackupRemoteSchedule   *string `json:"backupRemoteSchedule,omitempty"`
-	OnlineBaseURL          *string `json:"onlineBaseUrl,omitempty"`
-	MediaImageDir          *string `json:"mediaImageDir,omitempty"`
-	// ScreenScraperBaseURL is the configured API address; local or admin
-	// clients only.
-	ScreenScraperBaseURL *string `json:"screenScraperBaseUrl,omitempty"`
-	// ScreenScraperMedia is the ScreenScraper media override, omitted when
-	// it follows scraperMedia.
-	ScreenScraperMedia *[]string `json:"screenScraperMedia,omitempty"`
-	// HasheousBaseURL is the configured server address; local or admin
-	// clients only.
-	HasheousBaseURL *string `json:"hasheousBaseUrl,omitempty"`
-	// HasheousMedia is the Hasheous media override, omitted when it follows
-	// scraperMedia.
-	HasheousMedia           *[]string          `json:"hasheousMedia,omitempty"`
+	BackupRemoteEnabled     *bool              `json:"backupRemoteEnabled,omitempty"`
+	BackupRemoteAutoBackup  *bool              `json:"backupRemoteAutoBackup,omitempty"`
+	PlaytimeSyncEnabled     *bool              `json:"playtimeSyncEnabled,omitempty"`
+	LibrarySyncEnabled      *bool              `json:"librarySyncEnabled,omitempty"`
+	RemoteControlEnabled    *bool              `json:"remoteControlEnabled,omitempty"`
+	BackupRemoteSchedule    *string            `json:"backupRemoteSchedule,omitempty"`
+	OnlineBaseURL           *string            `json:"onlineBaseUrl,omitempty"`
+	MediaImageDir           *string            `json:"mediaImageDir,omitempty"`
 	UpdateChannel           string             `json:"updateChannel"`
 	AudioMidiSoundFont      string             `json:"audioMidiSoundFont"`
 	ReadersScanMode         string             `json:"readersScanMode"`
