@@ -183,7 +183,7 @@ func TestHandleMediaMetaUpdate_RejectsInvalidFields(t *testing.T) {
 		"unknown genre":                 `{"tags": {"genre": ["not-a-real-genre"]}}`,
 		"two years":                     `{"tags": {"year": ["1990", "1991"]}}`,
 		"uneditable tag type":           `{"tags": {"region": ["us"]}}`,
-		"unknown image kind":            `{"images": {"poster": null}}`,
+		"unknown image kind":            `{"images": {"cover": null}}`,
 		"relative image path":           `{"images": {"boxart": {"kind": "file", "path": "cover.png"}}}`,
 		"upload without an id":          `{"images": {"boxart": {"kind": "upload"}}}`,
 		"unknown field":                 `{"rating": "5"}`,

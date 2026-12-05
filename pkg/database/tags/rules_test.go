@@ -96,11 +96,12 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 	}
 }
 
-// TestFreeTextTypesAreOnlyCompanyNames is a tripwire. Tags are meant to be
-// stable, so free text is limited to company names, which cannot be listed.
-// If this fails because a type was added, that is a design change: agree it,
-// then update this test and the "Tag rules" section of docs/scraper.md.
-func TestFreeTextTypesAreOnlyCompanyNames(t *testing.T) {
+// TestFreeTextTypesAreOnlyNames is a tripwire. Tags are meant to be stable,
+// so free text is limited to names that cannot be listed: companies, people,
+// artists, albums and music styles. If this fails because a type was added,
+// that is a design change: agree it, then update this test, FreeTextTypes
+// and the "Tag rules" section of docs/scraper.md.
+func TestFreeTextTypesAreOnlyNames(t *testing.T) {
 	t.Parallel()
 	var free []string
 	for tagType, rule := range TagRules {
@@ -109,7 +110,17 @@ func TestFreeTextTypesAreOnlyCompanyNames(t *testing.T) {
 		}
 	}
 	sort.Strings(free)
-	assert.Equal(t, []string{"credit", "developer", "publisher"}, free)
+	assert.Equal(t, []string{
+		"album", "albumartist", "artist", "cast", "credit", "developer", "director",
+		"musicstyle", "publisher", "writer",
+	}, free)
+
+	listed := make([]string, 0, len(FreeTextTypes()))
+	for _, tagType := range FreeTextTypes() {
+		listed = append(listed, string(tagType))
+	}
+	sort.Strings(listed)
+	assert.Equal(t, free, listed, "FreeTextTypes must list every free-text type")
 }
 
 // TestClosedTypesListTheirValues keeps a closed type from being declared with
@@ -261,6 +272,26 @@ func FuzzNormalizeCompanyNameIsAccepted(f *testing.F) {
 		}
 		if err := ValidateTagValue(TagTypeDeveloper, value); err != nil {
 			t.Fatalf("NormalizeCompanyName(%q) = %q, refused: %v", raw, value, err)
+		}
+	})
+}
+
+// FuzzNormalizePersonNameIsAccepted checks that the people and artist
+// normaliser only ever produces values the free-text types accept.
+func FuzzNormalizePersonNameIsAccepted(f *testing.F) {
+	for _, seed := range []string{
+		"The Who", "Beyoncé", "AC/DC", "Guns N' Roses", "坂本龍一", "Sigur Rós", //nolint:gosmopolitan // CJK name
+		"  ", "Earth, Wind & Fire", "Ｆｕｌｌｗｉｄｔｈ", "R&B",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		value := string(NormalizePersonName(raw))
+		if value == "" {
+			return
+		}
+		if err := ValidateTagValue(TagTypeCast, value); err != nil {
+			t.Fatalf("NormalizePersonName(%q) = %q, refused: %v", raw, value, err)
 		}
 	})
 }

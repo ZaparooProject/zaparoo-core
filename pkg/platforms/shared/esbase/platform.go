@@ -21,6 +21,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/kodilib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
@@ -1287,6 +1288,7 @@ func (p *Platform) ManagedByPackageManager() bool {
 
 func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	kodiServer := kodilib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -1301,5 +1303,6 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		mameData.ID:   mameData,
 		arcadeDB.ID:   arcadeDB,
 		rommServer.ID: rommServer,
+		kodiServer.ID: kodiServer,
 	}
 }

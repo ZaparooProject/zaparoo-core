@@ -2159,6 +2159,12 @@ const (
 	TagPropertyImagePhysical    TagValue = "image-physical"    // Cartridge, disc or tape label art (filesystem path)
 	TagPropertyImageFlyer       TagValue = "image-flyer"       // Promotional flyer (filesystem path)
 	TagPropertyImageCabinet     TagValue = "image-cabinet"     // Arcade cabinet photo or artwork (filesystem path)
+	TagPropertyImagePoster      TagValue = "image-poster"      // Film, show or season poster (filesystem path)
+	TagPropertyImageBanner      TagValue = "image-banner"      // Wide banner (filesystem path)
+	TagPropertyImageClearart    TagValue = "image-clearart"    // Transparent character art (filesystem path)
+	TagPropertyTagline          TagValue = "tagline"           // One-line tagline of a film or show
+	TagPropertyRuntime          TagValue = "runtime"           // Running time in whole minutes
+	TagPropertyCast             TagValue = "cast"              // Full billed cast, one name per line
 	// File hashes, lowercase hex, computed during a scrape that matches by
 	// hash. TagPropertyHashStat records the file size and modification time
 	// they were computed for ("size:unixnano"), so an unchanged file is not
@@ -2190,6 +2196,10 @@ const (
 	TagPropertyGOGID                TagValue = "gog-id"                // GOG product ID
 	TagPropertyEpicID               TagValue = "epic-id"               // Epic Games Store ID
 	TagPropertyWikipedia            TagValue = "wikipedia"             // Wikipedia article URL
+	TagPropertyTMDBID               TagValue = "tmdb-id"               // TMDB film or show ID
+	TagPropertyIMDBID               TagValue = "imdb-id"               // IMDb title ID (tt...)
+	TagPropertyTVDBID               TagValue = "tvdb-id"               // TheTVDB show or episode ID
+	TagPropertyMusicBrainzID        TagValue = "musicbrainz-id"        // MusicBrainz recording, release or artist ID
 )
 
 // Patch labels, the canonical names for the patch families ROM-hack

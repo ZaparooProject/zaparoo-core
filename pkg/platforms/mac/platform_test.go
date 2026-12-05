@@ -139,7 +139,7 @@ func TestScrapersIncludeTheGameCatalog(t *testing.T) {
 	scrapers := (&Platform{}).Scrapers(nil)
 	for _, id := range []string{
 		"gamelist.xml", "media-folder", "libretro-thumbnails", "screenscraper", "hasheous", "gamedatabase",
-		"mame", "arcadedb",
+		"mame", "arcadedb", "kodi",
 	} {
 		require.Contains(t, scrapers, id)
 		assert.NotNil(t, scrapers[id].Scrape)

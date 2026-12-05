@@ -78,7 +78,9 @@ func (p *kioskHostPlatform) setFail(fail bool) {
 // inputPlatform is a platform that reports input when the test says so.
 type inputPlatform struct {
 	*mocks.MockPlatform
-	activity chan struct{}
+	// activity takes one input report each; the channel sent is closed
+	// once the report has been handled.
+	activity chan chan struct{}
 	coverage platforms.InputClass
 }
 
@@ -89,8 +91,9 @@ func (p *inputPlatform) WatchInput(ctx context.Context, _ bool, onActivity func(
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-p.activity:
+		case handled := <-p.activity:
 			onActivity()
+			close(handled)
 		}
 	}
 }
@@ -282,7 +285,7 @@ func startIdleReset(t *testing.T, coverage platforms.InputClass) *idleHarness {
 	t.Helper()
 	lock, clock := newHostLock(t)
 	pl := &inputPlatform{
-		MockPlatform: mocks.NewMockPlatform(), activity: make(chan struct{}), coverage: coverage,
+		MockPlatform: mocks.NewMockPlatform(), activity: make(chan chan struct{}), coverage: coverage,
 	}
 	h := &idleHarness{lock: lock, clock: clock, pl: pl, stops: make(chan struct{}, 8)}
 	h.media.Store(true)
@@ -319,19 +322,20 @@ func (h *idleHarness) tick(t *testing.T, d time.Duration) {
 	}
 }
 
-// touch reports input and waits until the watcher has taken it.
+// touch reports input and waits until the watcher has recorded it, so the
+// clock cannot move on before the report is timed.
 func (h *idleHarness) touch(t *testing.T) {
 	t.Helper()
+	handled := make(chan struct{})
 	select {
-	case h.pl.activity <- struct{}{}:
+	case h.pl.activity <- handled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("input watch is not running")
 	}
-	// A second report can only be taken once the first has been handled.
 	select {
-	case h.pl.activity <- struct{}{}:
+	case <-handled:
 	case <-time.After(2 * time.Second):
-		t.Fatal("input watch stopped taking input")
+		t.Fatal("input watch did not handle the input")
 	}
 }
 

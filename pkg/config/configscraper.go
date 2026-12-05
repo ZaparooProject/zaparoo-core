@@ -32,6 +32,7 @@ type Scraper struct {
 	// Media lists the image and file kinds downloading scrapers fetch. Nil
 	// means DefaultScraperMedia; an empty list downloads nothing.
 	Media              *[]string                 `toml:"media,omitempty"`
+	Kodi               ScraperKodi               `toml:"kodi,omitempty"`
 	LibretroThumbnails ScraperLibretroThumbnails `toml:"libretro_thumbnails,omitempty"`
 	GamelistXML        ScraperGamelistXML        `toml:"gamelist_xml,omitempty"`
 	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
@@ -65,6 +66,13 @@ type ScraperArcadeDB struct {
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the server address, such as a test server.
 	BaseURL string `toml:"base_url,omitempty"`
+}
+
+// ScraperKodi is [scraper.kodi]. The server address and login come from the
+// Kodi launcher settings, not here.
+type ScraperKodi struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
 }
 
 // DefaultLibretroThumbnailsBaseURL is the libretro thumbnail server RetroArch
@@ -223,6 +231,10 @@ const (
 	ScraperMediaManual     = "manual"
 	ScraperMediaFlyer      = "flyer"
 	ScraperMediaCabinet    = "cabinet"
+	ScraperMediaPoster     = "poster"
+	ScraperMediaBanner     = "banner"
+	ScraperMediaClearart   = "clearart"
+	ScraperMediaThumbnail  = "thumbnail"
 )
 
 // ScraperMediaKinds is every valid [scraper] media value.
@@ -231,12 +243,30 @@ var ScraperMediaKinds = []string{
 	ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel, ScraperMediaMarquee,
 	ScraperMediaFanart, ScraperMediaMap, ScraperMediaPhysical, ScraperMediaBezel,
 	ScraperMediaMix, ScraperMediaVideo, ScraperMediaManual, ScraperMediaFlyer, ScraperMediaCabinet,
+	ScraperMediaPoster, ScraperMediaBanner, ScraperMediaClearart, ScraperMediaThumbnail,
 }
 
 // DefaultScraperMedia is what downloading scrapers fetch when [scraper]
 // media is unset. Video and manuals are large, so they are opt-in.
 var DefaultScraperMedia = []string{
 	ScraperMediaBoxart, ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel,
+}
+
+// DefaultScraperMediaKodi is what the Kodi scraper fetches when neither
+// [scraper.kodi] media nor [scraper] media is set. Films, shows and albums
+// are shown by their poster, backdrop, logo and cover, which the shared
+// default would mostly leave out.
+var DefaultScraperMediaKodi = []string{
+	ScraperMediaPoster, ScraperMediaFanart, ScraperMediaWheel, ScraperMediaThumbnail, ScraperMediaBoxart,
+}
+
+// scraperDefaultMedia is the default for a scraper whose sources differ
+// from games enough to want its own.
+func scraperDefaultMedia(scraperID string) []string {
+	if scraperID == "kodi" {
+		return DefaultScraperMediaKodi
+	}
+	return DefaultScraperMedia
 }
 
 // IsScraperMediaKind reports whether kind is a valid media value.
@@ -254,11 +284,11 @@ const (
 )
 
 // ScraperMedia returns the media kinds scraperID downloads: its own
-// [scraper.<id>] media when set, else [scraper] media, else
-// DefaultScraperMedia. Unknown kinds are dropped. The result is a copy.
+// [scraper.<id>] media when set, else [scraper] media, else the scraper's
+// default (DefaultScraperMedia for most). Unknown kinds are dropped. The result is a copy.
 func (c *Instance) ScraperMedia(scraperID string) []string {
 	if c == nil {
-		return slices.Clone(DefaultScraperMedia)
+		return slices.Clone(scraperDefaultMedia(scraperID))
 	}
 	c.mu.RLock()
 	var raw *[]string
@@ -275,7 +305,7 @@ func (c *Instance) ScraperMedia(scraperID string) []string {
 	}
 	c.mu.RUnlock()
 	if raw == nil {
-		return slices.Clone(DefaultScraperMedia)
+		return slices.Clone(scraperDefaultMedia(scraperID))
 	}
 	return cleanScraperMedia(list, section)
 }
@@ -289,6 +319,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.Hasheous.Media
 	case "arcadedb":
 		return c.vals.Scraper.ArcadeDB.Media
+	case "kodi":
+		return c.vals.Scraper.Kodi.Media
 	default:
 		return nil
 	}
@@ -368,6 +400,18 @@ func (c *Instance) SetScraperArcadeDBMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.ArcadeDB.Media = &v
+}
+
+// SetScraperKodiMedia sets [scraper.kodi] media; nil removes the override.
+func (c *Instance) SetScraperKodiMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.Kodi.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.Kodi.Media = &v
 }
 
 // ScraperMaxImageSize is [scraper] max_image_size, or the default when unset
