@@ -375,7 +375,9 @@ func librarySyncLoop(
 			continue
 		case <-ticker.C:
 		}
-		if !started && !requested {
+		// A deferred pass is retried even before the startup delay ends: it
+		// was asked for by a setting change, and is still owed.
+		if !started && !requested && !deferred {
 			continue
 		}
 		now := time.Now()

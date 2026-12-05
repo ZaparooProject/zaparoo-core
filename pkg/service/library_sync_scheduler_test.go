@@ -160,23 +160,53 @@ func TestLibrarySyncLoop_FailureBacksOffButIdleDoesNot(t *testing.T) {
 }
 
 // TestLibrarySyncLoop_BusyDatabaseIsAskedAgainSoon pins that a pass which
-// stepped aside because the media database was busy is retried at the check
-// interval. Counted as a success, it held the first upload back for the whole
-// recheck, since optimizing, scraping and a busy writer send no notification
-// when they finish.
+// stepped aside because the media database was busy is retried at each check.
+// Counted as a success, it held the upload back for the whole recheck, since
+// optimizing, scraping and a busy writer send no notification when they
+// finish. The pass here is asked for by turning sync on before the startup
+// delay ends, and its retries must not wait for that delay either.
 func TestLibrarySyncLoop_BusyDatabaseIsAskedAgainSoon(t *testing.T) {
 	t.Parallel()
 	for _, busy := range []error{librarysync.ErrNotSettled, mediadb.ErrTransactionActive} {
 		t.Run(busy.Error(), func(t *testing.T) {
 			t.Parallel()
-			runner := &fakeLibrarySyncRunner{}
-			runner.setErr(busy)
-			runTestLibrarySyncLoop(t, runner, testLibrarySyncTimings(time.Millisecond))
+			synctest.Test(t, func(t *testing.T) {
+				runner := &fakeLibrarySyncRunner{}
+				runner.setErr(busy)
+				ctx, cancel := context.WithCancel(context.Background())
+				requests := make(chan struct{}, 1)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					librarySyncLoop(ctx, runner, nil, requests, nil, &librarySyncTimings{
+						check: time.Minute, startup: 24 * time.Hour, recheck: time.Hour,
+						initialBackoff: time.Hour, maxBackoff: time.Hour,
+					})
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
 
-			// The recheck and the failure backoff are an hour, so only the
-			// busy retry can run the later passes.
-			require.Eventually(t, func() bool { return runner.passes.Load() >= 3 }, 2*time.Second, 5*time.Millisecond,
-				"a pass that found the database busy runs again well before the recheck")
+				requests <- struct{}{}
+				synctest.Wait()
+				require.Equal(t, int32(1), runner.passes.Load(), "turning sync on runs a pass")
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(2), runner.passes.Load(), "a busy pass is asked again at the next check")
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(3), runner.passes.Load(), "and at each check while the database stays busy")
+
+				runner.setErr(nil)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(4), runner.passes.Load(), "the upload runs once the database settles")
+				time.Sleep(30 * time.Minute)
+				synctest.Wait()
+				assert.Equal(t, int32(4), runner.passes.Load(), "an upload stops the retries until the recheck")
+			})
 		})
 	}
 }
