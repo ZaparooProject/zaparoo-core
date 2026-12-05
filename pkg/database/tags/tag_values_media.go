@@ -246,7 +246,7 @@ var hdrValues = []TagValue{TagHDR10, TagHDR10Plus, TagHDRDolbyVision, TagHDRHLG}
 
 // audioChannelLayouts maps a track's channel count to its layout.
 var audioChannelLayouts = map[int]TagValue{
-	1: "1-0", 2: "2-0", 3: "2-1", 6: "5-1", 7: "6-1", 8: "7-1",
+	1: "1-0", 2: "2-0", 6: "5-1", 7: "6-1", 8: "7-1",
 }
 
 var audioChannelValues = []TagValue{"1-0", "2-0", "2-1", "5-1", "6-1", "7-1"}
@@ -291,8 +291,8 @@ func LookupHDR(raw string) (value TagValue, ok bool) {
 
 // AudioChannelsFor names a track's channel layout from its channel count.
 // ok is false for a count with no common layout.
-// TODO: 4 and 5 channels are ambiguous (4.0 or 3.1, 5.0 or 4.1); map them
-// when a source gives the layout as well as the count.
+// TODO: 3, 4 and 5 channels are ambiguous (3.0 or 2.1, 4.0 or 3.1, 5.0 or
+// 4.1); map them when a source gives the layout as well as the count.
 func AudioChannelsFor(channels int) (value TagValue, ok bool) {
 	value, ok = audioChannelLayouts[channels]
 	return value, ok

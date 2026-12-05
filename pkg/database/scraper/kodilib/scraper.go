@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -192,9 +193,9 @@ func newScraper(d *deps) platforms.Scraper {
 
 type run struct {
 	db database.MediaDBI
-	// imageErr stops artwork downloads for the rest of the run: the image
-	// folder is short of space or the server stopped answering. Text
-	// metadata still lands.
+	// imageErr stops artwork downloads: for the rest of the run when the
+	// image folder is short of space, until the next section is read when
+	// the server stopped answering. Text metadata still lands.
 	imageErr error
 	clock    clockwork.Clock
 	// images maps a server's art reference to its stored file for the run;
@@ -318,6 +319,11 @@ func (r *run) connect(ctx context.Context, k kind) (*source, error) {
 		return nil, fmt.Errorf("read the library for %s: %w", k.system, err)
 	}
 	src.client = c
+	// A server that stopped answering for one section's artwork may answer
+	// for the next; a full image folder stays full.
+	if r.imageErr != nil && !errors.Is(r.imageErr, mediastore.ErrLowSpace) {
+		r.imageErr = nil
+	}
 	return src, nil
 }
 
@@ -328,55 +334,71 @@ func (r *run) scrapeSystem(
 	if !ok {
 		return counts{}, nil
 	}
-	src, err := r.connect(ctx, k)
-	if err != nil {
-		return counts{}, err
-	}
-	if r.opts.FillMissing &&
-		scraper.SystemUnchanged(ctx, r.db, ScraperID, systemID, fingerprintVersion, src.state) {
-		log.Debug().Str("system", systemID).Msg("kodi: library unchanged, system skipped")
-		ch <- scraper.ScrapeUpdate{SystemID: systemID, TotalSteps: steps, CurrentStep: step}
-		return counts{}, nil
-	}
 	rows, err := r.db.GetMediaBySystemID(systemID)
 	if err != nil {
 		return counts{}, fmt.Errorf("load media for %s: %w", systemID, err)
 	}
+	rows = slices.DeleteFunc(rows, func(row database.MediaWithFullPath) bool {
+		return row.IsMissing || !isScheme(row.Path, k.scheme)
+	})
+	if len(rows) == 0 {
+		// Nothing indexed from Kodi, so the server is not asked.
+		return counts{}, nil
+	}
+	src, err := r.connect(ctx, k)
+	if err != nil {
+		return counts{}, err
+	}
+	state := src.state + " " + r.imageState()
+	if r.opts.FillMissing &&
+		scraper.SystemUnchanged(ctx, r.db, ScraperID, systemID, fingerprintVersion, state) {
+		log.Debug().Str("system", systemID).Msg("kodi: library unchanged, system skipped")
+		ch <- scraper.ScrapeUpdate{SystemID: systemID, TotalSteps: steps, CurrentStep: step}
+		return counts{}, nil
+	}
+	system, err := r.db.FindSystemBySystemID(systemID)
+	if err != nil {
+		return counts{}, fmt.Errorf("find system %s: %w", systemID, err)
+	}
+	done, err := r.completed(ctx, system.DBID)
+	if err != nil {
+		return counts{}, err
+	}
+	// leftAlone is set when rows are passed over: rows an ordinary run
+	// scraped before, or rows an earlier attempt of a resumed run wrote.
+	// Either way they have not seen this state.
+	leftAlone := len(done) > 0
+	rows = slices.DeleteFunc(rows, func(row database.MediaWithFullPath) bool {
+		_, finished := done[row.DBID]
+		return finished
+	})
 	r.artworkPending = false
-	// leftAlone is set when an ordinary run passes over rows it scraped
-	// before, which a change on the server has then not reached.
-	leftAlone := false
-	var c counts
-	if len(rows) > 0 {
-		system, sysErr := r.db.FindSystemBySystemID(systemID)
-		if sysErr != nil {
-			return c, fmt.Errorf("find system %s: %w", systemID, sysErr)
-		}
-		done, doneErr := r.completed(ctx, system.DBID)
-		if doneErr != nil {
-			return c, doneErr
-		}
-		leftAlone = !scraper.ReadsEveryRow(r.opts) && len(done) > 0
-		rows = slices.DeleteFunc(rows, func(row database.MediaWithFullPath) bool {
-			_, finished := done[row.DBID]
-			return finished || row.IsMissing || !isScheme(row.Path, k.scheme)
-		})
-		c, err = r.apply(ctx, systemID, k, src, rows, step, steps, ch)
-		if err != nil {
-			return c, err
-		}
+	c, err := r.apply(ctx, systemID, k, src, rows, step, steps, ch)
+	if err != nil {
+		return c, err
 	}
 	// The state is recorded only when every row has seen it, so a later
 	// fill-missing run still looks at rows this run left alone, and at
 	// artwork that may download next time.
 	if !leftAlone && !r.artworkPending {
 		if rememberErr := scraper.RememberSystem(
-			ctx, r.db, ScraperID, systemID, fingerprintVersion, src.state,
+			ctx, r.db, ScraperID, systemID, fingerprintVersion, state,
 		); rememberErr != nil {
 			log.Debug().Err(rememberErr).Msg("kodi: system fingerprint not stored")
 		}
 	}
 	return c, nil
+}
+
+// imageState describes the artwork a run asks for, so a fill-missing run
+// after one that skipped images, or with other media kinds or another size,
+// is not passed over as unchanged.
+func (r *run) imageState() string {
+	if r.opts.SkipImages || len(r.mediaWanted) == 0 {
+		return "images=none"
+	}
+	kinds := slices.Sorted(maps.Keys(r.mediaWanted))
+	return fmt.Sprintf("images=%s size=%d", strings.Join(kinds, ","), r.maxImageSize)
 }
 
 // completed lists the media rows this run leaves alone.
@@ -454,6 +476,8 @@ func (r *run) apply(
 		return c, fmt.Errorf("save scraped rows: %w", err)
 	}
 	r.store.CleanDirs(context.WithoutCancel(ctx), r.db)
+	// Cleaning can delete files the cache names.
+	clear(r.images)
 	return c, stopErr
 }
 
@@ -515,7 +539,15 @@ func (r *run) scrapeScope(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		write, _ := r.buildRow(ctx, k, src, &media[i])
+		write, buildErr := r.buildRow(ctx, k, src, &media[i])
+		if buildErr != nil {
+			// Carry the run's totals: a status published with them zeroed
+			// resets the progress the caller is already showing.
+			ch <- scraper.ScrapeUpdate{
+				SystemID: r.opts.Scope.SystemID, Total: len(selection.Media), TotalSteps: 1, CurrentStep: 1,
+				Err: &scraper.SourceError{Path: media[i].Path, Err: buildErr},
+			}
+		}
 		if write == nil {
 			continue
 		}
@@ -525,6 +557,7 @@ func (r *run) scrapeScope(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	}
 	scraper.ApplyScopedTargets(ctx, r.db, r.opts, selection, targets, ch)
 	r.store.CleanDirs(context.WithoutCancel(ctx), r.db)
+	clear(r.images)
 }
 
 func isScheme(path, scheme string) bool {

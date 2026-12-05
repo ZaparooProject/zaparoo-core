@@ -240,6 +240,35 @@ func TestLibraryClient_CredentialsStayOutOfErrors(t *testing.T) {
 	assert.NotContains(t, err.Error(), "s3cret")
 }
 
+func TestLibraryClient_RedirectLoginStaysOutOfErrors(t *testing.T) {
+	t.Parallel()
+	var followed bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/followed":
+			followed = true
+		case strings.HasPrefix(r.URL.Path, "/image/"):
+			http.Redirect(w, r, "/followed?token=s3cret", http.StatusFound)
+		default:
+			// A Location Go cannot parse is quoted in its error.
+			w.Header().Set("Location", "http://kodi:hunter2@[::1")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	client := kodi.NewLibraryClient(nil, "", nil)
+	client.SetURL(srv.URL + "/jsonrpc")
+
+	_, err := client.LibraryMovies(context.Background())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "hunter2")
+
+	_, _, err = client.DownloadImage(context.Background(), "image://x/", 1<<20, &bytes.Buffer{})
+	require.Error(t, err)
+	assert.False(t, followed, "an image redirect is not followed")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
 func TestDownloadImage_CanceledContext(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -75,13 +76,19 @@ func redactURL(raw string) string {
 }
 
 // stripURL drops the request URL a transport error carries, which can hold
-// a login, keeping its cause.
+// a login. It keeps a network or context cause; any other cause, such as a
+// redirect's unparsable Location, can quote a URL and is dropped.
 func stripURL(err error) error {
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	var netErr net.Error
+	if errors.As(urlErr.Err, &netErr) ||
+		errors.Is(urlErr.Err, context.Canceled) || errors.Is(urlErr.Err, context.DeadlineExceeded) {
 		return fmt.Errorf("%s request: %w", urlErr.Op, urlErr.Err)
 	}
-	return err
+	return fmt.Errorf("%s request failed", urlErr.Op)
 }
 
 // StringList is a Kodi field sent as a list in current versions and as one
@@ -404,7 +411,12 @@ func (c *Client) DownloadImage(
 	if auth := authorizationHeader(c.url); auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	client := &http.Client{Transport: useragent.Transport(nil)}
+	client := &http.Client{
+		Transport: useragent.Transport(nil),
+		// Kodi serves artwork itself; a redirect is answered as an error
+		// rather than followed to another host with the login.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := client.Do(req) //nolint:gosec // G704: URL from user config, Kodi client's purpose
 	if err != nil {
 		return nil, 0, fmt.Errorf("kodi: image: %w: %w", platforms.ErrScannerSourceUnreachable, stripURL(err))

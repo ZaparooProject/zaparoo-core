@@ -410,7 +410,7 @@ func (b *writeBuilder) streams(s *kodi.StreamDetails) {
 		if value, ok := tags.AudioChannelsFor(a.Channels); ok {
 			b.media(tags.TagTypeAudioChannels, value)
 		} else if a.Channels > 0 {
-			// TODO: channel counts with no common layout (4, 5, 10+) are dropped.
+			// TODO: channel counts with no common layout (3, 4, 5, 10+) are dropped.
 			b.note(tags.TagTypeAudioChannels, strconv.Itoa(a.Channels))
 		}
 		b.language(tags.TagTypeLang, a.Language)

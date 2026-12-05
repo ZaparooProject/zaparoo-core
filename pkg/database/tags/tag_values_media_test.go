@@ -144,14 +144,16 @@ func TestLookupHDRAndChannels(t *testing.T) {
 	_, found := LookupHDR("")
 	assert.False(t, found)
 
-	for n, want := range map[int]TagValue{1: "1-0", 2: "2-0", 3: "2-1", 6: "5-1", 7: "6-1", 8: "7-1"} {
+	for n, want := range map[int]TagValue{1: "1-0", 2: "2-0", 6: "5-1", 7: "6-1", 8: "7-1"} {
 		got, ok := AudioChannelsFor(n)
 		assert.True(t, ok)
 		assert.Equal(t, want, got)
 		assert.True(t, IsCanonicalValue(TagTypeAudioChannels, got))
 	}
-	_, found = AudioChannelsFor(5)
-	assert.False(t, found, "an ambiguous count is dropped")
+	for _, n := range []int{3, 4, 5} {
+		_, found = AudioChannelsFor(n)
+		assert.False(t, found, "an ambiguous count is dropped: %d", n)
+	}
 }
 
 func TestLookupLanguageCode(t *testing.T) {

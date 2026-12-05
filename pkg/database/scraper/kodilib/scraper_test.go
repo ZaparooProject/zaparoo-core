@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	goimage "image"
 	"image/png"
 	"net"
@@ -148,6 +149,7 @@ type fakeDB struct {
 	database.MediaDBI
 	media        map[string][]database.MediaWithFullPath
 	scraped      map[int64]struct{}
+	runDone      map[int64]struct{}
 	fingerprints map[string]string
 	scoped       []database.MediaFullRow
 	writes       []database.ScrapeWriteTarget
@@ -193,8 +195,14 @@ func (db *fakeDB) GetScrapedMediaIDs(context.Context, string, int64) (map[int64]
 	return out, nil
 }
 
-func (*fakeDB) GetScrapeRunMediaIDs(context.Context, string, string, int64) (map[int64]struct{}, error) {
-	return map[int64]struct{}{}, nil
+func (db *fakeDB) GetScrapeRunMediaIDs(context.Context, string, string, int64) (map[int64]struct{}, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	out := make(map[int64]struct{}, len(db.runDone))
+	for k := range db.runDone {
+		out[k] = struct{}{}
+	}
+	return out, nil
 }
 
 func (*fakeDB) LibraryRevision(context.Context, string) (int64, error) { return 3, nil }
@@ -579,6 +587,88 @@ func TestScrapeFillMissingSkipsUnchangedLibrary(t *testing.T) {
 	assert.True(t, db.writes[1].Write.FillMissing)
 }
 
+// A fill-missing run after one that skipped images, or with another media
+// list, is not passed over as unchanged.
+func TestScrapeFillMissingRereadsForImageSettings(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
+	h.kodi.image(t, "image://poster%2ejpg/")
+	db := newFakeDB()
+	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+
+	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true, SkipImages: true})
+	require.Len(t, db.writes, 1)
+	require.NotEmpty(t, db.fingerprints[systemdefs.SystemMovie])
+	assert.Zero(t, h.kodi.imageCalls())
+
+	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
+	require.Len(t, db.writes, 2, "images now asked for are fetched")
+	assert.NotEmpty(t, propText(db.writes[1].Write.MediaProps, tags.TagPropertyImagePoster))
+
+	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
+	assert.Len(t, db.writes, 2, "the same settings again are passed over")
+
+	h.cfg.SetScraperKodiMedia([]string{"boxart", "banner"})
+	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
+	assert.Len(t, db.writes, 3, "another media list is read again")
+}
+
+// A resumed forced or fill-missing run passes over the rows its earlier
+// attempt wrote, which saw an older library, so it records no state.
+func TestScrapeResumedRunLeavesStateOpen(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
+	db := newFakeDB()
+	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 13, "Other Film"))
+	db.runDone = map[int64]struct{}{1: {}}
+
+	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true, SkipImages: true, RunID: "run-1"})
+	writes := db.byMedia()
+	assert.NotContains(t, writes, int64(1), "the earlier attempt's row is passed over")
+	assert.Empty(t, db.fingerprints[systemdefs.SystemMovie])
+}
+
+// A system with nothing indexed from Kodi does not ask the server.
+func TestScrapeSystemWithoutKodiRowsDoesNotConnect(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	db := newFakeDB()
+	db.add(systemdefs.SystemMovie, 1, "/media/movies/Other.mkv")
+	db.media[systemdefs.SystemMovie] = append(db.media[systemdefs.SystemMovie], database.MediaWithFullPath{
+		DBID: 2, MediaTitleDBID: 1002, Path: path(shared.SchemeKodiMovie, 12, "Gone"),
+		SystemID: systemdefs.SystemMovie, IsMissing: true,
+	})
+	updates := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, updates[len(updates)-1].FatalErr)
+	h.kodi.mu.Lock()
+	defer h.kodi.mu.Unlock()
+	assert.Empty(t, h.kodi.requests)
+}
+
+// A server that refused artwork for one section is asked again for the next.
+func TestScrapeImageFailureResetsPerSection(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
+	h.kodi.list("VideoLibrary.GetTVShows", "tvshows", map[string]any{
+		"tvshowid": 5, "title": "The Show", "art": map[string]string{"poster": "image://show-poster/"},
+	})
+	h.kodi.status["image://poster%2ejpg/"] = http.StatusUnauthorized
+	h.kodi.image(t, "image://show-poster/")
+	db := newFakeDB()
+	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.add(systemdefs.SystemTVShow, 2, path(shared.SchemeKodiShow, 5, "The Show"))
+
+	h.scrape(t, db, scraper.ScrapeOptions{})
+	writes := db.byMedia()
+	require.Len(t, writes, 2)
+	assert.Empty(t, writes[1].Sentinel.Type, "the movie's art is retried")
+	assert.NotEmpty(t, propText(writes[2].MediaProps, tags.TagPropertyImagePoster))
+}
+
 func TestScrapeOrdinaryRunSkipsScrapedRows(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -717,6 +807,32 @@ func TestScrapeScoped(t *testing.T) {
 	assert.Equal(t, 1, final.Matched)
 	require.Len(t, db.writes, 1)
 	assert.Equal(t, int64(10), db.writes[0].MediaTitleDBID)
+}
+
+// A scoped row whose artwork failed still lands, and the failure is
+// reported.
+func TestScrapeScopedReportsArtworkFailure(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	movie := richMovie()
+	movie["art"] = map[string]string{"poster": "image://broken/"}
+	h.kodi.list("VideoLibrary.GetMovies", "movies", movie)
+	h.kodi.status["image://broken/"] = http.StatusInternalServerError
+	db := newFakeDB()
+	p := path(shared.SchemeKodiMovie, 12, "Big Film")
+	db.scoped = []database.MediaFullRow{{
+		Media:  database.Media{DBID: 1, MediaTitleDBID: 10, Path: p},
+		Title:  database.MediaTitle{DBID: 10, Name: "Big Film", Slug: "bigfilm"},
+		System: database.System{DBID: 7, SystemID: systemdefs.SystemMovie},
+	}}
+	scope := &database.ScrapeScope{SystemID: systemdefs.SystemMovie, Path: p, MediaID: 1}
+	updates := h.scrape(t, db, scraper.ScrapeOptions{Scope: scope})
+	require.NoError(t, updates[len(updates)-1].FatalErr)
+	require.Len(t, db.writes, 1)
+	assert.Empty(t, db.writes[0].Write.Sentinel.Type)
+	var srcErr *scraper.SourceError
+	hasRowErr := slices.ContainsFunc(updates, func(u scraper.ScrapeUpdate) bool { return errors.As(u.Err, &srcErr) })
+	assert.True(t, hasRowErr)
 }
 
 func TestScrapeOnlyRequestedSystems(t *testing.T) {
