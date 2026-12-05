@@ -391,7 +391,7 @@ func TestParseCustomLaunchers_BuildLaunchCommandDescribesExecute(t *testing.T) {
 	launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{
 		ID:      "DolphinFixed",
 		System:  "GameCube",
-		Execute: `flatpak run org.DolphinEmu.dolphin-emu -b -e "[[media_path]]"`,
+		Execute: `zaparoo-test-dolphin -b -e "[[media_path]]"`,
 	}})
 	require.Len(t, launchers, 1)
 	require.NotNil(t, launchers[0].BuildLaunchCommand)
@@ -404,8 +404,8 @@ func TestParseCustomLaunchers_BuildLaunchCommandDescribesExecute(t *testing.T) {
 	spec, err := launchers[0].BuildLaunchCommand(cfg, mediaPath, nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, "flatpak", spec.Executable)
-	assert.Equal(t, []string{"run", "org.DolphinEmu.dolphin-emu", "-b", "-e", mediaPath}, spec.Args)
+	assert.Equal(t, "zaparoo-test-dolphin", spec.Executable)
+	assert.Equal(t, []string{"-b", "-e", mediaPath}, spec.Args)
 	assert.Equal(t, ExeDir(), spec.Dir)
 	require.Len(t, spec.Env, 1, "Env holds only the variables Core adds")
 	key, value, found := strings.Cut(spec.Env[0], "=")
@@ -416,6 +416,39 @@ func TestParseCustomLaunchers_BuildLaunchCommandDescribesExecute(t *testing.T) {
 	assert.Equal(t, mediaPath, env["media_path"])
 	assert.Equal(t, "GameCube", env["system_id"])
 	assert.Equal(t, "DolphinFixed", env["launcher_id"])
+}
+
+//nolint:paralleltest // Sets PATH for the whole process.
+func TestParseCustomLaunchers_BuildLaunchCommandResolvesBareNameInPATH(t *testing.T) {
+	binDir := t.TempDir()
+	name := "zaparoo-test-emulator"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	toolPath := filepath.Join(binDir, name)
+	require.NoError(t, os.WriteFile(toolPath, []byte("#!/bin/sh\n"), 0o755)) //nolint:gosec // test executable
+	t.Setenv("PATH", binDir)
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+	launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{
+		{ID: "Bare", Execute: name + " [[media_path]]"},
+		{ID: "Missing", Execute: "zaparoo-missing-emulator [[media_path]]"},
+	})
+	require.Len(t, launchers, 2)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	spec, err := launchers[0].BuildLaunchCommand(cfg, "game.rom", nil)
+	require.NoError(t, err)
+	assert.Equal(t, toolPath, spec.Executable)
+	assert.Equal(t, []string{"game.rom"}, spec.Args)
+
+	spec, err = launchers[1].BuildLaunchCommand(cfg, "game.rom", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "zaparoo-missing-emulator", spec.Executable,
+		"a name not found in PATH is left for the start to report")
 }
 
 func TestFilterConflictingLaunchers(t *testing.T) {

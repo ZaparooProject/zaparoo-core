@@ -176,7 +176,7 @@ func TestWrapSteamRuntimeDelegatesCustomCommandLauncher(t *testing.T) {
 	launcher, ok := corehelpers.ParseCustomLauncher(platform, &config.LaunchersCustom{
 		ID:        "DolphinFixed",
 		System:    "GameCube",
-		Execute:   `flatpak run org.DolphinEmu.dolphin-emu -b -e "[[media_path]]"`,
+		Execute:   `zaparoo-test-dolphin -b -e "[[media_path]]"`,
 		Lifecycle: "background",
 	})
 	require.True(t, ok)
@@ -192,8 +192,8 @@ func TestWrapSteamRuntimeDelegatesCustomCommandLauncher(t *testing.T) {
 	assert.Equal(t, 1, process.Pid)
 	assert.Equal(t, platforms.LifecycleBlocking, launcher.Lifecycle)
 	require.NotNil(t, broker.started, "custom launcher must run through the Zaparoo Runtime")
-	assert.Equal(t, "flatpak", broker.started.Executable)
-	assert.Equal(t, []string{"run", "org.DolphinEmu.dolphin-emu", "-b", "-e", mediaPath}, broker.started.Args)
+	assert.Equal(t, "zaparoo-test-dolphin", broker.started.Executable)
+	assert.Equal(t, []string{"-b", "-e", mediaPath}, broker.started.Args)
 	require.Len(t, broker.started.Env, 1)
 	assert.Contains(t, broker.started.Env[0], "ZAPAROO_ENVIRONMENT=")
 }

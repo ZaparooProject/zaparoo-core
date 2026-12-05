@@ -292,7 +292,7 @@ func customLauncherCommand(
 		log.Debug().Str("launcherID", launcherID).Str("command", output).Strs("argv", parts).
 			Msg("executing custom launcher")
 		spec := &platforms.LaunchCommand{
-			Executable: parts[0],
+			Executable: resolveCustomLauncherExecutable(parts[0]),
 			Args:       parts[1:],
 			Dir:        ExeDir(),
 		}
@@ -304,6 +304,21 @@ func customLauncherCommand(
 		}
 		return spec, nil
 	}
+}
+
+// resolveCustomLauncherExecutable looks a bare command name up in Core's PATH,
+// so a platform that starts the command from another process, with another
+// PATH, runs the same file a direct launch would. Paths and names that are not
+// found are left as written; starting them reports the error.
+func resolveCustomLauncherExecutable(name string) string {
+	if strings.ContainsRune(name, '/') || strings.ContainsRune(name, filepath.Separator) {
+		return name
+	}
+	resolved, err := exec.LookPath(name)
+	if err != nil {
+		return name
+	}
+	return resolved
 }
 
 // ParseCustomLaunchers converts legacy and command-backed custom launchers.
