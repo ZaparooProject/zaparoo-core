@@ -22,8 +22,11 @@ package main
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -318,4 +321,116 @@ func TestChecksumsKey_IsEmbeddedEd25519(t *testing.T) {
 	size, err := otameta.SignatureSize(key)
 	require.NoError(t, err)
 	assert.Equal(t, ed25519.SignatureSize, size)
+}
+
+func TestResolveTarget_RejectsBadManifests(t *testing.T) {
+	t.Parallel()
+
+	k := newTestKeyring(t)
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+
+	noKey := write("nokey.yaml", "manifest_version: 1\ngeneration: 7\n")
+	_, err := run(k.cfg(modeCheck, noKey, "", ""))
+	require.ErrorContains(t, err, "names no signing key")
+
+	malformed := write("bad.yaml", "manifest_version: [\n")
+	_, err = run(k.cfg(modeCheck, malformed, "", ""))
+	require.ErrorContains(t, err, "parsing manifest")
+
+	_, err = run(k.cfg(modeCheck, filepath.Join(dir, "missing.yaml"), "", ""))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = run(k.cfg(modeCheck, "", filepath.Join(dir, "missing.txt"), ""))
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	huge := write("huge.txt", strings.Repeat("a", maxMetadataBytes+1))
+	_, err = run(k.cfg(modeCheck, "", huge, ""))
+	require.ErrorContains(t, err, "larger than")
+}
+
+func TestSign_RejectsUnsupportedKeyType(t *testing.T) {
+	t.Parallel()
+
+	k := newTestKeyring(t)
+	manifestPath, _ := writeMetadata(t, "k1")
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	c := k.cfg(modeSign, manifestPath, "", "")
+	c.signingKey = bytes.NewReader(privatePEM(t, ecKey))
+	_, err = run(c)
+	require.ErrorIs(t, err, errSigningKey)
+	require.ErrorContains(t, err, "unsupported key type")
+	assert.False(t, sigExists(t, manifestPath))
+}
+
+// The command line the OTA action runs: exit codes, the key on stdin and what
+// reaches the CI log.
+func TestCLI_SignAndCheck(t *testing.T) {
+	t.Parallel()
+
+	k := newTestKeyring(t)
+	manifestPath, checksumsPath := writeMetadata(t, "k2")
+
+	var stderr bytes.Buffer
+	code := cli([]string{"--mode", "sign", "--manifest", manifestPath},
+		bytes.NewReader(k.pem["k2"]), &stderr, k.lookup)
+	require.Equal(t, 0, code, stderr.String())
+	assert.Contains(t, stderr.String(), "signed "+manifestPath+" with key k2 and verified it")
+
+	stderr.Reset()
+	code = cli([]string{"--mode", "sign", "--checksums", checksumsPath},
+		bytes.NewReader(k.pem["k1"]), &stderr, k.lookup)
+	require.Equal(t, 0, code, stderr.String())
+
+	stderr.Reset()
+	code = cli([]string{"--mode", "check", "--manifest", manifestPath}, nil, &stderr, k.lookup)
+	require.Equal(t, 0, code, stderr.String())
+	assert.Contains(t, stderr.String(), "verified "+manifestPath+" with key k2")
+}
+
+func TestCLI_Failures(t *testing.T) {
+	t.Parallel()
+
+	k := newTestKeyring(t)
+	manifestPath, _ := writeMetadata(t, "k2")
+
+	usage := [][]string{
+		{},
+		{"--mode", "check"},
+		{"--mode", "check", "--manifest", manifestPath, "extra"},
+		{"--bogus"},
+	}
+	for _, args := range usage {
+		var stderr bytes.Buffer
+		assert.Equalf(t, 2, cli(args, nil, &stderr, k.lookup), "args %q", args)
+		assert.Containsf(t, stderr.String(), "Usage", "args %q", args)
+	}
+
+	// A wrong key fails with exit 1 and the key stays out of the log.
+	var stderr bytes.Buffer
+	code := cli([]string{"--mode", "sign", "--manifest", manifestPath},
+		bytes.NewReader(k.pem["k1"]), &stderr, k.lookup)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), errSigningKey.Error())
+	assert.NotContains(t, stderr.String(), strings.Split(string(k.pem["k1"]), "\n")[1])
+	assert.False(t, sigExists(t, manifestPath))
+}
+
+// The real embedded keys: a signature that is not from k1 fails the check
+// rather than passing because a key was missing.
+func TestCLI_CheckWithEmbeddedKeys(t *testing.T) {
+	t.Parallel()
+
+	_, checksumsPath := writeMetadata(t, "k1")
+	require.NoError(t, os.WriteFile(checksumsPath+sigSuffix, make([]byte, ed25519.SignatureSize), 0o600))
+
+	var stderr bytes.Buffer
+	code := cli([]string{"--mode", "check", "--checksums", checksumsPath}, nil, &stderr, otameta.PublicKey)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), otameta.ErrBadSignature.Error())
 }

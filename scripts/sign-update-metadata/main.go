@@ -75,18 +75,12 @@ type config struct {
 	// signingKey is where sign mode reads the private key. It is stdin, never
 	// a flag, so the key does not appear in the process list.
 	signingKey io.Reader
-	// publicKey resolves key ids; nil means the keys embedded in the client.
+	// publicKey resolves key ids. The command uses the keys embedded in the
+	// client; tests substitute generated ones.
 	publicKey     func(string) (crypto.PublicKey, error)
 	mode          string
 	manifestPath  string
 	checksumsPath string
-}
-
-func (c *config) keyLookup() func(string) (crypto.PublicKey, error) {
-	if c.publicKey != nil {
-		return c.publicKey
-	}
-	return otameta.PublicKey
 }
 
 // target is the one file a run operates on and the key id its signature must
@@ -149,7 +143,7 @@ func resolveTarget(cfg *config) (*target, error) {
 // otameta.VerifyWith, which takes the key from the manifest, and checksums.txt
 // against k1.
 func verify(cfg *config, t *target, sig []byte) error {
-	lookup := cfg.keyLookup()
+	lookup := cfg.publicKey
 	if t.manifest {
 		if _, err := otameta.VerifyWith(t.data, sig, lookup); err != nil {
 			return fmt.Errorf("verifying %s: %w", t.path, err)
@@ -196,7 +190,7 @@ func sign(cfg *config) (string, error) {
 		return "", err
 	}
 
-	want, err := cfg.keyLookup()(t.keyID)
+	want, err := cfg.publicKey(t.keyID)
 	if err != nil {
 		return "", err
 	}
@@ -268,29 +262,46 @@ func run(cfg *config) (string, error) {
 	}
 }
 
-func main() {
-	cfg := &config{}
-	flag.StringVar(&cfg.mode, "mode", "", "sign or check")
-	flag.StringVar(&cfg.manifestPath, "manifest", "", "manifest.yaml to sign or check")
-	flag.StringVar(&cfg.checksumsPath, "checksums", "", "checksums.txt to sign or check")
-	flag.Parse()
+// cli parses args, runs one sign or check and reports to stderr. It returns
+// the process exit code.
+func cli(args []string, stdin io.Reader, stderr io.Writer, publicKey func(string) (crypto.PublicKey, error)) int {
+	cfg := &config{publicKey: publicKey}
+	flags := flag.NewFlagSet("sign-update-metadata", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.StringVar(&cfg.mode, "mode", "", "sign or check")
+	flags.StringVar(&cfg.manifestPath, "manifest", "", "manifest.yaml to sign or check")
+	flags.StringVar(&cfg.checksumsPath, "checksums", "", "checksums.txt to sign or check")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "sign-update-metadata: unexpected arguments: %v\n", flags.Args())
+		flags.Usage()
+		return 2
+	}
 	if cfg.mode == modeSign {
-		cfg.signingKey = os.Stdin
+		cfg.signingKey = stdin
 	}
 
 	keyID, err := run(cfg)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "sign-update-metadata: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "sign-update-metadata: %v\n", err)
 		if errors.Is(err, errUsage) {
-			flag.Usage()
+			flags.Usage()
+			return 2
 		}
-		os.Exit(1)
+		return 1
 	}
 
 	path := cfg.manifestPath + cfg.checksumsPath
 	if cfg.mode == modeSign {
-		_, _ = fmt.Fprintf(os.Stderr, "signed %s with key %s and verified it\n", path, keyID)
-		return
+		_, _ = fmt.Fprintf(stderr, "signed %s with key %s and verified it\n", path, keyID)
+		return 0
 	}
-	_, _ = fmt.Fprintf(os.Stderr, "verified %s with key %s\n", path, keyID)
+	_, _ = fmt.Fprintf(stderr, "verified %s with key %s\n", path, keyID)
+	return 0
+}
+
+func main() {
+	os.Exit(cli(os.Args[1:], os.Stdin, os.Stderr, otameta.PublicKey))
 }

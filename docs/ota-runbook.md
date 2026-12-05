@@ -520,9 +520,14 @@ separate later release.
 reached the fleet, switch by setting `key-id` to `k2` and `signing-key` to
 `secrets.UPDATE_SIGNING_KEY_K2`.
 `checksums-signing-key` stays on `UPDATE_SIGNING_KEY` regardless, because Core
-releases before v2.17.0 check `checksums.txt` against `k1` only. Removing `k1`
-from the client does not stop that: those devices carry their own copy. Stop
-signing `checksums.txt` only when nothing older than v2.17.0 needs to update.
+releases before v2.17.0 check `checksums.txt` against `k1` only.
+
+`k1.pub` must stay embedded for as long as `checksums.txt` is published. The
+publisher checks the live `checksums.txt` and signs the new one against the
+embedded `k1`, so removing the file fails every publishing run. Retiring `k1`
+therefore starts with dropping `checksums.txt` and its signature from the
+action, the generator and `scripts/sign-update-metadata`, which is only safe
+once nothing older than v2.17.0 needs to update.
 
 ## How a publish is verified
 

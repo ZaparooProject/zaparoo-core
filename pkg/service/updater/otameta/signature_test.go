@@ -158,6 +158,21 @@ func TestVerifySignature_EmbeddedKeys(t *testing.T) {
 	}
 }
 
+// Verify resolves the key from the embedded set: a manifest naming k2 is held
+// to an ML-DSA-65 signature, and one naming a key no client has is refused.
+func TestVerify_EmbeddedKeys(t *testing.T) {
+	t.Parallel()
+
+	k2 := []byte(manifestBody("k2", 412, 1))
+	_, err := Verify(k2, make([]byte, mldsa.MLDSA65SignatureSize))
+	require.ErrorIs(t, err, ErrBadSignature)
+	_, err = Verify(k2, make([]byte, ed25519.SignatureSize))
+	require.ErrorIs(t, err, ErrBadSignature)
+
+	_, err = Verify([]byte(manifestBody("k99", 412, 1)), make([]byte, ed25519.SignatureSize))
+	require.ErrorIs(t, err, ErrUnknownKeyID)
+}
+
 func TestVerifySignature_UnsupportedKey(t *testing.T) {
 	t.Parallel()
 
