@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -377,7 +378,44 @@ func TestParseCustomLaunchers_EmptyExecuteLeavesLaunchNil(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(ExeDir(), "movies")}, l.Folders)
 	assert.Equal(t, []string{".mp4", ".mkv"}, l.Extensions)
 	assert.Nil(t, l.Launch, "Launch should be nil when Execute is empty")
+	assert.Nil(t, l.BuildLaunchCommand, "BuildLaunchCommand should be nil when Execute is empty")
 	assert.True(t, l.ScanOnly, "an entry with no execute only widens its system's media")
+}
+
+func TestParseCustomLaunchers_BuildLaunchCommandDescribesExecute(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+
+	launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{
+		ID:      "DolphinFixed",
+		System:  "GameCube",
+		Execute: `flatpak run org.DolphinEmu.dolphin-emu -b -e "[[media_path]]"`,
+	}})
+	require.Len(t, launchers, 1)
+	require.NotNil(t, launchers[0].BuildLaunchCommand)
+	require.NotNil(t, launchers[0].Launch)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	mediaPath := "roms/gc/Some Game (USA).rvz"
+	spec, err := launchers[0].BuildLaunchCommand(cfg, mediaPath, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, "flatpak", spec.Executable)
+	assert.Equal(t, []string{"run", "org.DolphinEmu.dolphin-emu", "-b", "-e", mediaPath}, spec.Args)
+	assert.Equal(t, ExeDir(), spec.Dir)
+	require.Len(t, spec.Env, 1, "Env holds only the variables Core adds")
+	key, value, found := strings.Cut(spec.Env[0], "=")
+	require.True(t, found)
+	assert.Equal(t, "ZAPAROO_ENVIRONMENT", key)
+	var env map[string]any
+	require.NoError(t, json.Unmarshal([]byte(value), &env))
+	assert.Equal(t, mediaPath, env["media_path"])
+	assert.Equal(t, "GameCube", env["system_id"])
+	assert.Equal(t, "DolphinFixed", env["launcher_id"])
 }
 
 func TestFilterConflictingLaunchers(t *testing.T) {

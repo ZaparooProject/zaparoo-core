@@ -33,6 +33,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	corehelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
@@ -164,6 +165,37 @@ func TestWrapSteamRuntimeDelegatesLaunchCommand(t *testing.T) {
 	assert.Equal(t, workingDir, broker.started.Dir)
 	assert.Equal(t, []string{"--fullscreen", "game.rom"}, broker.started.Args)
 	assert.Equal(t, []string{"EMULATOR_OPTION=1"}, broker.started.Env)
+}
+
+func TestWrapSteamRuntimeDelegatesCustomCommandLauncher(t *testing.T) {
+	t.Parallel()
+
+	broker := &fakeRuntimeBroker{available: true}
+	platform := NewPlatform()
+	platform.steamRuntime = broker
+	launcher, ok := corehelpers.ParseCustomLauncher(platform, &config.LaunchersCustom{
+		ID:        "DolphinFixed",
+		System:    "GameCube",
+		Execute:   `flatpak run org.DolphinEmu.dolphin-emu -b -e "[[media_path]]"`,
+		Lifecycle: "background",
+	})
+	require.True(t, ok)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	platform.wrapSteamRuntime(&launcher)
+	mediaPath := "roms/gc/Some Game (USA).rvz"
+	process, err := launcher.Launch(cfg, mediaPath, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, process.Pid)
+	assert.Equal(t, platforms.LifecycleBlocking, launcher.Lifecycle)
+	require.NotNil(t, broker.started, "custom launcher must run through the Zaparoo Runtime")
+	assert.Equal(t, "flatpak", broker.started.Executable)
+	assert.Equal(t, []string{"run", "org.DolphinEmu.dolphin-emu", "-b", "-e", mediaPath}, broker.started.Args)
+	require.Len(t, broker.started.Env, 1)
+	assert.Contains(t, broker.started.Env[0], "ZAPAROO_ENVIRONMENT=")
 }
 
 func TestWrapSteamRuntimeReportsCommandAndStartFailures(t *testing.T) {
