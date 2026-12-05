@@ -55,3 +55,120 @@ func TestIDValidation(t *testing.T) {
 	assert.Empty(t, scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyTMDBID))
 	assert.Equal(t, "81189", scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyTVDBID))
 }
+
+func TestBuilderNamesAndCompanies(t *testing.T) {
+	t.Parallel()
+	unmapped := &scraper.UnmappedValues{}
+	b := NewBuilder("test", unmapped)
+	b.Names(tags.TagTypeDirector, []string{" Ridley Scott ", "", "Ridley Scott", "!!!"})
+	b.Company("Warner Bros.")
+	b.Company(" ")
+	b.Company("!!!")
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"ridley-scott"}, scrapertest.TitleTags(w, tags.TagTypeDirector),
+		"one tag per name; blanks dropped")
+	assert.Equal(t, "Ridley Scott", w.TitleTags[0].Label, "the source's spelling is the label")
+	assert.Len(t, scrapertest.TitleTags(w, tags.TagTypeCredit), 1)
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeDirector))
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeCredit))
+}
+
+func TestBuilderDatesAndScores(t *testing.T) {
+	t.Parallel()
+	b := NewBuilder("test", &scraper.UnmappedValues{})
+	b.DateYear("1999-03-31")
+	b.DateYear("99")
+	b.DateYear("abcd-01-01")
+	b.Year(0)
+	b.Runtime(8160)
+	b.Runtime(-1)
+	assert.True(t, b.Score(tags.TagTypeRating, 7.25))
+	assert.False(t, b.Score(tags.TagTypeCriticRating, 0))
+	assert.False(t, b.Score(tags.TagTypeCriticRating, 10.5))
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"1999"}, scrapertest.TitleTags(w, tags.TagTypeYear))
+	assert.Equal(t, "136", scrapertest.PropText(w.TitleProps, tags.TagPropertyRuntime))
+	assert.Equal(t, []string{"73"}, scrapertest.TitleTags(w, tags.TagTypeRating))
+	assert.Empty(t, scrapertest.TitleTags(w, tags.TagTypeCriticRating))
+	v, ok := Percent(10)
+	assert.True(t, ok)
+	assert.Equal(t, tags.TagValue("100"), v)
+}
+
+func TestBuilderClosedLists(t *testing.T) {
+	t.Parallel()
+	unmapped := &scraper.UnmappedValues{}
+	b := NewBuilder("test", unmapped)
+	b.FilmGenres([]string{"Sci-Fi & Fantasy", "Nonsense Genre"})
+	b.MusicGenres([]string{"Hip-Hop", "Shoegaze"})
+	b.MusicMoods([]string{"Laid-Back/Mellow", "Not A Mood"})
+	b.MusicThemes([]string{"Road Trip", "Not A Theme"})
+	b.Certification("Rated PG-13")
+	b.Certification("not a rating")
+	b.Certification(" ")
+	b.Countries([]string{"United States", "Atlantis"})
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"science-fiction", "fantasy"}, scrapertest.TitleTags(w, tags.TagTypeFilmGenre))
+	assert.Equal(t, []string{"rap"}, scrapertest.TitleTags(w, tags.TagTypeMusicGenre))
+	assert.Equal(t, []string{"shoegaze"}, scrapertest.TitleTags(w, tags.TagTypeMusicStyle),
+		"a genre outside AllMusic's list is a style")
+	assert.Equal(t, []string{"laid-back-mellow"}, scrapertest.TitleTags(w, tags.TagTypeMusicMood))
+	assert.Equal(t, []string{"road-trip"}, scrapertest.TitleTags(w, tags.TagTypeMusicTheme))
+	assert.Equal(t, []string{"mpa:pg-13"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating))
+	assert.Equal(t, []string{"us"}, scrapertest.TitleTags(w, tags.TagTypeCountry))
+	for _, tagType := range []tags.TagType{
+		tags.TagTypeFilmGenre, tags.TagTypeMusicMood, tags.TagTypeMusicTheme,
+		tags.TagTypeAgeRating, tags.TagTypeCountry,
+	} {
+		assert.Equal(t, 1, unmapped.Count(tagType), tagType)
+	}
+}
+
+func TestBuilderCastAndIDs(t *testing.T) {
+	t.Parallel()
+	b := NewBuilder("test", &scraper.UnmappedValues{})
+	b.Cast([]string{"Sigourney\nWeaver", " ", "Tom Skerritt", "Sigourney Weaver"})
+	b.MusicBrainz("9FDAA16B-A6C4-4831-B87C-BC9CA8CE7EAA")
+	b.IDs(map[string]string{"imdb": "tt0078748", "tmdb": "348"})
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"sigourney-weaver", "tom-skerritt"}, scrapertest.TitleTags(w, tags.TagTypeCast))
+	assert.Equal(t, "Sigourney Weaver\nTom Skerritt", scrapertest.PropText(w.TitleProps, tags.TagPropertyCast))
+	assert.Equal(t, "9fdaa16b-a6c4-4831-b87c-bc9ca8ce7eaa",
+		scrapertest.PropText(w.TitleProps, tags.TagPropertyMusicBrainzID))
+	assert.Equal(t, "tt0078748", scrapertest.PropText(w.TitleProps, tags.TagPropertyIMDBID))
+	assert.Equal(t, "348", scrapertest.PropText(w.TitleProps, tags.TagPropertyTMDBID))
+
+	b = NewBuilder("test", &scraper.UnmappedValues{})
+	b.Cast([]string{" ", ""})
+	b.MusicBrainz("not-an-id")
+	assert.Empty(t, b.Write().TitleProps)
+}
+
+func TestBuilderStreams(t *testing.T) {
+	t.Parallel()
+	unmapped := &scraper.UnmappedValues{}
+	b := NewBuilder("test", unmapped)
+	b.Streams(&Streams{
+		Width: 3840, Height: 2160, HDR: []string{"HDR10", " ", "Dolby Vision", "hdr-future"},
+		Audio: []AudioStream{
+			{Channels: 6, Language: "eng"}, {Channels: 3, Language: "und"}, {Language: "klingon"},
+		},
+		Subtitles: []string{"fre", "", "mul"},
+	})
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Empty(t, w.TitleTags, "streams describe the file")
+	assert.Equal(t, []string{"4k"}, scrapertest.MediaTags(w, tags.TagTypeResolution))
+	assert.Equal(t, []string{"hdr10", "dolbyvision"}, scrapertest.MediaTags(w, tags.TagTypeHDR))
+	assert.Equal(t, []string{"5-1"}, scrapertest.MediaTags(w, tags.TagTypeAudioChannels))
+	assert.Equal(t, []string{"en"}, scrapertest.MediaTags(w, tags.TagTypeAudioLang))
+	assert.Equal(t, []string{"fr"}, scrapertest.MediaTags(w, tags.TagTypeSubtitle))
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeHDR))
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioChannels), "a count with no common layout")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioLang), "und is skipped, an unknown language noted")
+	assert.Zero(t, unmapped.Count(tags.TagTypeSubtitle))
+}

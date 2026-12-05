@@ -97,23 +97,26 @@ var (
 	}
 )
 
-// artMap names every image an item offers by art key.
+// artMap names every image an item offers by art key. Item IDs go through
+// itemKey, so a series' art is one reference however each item spells its ID.
 func artMap(item *jellyfin.LibraryItem) map[string]string {
+	ref := func(id, imageType, tag string) string {
+		return jellyfin.ImageRef(itemKey(id), imageType, 0, tag)
+	}
 	art := make(map[string]string, len(item.ImageTags)+6)
 	for imageType, tag := range item.ImageTags {
-		art[strings.ToLower(imageType)] = jellyfin.ImageRef(item.ID, imageType, 0, tag)
+		art[strings.ToLower(imageType)] = ref(item.ID, imageType, tag)
 	}
 	if len(item.BackdropImageTags) > 0 {
-		art[artBackdrop] = jellyfin.ImageRef(item.ID, "Backdrop", 0, item.BackdropImageTags[0])
+		art[artBackdrop] = ref(item.ID, "Backdrop", item.BackdropImageTags[0])
 	}
 	if len(item.ParentBackdropImageTags) > 0 {
-		art[artParentBackdrop] = jellyfin.ImageRef(
-			item.ParentBackdropItemID, "Backdrop", 0, item.ParentBackdropImageTags[0])
+		art[artParentBackdrop] = ref(item.ParentBackdropItemID, "Backdrop", item.ParentBackdropImageTags[0])
 	}
-	art[artParentLogo] = jellyfin.ImageRef(item.ParentLogoItemID, "Logo", 0, item.ParentLogoImageTag)
-	art[artParentArt] = jellyfin.ImageRef(item.ParentArtItemID, "Art", 0, item.ParentArtImageTag)
-	art[artSeriesPrimary] = jellyfin.ImageRef(item.SeriesID, "Primary", 0, item.SeriesPrimaryImageTag)
-	art[artAlbumPrimary] = jellyfin.ImageRef(item.AlbumID, "Primary", 0, item.AlbumPrimaryImageTag)
+	art[artParentLogo] = ref(item.ParentLogoItemID, "Logo", item.ParentLogoImageTag)
+	art[artParentArt] = ref(item.ParentArtItemID, "Art", item.ParentArtImageTag)
+	art[artSeriesPrimary] = ref(item.SeriesID, "Primary", item.SeriesPrimaryImageTag)
+	art[artAlbumPrimary] = ref(item.AlbumID, "Primary", item.AlbumPrimaryImageTag)
 	return art
 }
 
@@ -121,8 +124,12 @@ func artMap(item *jellyfin.LibraryItem) map[string]string {
 // carries. A Dolby Vision file with a fallback layer carries both.
 func hdrFormats(rangeType string) []string {
 	switch rangeType {
-	case "", "SDR", "Unknown", "DOVIInvalid":
+	case "", "SDR", "Unknown":
 		return nil
+	case "DOVIInvalid":
+		// Jellyfin plays this as HDR10 once the bad Dolby Vision metadata
+		// is removed.
+		return []string{"hdr10"}
 	case "DOVI", "DOVIWithSDR", "DOVIWithEL":
 		return []string{"dolbyvision"}
 	case "DOVIWithHDR10":

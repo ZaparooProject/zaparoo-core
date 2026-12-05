@@ -57,7 +57,7 @@ func TestHDRFormats(t *testing.T) {
 		"":                    nil,
 		"SDR":                 nil,
 		"Unknown":             nil,
-		"DOVIInvalid":         nil,
+		"DOVIInvalid":         {"hdr10"},
 		"HDR10":               {"HDR10"},
 		"HDR10Plus":           {"HDR10Plus"},
 		"HLG":                 {"HLG"},
@@ -128,11 +128,11 @@ func TestMovieArtSlots(t *testing.T) {
 	t.Parallel()
 	_, art := movieWrite(decodeItem(t, richMovie()), &scraper.UnmappedValues{})
 	got := artByProperty(art)
-	assert.Equal(t, jellyfin.ImageRef(gid(12), "Primary", 0, "p1"), got[tags.TagPropertyImagePoster])
-	assert.Equal(t, jellyfin.ImageRef(gid(12), "Backdrop", 0, "bd1"), got[tags.TagPropertyImageFanart],
+	assert.Equal(t, jellyfin.ImageRef(id(12), "Primary", 0, "p1"), got[tags.TagPropertyImagePoster])
+	assert.Equal(t, jellyfin.ImageRef(id(12), "Backdrop", 0, "bd1"), got[tags.TagPropertyImageFanart],
 		"the first backdrop")
-	assert.Equal(t, jellyfin.ImageRef(gid(12), "Logo", 0, "l1"), got[tags.TagPropertyImageWheel])
-	assert.Equal(t, jellyfin.ImageRef(gid(12), "Banner", 0, "b1"), got[tags.TagPropertyImageBanner])
+	assert.Equal(t, jellyfin.ImageRef(id(12), "Logo", 0, "l1"), got[tags.TagPropertyImageWheel])
+	assert.Equal(t, jellyfin.ImageRef(id(12), "Banner", 0, "b1"), got[tags.TagPropertyImageBanner])
 	assert.Equal(t, config.ScraperMediaPoster, art[0].Kind)
 }
 
@@ -157,6 +157,15 @@ func TestEpisodeArtFallsBackToSeries(t *testing.T) {
 }
 
 // An episode whose series is not in the library still maps its own facts.
+func TestArtRefsIgnoreIDSpelling(t *testing.T) {
+	t.Parallel()
+	show := &jellyfin.LibraryItem{ID: gid(5), ImageTags: map[string]string{"Primary": "p1"}}
+	episode := &jellyfin.LibraryItem{ID: gid(6), SeriesID: id(5), SeriesPrimaryImageTag: "p1"}
+	assert.Equal(t, jellyfin.ImageRef(id(5), "Primary", 0, "p1"), artMap(show)["primary"])
+	assert.Equal(t, artMap(show)["primary"], artMap(episode)[artSeriesPrimary],
+		"one series image, whichever form of its ID each item carries")
+}
+
 func TestEpisodeWithoutSeries(t *testing.T) {
 	t.Parallel()
 	w, _ := episodeWrite(&jellyfin.LibraryItem{

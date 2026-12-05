@@ -105,9 +105,12 @@ func (f *fakeJellyfin) image(t *testing.T, ref string) {
 	f.images[refPath(ref)] = pngBytes(t)
 }
 
+// refPath is the request path an ImageRef is fetched at. Jellyfin accepts
+// either form of an item ID; the fake answers the plain one, which the
+// scraper sends.
 func refPath(ref string) string {
 	parts := strings.Split(ref, "/")
-	return "/Items/" + parts[0] + "/Images/" + parts[1] + "/" + parts[2] + "?tag=" + parts[3]
+	return "/Items/" + itemKey(parts[0]) + "/Images/" + parts[1] + "/" + parts[2] + "?tag=" + parts[3]
 }
 
 func (f *fakeJellyfin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
