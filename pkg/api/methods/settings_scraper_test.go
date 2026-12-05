@@ -80,6 +80,10 @@ func TestHandleSettings_ScraperDefaults(t *testing.T) {
 	assert.Equal(t, config.ScraperMediaKinds, resp.ScraperMediaKinds)
 	assert.Contains(t, resp.ScraperMediaKinds, "flyer")
 	assert.Contains(t, resp.ScraperMediaKinds, "cabinet")
+	assert.Contains(t, resp.ScraperMediaKinds, "poster")
+	assert.Contains(t, resp.ScraperMediaKinds, "banner")
+	assert.Contains(t, resp.ScraperMediaKinds, "clearart")
+	assert.Contains(t, resp.ScraperMediaKinds, "thumbnail")
 	assert.Equal(t, config.DefaultScraperMaxImageSize, resp.ScraperMaxImageSize)
 }
 

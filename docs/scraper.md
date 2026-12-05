@@ -34,6 +34,7 @@ Current scraper implementations:
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
+| `pkg/database/scraper/kodilib/` | Kodi library film, TV and music metadata and artwork importer, by library ID |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
@@ -180,7 +181,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -194,11 +195,13 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 |---|---|---|
 | Closed list | every type not listed below, including `genre`, `region`, `lang`, `arcadeboard`, `players`, `input`, `search` | one of the type's values in `CanonicalTagDefinitions` |
 | Strict format | `year`, `builddate`, `rating`, `criticrating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
-| Free text | `developer`, `publisher`, `credit` only | a company name in the form `NormalizeCompanyName` produces: lower-case words joined by single dashes |
+| Free text | `developer`, `publisher`, `credit`; `director`, `writer`, `cast`, `artist`, `albumartist`, `album`, `musicstyle` | a company name in the form `NormalizeCompanyName` produces, or for the others a name in the form `NormalizePersonName` produces: lower-case words joined by single dashes, accents folded. `NormalizePersonName` keeps a leading article, so `The Who` is `the-who` |
 
 Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
 
-Company names are the only free text because they are the only values that cannot be listed. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyCompanyNames` exists to make that visible.
+Film, TV and music types are closed too, except the names. `filmgenre` holds the film and TV genres of the big film databases (`science-fiction`, `talk-show`); a combined source genre such as `Action & Adventure` writes both halves. `musicgenre` holds AllMusic's 21 genres (`pop-rock`, `r-and-b`) and anything else a file calls its genre is a free-text `musicstyle`. `musicmood` and `musictheme` hold AllMusic's moods and themes. Film and TV certificates are `agerating` values too, under their country's board (`mpa:pg-13`, `ustv:ma`, `bbfc:12a`, `fsk:12`; `tags.ParseCertification`). `country` is a lower-case ISO 3166 code. A file's streams are media tags: `resolution` holds one of `sd`, `720p`, `1080p`, `4k`, `8k`; `hdr` the HDR formats; `audiochannels` one layout per sound track (`2-0`, `5-1`, `7-1`); `audiolang` each sound track's language and `subtitle` each subtitle's, both as `lang` values. None of these types is part of a file's scanner identity.
+
+Names are the only free text because they are the only values that cannot be listed: companies, people, artists, albums, and music styles, which file tags spell any way they like. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyNames` exists to make that visible.
 
 What this means for a scraper:
 
@@ -954,3 +957,60 @@ Button labels and colours, the YouTube video ID, the short title and the icon ar
 | `video` | `url_video_shortplay`, else `url_video_shortplay_hd` | `video` |
 
 Images come at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`; videos are capped at 256 MB. Files are stored under the image folder as `arcadedb/<system ID>/<set>/<kind>-<set>[-<size>].<ext>`, recorded as `images://arcadedb/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.
+
+## Kodi Behavior
+
+`kodi` reads the Kodi library the Kodi launchers index: films (`kodi-movie://`), TV shows (`kodi-show://`), episodes (`kodi-episode://`), songs (`kodi-song://`), albums (`kodi-album://`) and artists (`kodi-artist://`). The server and login are the Kodi launcher's settings; no scraper setting names them. It runs after every index that read Kodi's library, at the library-server step, and can be run by hand. It supports fill-missing and metadata-only runs.
+
+### Matching
+
+Each row's path carries its Kodi library ID, so a match is exact. Each library section is read once per run with every field the mapping needs, a page at a time; there are no per-item requests. Rows in the same systems that Kodi does not own, such as music files indexed from disk, are left alone. A row whose item the server no longer has is skipped for the index to drop. A fill-missing run skips a section whose items (a digest of each item's reply) and library revision are as its last completed run left them, so an edit in Kodi is read on the next run.
+
+A server that cannot be reached ends the run with a log line rather than an error: indexing queues this scraper whenever Kodi's library was read, and a Kodi that has since closed is not a fault in Core. Errors and stored paths never carry the server's login.
+
+### Field Mapping
+
+Text goes on the title; streams and artwork go on the file.
+
+| Kodi | Stored as | Notes |
+|---|---|---|
+| `plot`, album and artist `description` | `MediaTitleProperties: description` | At most 4000 bytes |
+| `tagline` | `MediaTitleProperties: tagline` | Films |
+| `runtime` | `MediaTitleProperties: runtime` | Whole minutes |
+| `year`, else `premiered`; episode `firstaired` | `MediaTitleTags: year` | |
+| `genre` (films and shows) | `MediaTitleTags: filmgenre` | Unlisted genres are dropped and counted |
+| `genre` (music) | `MediaTitleTags: musicgenre`, else `musicstyle` | AllMusic genres and their aliases (`Rock` is `pop-rock`); any other genre is a style. Album and artist `style` is `musicstyle` |
+| `mood`, album `theme` | `MediaTitleTags: musicmood`, `musictheme` | Unlisted values are dropped and counted |
+| `mpaa` | `MediaTitleTags: agerating` | `tags.ParseCertification`; a rating with no country is read as US |
+| `rating`, else the default entry of `ratings` | `MediaTitleTags: rating` | Out of 10, times 10 |
+| `ratings` from Metacritic, else Rotten Tomatoes (all critics, then top critics) | `MediaTitleTags: criticrating` | Times 10 |
+| `director`, `writer` | `MediaTitleTags: director`, `writer` | `NormalizePersonName`, the source spelling as the label |
+| `cast` | `MediaTitleTags: cast`, `MediaTitleProperties: cast` | Tags for the first 15 by billing order; the property lists the whole billed cast, one name per line, up to 8000 bytes. Roles and photos are dropped |
+| `studio`, album `albumlabel` | `MediaTitleTags: credit` | `NormalizeCompanyName` |
+| `country` | `MediaTitleTags: country` | ISO codes and English names |
+| `artist`, `albumartist`, `album` | `MediaTitleTags: artist`, `albumartist`, `album` | An album's artists are its album artists |
+| `uniqueid` `tmdb`, `imdb`, `tvdb` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id` | Only well-formed IDs |
+| `musicbrainztrackid`, `musicbrainzalbumid`, first `musicbrainzartistid` | `MediaTitleProperties: musicbrainz-id` | Lower case |
+| `streamdetails.video` (the first) | `MediaTags: resolution`, `hdr` | |
+| `streamdetails.audio` | `MediaTags: audiochannels`, `audiolang` | Layouts for 1, 2, 3, 6, 7 and 8 channels; other counts are dropped and counted. `und` is not a language |
+| `streamdetails.subtitle` | `MediaTags: subtitle` | |
+
+An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kodi's own tags, trailers, original titles, vote counts, a show's status, a song's comment and track number, album release types, artists' dates and video and audio codecs are not stored.
+
+### Media
+
+`[scraper.kodi] media`, else `[scraper] media`, lists what is downloaded. Kodi has its own default, poster, fanart, wheel, thumbnail and box art, since films, shows and albums are shown by those rather than by the screenshots the shared default asks for.
+
+| Kind | Kodi art | Property |
+|---|---|---|
+| `poster` | `poster`; episodes `tvshow.poster` | `image-poster` |
+| `fanart` | `fanart`; episodes `tvshow.fanart`; songs and albums fall back to `artist.fanart` | `image-fanart` |
+| `wheel` | `clearlogo`; episodes `tvshow.clearlogo` | `image-wheel` |
+| `banner` | `banner` | `image-banner` |
+| `clearart` | `clearart` | `image-clearart` |
+| `physical` | `discart` | `image-physical` |
+| `thumbnail` | an episode's still, an artist's photo | `image-thumbnail` |
+| `boxart` | album cover; songs `thumb`, else `album.thumb` | `image-boxart` |
+| `boxartback`, `boxartside` | album `back`, `spine` | `image-boxartback`, `image-boxartside` |
+
+Images come from the server's `/image/` endpoint at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`. Each art reference is stored once per server as `kodi/<server>/<xx>/<digest>-<size>.<ext>`, where `<server>` is a digest of the server URL and `<digest>` one of the art reference, and recorded as `images://kodi/...`; every episode of a show and every song of an album shares one file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
