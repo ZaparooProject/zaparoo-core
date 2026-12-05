@@ -65,6 +65,8 @@ const (
 	// defaultGap is the pause between requests. The service asks scrapers
 	// to keep to one connection; a short gap keeps the load polite.
 	defaultGap = 500 * time.Millisecond
+	// maxRedirects caps the redirects one request may follow.
+	maxRedirects = 5
 )
 
 var (
@@ -80,6 +82,8 @@ var (
 	// errForeignURL means a reply linked a file somewhere other than the
 	// configured server, or over a weaker scheme.
 	errForeignURL = errors.New("arcadedb: media link is not on the server")
+	// errTooManyRedirects means a request kept being redirected.
+	errTooManyRedirects = errors.New("arcadedb: too many redirects")
 )
 
 // fatal reports whether an error ends the whole run rather than one set.
@@ -108,11 +112,27 @@ func newClient(hc *http.Client, clock clockwork.Clock, base string, gap time.Dur
 		base = DefaultBaseURL
 	}
 	base = strings.TrimRight(base, "/")
-	c := &client{hc: hc, clock: clock, base: base, gap: gap}
+	c := &client{clock: clock, base: base, gap: gap}
 	if u, err := url.Parse(base); err == nil {
 		c.host, c.scheme = strings.ToLower(u.Host), u.Scheme
 	}
+	// A copy, so a caller's client keeps its own redirect policy.
+	own := *hc
+	own.CheckRedirect = c.checkRedirect
+	c.hc = &own
 	return c
+}
+
+// checkRedirect holds every redirect to the rules a media link must meet,
+// so a reply cannot send the client to another host or a weaker scheme.
+func (c *client) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return errTooManyRedirects
+	}
+	if !c.onServer(req.URL) {
+		return errForeignURL
+	}
+	return nil
 }
 
 // pace waits until the gap since the last request has passed.
@@ -208,17 +228,20 @@ func (c *client) mediaURL(raw string) (string, error) {
 		return "", errForeignURL
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || !strings.EqualFold(u.Host, c.host) {
-		return "", errForeignURL
-	}
-	switch {
-	case u.Scheme == "https":
-	case u.Scheme == "http" && c.scheme == "http":
-	default:
+	if err != nil || !c.onServer(u) {
 		return "", errForeignURL
 	}
 	u.Fragment = ""
 	return u.String(), nil
+}
+
+// onServer reports whether u is on the configured server: the same host,
+// no credentials, and https unless the server itself is plain http.
+func (c *client) onServer(u *url.URL) bool {
+	if u.User != nil || !strings.EqualFold(u.Host, c.host) {
+		return false
+	}
+	return u.Scheme == "https" || (u.Scheme == "http" && c.scheme == "http")
 }
 
 // download streams a media reply into w, so a large file is never held in
@@ -278,7 +301,7 @@ func stripURL(err error) error {
 		if urlErr.Timeout() {
 			return errors.New("request timed out")
 		}
-		return errors.New(urlErr.Op + " failed: " + stripURL(urlErr.Err).Error())
+		return fmt.Errorf("%s failed: %w", urlErr.Op, stripURL(urlErr.Err))
 	}
 	return err
 }

@@ -209,3 +209,64 @@ func TestClientPacesRequests(t *testing.T) {
 	clock.Advance(time.Second)
 	require.NoError(t, <-done)
 }
+
+// A redirect may not leave the server: the media link checks apply to every
+// hop, so a reply cannot reach another host through a redirect.
+func TestClientRefusesForeignRedirect(t *testing.T) {
+	t.Parallel()
+	var foreignHit bool
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		foreignHit = true
+		_, _ = w.Write([]byte(`{"result":[{"game_name":"1942"}]}`))
+	}))
+	t.Cleanup(foreign.Close)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(ts.Close)
+	c := newClient(nil, clockwork.NewRealClock(), ts.URL, 0)
+
+	var buf bytes.Buffer
+	_, _, err := c.download(t.Context(), ts.URL+"/media/x", 1024, &buf)
+	require.ErrorIs(t, err, errForeignURL)
+	_, err = c.query(t.Context(), "1942")
+	require.ErrorIs(t, err, errForeignURL)
+	assert.False(t, foreignHit)
+}
+
+func TestClientFollowsSameServerRedirect(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/media/old" {
+			http.Redirect(w, r, "/media/new", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("image"))
+	}))
+	t.Cleanup(ts.Close)
+	c := newClient(nil, clockwork.NewRealClock(), ts.URL, 0)
+	var buf bytes.Buffer
+	_, n, err := c.download(t.Context(), ts.URL+"/media/old", 1024, &buf)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), n)
+}
+
+func TestClientStopsRedirectLoop(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/media/x", http.StatusFound)
+	}))
+	t.Cleanup(ts.Close)
+	c := newClient(nil, clockwork.NewRealClock(), ts.URL, 0)
+	var buf bytes.Buffer
+	_, _, err := c.download(t.Context(), ts.URL+"/media/x", 1024, &buf)
+	require.ErrorIs(t, err, errTooManyRedirects)
+}
+
+// The caller's client is copied, not changed.
+func TestNewClientKeepsCallerRedirectPolicy(t *testing.T) {
+	t.Parallel()
+	hc := &http.Client{}
+	_ = newClient(hc, clockwork.NewRealClock(), "https://adb.example.com", 0)
+	assert.Nil(t, hc.CheckRedirect)
+}
