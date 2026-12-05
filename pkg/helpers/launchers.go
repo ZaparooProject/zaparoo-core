@@ -185,67 +185,24 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 	}
 
 	if executeCmd != "" {
+		build := customLauncherCommand(pl, launcherID, launcherGroups, systemID, executeCmd)
+		// BuildLaunchCommand lets a platform start the command somewhere other
+		// than as a child of Core, such as SteamOS Game Mode handing it to the
+		// Zaparoo Runtime shortcut so Steam shows the window.
+		launcher.BuildLaunchCommand = build
 		launcher.Launch = func(
 			cfg *config.Instance, path string, opts *platforms.LaunchOptions,
 		) (*os.Process, error) {
-			hostname, err := os.Hostname()
+			spec, err := build(cfg, path, opts)
 			if err != nil {
-				log.Debug().Err(err).Msgf("error getting hostname, continuing")
+				return nil, err
 			}
-			defaults := cfg.LookupLauncherDefaults(launcherID, launcherGroups)
-			action := ""
-			if opts != nil && opts.Action != "" {
-				action = opts.Action
-			} else {
-				action = defaults.Action
-			}
-
-			exprEnv := zapscript.CustomLauncherExprEnv{
-				Platform: pl.ID(),
-				Version:  config.AppVersion,
-				Device: zapscript.ExprEnvDevice{
-					Hostname: hostname,
-					OS:       runtime.GOOS,
-					Arch:     runtime.GOARCH,
-				},
-				MediaPath:  path,
-				Action:     action,
-				InstallDir: defaults.InstallDir,
-				ServerURL:  defaults.ServerURL,
-				SystemID:   systemID,
-				LauncherID: launcherID,
-			}
-
-			parseReader := zapscript.NewParser(executeCmd)
-			parsed, parseErr := parseReader.ParseExpressions()
-			if parseErr != nil {
-				return nil, fmt.Errorf("error parsing expressions: %w", parseErr)
-			}
-			evalReader := zapscript.NewParser(parsed)
-			output, evalErr := evalReader.EvalExpressions(exprEnv)
-			if evalErr != nil {
-				return nil, fmt.Errorf("error evaluating execute expression: %w", evalErr)
-			}
-			parts, splitErr := SplitCommand(output)
-			if splitErr != nil {
-				return nil, fmt.Errorf("failed to parse execute command: %w", splitErr)
-			}
-			if len(parts) == 0 {
-				return nil, errors.New("execute command is empty after parsing")
-			}
-
-			log.Debug().Str("launcherID", launcherID).Str("command", output).Strs("argv", parts).
-				Msg("executing custom launcher")
 			//nolint:gosec,noctx // User-configured launcher commands, managed via lifecycle
-			cmd := exec.Command(parts[0], parts[1:]...)
-			cmd.Dir = ExeDir()
-			envJSON, jsonErr := json.Marshal(exprEnv)
-			if jsonErr != nil {
-				log.Debug().Err(jsonErr).Msg("failed to marshal ZAPAROO_ENVIRONMENT")
-			} else {
-				cmd.Env = append(os.Environ(), "ZAPAROO_ENVIRONMENT="+string(envJSON))
-			}
+			cmd := exec.Command(spec.Executable, spec.Args...)
+			cmd.Dir = spec.Dir
+			cmd.Env = MergeEnviron(os.Environ(), spec.Env)
 			if startErr := cmd.Start(); startErr != nil {
+				output := strings.Join(append([]string{spec.Executable}, spec.Args...), " ")
 				// A configured program that is not installed is the user's
 				// setup, not a fault in Core.
 				missing := errors.Is(startErr, exec.ErrNotFound) || errors.Is(startErr, os.ErrNotExist)
@@ -271,6 +228,97 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 		Strs("folders", launcher.Folders).Strs("extensions", launcher.Extensions).
 		Int("lifecycle", int(launcher.Lifecycle)).Msg("registered custom launcher")
 	return launcher, true
+}
+
+// customLauncherCommand evaluates a custom launcher's execute expression into
+// the command to run. Env holds only the variables added to the caller's
+// environment.
+func customLauncherCommand(
+	pl platforms.Platform,
+	launcherID string,
+	launcherGroups []string,
+	systemID string,
+	executeCmd string,
+) func(*config.Instance, string, *platforms.LaunchOptions) (*platforms.LaunchCommand, error) {
+	return func(
+		cfg *config.Instance, path string, opts *platforms.LaunchOptions,
+	) (*platforms.LaunchCommand, error) {
+		hostname, err := os.Hostname()
+		if err != nil {
+			log.Debug().Err(err).Msgf("error getting hostname, continuing")
+		}
+		defaults := cfg.LookupLauncherDefaults(launcherID, launcherGroups)
+		action := ""
+		if opts != nil && opts.Action != "" {
+			action = opts.Action
+		} else {
+			action = defaults.Action
+		}
+
+		exprEnv := zapscript.CustomLauncherExprEnv{
+			Platform: pl.ID(),
+			Version:  config.AppVersion,
+			Device: zapscript.ExprEnvDevice{
+				Hostname: hostname,
+				OS:       runtime.GOOS,
+				Arch:     runtime.GOARCH,
+			},
+			MediaPath:  path,
+			Action:     action,
+			InstallDir: defaults.InstallDir,
+			ServerURL:  defaults.ServerURL,
+			SystemID:   systemID,
+			LauncherID: launcherID,
+		}
+
+		parseReader := zapscript.NewParser(executeCmd)
+		parsed, parseErr := parseReader.ParseExpressions()
+		if parseErr != nil {
+			return nil, fmt.Errorf("error parsing expressions: %w", parseErr)
+		}
+		evalReader := zapscript.NewParser(parsed)
+		output, evalErr := evalReader.EvalExpressions(exprEnv)
+		if evalErr != nil {
+			return nil, fmt.Errorf("error evaluating execute expression: %w", evalErr)
+		}
+		parts, splitErr := SplitCommand(output)
+		if splitErr != nil {
+			return nil, fmt.Errorf("failed to parse execute command: %w", splitErr)
+		}
+		if len(parts) == 0 {
+			return nil, errors.New("execute command is empty after parsing")
+		}
+
+		log.Debug().Str("launcherID", launcherID).Str("command", output).Strs("argv", parts).
+			Msg("executing custom launcher")
+		spec := &platforms.LaunchCommand{
+			Executable: resolveCustomLauncherExecutable(parts[0]),
+			Args:       parts[1:],
+			Dir:        ExeDir(),
+		}
+		envJSON, jsonErr := json.Marshal(exprEnv)
+		if jsonErr != nil {
+			log.Debug().Err(jsonErr).Msg("failed to marshal ZAPAROO_ENVIRONMENT")
+		} else {
+			spec.Env = []string{"ZAPAROO_ENVIRONMENT=" + string(envJSON)}
+		}
+		return spec, nil
+	}
+}
+
+// resolveCustomLauncherExecutable looks a bare command name up in Core's PATH,
+// so a platform that starts the command from another process, with another
+// PATH, runs the same file a direct launch would. Paths and names that are not
+// found are left as written; starting them reports the error.
+func resolveCustomLauncherExecutable(name string) string {
+	if strings.ContainsRune(name, '/') || strings.ContainsRune(name, filepath.Separator) {
+		return name
+	}
+	resolved, err := exec.LookPath(name)
+	if err != nil {
+		return name
+	}
+	return resolved
 }
 
 // ParseCustomLaunchers converts legacy and command-backed custom launchers.
