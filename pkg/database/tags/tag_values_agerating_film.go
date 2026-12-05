@@ -204,8 +204,9 @@ func trimUSTVDescriptors(key string) string {
 
 // ParseCertification reads a media server's certification string into
 // age ratings. Kodi and its scrapers write "Rated PG-13", "PG-13",
-// "TV-MA", "FSK 12", "Germany:12" or "US:PG-13 / DE:12"; a rating with no
-// country is read as US, Kodi's default certification country.
+// "TV-MA", "FSK 12", "Germany:12" or "US:PG-13 / DE:12"; Jellyfin writes
+// "AU-MA 15+" or "GB-15". A rating with no country is read as US, the
+// default certification country of both.
 func ParseCertification(raw string) []TagValue {
 	var out []TagValue
 	for _, part := range strings.Split(raw, " / ") {
@@ -222,11 +223,26 @@ func ParseCertification(raw string) []TagValue {
 		} else if strings.HasPrefix(strings.ToLower(part), "fsk") {
 			country = "de"
 		}
-		if v, ok := LookupFilmRating(country, rating); ok && !containsTagValue(out, v) {
+		v, ok := LookupFilmRating(country, rating)
+		if !ok && country == "us" {
+			v, ok = lookupDashedRating(part)
+		}
+		if ok && !containsTagValue(out, v) {
 			out = append(out, v)
 		}
 	}
 	return out
+}
+
+// lookupDashedRating reads a rating led by a two-letter country code and a
+// dash, as "AU-M". It is tried only after the whole string fails as a US
+// rating, since "PG-13" and "TV-MA" also start with country codes.
+func lookupDashedRating(part string) (TagValue, bool) {
+	country, rating, found := strings.Cut(part, "-")
+	if !found || len(country) != 2 {
+		return "", false
+	}
+	return LookupFilmRating(country, strings.TrimSpace(rating))
 }
 
 func containsTagValue(list []TagValue, v TagValue) bool {

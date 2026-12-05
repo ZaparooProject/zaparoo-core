@@ -24,6 +24,8 @@ func TestScrapers_RegisterGamelistAndMediaFolder(t *testing.T) {
 	require.Contains(t, scrapers, "arcadedb")
 	require.Contains(t, scrapers, "kodi")
 	assert.NotNil(t, scrapers["kodi"].Scrape)
+	require.Contains(t, scrapers, "jellyfin")
+	assert.NotNil(t, scrapers["jellyfin"].Scrape)
 	assert.NotNil(t, scrapers["gamelist.xml"].Scrape)
 	assert.NotNil(t, scrapers["media-folder"].Scrape)
 	assert.NotNil(t, scrapers["libretro-thumbnails"].Scrape)

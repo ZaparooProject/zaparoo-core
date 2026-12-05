@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/kodilib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
@@ -968,6 +969,7 @@ func (*Platform) ManagedByPackageManager() bool {
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	kodiServer := kodilib.NewPlatformScraper()
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -979,10 +981,11 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	scrapers := map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
-		mameData.ID:   mameData,
-		arcadeDB.ID:   arcadeDB,
-		rommServer.ID: rommServer,
-		kodiServer.ID: kodiServer,
+		mameData.ID:       mameData,
+		arcadeDB.ID:       arcadeDB,
+		rommServer.ID:     rommServer,
+		kodiServer.ID:     kodiServer,
+		jellyfinServer.ID: jellyfinServer,
 	}
 	integration := p.popperIntegration()
 	if integration.Available(cfg) == nil {

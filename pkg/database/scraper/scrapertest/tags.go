@@ -17,7 +17,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 
-// Package scrapertest holds assertions shared by the scraper packages' tests.
+// Package scrapertest holds assertions and fakes shared by the scraper
+// packages' tests.
 package scrapertest
 
 import (

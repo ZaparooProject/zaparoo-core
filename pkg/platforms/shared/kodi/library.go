@@ -386,9 +386,10 @@ func (c *Client) LibraryArtists(ctx context.Context) ([]ArtistDetails, error) {
 
 // DownloadImage streams one artwork file, named by the reference in an
 // item's art map, into w. It returns the file's first bytes, for type
-// sniffing, and its size. A reply larger than limit is an error.
+// sniffing, and its size. A reply larger than limit is an error. Kodi
+// serves artwork at its stored size, so maxSize is not sent.
 func (c *Client) DownloadImage(
-	ctx context.Context, ref string, limit int64, w io.Writer,
+	ctx context.Context, ref string, _ int, limit int64, w io.Writer,
 ) (head []byte, n int64, err error) {
 	if ref == "" {
 		return nil, 0, ErrImageNotFound

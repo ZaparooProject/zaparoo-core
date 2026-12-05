@@ -16,6 +16,7 @@ Current scraper implementations:
 - `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
+- `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
 - `romm` imports a RomM server's metadata (release year, developers, publishers, genres, players, rating, regions, languages, summary) and cover and screenshot images, for games indexed from that server and for the device's own copies of games the server holds. It is registered on every platform and runs automatically after indexing while a RomM server is configured.
 
 ## Code Layout
@@ -34,7 +35,9 @@ Current scraper implementations:
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
+| `pkg/database/scraper/libraryserver/` | Shared run loop, write builder and artwork downloader for media library servers (Kodi, Jellyfin) |
 | `pkg/database/scraper/kodilib/` | Kodi library film, TV and music metadata and artwork importer, by library ID |
+| `pkg/database/scraper/jellyfinlib/` | Jellyfin library film, TV and music metadata and artwork importer, by item ID |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
@@ -74,7 +77,7 @@ Index jobs run in each scraper's `AutoScrapeOrder`, lowest first, then by scrape
 | Order | Constant | Scrapers |
 |---|---|---|
 | 100 | `scraper.AutoOrderDevice` | `mister-arcade`, `pinup-popper`, `playnite`, the Android apps scraper: sources that describe this device's own library |
-| 150 | `scraper.AutoOrderLibraryServer` | `romm`: a game library server the user runs, curated by its owner |
+| 150 | `scraper.AutoOrderLibraryServer` | `romm`, `kodi`, `jellyfin`: library servers the user runs, curated by their owner |
 | 175 | `scraper.AutoOrderReference` | `mame`: the reference general catalogs copy their arcade hardware facts from |
 | 200 | `scraper.AutoOrderCatalog` | `gamedatabase`: a general catalog matched by name or set name |
 | 300 | `scraper.AutoOrderDocuments` | `mister-docs`: documents and artwork that also carry some game facts |
@@ -181,7 +184,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `jellyfin`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -1014,3 +1017,59 @@ An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kod
 | `boxartback`, `boxartside` | album `back`, `spine` | `image-boxartback`, `image-boxartside` |
 
 Images come from the server's `/image/` endpoint at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`. Each art reference is stored once per server as `kodi/<server>/<xx>/<digest>-<size>.<ext>`, where `<server>` is a digest of the server URL and `<digest>` one of the art reference, and recorded as `images://kodi/...`; every episode of a show and every song of an album shares one file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
+
+## Jellyfin Behavior
+
+`jellyfin` reads the Jellyfin library the Jellyfin launchers index: films (`jellyfin-movie://`), TV shows (`jellyfin-show://`), episodes (`jellyfin-episode://`), songs (`jellyfin-song://`), albums (`jellyfin-album://`) and artists (`jellyfin-artist://`). The server and its access token are the Jellyfin launcher's settings and link; no scraper setting names them. It runs after every index that read Jellyfin's library, at the library-server step, and can be run by hand. It supports fill-missing and metadata-only runs.
+
+### Matching
+
+Each row's path carries its Jellyfin item ID, so a match is exact; IDs are compared without dashes and in lower case, since Jellyfin writes the same ID both ways. Each library section is read once per run with every field the mapping needs, a page at a time; there are no per-item requests. Episodes also read the series list once, for what they share with their series. Rows in the same systems that Jellyfin does not own are left alone. A row whose item the server no longer has is skipped for the index to drop. A fill-missing run skips a section whose items (a digest of each item's reply, and for episodes of every series) are as its last completed run left them, so an edit in Jellyfin is read on the next run.
+
+A server that cannot be reached, or that is no longer set or linked, ends the run with a log line rather than an error, as the launcher's scanner passes it over. A server that refuses the stored token ends the run with an error, since the user has to link it again. The token is sent only in a request header; errors and stored paths never carry it.
+
+### Field Mapping
+
+Text goes on the title; streams and artwork go on the file.
+
+| Jellyfin | Stored as | Notes |
+|---|---|---|
+| `Overview` | `MediaTitleProperties: description` | At most 4000 bytes |
+| first of `Taglines` | `MediaTitleProperties: tagline` | Films and shows |
+| `RunTimeTicks` | `MediaTitleProperties: runtime` | Films, shows and episodes; whole minutes |
+| `ProductionYear`, else `PremiereDate`; episode `PremiereDate` | `MediaTitleTags: year` | |
+| `Genres` (films, shows, episodes) | `MediaTitleTags: filmgenre` | Unlisted genres are dropped and counted |
+| `Genres` (music) | `MediaTitleTags: musicgenre`, else `musicstyle` | As Kodi's music genres |
+| `OfficialRating` | `MediaTitleTags: agerating` | `tags.ParseCertification`; reads Jellyfin's country-led form (`AU-MA 15+`, `GB-15`), and a rating with no country is read as US |
+| `CommunityRating` | `MediaTitleTags: rating` | Out of 10, times 10 |
+| `CriticRating` | `MediaTitleTags: criticrating` | Out of 100 |
+| `People` of type `Director`, `Writer` | `MediaTitleTags: director`, `writer` | `NormalizePersonName`, the source spelling as the label |
+| `People` of type `Actor`, `GuestStar` | `MediaTitleTags: cast`, `MediaTitleProperties: cast` | As Kodi's cast; Jellyfin lists people in billing order |
+| `Studios` (an album's are its record labels) | `MediaTitleTags: credit` | `NormalizeCompanyName` |
+| `ProductionLocations` | `MediaTitleTags: country` | ISO codes and English names |
+| `Artists`, `AlbumArtists`, `Album`; an album's and artist's `Name` | `MediaTitleTags: artist`, `albumartist`, `album` | |
+| `ProviderIds` `Tmdb`, `Imdb`, `Tvdb` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id` | Any case; only well-formed IDs |
+| `ProviderIds` `MusicBrainzTrack`, `MusicBrainzAlbum`, `MusicBrainzArtist` | `MediaTitleProperties: musicbrainz-id` | Lower case |
+| `MediaStreams` video (the first) | `MediaTags: resolution`, `hdr` | `VideoRangeType`; a Dolby Vision file with an HDR10, HDR10+ or HLG layer gets both |
+| `MediaStreams` audio | `MediaTags: audiochannels`, `audiolang` | As Kodi's audio streams |
+| `MediaStreams` subtitle | `MediaTags: subtitle` | |
+
+An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collections, user tags, original titles, vote counts, a series' status and air days, season, episode, track and disc numbers, a song's length, producers and other crew, IDs from other providers and video and audio codecs are not stored.
+
+### Media
+
+`[scraper.jellyfin] media`, else `[scraper] media`, lists what is downloaded. Jellyfin has the same default as Kodi: poster, fanart, wheel, thumbnail and box art.
+
+| Kind | Jellyfin image | Property |
+|---|---|---|
+| `poster` | `Primary`; episodes the series' `Primary` | `image-poster` |
+| `fanart` | the first `Backdrop`; episodes, songs and albums fall back to their parent's | `image-fanart` |
+| `wheel` | `Logo`; episodes fall back to the series' | `image-wheel` |
+| `banner` | `Banner` | `image-banner` |
+| `clearart` | `Art`; episodes fall back to the series' | `image-clearart` |
+| `physical` | `Disc` | `image-physical` |
+| `thumbnail` | an episode's `Primary`, an artist's `Primary` | `image-thumbnail` |
+| `boxart` | an album's `Primary`; songs their own `Primary`, else the album's | `image-boxart` |
+| `boxartback` | an album's `BoxRear` | `image-boxartback` |
+
+`Thumb`, `Box`, `Screenshot` and `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
