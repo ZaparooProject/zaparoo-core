@@ -14,9 +14,13 @@ Four files live at `https://updates.zaparoo.org/ZaparooProject/zaparoo-core/`:
 | File | Purpose |
 |---|---|
 | `manifest.yaml` | The list of installable releases, their channels, rollouts and per-asset digests |
-| `manifest.yaml.sig` | Detached ed25519 signature over `manifest.yaml` |
+| `manifest.yaml.sig` | Detached signature over `manifest.yaml`, by the key its `key_id` names (`k1` ed25519 or `k2` ML-DSA-65) |
 | `checksums.txt` | `sha256sum`-format digests, derived from the manifest so the two cannot disagree |
-| `checksums.txt.sig` | Detached ed25519 signature over `checksums.txt` |
+| `checksums.txt.sig` | Detached ed25519 signature over `checksums.txt`, always by `k1` |
+
+Core v2.17.0 and later verify only `manifest.yaml.sig`. Earlier releases verify
+only `checksums.txt.sig`, always against `k1`, so `checksums.txt` stays signed
+with `k1` whatever key signs the manifest.
 
 Release archives themselves are served from GitHub, never from the CDN. The
 manifest only ever points at `https://github.com/ZaparooProject/zaparoo-core/releases/download/...`,
@@ -436,14 +440,18 @@ repository, so a workflow file alone cannot reach them.
 `ota-publish` is the only one, and it has **required reviewers configured.**
 Used by promote, rollout and withdraw. Holds:
 
-- `UPDATE_SIGNING_KEY` — PEM-encoded ed25519 private key
+- `UPDATE_SIGNING_KEY` — PEM-encoded ed25519 private key for `k1`. Signs
+  `checksums.txt` on every run, and the manifest while `key-id` is `k1`.
+- `UPDATE_SIGNING_KEY_K2` — PEM-encoded seed-only ML-DSA-65 private key for
+  `k2`. Unused until signing switches to `k2` (see Key rotation).
 - `BUNNY_STORAGE_ZONE`, `BUNNY_STORAGE_ZONE_PASSWORD`
 - `BUNNY_API_KEY`, `BUNNY_PULL_ZONE_ID`
 
 Every path to the signing key therefore goes through a human. What stops that
 being circumvented by editing a workflow is CODEOWNERS:
-`.github/workflows/ota-*.yml`, `.github/actions/ota-metadata/` and
-`scripts/generate-update-manifest/` are owned by `@ZaparooProject/admins`.
+`.github/workflows/ota-*.yml`, `.github/actions/ota-metadata/`,
+`scripts/generate-update-manifest/` and `scripts/sign-update-metadata/` are
+owned by `@ZaparooProject/admins`.
 Changing any of them needs the same review as changing the signing key. So is
 `pkg/service/updater/otameta/keys/`, because adding a file there makes every
 device trust manifests signed with that key.
@@ -465,21 +473,61 @@ added to the publish set needs the edge rule updated first.
 ### Key rotation
 
 Public keys are embedded in the client from
-`pkg/service/updater/otameta/keys/`, one bare base64 key per file, named for its
-key id — `k1.pub` is key id `k1`. The manifest names the key it was signed with
-in `key_id`, and an unknown `key_id` is a hard reject: clients do not try every
-key, because that would defeat revocation.
+`pkg/service/updater/otameta/keys/`, one key per file, named for its key id —
+`k1.pub` is key id `k1`. A file holds either a bare base64 ed25519 key (`k1`) or
+a PEM `PUBLIC KEY` block holding an ed25519 or ML-DSA key (`k2` is ML-DSA-65).
+The manifest names the key it was signed with in `key_id`, and an unknown
+`key_id` is a hard reject: clients do not try every key, because that would
+defeat revocation.
 
-Publishing builds its verification key from the same directory, so a `key-id`
-with no matching `.pub` file fails the run before the signing key is loaded
-rather than publishing a manifest no device trusts.
+All signing and signature checks go through `scripts/sign-update-metadata`,
+which verifies with the same embedded keys and the same code as a device. It
+refuses a private key that is not the private half of the embedded key the file
+will be checked with, so a wrong secret fails the run instead of publishing
+metadata no device trusts. The generator likewise refuses a `key-id` with no
+`.pub` file. The live manifest is always checked with the key its own `key_id`
+names, so the run that switches keys still verifies the old manifest.
 
-To rotate: add the new `.pub` file and ship a release embedding both keys, wait
-for it to reach the fleet, then change the `key-id` input default in
-`.github/actions/ota-metadata/action.yml` and swap the signing secret. Devices
-that never took the intermediate release stop updating rather than accepting an
-unknown key, so do not rush the middle step. Removing an old key from the
-directory is what revokes it, and should be a separate later release.
+ML-DSA private keys must be in the seed-only PKCS #8 form; Go rejects the
+default OpenSSL output, which also carries the expanded key. With OpenSSL 3.5
+or later:
+
+```sh
+openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only -out k3.pem
+openssl pkey -in k3.pem -pubout -out k3.pub
+```
+
+An existing expanded key converts with
+`openssl pkey -provparam ml-dsa.output_formats=seed-only -in old.pem -out k3.pem`.
+Before adding the secret, prove the private key matches the embedded public key
+by signing a scratch manifest locally — the signer fails unless it matches:
+
+```sh
+printf 'manifest_version: 1\ngeneration: 1\nkey_id: k3\n' > /tmp/m.yaml
+go run ./scripts/sign-update-metadata --mode sign --manifest /tmp/m.yaml < k3.pem
+```
+
+To rotate the manifest key: add the new `.pub` file and ship a release
+embedding it, wait for that release to reach the fleet, then change the
+`key-id` input default in `.github/actions/ota-metadata/action.yml` and point
+`signing-key` in `ota-promote.yml`, `ota-rollout.yml` and `ota-withdraw.yml` at
+the new key's secret. Devices that never took the intermediate release stop
+updating rather than accepting an unknown key, so do not rush the middle step.
+Removing an old key from the directory is what revokes it, and should be a
+separate later release.
+
+`k2` is embedded but not yet signing. Once the first release embedding it has
+reached the fleet, switch by setting `key-id` to `k2` and `signing-key` to
+`secrets.UPDATE_SIGNING_KEY_K2`.
+`checksums-signing-key` stays on `UPDATE_SIGNING_KEY` regardless, because Core
+releases before v2.17.0 check `checksums.txt` against `k1` only.
+
+`k1.pub` must stay embedded for as long as `checksums.txt` is published. The
+publisher checks the live `checksums.txt` and signs the new one against the
+embedded `k1`, so removing the file fails every publishing run. Retiring `k1`
+therefore starts with dropping `checksums.txt` and its signature from the
+action, the generator and `scripts/sign-update-metadata`, which is only safe
+once nothing older than v2.17.0 needs to update.
 
 ## How a publish is verified
 
@@ -499,7 +547,8 @@ Every publishing run does the same thing, in this order:
    that release predates the target's `Since` version in
    `scripts/generate-update-manifest/targets.go`. This
    runs before the signing key is loaded.
-5. Sign both documents and verify those signatures locally.
+5. Sign the manifest with its `key_id` key and `checksums.txt` with `k1`, and
+   verify both signatures the way a device would before writing them.
 6. Check the publish directory holds those four files and nothing else, and
    that no archive URL points anywhere but GitHub.
 7. Upload and purge the pull zone.

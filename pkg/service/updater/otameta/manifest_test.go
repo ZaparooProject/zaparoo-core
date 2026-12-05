@@ -20,6 +20,7 @@
 package otameta
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"fmt"
 	"strings"
@@ -33,7 +34,7 @@ const testKeyID = "test1"
 
 // signedManifest returns manifest bytes and a detached signature over them,
 // signed with a key pair generated for this test, plus a lookup that knows it.
-func signedManifest(t *testing.T, body string) (data, sig []byte, lookup func(string) (ed25519.PublicKey, error)) {
+func signedManifest(t *testing.T, body string) (data, sig []byte, lookup func(string) (crypto.PublicKey, error)) {
 	t.Helper()
 
 	pub, priv, err := ed25519.GenerateKey(nil)
@@ -41,7 +42,7 @@ func signedManifest(t *testing.T, body string) (data, sig []byte, lookup func(st
 
 	data = []byte(body)
 	sig = ed25519.Sign(priv, data)
-	lookup = func(id string) (ed25519.PublicKey, error) {
+	lookup = func(id string) (crypto.PublicKey, error) {
 		if id != testKeyID {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownKeyID, id)
 		}
@@ -72,7 +73,7 @@ func TestVerify_ValidSignature(t *testing.T) {
 
 	data, sig, lookup := signedManifest(t, manifestBody(testKeyID, 412, 1))
 
-	m, err := verifyWith(data, sig, lookup)
+	m, err := VerifyWith(data, sig, lookup)
 	require.NoError(t, err)
 	assert.Equal(t, int64(412), m.Generation)
 	assert.Equal(t, testKeyID, m.KeyID)
@@ -91,7 +92,7 @@ func TestVerify_TamperedBody(t *testing.T) {
 	tampered := []byte(strings.Replace(string(data), "generation: 412", "generation: 411", 1))
 	require.Len(t, tampered, len(data))
 
-	_, err := verifyWith(tampered, sig, lookup)
+	_, err := VerifyWith(tampered, sig, lookup)
 	require.ErrorIs(t, err, ErrBadSignature)
 }
 
@@ -103,7 +104,7 @@ func TestVerify_WrongKey(t *testing.T) {
 	other, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 
-	_, err = verifyWith(data, sig, func(string) (ed25519.PublicKey, error) { return other, nil })
+	_, err = VerifyWith(data, sig, func(string) (crypto.PublicKey, error) { return other, nil })
 	require.ErrorIs(t, err, ErrBadSignature)
 }
 
@@ -112,7 +113,7 @@ func TestVerify_TruncatedSignature(t *testing.T) {
 
 	data, sig, lookup := signedManifest(t, manifestBody(testKeyID, 412, 1))
 
-	_, err := verifyWith(data, sig[:len(sig)-1], lookup)
+	_, err := VerifyWith(data, sig[:len(sig)-1], lookup)
 	require.ErrorIs(t, err, ErrBadSignature)
 }
 
@@ -121,7 +122,7 @@ func TestVerify_EmptySignature(t *testing.T) {
 
 	data, _, lookup := signedManifest(t, manifestBody(testKeyID, 412, 1))
 
-	_, err := verifyWith(data, nil, lookup)
+	_, err := VerifyWith(data, nil, lookup)
 	require.ErrorIs(t, err, ErrBadSignature)
 }
 
@@ -130,7 +131,7 @@ func TestVerify_UnknownKeyID(t *testing.T) {
 
 	data, sig, lookup := signedManifest(t, manifestBody("k99", 412, 1))
 
-	_, err := verifyWith(data, sig, lookup)
+	_, err := VerifyWith(data, sig, lookup)
 	require.ErrorIs(t, err, ErrUnknownKeyID)
 }
 
@@ -139,7 +140,7 @@ func TestVerify_NoKeyID(t *testing.T) {
 
 	data, sig, lookup := signedManifest(t, "manifest_version: 1\ngeneration: 1\n")
 
-	_, err := verifyWith(data, sig, lookup)
+	_, err := VerifyWith(data, sig, lookup)
 	require.ErrorIs(t, err, ErrManifestMalformed)
 }
 
@@ -151,7 +152,7 @@ func TestVerify_FutureManifestVersion(t *testing.T) {
 
 	data, sig, lookup := signedManifest(t, manifestBody(testKeyID, 412, CurrentManifestVersion+1))
 
-	_, err := verifyWith(data, sig, lookup)
+	_, err := VerifyWith(data, sig, lookup)
 	require.ErrorIs(t, err, ErrManifestTooNew)
 }
 
