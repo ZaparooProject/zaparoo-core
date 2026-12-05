@@ -40,9 +40,10 @@ import (
 //     dropped; a genuinely new value is added to the list in code.
 //   - KindFormat: there is no list, but the value must match a strict rule
 //     (a year, a date, a disc number, a file extension, a versioned label).
-//   - KindFreeText: any value, in normalised form. Only company names are
-//     free text, because they cannot be listed. Adding a type to this kind is
-//     a deliberate decision; see docs/scraper.md "Tag rules".
+//   - KindFreeText: any value, in normalised form. Only names that cannot be
+//     listed are free text: companies, people, artists, albums and music
+//     styles. Adding a type to this kind is a deliberate decision; see
+//     docs/scraper.md "Tag rules".
 
 // TagKind says how a tag type's values are controlled.
 type TagKind int
@@ -110,7 +111,7 @@ var (
 // TagRules holds the value rule for every tag type Core defines. A type
 // missing from this map is unknown and refused. Tests assert that every
 // TagType constant has an entry and that the free-text set stays exactly
-// developer, publisher and credit.
+// the names listed in freeTextTypes.
 var TagRules = map[TagType]TagRule{
 	TagTypeInput:         {Kind: KindClosed},
 	TagTypePlayers:       {Kind: KindClosed},
@@ -148,6 +149,15 @@ var TagRules = map[TagType]TagRule{
 	TagTypeProperty:      {Kind: KindClosed},
 	TagTypeAgeRating:     {Kind: KindClosed},
 	TagTypeTheme:         {Kind: KindClosed},
+	TagTypeFilmGenre:     {Kind: KindClosed},
+	TagTypeMusicGenre:    {Kind: KindClosed},
+	TagTypeMusicTheme:    {Kind: KindClosed},
+	TagTypeMusicMood:     {Kind: KindClosed},
+	TagTypeCountry:       {Kind: KindClosed},
+	TagTypeResolution:    {Kind: KindClosed},
+	TagTypeHDR:           {Kind: KindClosed},
+	TagTypeAudioChannels: {Kind: KindClosed},
+	TagTypeSubtitle:      {Kind: KindClosed},
 
 	TagTypeYear:         {Kind: KindFormat, Format: isYear, AlsoListed: true},
 	TagTypeBuildDate:    {Kind: KindFormat, Format: isBuildDate},
@@ -173,6 +183,24 @@ var TagRules = map[TagType]TagRule{
 	TagTypeDeveloper: {Kind: KindFreeText},
 	TagTypePublisher: {Kind: KindFreeText},
 	TagTypeCredit:    {Kind: KindFreeText},
+
+	TagTypeMusicStyle:  {Kind: KindFreeText},
+	TagTypeDirector:    {Kind: KindFreeText},
+	TagTypeWriter:      {Kind: KindFreeText},
+	TagTypeCast:        {Kind: KindFreeText},
+	TagTypeArtist:      {Kind: KindFreeText},
+	TagTypeAlbumArtist: {Kind: KindFreeText},
+	TagTypeAlbum:       {Kind: KindFreeText},
+}
+
+// FreeTextTypes lists the free-text tag types, the only ones whose values
+// keep a source's label.
+func FreeTextTypes() []TagType {
+	return []TagType{
+		TagTypeDeveloper, TagTypePublisher, TagTypeCredit, TagTypeMusicStyle,
+		TagTypeDirector, TagTypeWriter, TagTypeCast, TagTypeArtist, TagTypeAlbumArtist,
+		TagTypeAlbum,
+	}
 }
 
 // canonicalValueSets indexes CanonicalTagDefinitions for membership checks.

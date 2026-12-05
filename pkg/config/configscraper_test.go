@@ -416,3 +416,29 @@ func TestScraperMedia_ArcadeDBOverride(t *testing.T) {
 	cfg.SetScraperArcadeDBMedia(nil)
 	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("arcadedb"))
 }
+
+func TestScraperMedia_KodiOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.kodi]\nmedia = [\"poster\", \"fanart\", \"banner\", \"clearart\"]\n",
+	))
+	assert.Equal(t, []string{"poster", "fanart", "banner", "clearart"}, cfg.ScraperMedia("kodi"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("arcadedb"), "an override is per scraper")
+
+	cfg.SetScraperKodiMedia([]string{"poster"})
+	assert.Equal(t, []string{"poster"}, cfg.ScraperMedia("kodi"))
+	cfg.SetScraperKodiMedia(nil)
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("kodi"))
+}
+
+func TestScraperMedia_KodiDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(""))
+	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("kodi"))
+	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("kodi"))
+	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("arcadedb"))
+}

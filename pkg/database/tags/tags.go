@@ -164,6 +164,25 @@ const (
 	TagTypeCriticRating  TagType = "criticrating"  // Critics' aggregate score (scraped, integer 0-100)
 	TagTypeAgeRating     TagType = "agerating"     // Content rating board and level (esrb:t, pegi:12)
 	TagTypeTheme         TagType = "theme"         // Subject (sports:golf, horror); parent written with child
+
+	// Films, TV and music. A type that only fits one medium carries its
+	// prefix (filmgenre, musicgenre); a media-neutral one is shared.
+	TagTypeFilmGenre     TagType = "filmgenre"     // Film and TV genre (TMDB and TheTVDB genres)
+	TagTypeMusicGenre    TagType = "musicgenre"    // AllMusic's top-level music genre
+	TagTypeMusicStyle    TagType = "musicstyle"    // Any other music genre or style, free text
+	TagTypeMusicTheme    TagType = "musictheme"    // AllMusic theme (road-trip, heartbreak)
+	TagTypeMusicMood     TagType = "musicmood"     // AllMusic mood (laid-back-mellow)
+	TagTypeDirector      TagType = "director"      // Film or episode director, free text
+	TagTypeWriter        TagType = "writer"        // Film or episode writer, free text
+	TagTypeCast          TagType = "cast"          // Billed actor, free text; the first 15 only
+	TagTypeArtist        TagType = "artist"        // Performing artist of a song or album, free text
+	TagTypeAlbumArtist   TagType = "albumartist"   // Album's credited artist, free text
+	TagTypeAlbum         TagType = "album"         // Album a song is on, free text
+	TagTypeCountry       TagType = "country"       // Country of production, ISO 3166-1 code
+	TagTypeResolution    TagType = "resolution"    // Video resolution class of a file (1080p, 4k)
+	TagTypeHDR           TagType = "hdr"           // HDR format of a file's video (hdr10, dolbyvision)
+	TagTypeAudioChannels TagType = "audiochannels" // Channel layout of a file's audio tracks (5-1)
+	TagTypeSubtitle      TagType = "subtitle"      // Subtitle language of a file, as lang values
 	TagTypeUser          TagType = "user"
 )
 
@@ -1010,19 +1029,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPortNintendoGamecube, TagPortSega, TagPortSharp,
 		TagPortSony, TagPortSonyPlaystation2, TagPortXbox,
 	},
-	TagTypeLang: {
-		TagLangEN, TagLangES, TagLangFR, TagLangPT, TagLangDE, TagLangIT, TagLangSV, TagLangNL,
-		TagLangDA, TagLangNO, TagLangFI,
-		TagLangCS, TagLangSL, TagLangRU, TagLangPL, TagLangJA, TagLangZH, TagLangCH,
-		TagLangKO,
-		TagLangCA,
-		TagLangAR, TagLangBG, TagLangBS, TagLangCY, TagLangEL, TagLangEO, TagLangET, TagLangFA, TagLangGA, TagLangGU,
-		TagLangHE, TagLangHI, TagLangHR, TagLangHU, TagLangIS, TagLangLT, TagLangLV, TagLangMS, TagLangRO, TagLangSK,
-		TagLangSQ, TagLangSR, TagLangTH, TagLangTR, TagLangUR, TagLangVI, TagLangYI,
-		// Language variants
-		TagLangZHTrad, TagLangZHHans, TagLangPTBR,
-		TagLangFremen,
-	},
+	TagTypeLang: langValues,
 	TagTypeUnfinished: {
 		// Development status - pre-release or incomplete builds
 		TagUnfinishedAlpha, // Alpha version
@@ -1139,6 +1146,35 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 
 	TagTypeCredit: {
 		// Free text: company credits where the developer/publisher role is unspecified.
+	},
+
+	TagTypeMusicStyle: {
+		// Free text: music genres and styles beyond AllMusic's 21 genres,
+		// normalised by NormalizePersonName.
+	},
+
+	TagTypeDirector: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
+
+	TagTypeWriter: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
+
+	TagTypeCast: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
+
+	TagTypeArtist: {
+		// Free text: artist names, normalised by NormalizePersonName.
+	},
+
+	TagTypeAlbumArtist: {
+		// Free text: artist names, normalised by NormalizePersonName.
+	},
+
+	TagTypeAlbum: {
+		// Free text: album titles, normalised by NormalizePersonName.
 	},
 
 	TagTypeBuildDate: {
@@ -1361,6 +1397,16 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyLauncherOverride,
 		TagPropertyMAMESetName,
 		TagPropertyUserFields,
+		TagPropertyTagline,
+		TagPropertyRuntime,
+		TagPropertyCast,
+		TagPropertyTMDBID,
+		TagPropertyIMDBID,
+		TagPropertyTVDBID,
+		TagPropertyMusicBrainzID,
+		TagPropertyImagePoster,
+		TagPropertyImageBanner,
+		TagPropertyImageClearart,
 	},
 
 	// Age ratings: board:level, no parent value. A source's newer rating from
@@ -1369,6 +1415,17 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 
 	// Themes: two levels like genre; see themeTree.
 	TagTypeTheme: themeValues,
+
+	TagTypeFilmGenre:     filmGenreValues,
+	TagTypeMusicGenre:    musicGenreValues,
+	TagTypeMusicTheme:    musicThemeValues,
+	TagTypeMusicMood:     musicMoodValues,
+	TagTypeCountry:       countryValues,
+	TagTypeResolution:    resolutionValues,
+	TagTypeHDR:           hdrValues,
+	TagTypeAudioChannels: audioChannelValues,
+	// Subtitle languages share lang's values.
+	TagTypeSubtitle: langValues,
 
 	// Types with a format rule and no list. Listed so seeding creates them.
 	TagTypeRating:       {},
@@ -1380,4 +1437,19 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	TagTypeUser:         {},
 
 	TagTypeUnknown: {TagUnknown},
+}
+
+// langValues are the language codes, shared by lang and subtitle.
+var langValues = []TagValue{
+	TagLangEN, TagLangES, TagLangFR, TagLangPT, TagLangDE, TagLangIT, TagLangSV, TagLangNL,
+	TagLangDA, TagLangNO, TagLangFI,
+	TagLangCS, TagLangSL, TagLangRU, TagLangPL, TagLangJA, TagLangZH, TagLangCH,
+	TagLangKO,
+	TagLangCA,
+	TagLangAR, TagLangBG, TagLangBS, TagLangCY, TagLangEL, TagLangEO, TagLangET, TagLangFA, TagLangGA, TagLangGU,
+	TagLangHE, TagLangHI, TagLangHR, TagLangHU, TagLangIS, TagLangLT, TagLangLV, TagLangMS, TagLangRO, TagLangSK,
+	TagLangSQ, TagLangSR, TagLangTH, TagLangTR, TagLangUR, TagLangVI, TagLangYI,
+	// Language variants
+	TagLangZHTrad, TagLangZHHans, TagLangPTBR,
+	TagLangFremen,
 }

@@ -65,10 +65,21 @@ var ageRatingBoards = []struct {
 // ageRatingValues lists every age rating value.
 var ageRatingValues = func() []TagValue {
 	var out []TagValue
+	seen := make(map[TagValue]struct{})
+	add := func(v TagValue) {
+		if _, dup := seen[v]; !dup {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
 	for _, b := range ageRatingBoards {
 		for _, l := range b.levels {
-			out = append(out, TagValue(b.board+":"+l))
+			add(TagValue(b.board + ":" + l))
 		}
+	}
+	// Film and TV ratings; see filmRatingCountries.
+	for _, v := range filmRatingValues {
+		add(v)
 	}
 	return out
 }()

@@ -49,6 +49,23 @@ func TestIsScannerOwnedType(t *testing.T) {
 		{tagType: TagTypeGenre, owned: false},
 		{tagType: TagTypeMameParent, owned: false},
 		{tagType: TagTypeMameStatus, owned: false},
+		// Film, TV and music metadata and per-stream facts come from scrapers.
+		{tagType: TagTypeFilmGenre, owned: false},
+		{tagType: TagTypeMusicGenre, owned: false},
+		{tagType: TagTypeMusicStyle, owned: false},
+		{tagType: TagTypeMusicTheme, owned: false},
+		{tagType: TagTypeMusicMood, owned: false},
+		{tagType: TagTypeDirector, owned: false},
+		{tagType: TagTypeWriter, owned: false},
+		{tagType: TagTypeCast, owned: false},
+		{tagType: TagTypeArtist, owned: false},
+		{tagType: TagTypeAlbumArtist, owned: false},
+		{tagType: TagTypeAlbum, owned: false},
+		{tagType: TagTypeCountry, owned: false},
+		{tagType: TagTypeResolution, owned: false},
+		{tagType: TagTypeHDR, owned: false},
+		{tagType: TagTypeAudioChannels, owned: false},
+		{tagType: TagTypeSubtitle, owned: false},
 		{tagType: ScraperType("igdb"), owned: false},
 		{tagType: ScraperRunType("igdb"), owned: false},
 		// An unknown type is scanner-owned by default: new scanner tag types
@@ -71,6 +88,10 @@ func TestIsExclusiveType(t *testing.T) {
 	assert.True(t, IsExclusiveType(TagTypeMameStatus), "one MAME driver status per set")
 	assert.False(t, IsExclusiveType(TagTypeRegion), "media can carry several regions")
 	assert.False(t, IsExclusiveType(TagTypeLang))
+	assert.True(t, IsExclusiveType(TagTypeResolution), "one picture size per file")
+	assert.False(t, IsExclusiveType(TagTypeHDR), "a file can carry several HDR formats")
+	assert.False(t, IsExclusiveType(TagTypeAudioChannels), "one layout per audio track")
+	assert.False(t, IsExclusiveType(TagTypeCast))
 	assert.False(t, IsExclusiveType(TagType("unknown-type")), "unknown types default to additive")
 }
 

@@ -319,7 +319,7 @@ func launchTracked(
 	conn, err := dialWatch(ctx, c.url, settings.port, settings.dialTimeout)
 	if err != nil {
 		cancel()
-		log.Warn().Err(err).Str("url", c.url).
+		log.Warn().Err(stripURL(err)).Str("url", redactURL(c.url)).
 			Msg("kodi: could not connect to notifications, completion will not be reported")
 		return launch(client)
 	}
