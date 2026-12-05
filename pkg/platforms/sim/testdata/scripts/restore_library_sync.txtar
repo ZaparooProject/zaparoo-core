@@ -30,17 +30,26 @@ stdout '"librarySync": "account"'
 sim-restart -wait
 api settings
 stdout '"librarySyncEnabled": true'
-api-until '"tag": "playlater"' media.search {"query":"Metroid","systems":["NES"]}
+# The restored user database is copied into the media database in the
+# background, a flag at a time, so a search before the restore has settled
+# can catch both copies at once. The settle that ends with the inbox message
+# writes the account's copy under the lock that copy holds.
+api-until 'Restore kept your account' inbox
+api media.search {"query":"Metroid","systems":["NES"]}
+stdout '"tag": "playlater"'
 ! stdout '"tag": "liked"'
 stdout '"tag": "favorite"'
 online wait-state metroid intent=play_later reaction=none favorite=true
-api-until 'Restore kept your account' inbox
 
 # Restoring the same backup choosing the backup sends its copy to the account.
 api settings.backup.restore {"name":"$BACKUP","librarySync":"backup"}
 stdout '"librarySync": "backup"'
 sim-restart -wait
 online wait-state metroid intent=none reaction=liked favorite=true
-api-until '"tag": "liked"' media.search {"query":"Metroid","systems":["NES"]}
-! stdout '"tag": "playlater"'
 api-until 'Restore replaced your account' inbox
+# The backup already holds what wins, so only that copy into the media
+# database changes the search. Wait for liked to be the last user tag, with
+# the year straight after it and no play later between.
+api-until '"tag": "liked",\s+"type": "user"\s+},\s+\{\s+"tag": "1987"' media.search {"query":"Metroid","systems":["NES"]}
+stdout '"tag": "favorite"'
+! stdout '"tag": "playlater"'
