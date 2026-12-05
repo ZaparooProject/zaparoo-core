@@ -27,7 +27,7 @@
 package otameta
 
 import (
-	"crypto/ed25519"
+	"crypto"
 	"errors"
 	"fmt"
 	"strings"
@@ -67,7 +67,7 @@ var (
 	// produces two archives with the same name, so the release is not installed.
 	ErrAmbiguousAsset = errors.New("release has more than one installable archive for this platform")
 
-	ErrBadSignature      = errors.New("manifest signature verification failed")
+	ErrBadSignature      = errors.New("update metadata signature verification failed")
 	ErrManifestTooNew    = errors.New("manifest declares an unsupported schema version")
 	ErrManifestMalformed = errors.New("manifest is malformed")
 )
@@ -124,19 +124,22 @@ type manifestHead struct {
 	KeyID string `yaml:"key_id"`
 }
 
-// Verify checks the detached ed25519 signature over the exact manifest bytes
-// and returns the parsed document. No wall clock is consulted anywhere in this
-// path: devices without an RTC must be able to verify update metadata.
+// Verify checks the detached signature over the exact manifest bytes, with the
+// embedded key the manifest names, and returns the parsed document. No wall
+// clock is consulted anywhere in this path: devices without an RTC must be able
+// to verify update metadata.
 func Verify(data, sig []byte) (*Manifest, error) {
-	return verifyWith(data, sig, PublicKey)
+	return VerifyWith(data, sig, PublicKey)
 }
 
-// verifyWith is Verify with the key source injected, so tests can sign with a
+// VerifyWith is Verify with the key source injected, so tests can sign with a
 // key pair they generate rather than needing the production private key.
-func verifyWith(data, sig []byte, lookup func(string) (ed25519.PublicKey, error)) (*Manifest, error) {
-	if len(sig) != ed25519.SignatureSize {
-		return nil, fmt.Errorf("%w: signature is %d bytes, want %d",
-			ErrBadSignature, len(sig), ed25519.SignatureSize)
+func VerifyWith(data, sig []byte, lookup func(string) (crypto.PublicKey, error)) (*Manifest, error) {
+	// The exact size depends on the key, which is not known yet. This only
+	// keeps an empty or oversized signature from getting as far as the YAML
+	// parser; VerifySignature enforces the real length.
+	if len(sig) == 0 || len(sig) > MaxSignatureSize {
+		return nil, fmt.Errorf("%w: signature is %d bytes", ErrBadSignature, len(sig))
 	}
 
 	var head manifestHead
@@ -151,8 +154,8 @@ func verifyWith(data, sig []byte, lookup func(string) (ed25519.PublicKey, error)
 	if err != nil {
 		return nil, err
 	}
-	if !ed25519.Verify(key, data, sig) {
-		return nil, fmt.Errorf("%w with key %q", ErrBadSignature, head.KeyID)
+	if err = VerifySignature(key, data, sig); err != nil {
+		return nil, fmt.Errorf("key %q: %w", head.KeyID, err)
 	}
 
 	m, err := Parse(data)

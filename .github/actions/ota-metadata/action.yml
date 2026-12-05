@@ -50,7 +50,15 @@ inputs:
     description: Generate, sign and validate, but do not publish.
     default: "true"
   signing-key:
-    description: PEM-encoded ed25519 private key used to sign the metadata.
+    description: >
+      PEM-encoded private key for key-id, used to sign the manifest. Ed25519,
+      or ML-DSA in the seed-only PKCS #8 form.
+    required: true
+  checksums-signing-key:
+    description: >
+      PEM-encoded ed25519 private key for k1, used to sign checksums.txt. Only
+      Core releases before v2.17.0 read checksums.txt, and they verify it with
+      k1 whatever key signs the manifest.
     required: true
   storage-endpoint:
     description: Bunny.net storage endpoint.
@@ -77,32 +85,15 @@ inputs:
 runs:
   using: composite
   steps:
-    # The key the manifest will be signed with is the same one clients resolve
-    # from key_id, so building the verification PEM from the embedded keyset is
-    # what stops CI signing with a key no device trusts.
-    - name: Build the verification key
+    # Signing and every signature check go through this tool, which verifies
+    # exactly as a device does with the keys embedded in the client. It is
+    # built from the standard library and otameta alone, so the signing key
+    # never shares a process with the generator's dependencies.
+    - name: Build the metadata signer
       shell: bash
-      env:
-        KEY_ID: ${{ inputs.key-id }}
       run: |
         set -euo pipefail
-        if ! [[ "$KEY_ID" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-          echo "::error::key id '$KEY_ID' is not a bare identifier"
-          exit 1
-        fi
-
-        key_file="pkg/service/updater/otameta/keys/${KEY_ID}.pub"
-        if [ ! -f "$key_file" ]; then
-          echo "::error::no embedded public key for key id '$KEY_ID'; clients would reject the manifest"
-          exit 1
-        fi
-
-        raw_pub=$(tr -d '[:space:]' < "$key_file")
-        {
-          echo "-----BEGIN PUBLIC KEY-----"
-          (echo -n 'MCowBQYDK2VwAyEA' | base64 -d; echo -n "$raw_pub" | base64 -d) | base64 | fold -w 64
-          echo "-----END PUBLIC KEY-----"
-        } > "$RUNNER_TEMP/ota-verify.pem"
+        go build -trimpath -o "$RUNNER_TEMP/sign-update-metadata" ./scripts/sign-update-metadata
 
     # Read from the storage origin rather than the CDN. A stale edge response
     # would hand us an old generation, and republishing a generation clients
@@ -149,12 +140,11 @@ runs:
         GENERATION_FLOOR: ${{ inputs.generation-floor }}
       run: |
         set -euo pipefail
-        pem="$RUNNER_TEMP/ota-verify.pem"
+        signer="$RUNNER_TEMP/sign-update-metadata"
         # A dispatcher can clear the workflow input, which arrives here empty.
         floor=${GENERATION_FLOOR:-0}
 
-        openssl pkeyutl -verify -pubin -inkey "$pem" -rawin \
-          -in _live/checksums.txt -sigfile _live/checksums.txt.sig
+        "$signer" --mode check --checksums _live/checksums.txt
 
         # Top level fields are unindented, so this cannot match a release field.
         generation=$(grep -m1 -E '^generation: [0-9]+$' _live/manifest.yaml | awk '{ print $2 }' || true)
@@ -166,9 +156,10 @@ runs:
         # predates signing, and only when an operator names the floor to resume
         # from - otherwise a stripped signature silently rewinds every device's
         # watermark and stalls updates for the fleet.
+        # The live manifest is checked with the key its own key_id names, so
+        # the run that moves signing to a new key still verifies the old one.
         if [ "$MANIFEST_SIGNED" = "true" ]; then
-          openssl pkeyutl -verify -pubin -inkey "$pem" -rawin \
-            -in _live/manifest.yaml -sigfile _live/manifest.yaml.sig
+          "$signer" --mode check --manifest _live/manifest.yaml
         elif [ "$generation" -gt 0 ]; then
           echo "::error::live manifest declares generation $generation but is not signed"
           exit 1
@@ -253,38 +244,27 @@ runs:
           --summary _work/selection.md
         cat _work/selection.md >> "$GITHUB_STEP_SUMMARY"
 
+    # The signer refuses a key that is not the private half of the embedded
+    # key the file will be verified with, and verifies each signature as a
+    # device would before writing it. The keys reach it on stdin through a
+    # shell builtin, so they never touch disk or a process argument list.
     - name: Sign metadata
       shell: bash
       env:
         SIGNING_KEY: ${{ inputs.signing-key }}
+        CHECKSUMS_SIGNING_KEY: ${{ inputs.checksums-signing-key }}
       run: |
         set -euo pipefail
-        if [ -z "$SIGNING_KEY" ]; then
-          echo "::error::the update signing key is not configured for this environment"
+        if [ -z "$SIGNING_KEY" ] || [ -z "$CHECKSUMS_SIGNING_KEY" ]; then
+          echo "::error::the update signing keys are not configured for this environment"
           exit 1
         fi
+        signer="$RUNNER_TEMP/sign-update-metadata"
 
-        key="$RUNNER_TEMP/ota-signing.pem"
-        pem="$RUNNER_TEMP/ota-verify.pem"
-        # Armed before the key is written, so a failed or partial write still
-        # leaves nothing behind.
-        trap 'rm -f "$key"' EXIT
-        install -m 600 /dev/stdin "$key" <<< "$SIGNING_KEY"
-
-        for f in manifest.yaml checksums.txt; do
-          openssl pkeyutl -sign -inkey "$key" -rawin -in "_publish/$f" > "_publish/$f.sig"
-        done
-        rm -f "$key"
-
-        for f in manifest.yaml checksums.txt; do
-          openssl pkeyutl -verify -pubin -inkey "$pem" -rawin \
-            -in "_publish/$f" -sigfile "_publish/$f.sig"
-          size=$(stat -c '%s' "_publish/$f.sig")
-          if [ "$size" -ne 64 ]; then
-            echo "::error::$f.sig is $size bytes, expected a 64 byte ed25519 signature"
-            exit 1
-          fi
-        done
+        printf '%s\n' "$SIGNING_KEY" |
+          "$signer" --mode sign --manifest _publish/manifest.yaml
+        printf '%s\n' "$CHECKSUMS_SIGNING_KEY" |
+          "$signer" --mode sign --checksums _publish/checksums.txt
 
     - name: Validate publish directory
       shell: bash
@@ -363,7 +343,7 @@ runs:
         PUBLIC_BASE_URL: ${{ inputs.public-base-url }}
       run: |
         set -euo pipefail
-        pem="$RUNNER_TEMP/ota-verify.pem"
+        signer="$RUNNER_TEMP/sign-update-metadata"
         base="${PUBLIC_BASE_URL%/}"
         names="manifest.yaml manifest.yaml.sig checksums.txt checksums.txt.sig"
 
@@ -418,10 +398,8 @@ runs:
           exit 1
         fi
 
-        for f in manifest.yaml checksums.txt; do
-          openssl pkeyutl -verify -pubin -inkey "$pem" -rawin \
-            -in "_verify/$f" -sigfile "_verify/$f.sig"
-        done
+        "$signer" --mode check --manifest _verify/manifest.yaml
+        "$signer" --mode check --checksums _verify/checksums.txt
 
         generation=$(grep -m1 -E '^generation: [0-9]+$' _verify/manifest.yaml | awk '{ print $2 }')
         {

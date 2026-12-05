@@ -38,8 +38,9 @@ const (
 	// the digest and the filename.
 	checksumSeparator = "  "
 
-	// ed25519SignatureSize is the fixed size of a detached signature, used to
-	// fill in the metadata asset size before the signature exists.
+	// ed25519SignatureSize is the size of checksums.txt.sig, used to fill in
+	// the metadata asset size before the signature exists. checksums.txt is
+	// always signed with k1, an ed25519 key; see scripts/sign-update-metadata.
 	ed25519SignatureSize = 64
 )
 

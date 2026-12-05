@@ -100,6 +100,7 @@ jobs:
           sparse-checkout: |
             .github/actions/ota-metadata/
             scripts/generate-update-manifest/
+            scripts/sign-update-metadata/
             pkg/service/updater/otameta/
             go.mod
             go.sum
@@ -140,6 +141,7 @@ jobs:
           generation-floor: ${{ inputs.generation_floor }}
           dry-run: ${{ inputs.dry_run }}
           signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          checksums-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
           storage-zone: ${{ secrets.BUNNY_STORAGE_ZONE }}
           storage-password: ${{ secrets.BUNNY_STORAGE_ZONE_PASSWORD }}
           bunny-api-key: ${{ secrets.BUNNY_API_KEY }}
