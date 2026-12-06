@@ -21,6 +21,7 @@ package plex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,41 +109,48 @@ type Image struct {
 //
 //nolint:tagliatelle // Plex's JSON names these fields.
 type LibraryItem struct {
-	RatingKey             string    `json:"ratingKey"`
-	Type                  string    `json:"type"`
-	Title                 string    `json:"title"`
-	ParentTitle           string    `json:"parentTitle"`
-	GrandparentTitle      string    `json:"grandparentTitle"`
-	OriginalTitle         string    `json:"originalTitle"`
-	ParentRatingKey       string    `json:"parentRatingKey"`
-	GrandparentRatingKey  string    `json:"grandparentRatingKey"`
-	Summary               string    `json:"summary"`
-	Tagline               string    `json:"tagline"`
-	ContentRating         string    `json:"contentRating"`
-	Studio                string    `json:"studio"`
-	OriginallyAvailableAt string    `json:"originallyAvailableAt"`
-	RatingImage           string    `json:"ratingImage"`
-	AudienceRatingImage   string    `json:"audienceRatingImage"`
-	Thumb                 string    `json:"thumb"`
-	Art                   string    `json:"art"`
-	Banner                string    `json:"banner"`
-	ParentThumb           string    `json:"parentThumb"`
-	GrandparentThumb      string    `json:"grandparentThumb"`
-	GrandparentArt        string    `json:"grandparentArt"`
-	Genre                 []Tag     `json:"Genre"`
-	Director              []Tag     `json:"Director"`
-	Writer                []Tag     `json:"Writer"`
-	Role                  []Tag     `json:"Role"`
-	Country               []Tag     `json:"Country"`
-	Mood                  []Tag     `json:"Mood"`
-	Style                 []Tag     `json:"Style"`
-	GUIDs                 []GUID    `json:"Guid"`
-	Media                 []Media   `json:"Media"`
-	Image                 []Image   `json:"Image"`
-	Rating                FlexFloat `json:"rating"`
-	AudienceRating        FlexFloat `json:"audienceRating"`
-	Year                  FlexInt   `json:"year"`
-	Duration              FlexInt   `json:"duration"`
+	RatingKey             string `json:"ratingKey"`
+	Type                  string `json:"type"`
+	Title                 string `json:"title"`
+	ParentTitle           string `json:"parentTitle"`
+	GrandparentTitle      string `json:"grandparentTitle"`
+	OriginalTitle         string `json:"originalTitle"`
+	ParentRatingKey       string `json:"parentRatingKey"`
+	GrandparentRatingKey  string `json:"grandparentRatingKey"`
+	Summary               string `json:"summary"`
+	Tagline               string `json:"tagline"`
+	ContentRating         string `json:"contentRating"`
+	Studio                string `json:"studio"`
+	OriginallyAvailableAt string `json:"originallyAvailableAt"`
+	RatingImage           string `json:"ratingImage"`
+	AudienceRatingImage   string `json:"audienceRatingImage"`
+	Thumb                 string `json:"thumb"`
+	Art                   string `json:"art"`
+	Banner                string `json:"banner"`
+	ParentThumb           string `json:"parentThumb"`
+	GrandparentThumb      string `json:"grandparentThumb"`
+	GrandparentArt        string `json:"grandparentArt"`
+	Genre                 []Tag  `json:"Genre"`
+	Director              []Tag  `json:"Director"`
+	Writer                []Tag  `json:"Writer"`
+	Role                  []Tag  `json:"Role"`
+	Country               []Tag  `json:"Country"`
+	Mood                  []Tag  `json:"Mood"`
+	Style                 []Tag  `json:"Style"`
+	// GUID and Ratings are not read, but decoding needs them: Plex sends
+	// "guid" beside "Guid" and "Rating" beside "rating", and without an
+	// exact match Go's case-insensitive key matching would decode one into
+	// the other's field and fail. Ratings repeats rating, audienceRating and
+	// their images per source.
+	GUID           string          `json:"guid"`
+	Ratings        json.RawMessage `json:"Rating"`
+	GUIDs          []GUID          `json:"Guid"`
+	Media          []Media         `json:"Media"`
+	Image          []Image         `json:"Image"`
+	Rating         FlexFloat       `json:"rating"`
+	AudienceRating FlexFloat       `json:"audienceRating"`
+	Year           FlexInt         `json:"year"`
+	Duration       FlexInt         `json:"duration"`
 }
 
 // ImageURL returns the path of the item's image of one type from its image

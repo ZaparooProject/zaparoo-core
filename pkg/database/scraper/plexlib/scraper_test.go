@@ -281,8 +281,13 @@ func richMovie() map[string]any {
 		"tagline": "It is big.", "duration": 7_260_000, "year": 2001, "contentRating": "PG-13",
 		"Genre":          tagList("Science Fiction", "Kitchen Sink"),
 		"audienceRating": 7.46, "rating": 8.1, "ratingImage": "rottentomatoes://image.rating.ripe",
+		"Rating": []map[string]any{
+			{"image": "rottentomatoes://image.rating.ripe", "value": 8.1, "type": "critic"},
+			{"image": "rottentomatoes://image.rating.upright", "value": 7.46, "type": "audience"},
+		},
 		"Director": tagList("Jane Doe"), "Writer": tagList("John Roe"), "Role": tagList(roles...),
 		"studio": "Big Studio", "Country": tagList("United States of America"),
+		"guid":  "plex://movie/5d776825880197001ec967c6",
 		"Guid":  []map[string]any{{"id": "tmdb://603"}, {"id": "imdb://tt0133093"}, {"id": "tvdb://bad"}},
 		"thumb": ref("12", "thumb", "100"), "art": ref("12", "art", "101"), "banner": ref("12", "banner", "102"),
 		"Image": []map[string]any{
@@ -450,6 +455,7 @@ func TestScrapeMusic(t *testing.T) {
 		"ratingKey": "3", "type": "track", "title": "Song", "grandparentTitle": "The Who",
 		"parentTitle": "Who's Next", "parentRatingKey": "4", "grandparentRatingKey": "8",
 		"parentThumb": ref("4", "thumb", "40"),
+		"guid":        "plex://track/5d07cdb6403c640290f6b2a1",
 		"Guid":        []map[string]any{{"id": "mbid://6F9C9B63-1D5B-4A63-9E3D-1C2B3A4D5E6F"}},
 	}, map[string]any{
 		"ratingKey": "4", "type": "album", "title": "Who's Next", "parentTitle": "The Who",
