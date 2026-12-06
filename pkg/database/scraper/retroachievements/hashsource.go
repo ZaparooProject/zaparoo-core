@@ -151,7 +151,7 @@ func (r *run) openZip(zipPath, stat string) (*readerFs, error) {
 			continue
 		}
 		member := zf
-		zfs.files["/"+strings.TrimPrefix(zf.Name, "/")] = readerEntry{
+		zfs.files[path.Clean("/"+zf.Name)] = readerEntry{
 			size:    int64(zf.UncompressedSize64), //nolint:gosec // bounded above
 			modTime: zf.Modified,
 			open:    func() (io.ReaderAt, error) { return memberReader(f, member) },
@@ -296,13 +296,31 @@ func (r *run) sourceTarget(ctx context.Context, p string, method hashMethod) (ha
 				return nil, "", 0, errNoHash
 			}
 			fp := "/" + name
-			rd := bytes.NewReader(data)
+			var rd io.ReaderAt = bytes.NewReader(data)
+			if size > int64(len(data)) {
+				rd = prefixReader(data)
+			}
 			return &readerFs{files: map[string]readerEntry{fp: {
 				size: size,
 				open: func() (io.ReaderAt, error) { return rd, nil },
 			}}}, fp, size, nil
 		},
 	}, true
+}
+
+// prefixReader is the start of a longer file. A read past it has no data to
+// return, so it declines the hash rather than reading as the file's end.
+type prefixReader []byte
+
+func (b prefixReader) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= int64(len(b)) {
+		return 0, errNoHash
+	}
+	n := copy(p, b[off:])
+	if n < len(p) {
+		return n, errNoHash
+	}
+	return n, nil
 }
 
 // sourceSize is a source file's size from its folder's listing, read once

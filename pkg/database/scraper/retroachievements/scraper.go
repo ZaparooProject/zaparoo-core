@@ -590,17 +590,20 @@ func (r *run) scrapeRow(
 		// A row that matched before withdraws what that match stored. A
 		// FillMissing write withdraws nothing.
 		write := &database.ScrapeWrite{
-			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: h.props(),
+			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages,
 			TagSource: ScraperID, DropMediaProps: matchProps,
 		}
+		h.addTo(write)
 		r.markDone(write)
 		return result{write: write}
 	}
 	game, err := r.details(ctx, int64(entry.ID))
 	if err != nil {
 		out := result{err: err}
-		if hp := h.props(); len(hp) > 0 {
-			out.write = &database.ScrapeWrite{FillMissing: r.opts.FillMissing, MediaProps: hp}
+		write := &database.ScrapeWrite{FillMissing: r.opts.FillMissing}
+		h.addTo(write)
+		if len(write.MediaProps) > 0 {
+			out.write = write
 		}
 		return out
 	}
@@ -616,7 +619,7 @@ func (r *run) scrapeRow(
 	}
 	write.FillMissing = r.opts.FillMissing
 	write.SkipImages = r.opts.SkipImages
-	write.MediaProps = append(write.MediaProps, h.props()...)
+	h.addTo(write)
 	out := result{matched: true}
 	if !r.opts.SkipImages && len(r.mediaWanted) > 0 && game != nil {
 		media := r.downloadMedia(ctx, systemID, int64(entry.ID), game)

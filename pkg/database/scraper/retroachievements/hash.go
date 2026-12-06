@@ -33,6 +33,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,20 @@ func (h *rowHash) props() []database.MediaProperty {
 		out = append(out, prop(tags.TagPropertyHashRetroAchievementsStat, h.stat))
 	}
 	return out
+}
+
+// addTo records a freshly computed hash on a write. A hash with no stat
+// withdraws the stored one, which belonged to the hash it replaces.
+func (h *rowHash) addTo(w *database.ScrapeWrite) {
+	hp := h.props()
+	if len(hp) == 0 {
+		return
+	}
+	w.MediaProps = append(w.MediaProps, hp...)
+	if h.stat == "" {
+		w.DropMediaProps = append(slices.Clip(w.DropMediaProps),
+			tags.PropertyTypeTag(tags.TagPropertyHashRetroAchievementsStat))
+	}
 }
 
 func md5Hex(h hash.Hash) string {
@@ -485,7 +500,9 @@ func hashNDSFile(r io.ReaderAt, size int64) (string, error) {
 	// Some homebrew has a short icon block and nothing after it; the rest
 	// counts as zeros.
 	iconBuf := make([]byte, 0xA00)
-	_, _ = r.ReadAt(iconBuf, int64(icon)+offset)
+	if _, err := r.ReadAt(iconBuf, int64(icon)+offset); err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read icon: %w", err)
+	}
 	_, _ = h.Write(iconBuf)
 	return md5Hex(h), nil
 }
