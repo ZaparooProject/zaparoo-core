@@ -41,6 +41,7 @@ type Scraper struct {
 	Hasheous           ScraperHasheous           `toml:"hasheous,omitempty"`
 	ArcadeDB           ScraperArcadeDB           `toml:"arcadedb,omitempty"`
 	LaunchBox          ScraperLaunchBox          `toml:"launchbox,omitempty"`
+	RetroAchievements  ScraperRetroAchievements  `toml:"retroachievements,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -76,6 +77,17 @@ type ScraperLaunchBox struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the metadata server address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
+	// ImagesURL replaces the image server address.
+	ImagesURL string `toml:"images_url,omitempty"`
+}
+
+// ScraperRetroAchievements is [scraper.retroachievements]. The username and
+// web API key live in auth.toml under the base URL, never here.
+type ScraperRetroAchievements struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the web API server address, such as a test server.
 	BaseURL string `toml:"base_url,omitempty"`
 	// ImagesURL replaces the image server address.
 	ImagesURL string `toml:"images_url,omitempty"`
@@ -284,6 +296,52 @@ func (c *Instance) SetScraperLaunchBoxImagesURL(imagesURL string) {
 	c.vals.Scraper.LaunchBox.ImagesURL = imagesURL
 }
 
+// DefaultRetroAchievementsBaseURL is the public RetroAchievements server.
+const DefaultRetroAchievementsBaseURL = "https://retroachievements.org"
+
+// DefaultRetroAchievementsImagesURL is the public server RetroAchievements
+// images come from.
+const DefaultRetroAchievementsImagesURL = "https://media.retroachievements.org"
+
+// ScraperRetroAchievementsBaseURL is [scraper.retroachievements] base_url, or
+// the public server when unset or invalid.
+func (c *Instance) ScraperRetroAchievementsBaseURL() string {
+	if c == nil {
+		return DefaultRetroAchievementsBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.RetroAchievements.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
+}
+
+// SetScraperRetroAchievementsBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperRetroAchievementsBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.RetroAchievements.BaseURL = baseURL
+}
+
+// ScraperRetroAchievementsImagesURL is [scraper.retroachievements]
+// images_url, or the public image server when unset or invalid.
+func (c *Instance) ScraperRetroAchievementsImagesURL() string {
+	if c == nil {
+		return DefaultRetroAchievementsImagesURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.RetroAchievements.ImagesURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultRetroAchievementsImagesURL, "scraper.retroachievements")
+}
+
+// SetScraperRetroAchievementsImagesURL sets images_url; "" restores the
+// default.
+func (c *Instance) SetScraperRetroAchievementsImagesURL(imagesURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.RetroAchievements.ImagesURL = imagesURL
+}
+
 // Media kinds a downloading scraper can fetch.
 const (
 	ScraperMediaBoxart     = "boxart"
@@ -393,6 +451,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.ArcadeDB.Media
 	case "launchbox":
 		return c.vals.Scraper.LaunchBox.Media
+	case "retroachievements":
+		return c.vals.Scraper.RetroAchievements.Media
 	case "kodi":
 		return c.vals.Scraper.Kodi.Media
 	case "jellyfin":
@@ -491,6 +551,19 @@ func (c *Instance) SetScraperLaunchBoxMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.LaunchBox.Media = &v
+}
+
+// SetScraperRetroAchievementsMedia sets [scraper.retroachievements] media;
+// nil removes the override.
+func (c *Instance) SetScraperRetroAchievementsMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.RetroAchievements.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.RetroAchievements.Media = &v
 }
 
 // SetScraperKodiMedia sets [scraper.kodi] media; nil removes the override.

@@ -4683,7 +4683,7 @@ Report whether Core holds a stored bearer credential for an auth server URL. The
 
 Status probes are only answered for official Zaparoo API hosts over HTTPS and for the configured online base URL. Any other URL returns `linked: false` without revealing whether a credential exists.
 
-With `provider: "screenscraper"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password is never returned.
+With `provider: "screenscraper"` or `provider: "retroachievements"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password or web API key is never returned.
 
 #### Parameters
 
@@ -4692,7 +4692,7 @@ An object:
 | Key      | Type   | Required | Description                            |
 | :------- | :----- | :------- | :------------------------------------- |
 | url      | string | No       | Auth server URL to check link state for. Used when `provider` is omitted. |
-| provider | string | No       | `screenscraper` to report the saved ScreenScraper login. Any other value is refused. |
+| provider | string | No       | `screenscraper` or `retroachievements` to report that service's saved login. Any other value is refused. |
 
 #### Result
 
@@ -4700,6 +4700,7 @@ An object:
 | :------------ | :----- | :------- | :------------------------------------------------------- |
 | linked        | boolean | Yes     | Whether a stored bearer credential exists for the URL, or with `provider`, whether a login is saved. |
 | screenscraper | object | No       | With `provider: "screenscraper"`, a [ScreenScraper status](#screenscraper-status-object). |
+| retroachievements | object | No   | With `provider: "retroachievements"`, a [RetroAchievements status](#retroachievements-status-object). |
 
 ##### ScreenScraper status object
 
@@ -4711,6 +4712,15 @@ An object:
 | checkedAt      | string  | No       | RFC 3339 time ScreenScraper last answered, through a login check or a scrape, since Core started. |
 | error          | string  | No       | Why the last request failed, when it did. |
 | quota          | object  | No       | The last [ScreenScraper quota](#screenscraper-quota-object) the server reported. |
+
+##### RetroAchievements status object
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| set       | boolean | Yes      | Whether a username and web API key are saved. |
+| username  | string  | No       | The saved username. |
+| checkedAt | string  | No       | RFC 3339 time RetroAchievements last answered, through a login check or a scrape, since Core started. |
+| error     | string  | No       | Why the last request failed, when it did. |
 
 ##### ScreenScraper quota object
 
@@ -4759,7 +4769,7 @@ Remove the device's online account credentials — the inverse of `settings.auth
 
 Requires a localhost client or an authenticated admin client, including a valid static API-key admin.
 
-With `provider: "screenscraper"` it removes only the login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
+With `provider: "screenscraper"` or `provider: "retroachievements"` it removes only that service's login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
 
 #### Parameters
 
@@ -4767,7 +4777,7 @@ None, or an object:
 
 | Key      | Type   | Required | Description |
 | :------- | :----- | :------- | :---------- |
-| provider | string | No       | `screenscraper` to remove the saved ScreenScraper login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
+| provider | string | No       | `screenscraper` or `retroachievements` to remove that service's saved login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
 
 #### Result
 
@@ -4803,7 +4813,10 @@ None, or an object:
 
 **Access:** Localhost or paired admin.
 
-Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. Only ScreenScraper is supported. Core asks ScreenScraper for the account's quota with the login; a refused login saves nothing and is not retried. The login is stored under the configured `screenScraperBaseUrl`.
+Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. ScreenScraper and RetroAchievements are supported. A refused login saves nothing and is not retried.
+
+- `screenscraper`: Core asks ScreenScraper for the account's quota with the login. The login is stored under the configured `screenScraperBaseUrl`.
+- `retroachievements`: the password is the account's web API key, from the RetroAchievements settings page, not the account password. Core asks for the user's profile with it. The login is stored under `[scraper.retroachievements] base_url`, and the key is sent only to that server over HTTPS, or plain HTTP to localhost or a private address.
 
 Requires a localhost client or a paired admin client over an encrypted session. API keys, unpaired clients and the remote dispatcher are refused, and so is every client while the kiosk lock is on. The password is never returned by any method or written to the log.
 
@@ -4813,9 +4826,9 @@ An object:
 
 | Key      | Type   | Required | Description |
 | :------- | :----- | :------- | :---------- |
-| provider | string | Yes      | `screenscraper`. |
+| provider | string | Yes      | `screenscraper` or `retroachievements`. |
 | username | string | Yes      | Account username, up to 256 bytes. Surrounding spaces are trimmed. |
-| password | string | Yes      | Account password, up to 256 bytes. |
+| password | string | Yes      | Account password, or the web API key for `retroachievements`, up to 256 bytes. |
 
 #### Result
 
@@ -4823,9 +4836,9 @@ An object:
 | :------- | :----- | :------- | :---------- |
 | provider | string | Yes      | The provider the login was saved for. |
 | username | string | Yes      | The saved username. |
-| quota    | object | No       | The account's [ScreenScraper quota](#screenscraper-quota-object). |
+| quota    | object | No       | For `screenscraper`, the account's [ScreenScraper quota](#screenscraper-quota-object). |
 
-A refused login, a build without ScreenScraper developer credentials, a busy server or a used-up daily quota each return an error with a short reason.
+A refused login, a build without ScreenScraper developer credentials, a busy server, a used-up daily quota or an insecure RetroAchievements server address each return an error with a short reason.
 
 #### Example
 

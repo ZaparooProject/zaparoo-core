@@ -2178,6 +2178,13 @@ const (
 	TagPropertyHashMD5   TagValue = "hash-md5"
 	TagPropertyHashSHA1  TagValue = "hash-sha1"
 	TagPropertyHashStat  TagValue = "hash-stat"
+	// TagPropertyHashRetroAchievements is the hash RetroAchievements
+	// identifies a file by, computed with its per-system rules.
+	// TagPropertyHashRetroAchievementsStat records the "size:unixnano" it was
+	// computed for. It is separate from TagPropertyHashStat, which other
+	// scrapers rewrite whenever they hash the file.
+	TagPropertyHashRetroAchievements     TagValue = "hash-retroachievements"
+	TagPropertyHashRetroAchievementsStat TagValue = "hash-retroachievements-stat"
 	// TagPropertyUserFields records, on a title or a file, which of its
 	// fields hold a value the user edited (JSON). Internal: never a client's
 	// property.
@@ -2192,19 +2199,23 @@ const (
 	TagPropertyHasheousID           TagValue = "hasheous-id"           // Hasheous game ID
 	TagPropertyIGDBID               TagValue = "igdb-id"               // IGDB game ID
 	TagPropertyRetroAchievementsID  TagValue = "retroachievements-id"  // RetroAchievements game ID
-	TagPropertySteamGridDBID        TagValue = "steamgriddb-id"        // SteamGridDB game ID
-	TagPropertyLaunchBoxID          TagValue = "launchbox-id"          // LaunchBox Games Database ID
-	TagPropertyTheGamesDBID         TagValue = "thegamesdb-id"         // TheGamesDB game ID
-	TagPropertyGiantBombID          TagValue = "giantbomb-id"          // Giant Bomb game ID
-	TagPropertyMobyGamesID          TagValue = "mobygames-id"          // MobyGames game ID
-	TagPropertySteamID              TagValue = "steam-id"              // Steam app ID
-	TagPropertyGOGID                TagValue = "gog-id"                // GOG product ID
-	TagPropertyEpicID               TagValue = "epic-id"               // Epic Games Store ID
-	TagPropertyWikipedia            TagValue = "wikipedia"             // Wikipedia article URL
-	TagPropertyTMDBID               TagValue = "tmdb-id"               // TMDB film or show ID
-	TagPropertyIMDBID               TagValue = "imdb-id"               // IMDb title ID (tt...)
-	TagPropertyTVDBID               TagValue = "tvdb-id"               // TheTVDB show or episode ID
-	TagPropertyMusicBrainzID        TagValue = "musicbrainz-id"        // MusicBrainz recording, release or artist ID
+	// RetroAchievements set size: how many achievements it has and their
+	// total points, decimal. Never a player's own progress.
+	TagPropertyRetroAchievementsCount  TagValue = "retroachievements-count"
+	TagPropertyRetroAchievementsPoints TagValue = "retroachievements-points"
+	TagPropertySteamGridDBID           TagValue = "steamgriddb-id" // SteamGridDB game ID
+	TagPropertyLaunchBoxID             TagValue = "launchbox-id"   // LaunchBox Games Database ID
+	TagPropertyTheGamesDBID            TagValue = "thegamesdb-id"  // TheGamesDB game ID
+	TagPropertyGiantBombID             TagValue = "giantbomb-id"   // Giant Bomb game ID
+	TagPropertyMobyGamesID             TagValue = "mobygames-id"   // MobyGames game ID
+	TagPropertySteamID                 TagValue = "steam-id"       // Steam app ID
+	TagPropertyGOGID                   TagValue = "gog-id"         // GOG product ID
+	TagPropertyEpicID                  TagValue = "epic-id"        // Epic Games Store ID
+	TagPropertyWikipedia               TagValue = "wikipedia"      // Wikipedia article URL
+	TagPropertyTMDBID                  TagValue = "tmdb-id"        // TMDB film or show ID
+	TagPropertyIMDBID                  TagValue = "imdb-id"        // IMDb title ID (tt...)
+	TagPropertyTVDBID                  TagValue = "tvdb-id"        // TheTVDB show or episode ID
+	TagPropertyMusicBrainzID           TagValue = "musicbrainz-id" // MusicBrainz recording, release or artist ID
 )
 
 // Patch labels, the canonical names for the patch families ROM-hack
@@ -2365,3 +2376,7 @@ const (
 	TagSearchSoftwareTruemotion             TagValue = "software:truemotion"
 	TagSearchTate                           TagValue = "tate"
 )
+
+// TagAchievementsRetroAchievements marks a file RetroAchievements has an
+// achievement set for.
+const TagAchievementsRetroAchievements TagValue = "retroachievements"

@@ -1516,7 +1516,22 @@ type SettingsAuthClaimResponse struct {
 type SettingsAuthStatusResponse struct {
 	// ScreenScraper is set when the request named that provider.
 	ScreenScraper *ScreenScraperAuthStatus `json:"screenscraper,omitempty"`
-	Linked        bool                     `json:"linked"`
+	// RetroAchievements is set when the request named that provider.
+	RetroAchievements *RetroAchievementsAuthStatus `json:"retroachievements,omitempty"`
+	Linked            bool                         `json:"linked"`
+}
+
+// RetroAchievementsAuthStatus is the saved RetroAchievements username and
+// what the server last said about it. It never carries the web API key.
+type RetroAchievementsAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until
+	// a login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	Username  string  `json:"username,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether a username and web API key are saved.
+	Set bool `json:"set"`
 }
 
 // ScreenScraperQuota is the request allowance ScreenScraper reported.
@@ -1585,6 +1600,9 @@ const (
 	// AuthLinkProviderScreenScraper is a username and password login
 	// (settings.auth.login), not a link flow.
 	AuthLinkProviderScreenScraper = "screenscraper"
+	// AuthLinkProviderRetroAchievements is a username and web API key
+	// login (settings.auth.login); the key goes in the password field.
+	AuthLinkProviderRetroAchievements = "retroachievements"
 )
 
 // Auth link session statuses (settings.auth.link).

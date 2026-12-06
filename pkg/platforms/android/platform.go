@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -320,16 +321,18 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
 	launchBox := launchbox.NewPlatformScraper(nil)
+	retroAchievements := retroachievements.NewPlatformScraper()
 	scrapers := map[string]platforms.Scraper{
-		thumbnails.ID:      thumbnails,
-		screenScraper.ID:   screenScraper,
-		hasheousScraper.ID: hasheousScraper,
-		folderCovers.ID:    folderCovers,
-		catalog.ID:         catalog,
-		mameData.ID:        mameData,
-		arcadeDB.ID:        arcadeDB,
-		launchBox.ID:       launchBox,
-		rommServer.ID:      rommServer,
+		thumbnails.ID:        thumbnails,
+		screenScraper.ID:     screenScraper,
+		hasheousScraper.ID:   hasheousScraper,
+		folderCovers.ID:      folderCovers,
+		catalog.ID:           catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		rommServer.ID:        rommServer,
 	}
 	if p.host != nil {
 		apps := p.appScraper()

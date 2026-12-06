@@ -159,6 +159,7 @@ var TagRules = map[TagType]TagRule{
 	TagTypeAudioChannels: {Kind: KindClosed},
 	TagTypeAudioLang:     {Kind: KindClosed},
 	TagTypeSubtitle:      {Kind: KindClosed},
+	TagTypeAchievements:  {Kind: KindClosed},
 
 	TagTypeYear:         {Kind: KindFormat, Format: isYear, AlsoListed: true},
 	TagTypeBuildDate:    {Kind: KindFormat, Format: isBuildDate},
