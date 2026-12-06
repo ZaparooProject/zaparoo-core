@@ -46,6 +46,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/pinuppopper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/playnitelib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -970,6 +971,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	kodiServer := kodilib.NewPlatformScraper()
 	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -986,6 +988,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		rommServer.ID:     rommServer,
 		kodiServer.ID:     kodiServer,
 		jellyfinServer.ID: jellyfinServer,
+		plexServer.ID:     plexServer,
 	}
 	integration := p.popperIntegration()
 	if integration.Available(cfg) == nil {

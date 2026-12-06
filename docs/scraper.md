@@ -17,6 +17,7 @@ Current scraper implementations:
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
+- `plex` imports a Plex server's film, TV and music metadata and artwork for items indexed by the Plex launchers. It is registered wherever those launchers are and runs automatically after an index that read the Plex library. See [Plex Behavior](#plex-behavior).
 - `romm` imports a RomM server's metadata (release year, developers, publishers, genres, players, rating, regions, languages, summary) and cover and screenshot images, for games indexed from that server and for the device's own copies of games the server holds. It is registered on every platform and runs automatically after indexing while a RomM server is configured.
 
 ## Code Layout
@@ -35,9 +36,10 @@ Current scraper implementations:
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
-| `pkg/database/scraper/libraryserver/` | Shared run loop, write builder and artwork downloader for media library servers (Kodi, Jellyfin) |
+| `pkg/database/scraper/libraryserver/` | Shared run loop, write builder and artwork downloader for media library servers (Kodi, Jellyfin, Plex) |
 | `pkg/database/scraper/kodilib/` | Kodi library film, TV and music metadata and artwork importer, by library ID |
 | `pkg/database/scraper/jellyfinlib/` | Jellyfin library film, TV and music metadata and artwork importer, by item ID |
+| `pkg/database/scraper/plexlib/` | Plex library film, TV and music metadata and artwork importer, by rating key |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
@@ -70,14 +72,14 @@ Scrapers(*config.Instance) map[string]platforms.Scraper
 
 ### Ordinary Jobs After Indexing
 
-A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite and `mister-arcade` opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file, and `mame` does for the same reason. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
+A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite, `mister-arcade` and the library-server scrapers (`kodi`, `jellyfin`, `plex`) opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file, and `mame` does for the same reason. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
 
 Index jobs run in each scraper's `AutoScrapeOrder`, lowest first, then by scraper ID. They only fill what is missing, so the order decides which source keeps a single-valued field two of them offer:
 
 | Order | Constant | Scrapers |
 |---|---|---|
 | 100 | `scraper.AutoOrderDevice` | `mister-arcade`, `pinup-popper`, `playnite`, the Android apps scraper: sources that describe this device's own library |
-| 150 | `scraper.AutoOrderLibraryServer` | `romm`, `kodi`, `jellyfin`: library servers the user runs, curated by their owner |
+| 150 | `scraper.AutoOrderLibraryServer` | `romm`, `kodi`, `jellyfin`, `plex`: library servers the user runs, curated by their owner |
 | 175 | `scraper.AutoOrderReference` | `mame`: the reference general catalogs copy their arcade hardware facts from |
 | 200 | `scraper.AutoOrderCatalog` | `gamedatabase`: a general catalog matched by name or set name |
 | 300 | `scraper.AutoOrderDocuments` | `mister-docs`: documents and artwork that also carry some game facts |
@@ -102,7 +104,7 @@ These checks and inserts share the existing single/batch scrape transaction. A b
 
 ### Metadata-Only Runs
 
-`media.scrape` accepts `skipImages` for scrapers that set `SupportsSkipImages`: `gamelist.xml`, `mister-docs`, PinUP Popper and Playnite. Scrapers that only supply art, or only metadata, reject it, and `scrapers` reports the flag per scraper as `supportsSkipImages`. The flag is stored with the operation and its queued jobs, so a resumed or queued run keeps it.
+`media.scrape` accepts `skipImages` for scrapers that set `SupportsSkipImages`: `gamelist.xml`, `mister-docs`, PinUP Popper, Playnite, `kodi`, `jellyfin` and `plex`. Scrapers that only supply art, or only metadata, reject it, and `scrapers` reports the flag per scraper as `supportsSkipImages`. The flag is stored with the operation and its queued jobs, so a resumed or queued run keeps it.
 
 Art means `property:image-*`, `property:video` and `property:manual`. A metadata-only run builds none of them, so it does not stat art files, and the write path drops any that reach it (`ScrapeWrite.SkipImages`). Tags, descriptions and other metadata properties are written under the usual force or fill-missing policy, and art already stored is never touched: `mister-docs` skips its force cleanup of stale image and manual properties.
 
@@ -110,11 +112,11 @@ A metadata-only write leaves out the scraper sentinel, and the run does not stor
 
 ### Unchanged Systems
 
-A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, `mame`, PinUP Popper and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on a fill-missing or forced run over whole systems. An ordinary run passes over rows the scraper already wrote, so it records nothing: otherwise the next fill-missing run would skip those rows after the source changed. It joins the state of the scraper's source with the system's library revision.
+A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, `mame`, PinUP Popper, `kodi`, `jellyfin`, `plex` and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on a fill-missing or forced run over whole systems. An ordinary run passes over rows the scraper already wrote, so it records nothing: otherwise the next fill-missing run would skip those rows after the source changed. It joins the state of the scraper's source with the system's library revision.
 
 The library revision (`LibraryRevision:<system>` in `DBConfig`, read with `MediaDBI.LibraryRevision`) is a counter the index reconcile bumps, in its own transaction, when it inserted or renamed a title, inserted or changed a media row, flagged media missing, or added or removed a tag link for that system. Indexing a system whose files did not change leaves it where it was. Reading it is one keyed lookup, which matters on SD-card storage where even an index-only count of a large system takes minutes at background priority.
 
-For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For `mame` it is the MAME release the embedded data was built from. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
+For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For `mame` it is the MAME release the embedded data was built from. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. For `kodi`, `jellyfin` and `plex` it is a digest of the server's replies for every item of the system. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
 
 A manual or force run never consults the fingerprint and always does the full work, then stores a fresh one. That is also the way out when a source changed in a way the fingerprint cannot see, or when another tool removed metadata the scraper had filled. Truncating a system, or the whole database, deletes the fingerprints of the rows it removes, so rebuilt rows are always scraped again.
 
@@ -128,7 +130,7 @@ Title disambiguation reads only media-level tags of the types in `database.ZapSc
 
 The handler resolves scope while holding the media-write lease and persists `database.ScrapeScope` with the operation. An item pins its ID, system, and canonical path; a subtree pins its system and lexical directory boundary. Restart recovery validates the stored scope and never substitutes an entire system. These additive fields live in the existing `DBConfig` operation JSON, not a new database table.
 
-`GetScrapeMedia` and `GetScopedScrapeMediaIDs` query only selected media, titles, and sentinel/run markers. `ScrapeOptions.SystemIDs()` makes the normalized scope authoritative. All three scrapers propagate it to their selection queries and restrict force cleanup to selected media and their titles. Shared title updates remain visible on sibling ROMs.
+`GetScrapeMedia` and `GetScopedScrapeMediaIDs` query only selected media, titles, and sentinel/run markers. `ScrapeOptions.SystemIDs()` makes the normalized scope authoritative. Every scraper that accepts a scope propagates it to its selection queries and restrict force cleanup to selected media and their titles. Shared title updates remain visible on sibling ROMs.
 
 Scoped gamelist matching requires a selected path, a verified container/CD reference, or a Companion `.slug` title reference. It does not use unrestricted slug-only or basename-only fallback, which could make an unrelated source record appear unambiguous after narrowing the index. Container resolution consults full directory context without loading every system row, so selecting one file does not invent a single-game folder.
 
@@ -184,7 +186,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `jellyfin`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `jellyfin`, `plex`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -1073,3 +1075,58 @@ An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collecti
 | `boxartback` | an album's `BoxRear` | `image-boxartback` |
 
 `Thumb`, `Box`, `Screenshot` and `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
+
+## Plex Behavior
+
+`plex` reads the Plex library the Plex launchers index: films (`plex-movie://`), TV shows (`plex-show://`), episodes (`plex-episode://`), songs (`plex-song://`), albums (`plex-album://`) and artists (`plex-artist://`). The server and its token are the Plex launcher's settings and link; no scraper setting names them. It runs after every index that read Plex's library, at the library-server step, and can be run by hand. It supports fill-missing and metadata-only runs.
+
+### Matching
+
+Each row's path carries its Plex rating key, so a match is exact. Each library section is listed a page at a time, then its items' full metadata is read in batches of 100 rating keys, since a listing shortens tag lists and leaves out streams and the image list; there are no per-item requests. Songs are too many to read in full and are taken from the listing, with what they share from their album. Episodes also read the show list once, and songs the album list, for what they share. Rows in the same systems that Plex does not own are left alone. A row whose item the server no longer has is skipped for the index to drop, as are the "Various Artists" placeholders. A fill-missing run skips a system whose items (a digest of each item's reply, and for episodes and songs of every show or album) are as its last completed run left them, so an edit in Plex is read on the next run.
+
+A server that cannot be reached, or that refuses a request because Core holds no token for it, ends the run with a log line rather than an error, as the launcher's scanner passes it over. A server that refuses the stored token while the library is read ends the run with an error, since the user has to link Plex again; a refusal while artwork downloads only stops the downloads, and those rows are tried again on the next run. The token is sent only in the `X-Plex-Token` request header; errors and stored paths never carry it.
+
+### Field Mapping
+
+Text goes on the title; streams and artwork go on the file.
+
+| Plex | Stored as | Notes |
+|---|---|---|
+| `summary` | `MediaTitleProperties: description` | At most 4000 bytes |
+| `tagline` | `MediaTitleProperties: tagline` | Films and shows |
+| `duration` | `MediaTitleProperties: runtime` | Films, shows and episodes; whole minutes |
+| `year`, else `originallyAvailableAt`; an episode's `originallyAvailableAt`, else `year` | `MediaTitleTags: year` | Songs take their album's |
+| `Genre` (films, shows) | `MediaTitleTags: filmgenre` | Unlisted genres are dropped and counted |
+| `Genre` (albums, artists) | `MediaTitleTags: musicgenre`, else `musicstyle` | As Kodi's music genres |
+| `Style` | `MediaTitleTags: musicstyle` | Free text |
+| `Mood` | `MediaTitleTags: musicmood` | Unlisted moods are dropped and counted |
+| `contentRating` | `MediaTitleTags: agerating` | `tags.ParseCertification`; Plex's `gb/15` form is read as `GB-15`, and a rating with no country is read as US |
+| `audienceRating` | `MediaTitleTags: rating` | Out of 10, times 10 |
+| `rating` | `MediaTitleTags: criticrating` when `ratingImage` is Rotten Tomatoes', else `rating` when there is no `audienceRating` | Out of 10, times 10 |
+| `Director`, `Writer` | `MediaTitleTags: director`, `writer` | `NormalizePersonName`, the source spelling as the label |
+| `Role` | `MediaTitleTags: cast`, `MediaTitleProperties: cast` | As Kodi's cast; Plex lists roles in billing order |
+| `studio` (an album's is its record label) | `MediaTitleTags: credit` | `NormalizeCompanyName` |
+| `Country` | `MediaTitleTags: country` | ISO codes and English names |
+| a song's `originalTitle`, else `grandparentTitle`; its `grandparentTitle`, `parentTitle`; an album's `parentTitle`, `title`; an artist's `title` | `MediaTitleTags: artist`, `albumartist`, `album` | Plex sets a song's own artist only when it differs from the album's |
+| `Guid` `tmdb://`, `imdb://`, `tvdb://` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id` | Any case; only well-formed IDs |
+| `Guid` `mbid://` | `MediaTitleProperties: musicbrainz-id` | Lower case |
+| first `Media` version, first `Part`, the first video `Stream` | `MediaTags: resolution`, `hdr` | `colorTrc` `smpte2084` is HDR10, or HDR10+ when the stream's display title says so, and `arib-std-b67` is HLG; `DOVIPresent` is Dolby Vision, with HDR10 or HLG by `DOVIBLCompatID`. A file Plex has not analysed takes the version's `width` and `height` |
+| audio `Stream`s | `MediaTags: audiochannels`, `audiolang` | `languageCode`, else `languageTag`; as Kodi's audio streams. Films and episodes only, from the first part of the first version |
+| subtitle `Stream`s | `MediaTags: subtitle` | Films and episodes only, from the first part of the first version |
+
+When its show is in the library, an episode also gets the show's `filmgenre`, `credit`, `agerating` and `country`, and its own `contentRating` only when the show has none; otherwise it keeps its own `contentRating`. When its album is in the library, a song also gets the album's `musicgenre`, `musicstyle`, `musicmood`, `year` and `credit`, and its own `year` only when the album has none; otherwise it keeps its own `year`. Collections, Plex labels, film and show original titles (a song's `originalTitle` is its artist), editions, networks, vote counts, season, episode, track and disc numbers, a song's length and its own genres and moods, character names, producers and other crew, an artist's country and similar artists, an album's release type, IDs from other providers, other versions and files of an item, video and audio codecs and viewing state are not stored.
+
+### Media
+
+`[scraper.plex] media`, else `[scraper] media`, lists what is downloaded. Plex has the same default as Kodi: poster, fanart, wheel, thumbnail and box art.
+
+| Kind | Plex image | Property |
+|---|---|---|
+| `poster` | a film's or show's `thumb`; episodes the show's `grandparentThumb` | `image-poster` |
+| `fanart` | `art`; episodes fall back to the show's `grandparentArt`, songs to the artist's | `image-fanart` |
+| `wheel` | the `clearLogo` of the image list; an episode's is its show's | `image-wheel` |
+| `banner` | `banner` | `image-banner` |
+| `thumbnail` | an episode's `thumb`, an artist's `thumb` | `image-thumbnail` |
+| `boxart` | an album's `thumb`; songs their own `thumb`, else the album's `parentThumb` | `image-boxart` |
+
+Square art and theme music are not stored. An image reference must be a server image path, `/library/metadata/<key>/<thumb|art|banner|clearLogo>/<version>`; any other value is ignored and never requested. Images come through the server's `/photo/:/transcode` endpoint, which scales them to fit `[scraper] max_image_size` without enlarging them; logos are asked for as PNG to keep their transparency. A reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image path is stored once per server as `plex/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://plex/...`; every episode of a show and every song of an album shares one file, and a changed image gets a new version in its path and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering or refuses the token.

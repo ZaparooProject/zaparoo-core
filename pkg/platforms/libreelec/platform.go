@@ -42,6 +42,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -293,6 +294,7 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	kodiServer := kodilib.NewPlatformScraper()
 	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -309,5 +311,6 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		rommServer.ID:     rommServer,
 		kodiServer.ID:     kodiServer,
 		jellyfinServer.ID: jellyfinServer,
+		plexServer.ID:     plexServer,
 	}
 }

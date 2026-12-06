@@ -145,22 +145,25 @@ func (b *Builder) Description(text string) {
 	b.TitleProp(tags.TagPropertyDescription, Truncate(strings.TrimSpace(text), MaxDescriptionLength))
 }
 
-// Year adds a release year.
-func (b *Builder) Year(year int) {
-	if year > 0 {
-		b.Title(tags.TagTypeYear, tags.TagValue(strconv.Itoa(year)))
+// Year adds a release year and reports whether it was usable.
+func (b *Builder) Year(year int) bool {
+	if year <= 0 {
+		return false
 	}
+	value := strconv.Itoa(year)
+	b.Title(tags.TagTypeYear, tags.TagValue(value))
+	return tags.IsValidTagValue(tags.TagTypeYear, value)
 }
 
-// DateYear adds the year of a date that starts "YYYY".
-func (b *Builder) DateYear(date string) {
+// DateYear adds the year of a date that starts "YYYY" and reports whether
+// it was usable.
+func (b *Builder) DateYear(date string) bool {
 	date = strings.TrimSpace(date)
 	if len(date) < 4 {
-		return
+		return false
 	}
-	if y, err := strconv.Atoi(date[:4]); err == nil {
-		b.Year(y)
-	}
+	y, err := strconv.Atoi(date[:4])
+	return err == nil && b.Year(y)
 }
 
 // Runtime stores a running time given in seconds, in whole minutes.
@@ -246,7 +249,7 @@ func (b *Builder) Countries(countries []string) {
 
 // Percent turns a score out of 10 into a 0-100 tag value.
 func Percent(score float64) (tags.TagValue, bool) {
-	if score <= 0 || score > 10 {
+	if !(score > 0 && score <= 10) {
 		return "", false
 	}
 	return tags.TagValue(strconv.Itoa(int(score*10 + 0.5))), true
