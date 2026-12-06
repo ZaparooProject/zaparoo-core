@@ -2059,11 +2059,17 @@ func writeTokenHistory(
 		if !contended {
 			return err //nolint:wrapcheck // the caller logs it as the history write failure
 		}
-		if attempt >= len(retryDelays) || sleep(ctx, retryDelays[attempt]) != nil {
+		var sleepErr error
+		if attempt < len(retryDelays) {
+			sleepErr = sleep(ctx, retryDelays[attempt])
+		}
+		if attempt >= len(retryDelays) || sleepErr != nil {
+			// A shutdown that ends the wait stays in the chain, so the
+			// write is logged as cut off rather than as a lock failure.
 			return fmt.Errorf("token history write [sqlite_code=%d sqlite_extended_code=%d "+
 				"attempts=%d elapsed_ms=%d]: %w",
 				int(sqliteErr.Code), int(sqliteErr.ExtendedCode), attempt+1,
-				time.Since(started).Milliseconds(), err)
+				time.Since(started).Milliseconds(), errors.Join(err, sleepErr))
 		}
 	}
 }
