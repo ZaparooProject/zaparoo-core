@@ -193,7 +193,7 @@ func ao486SiblingCD(fs afero.Fs, diskPath string) (string, error) {
 		return ext == ".iso" || ext == ".chd"
 	}
 
-	if zipPath, inner, ok := splitZipPath(diskPath); ok {
+	if zipPath, inner, ok := helpers.SplitZipPath(diskPath); ok {
 		names, err := zipEntryNames(fs, zipPath)
 		if err != nil {
 			return "", err

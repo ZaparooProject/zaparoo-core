@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -89,7 +90,7 @@ func hookIntellivisionWithFS(fs afero.Fs, system *Core, mediaPath string) (strin
 // empty .cfg is ignored because it holds no mapping for the core to apply.
 func intvSiblingCFG(fs afero.Fs, mediaPath string) string {
 	stem := strings.TrimSuffix(mediaPath, filepath.Ext(mediaPath))
-	if zipPath, inner, ok := splitZipPath(mediaPath); ok {
+	if zipPath, inner, ok := helpers.SplitZipPath(mediaPath); ok {
 		innerStem := strings.TrimSuffix(inner, path.Ext(inner))
 		entry := zipSiblingEntry(fs, zipPath, innerStem)
 		if entry == "" {
@@ -104,21 +105,6 @@ func intvSiblingCFG(fs afero.Fs, mediaPath string) string {
 		}
 	}
 	return ""
-}
-
-// splitZipPath splits a path to a file inside a zip into the zip's path and
-// the entry name within it. Like MiSTer Main, it takes the first ".zip/" in
-// the path as the archive, so folders named *.zip inside it stay part of the
-// entry name.
-func splitZipPath(mediaPath string) (zipPath, inner string, ok bool) {
-	slashed := filepath.ToSlash(mediaPath)
-	const marker = ".zip/"
-	for i := 0; i+len(marker) <= len(slashed); i++ {
-		if strings.EqualFold(slashed[i:i+len(marker)], marker) {
-			return slashed[:i+len(".zip")], slashed[i+len(marker):], true
-		}
-	}
-	return "", "", false
 }
 
 // zipSiblingEntry returns the name of the .cfg entry for innerStem in a zip,

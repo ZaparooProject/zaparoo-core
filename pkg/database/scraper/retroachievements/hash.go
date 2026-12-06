@@ -22,6 +22,7 @@ package retroachievements
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // RetroAchievements identifies files by MD5
 	"encoding/binary"
 	"encoding/hex"
@@ -83,10 +84,11 @@ func md5Hex(h hash.Hash) string {
 }
 
 // hashRow returns a row's hash. Arcade sets are named, not read, so their
-// hash is always computed. Other files are read only when hashing is on,
-// and a stored hash is reused while the file's size and modification time
-// are unchanged. No hash is an empty md5.
-func (r *run) hashRow(p string, props []database.MediaProperty, con console) rowHash {
+// hash is always computed. Other files, including a member of a zip the
+// index lists as a folder and a file a platform serves by source path, are
+// read only when hashing is on, and a stored hash is reused while the
+// file's size and modification time are unchanged. No hash is an empty md5.
+func (r *run) hashRow(ctx context.Context, p string, props []database.MediaProperty, con console) rowHash {
 	stored := filehash.PropText(props, tags.TagPropertyHashRetroAchievements)
 	switch {
 	case con.hash == hashNone:
@@ -106,41 +108,32 @@ func (r *run) hashRow(p string, props []database.MediaProperty, con console) row
 		sum := md5Hex(h)
 		return rowHash{md5: sum, fresh: sum != stored}
 	}
-	st, err := r.fs.Stat(p)
-	if err != nil || st.IsDir() || st.Size() <= 0 {
+	tgt, ok := r.locate(ctx, p, con.hash)
+	if !ok {
 		return rowHash{}
 	}
 	if !r.hashing && !validMD5(stored) {
 		return rowHash{}
 	}
-	stat := statText(st)
-	if strings.EqualFold(path.Ext(p), ".cue") {
-		// The hash comes from the track the sheet names, so a changed track
-		// must not reuse it.
-		_, dataPath, cerr := cueData(r.fs, p)
-		if cerr != nil {
-			return rowHash{}
-		}
-		dst, serr := r.fs.Stat(dataPath)
-		if serr != nil || dst.IsDir() {
-			return rowHash{}
-		}
-		stat += "|" + statText(dst)
-	}
-	if validMD5(stored) && filehash.PropText(props, tags.TagPropertyHashRetroAchievementsStat) == stat {
+	stat := tgt.stat
+	if stat != "" && validMD5(stored) && filehash.PropText(props, tags.TagPropertyHashRetroAchievementsStat) == stat {
 		return rowHash{md5: stored, stat: stat}
 	}
 	if !r.hashing {
 		return rowHash{}
 	}
-	sum, err := hashFile(r.fs, p, st.Size(), con.hash)
-	if err != nil {
-		if !errors.Is(err, errNoHash) {
-			log.Debug().Err(err).Str("path", p).Msg("retroachievements: file not hashed")
+	fs, fp, size, err := tgt.open()
+	if err == nil {
+		var sum string
+		sum, err = hashFile(fs, fp, size, con.hash)
+		if err == nil {
+			return rowHash{md5: sum, stat: stat, fresh: true}
 		}
-		return rowHash{}
 	}
-	return rowHash{md5: sum, stat: stat, fresh: true}
+	if !errors.Is(err, errNoHash) {
+		log.Debug().Err(err).Str("path", p).Msg("retroachievements: file not hashed")
+	}
+	return rowHash{}
 }
 
 // statText is the size and modification time a stored hash was computed

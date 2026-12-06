@@ -169,6 +169,12 @@ func newScraper(d *deps) platforms.Scraper {
 				statusGen:    gen,
 				setNames:     d.cache,
 			}
+			if files, ok := pl.(platforms.SourceFileReader); ok {
+				r.sourceFiles = files
+			}
+			if dirs, ok := pl.(platforms.SourceRootReader); ok {
+				r.sourceDirs = dirs
+			}
 			go r.loop(ctx, ch)
 			return nil
 		},
@@ -184,6 +190,14 @@ type run struct {
 	store    *mediastore.Store
 	// setNames resolves a MiSTer descriptor's set name; nil reads the file.
 	setNames SetNameCache
+	// sourceFiles and sourceDirs read files the platform serves by source
+	// path; nil when it serves none.
+	sourceFiles platforms.SourceFileReader
+	sourceDirs  platforms.SourceRootReader
+	// sourceListings caches source folder listings for the run.
+	sourceListings map[string][]platforms.SourceEntry
+	// zip is the archive whose members were hashed last.
+	zip *openedZip
 	// mediaWanted is the set of [scraper] media kinds to download.
 	mediaWanted map[string]bool
 	// lists holds each console's game list for the run.
@@ -308,6 +322,7 @@ type counts struct {
 
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
+	defer r.closeZip()
 	defer r.unmapped.LogSummary(ScraperID)
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
@@ -569,11 +584,14 @@ func (r *run) scrapeRow(
 	ctx context.Context, systemID string, con console, row *database.MediaWithFullPath,
 	props []database.MediaProperty,
 ) result {
-	h := r.hashRow(row.Path, props, con)
+	h := r.hashRow(ctx, row.Path, props, con)
 	entry, supported := r.match(row, &h)
 	if entry == nil {
+		// A row that matched before withdraws what that match stored. A
+		// FillMissing write withdraws nothing.
 		write := &database.ScrapeWrite{
 			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: h.props(),
+			TagSource: ScraperID, DropMediaProps: matchProps,
 		}
 		r.markDone(write)
 		return result{write: write}
