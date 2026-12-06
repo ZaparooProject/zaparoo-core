@@ -16,6 +16,7 @@ Current scraper implementations:
 - `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
 - `launchbox` fetches game facts and artwork from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com): release year, developer, publisher, genre, players, release type, ESRB rating, community rating, description, Steam and Wikipedia links, and box, screenshot, logo, fanart, disc, banner, flyer, marquee, cabinet and poster images. It downloads the whole database as one archive and matches rows by exact title on the system's LaunchBox platform; arcade rows also match by MAME set name. It talks to a public server, so it runs only when asked and is registered on every platform. See [LaunchBox Behavior](#launchbox-behavior).
 - `retroachievements` fetches game facts and artwork from [RetroAchievements](https://retroachievements.org) with the user's own web API key: whether the file has an achievement set, with the set's achievement count and points, publisher, developer, genre, release year, and box, title screen and gameplay images. It matches files by the hash RetroAchievements emulators compute, else by exact title on the system. It talks to a public server and needs a saved login, so it runs only when asked and is registered on every platform. See [RetroAchievements Behavior](#retroachievements-behavior).
+- `steamgriddb` fetches game artwork from [SteamGridDB](https://www.steamgriddb.com) with the user's own API key: posters, banners, hero backgrounds and logos. It matches rows by Steam app ID, then by a stored SteamGridDB ID, then by exact title on the system. It talks to a public server and needs a saved key, so it runs only when asked and is registered on every platform. See [SteamGridDB Behavior](#steamgriddb-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
@@ -45,6 +46,7 @@ Current scraper implementations:
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/launchbox/` | LaunchBox Games Database archive download and streaming reader, title and set-name matching, field mapping and image downloader |
 | `pkg/database/scraper/retroachievements/` | RetroAchievements Web API client, stored game lists, rcheevos-compatible file and disc hashing, hash and title matching, field mapping and image downloader |
+| `pkg/database/scraper/steamgriddb/` | SteamGridDB API client, Steam ID, SteamGridDB ID and title matching, image choice and downloader |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
 | `pkg/database/gamedatabase/` | Embedded GameDataBase bundles, one per platform, and their streaming reader |
@@ -1083,6 +1085,45 @@ A row with no match is marked done and keeps its hash; a forced run tries again.
 | `screenshot` | `ImageIngame` | `image-screenshot` |
 
 Only `/Images/<id>.<png, jpg, gif or webp>` paths are fetched, from the images server, and the server's "no image" placeholders are skipped. Images are capped at 16 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `retroachievements/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://retroachievements/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. Downloads stop when the image folder would drop below 500 MB free.
+
+## SteamGridDB Behavior
+
+`steamgriddb` is a manual, downloading scraper backed by the [SteamGridDB](https://www.steamgriddb.com) API. It fetches images only and writes no facts, tags or IDs. It supports fill-missing runs, refuses metadata-only runs, and covers every game system.
+
+### Login
+
+The scraper needs the user's own API key, from the SteamGridDB preferences page, saved with `settings.auth.login` (provider `steamgriddb`, the key as `password`), which checks it with one search first. The key is stored in `auth.toml` under the base URL as a password with no username, so the installer and other HTTP clients never send it, reported by `settings.auth.status` and cleared with `settings.auth.unlink`. Without one the scraper refuses to start with `ErrNoLogin`; a bearer token saved for the same address is not read as the key.
+
+The key travels in the `Authorization: Bearer` header, only to the configured server, over HTTPS or plain HTTP to localhost or a private address; a plain-HTTP public server makes the run refuse with `ErrInsecureServer`. A redirect to another host or down to plain HTTP is refused rather than followed. The key is never sent to the images server and never appears in a stored value, an error or a log. A refused key ends the run with `ErrBadLogin`, and the last result is kept for `settings.auth.status`.
+
+`[scraper.steamgriddb] base_url` points the API requests at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https` with no query or login; the key is looked up under `base_url`.
+
+### Requests
+
+Requests go one at a time, half a second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth refusal ends the run. Errors name the endpoint only. Each game lookup, title search and image list is asked once per run, however many files share it, and only the image lists a wanted kind needs are asked. Only the first page of each image list is read.
+
+### Matching
+
+1. A Steam launcher row's app ID (`steam://<app ID>/<name>`), else a `property:steam-id` another source stored on the file or its title, looked up with `/games/steam/<app ID>`.
+2. A `property:steamgriddb-id` stored on the file or its title, looked up with `/games/id/<ID>`.
+3. The exact title, searched with `/search/autocomplete/<title>` and compared slugged the way the indexer slugs filenames. When several results share the title, the row's `year` tag must pick exactly one; otherwise the row is a miss.
+
+A file's own ID wins over its title's. An ID the server does not know falls through to the next step. A row with no match is marked done; a forced run tries again. A row whose lookups or image lists failed stays pending, and the run goes on with the next row.
+
+### Media
+
+`[scraper.steamgriddb] media`, else `[scraper] media`, lists what is downloaded. When neither is set the list is `poster`, `banner`, `fanart` and `wheel`, not the general default, whose kinds SteamGridDB does not have.
+
+| Kind | SteamGridDB source | Property |
+|---|---|---|
+| `poster` | Grid, 600×900 | `image-poster` |
+| `banner` | Grid, 920×430 | `image-banner` |
+| `fanart` | Hero | `image-fanart` |
+| `wheel` | Logo | `image-wheel` |
+
+Image lists are asked for static images with no adult, humor or epilepsy flag, and the reply is checked again: a flagged image, one that is not PNG, JPEG or WebP, a grid in another size, or an address off the images server is skipped. The highest score wins, the lowest image ID on a tie. Grids in other sizes (460×215, 342×482, 512×512, 1024×1024) and icons are not fetched.
+
+Images are capped at 32 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `steamgriddb/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://steamgriddb/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image the server no longer has is skipped; any other failed download keeps the row pending with the images that did arrive. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 

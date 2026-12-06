@@ -180,7 +180,8 @@ type BackupRemoteInspectParams struct {
 type SettingsAuthStatusParams struct {
 	URL string `json:"url,omitempty" validate:"omitempty,url"`
 	// Provider asks for a login-based provider's state instead of a URL
-	// probe. Only "screenscraper" and "retroachievements" are accepted.
+	// probe. Only "screenscraper", "retroachievements" and "steamgriddb" are
+	// accepted.
 	Provider string `json:"provider,omitempty"`
 }
 

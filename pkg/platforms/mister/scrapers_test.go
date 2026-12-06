@@ -25,6 +25,7 @@ func TestScrapers_RegisterMiSTerScrapers(t *testing.T) {
 	require.Contains(t, scrapers, "arcadedb")
 	require.Contains(t, scrapers, "launchbox")
 	require.Contains(t, scrapers, "retroachievements")
+	require.Contains(t, scrapers, "steamgriddb")
 	assert.NotNil(t, scrapers["gamelist.xml"].Scrape)
 	assert.NotNil(t, scrapers["media-folder"].Scrape)
 	assert.NotNil(t, scrapers["mister-docs"].Scrape)

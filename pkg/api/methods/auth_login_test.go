@@ -33,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -560,5 +561,215 @@ func TestSettingsAuthUnlink_RetroAchievements(t *testing.T) {
 	require.Len(t, creds, 2, "the ScreenScraper login and the Online link stay")
 	assert.Nil(t, config.LookupAuth(creds, config.DefaultRetroAchievementsBaseURL))
 	_, ok = retroachievements.LastStatus()
+	assert.False(t, ok)
+}
+
+const testSGDBKey = "sgdb-api-key-secret"
+
+type sgdbLoginCall struct {
+	baseURL string
+	key     string
+}
+
+// stubSteamGridDBLogin replaces the SteamGridDB key check for one test.
+// Tests using it cannot run in parallel: the check and the auth config are
+// globals.
+func stubSteamGridDBLogin(t *testing.T, err error) *[]sgdbLoginCall {
+	t.Helper()
+	calls := &[]sgdbLoginCall{}
+	orig := verifySteamGridDBLogin
+	verifySteamGridDBLogin = func(_ context.Context, baseURL, key string) error {
+		*calls = append(*calls, sgdbLoginCall{baseURL: baseURL, key: key})
+		return err
+	}
+	t.Cleanup(func() { verifySteamGridDBLogin = orig })
+	t.Cleanup(config.ClearAuthCfgForTesting)
+	t.Cleanup(steamgriddb.ClearStatus)
+	return calls
+}
+
+func sgdbLoginParams(key string) map[string]string {
+	return map[string]string{"provider": "steamgriddb", "password": key}
+}
+
+func assertNoSGDBKey(t *testing.T, v any, err error) {
+	t.Helper()
+	if err != nil {
+		assert.NotContains(t, err.Error(), testSGDBKey)
+	}
+	if v != nil {
+		out, merr := json.Marshal(v)
+		require.NoError(t, merr)
+		assert.NotContains(t, string(out), testSGDBKey)
+	}
+}
+
+func TestSettingsAuthLogin_SteamGridDBSaves(t *testing.T) {
+	calls := stubSteamGridDBLogin(t, nil)
+	ssCalls := stubScreenScraperLogin(t, nil)
+	params := sgdbLoginParams(" " + testSGDBKey + "\n")
+	params["username"] = "ignored"
+	env := newLoginEnv(t, params)
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.NoError(t, err)
+	assertNoSGDBKey(t, result, err)
+	resp, ok := result.(models.SettingsAuthLoginResponse)
+	require.True(t, ok)
+	assert.Equal(t, "steamgriddb", resp.Provider)
+	assert.Empty(t, resp.Username)
+	assert.Nil(t, resp.Quota)
+
+	require.Len(t, *calls, 1)
+	assert.Empty(t, *ssCalls)
+	assert.Equal(t, config.DefaultSteamGridDBBaseURL, (*calls)[0].baseURL)
+	assert.Equal(t, testSGDBKey, (*calls)[0].key, "the pasted key is trimmed")
+
+	entry := config.LookupAuth(config.GetAuthCfg(), config.DefaultSteamGridDBBaseURL+"/grids/game/1")
+	require.NotNil(t, entry)
+	assert.Empty(t, entry.Username)
+	assert.Empty(t, entry.Bearer, "the key is not a bearer entry other HTTP clients would send")
+	assert.Equal(t, testSGDBKey, entry.Password)
+
+	st, ok := steamgriddb.LastStatus()
+	require.True(t, ok, "a saved key is recorded as checked")
+	assert.Equal(t, config.DefaultSteamGridDBBaseURL, st.BaseURL)
+	assert.Empty(t, st.Error)
+}
+
+func TestSettingsAuthLogin_SteamGridDBNeedsKey(t *testing.T) {
+	calls := stubSteamGridDBLogin(t, nil)
+	env := newLoginEnv(t, sgdbLoginParams("  "))
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.Empty(t, *calls)
+	assert.Empty(t, config.GetAuthCfg())
+}
+
+func TestSettingsAuthLogin_SteamGridDBRefusesInvalidBaseURL(t *testing.T) {
+	calls := stubSteamGridDBLogin(t, nil)
+	env := newLoginEnv(t, sgdbLoginParams(testSGDBKey))
+	env.Config.SetScraperSteamGridDBBaseURL("ftp://sgdb.example")
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.Contains(t, err.Error(), "base_url")
+	assertNoSGDBKey(t, result, err)
+	assert.Empty(t, *calls, "the key is not sent to the public server in its place")
+	assert.Empty(t, config.GetAuthCfg())
+	_, ok := steamgriddb.LastStatus()
+	assert.False(t, ok)
+}
+
+func TestSettingsAuthLogin_SteamGridDBFailureSavesNothing(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{err: steamgriddb.ErrBadLogin, want: "refused the API key"},
+		{err: steamgriddb.ErrInsecureServer, want: "not secure"},
+		{err: steamgriddb.ErrRateLimited, want: "busy"},
+		{err: fmt.Errorf("%w: HTTP 503", steamgriddb.ErrBusy), want: "busy"},
+		{err: errors.New("dial tcp: y=" + testSGDBKey), want: "could not reach"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			stubSteamGridDBLogin(t, tt.err)
+			env := newLoginEnv(t, sgdbLoginParams(testSGDBKey))
+
+			result, err := HandleSettingsAuthLogin(env)
+			require.Error(t, err)
+			assert.Nil(t, result)
+			assert.Contains(t, err.Error(), tt.want)
+			assertNoSGDBKey(t, result, err)
+			assert.Empty(t, config.GetAuthCfg())
+			_, ok := steamgriddb.LastStatus()
+			assert.False(t, ok, "a refused key records no status")
+		})
+	}
+}
+
+func TestSettingsAuthStatus_SteamGridDB(t *testing.T) {
+	stubSteamGridDBLogin(t, nil)
+	env := newLoginEnv(t, map[string]string{"provider": "steamgriddb"})
+
+	result, err := HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	require.NotNil(t, resp.SteamGridDB)
+	assert.Nil(t, resp.ScreenScraper)
+	assert.Nil(t, resp.RetroAchievements)
+	assert.False(t, resp.Linked)
+	assert.False(t, resp.SteamGridDB.Set)
+
+	// A bearer token saved for the host is not a SteamGridDB key.
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultSteamGridDBBaseURL, config.CredentialEntry{
+		Bearer: "b1",
+	}))
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.False(t, resp.SteamGridDB.Set)
+
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultSteamGridDBBaseURL, config.CredentialEntry{
+		Password: testSGDBKey,
+	}))
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	assertNoSGDBKey(t, result, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.True(t, resp.Linked)
+	assert.True(t, resp.SteamGridDB.Set)
+	assert.Nil(t, resp.SteamGridDB.CheckedAt)
+
+	steamgriddb.RecordLogin("https://sgdb.example", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.Nil(t, resp.SteamGridDB.CheckedAt, "a check against another server is not shown")
+
+	steamgriddb.RecordLogin(config.DefaultSteamGridDBBaseURL+"/", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.NotNil(t, resp.SteamGridDB.CheckedAt)
+
+	env.IsLocal = false
+	_, err = HandleSettingsAuthStatus(env)
+	require.Error(t, err, "a remote client without admin access cannot read keys")
+}
+
+func TestSettingsAuthUnlink_SteamGridDB(t *testing.T) {
+	stubSteamGridDBLogin(t, nil)
+	env := newAuthUnlinkTestEnv(t)
+
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultSteamGridDBBaseURL, config.CredentialEntry{
+		Password: testSGDBKey,
+	}))
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultScreenScraperBaseURL, config.CredentialEntry{
+		Username: "alice", Password: testSSPassword,
+	}))
+	require.NoError(t, env.Config.SaveAuthEntry("https://api.zaparoo.com",
+		config.CredentialEntry{Bearer: "b1", LinkedVia: "https://api.zaparoo.com"}))
+	steamgriddb.RecordLogin(config.DefaultSteamGridDBBaseURL, time.Now())
+
+	result, err := HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{"provider": "steamgriddb"}))
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthUnlinkResponse)
+	require.True(t, ok)
+	assert.Equal(t, []string{config.DefaultSteamGridDBBaseURL}, resp.Domains)
+
+	creds := config.GetAuthCfg()
+	require.Len(t, creds, 2, "the ScreenScraper login and the Online link stay")
+	assert.Nil(t, config.LookupAuth(creds, config.DefaultSteamGridDBBaseURL))
+	_, ok = steamgriddb.LastStatus()
 	assert.False(t, ok)
 }
