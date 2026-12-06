@@ -2225,7 +2225,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:         systemdefs.SystemPCFX,
 			SystemID:   systemdefs.SystemPCFX,
 			Folders:    []string{"PCFX"},
-			Extensions: []string{".cue", ".chd"},
+			Extensions: []string{".cue", ".chd", ".iso"},
 			Launch:     launch(pl, systemdefs.SystemPCFX),
 		},
 		{
