@@ -100,7 +100,9 @@ func (r *run) downloadMedia(ctx context.Context, systemID string, gameID int64, 
 			continue
 		}
 		if err != nil {
-			if out.err == nil || errors.Is(err, mediastore.ErrLowSpace) || fatal(err) {
+			// A cancellation replaces an earlier error, so the caller sees
+			// the run was stopped.
+			if out.err == nil || errors.Is(err, mediastore.ErrLowSpace) || fatal(err) || ctx.Err() != nil {
 				out.err = err
 			}
 			if errors.Is(err, mediastore.ErrLowSpace) || fatal(err) || ctx.Err() != nil {

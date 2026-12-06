@@ -315,6 +315,19 @@ func (c *Instance) ScraperRetroAchievementsBaseURL() string {
 	return scraperBaseURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
 }
 
+// ScraperRetroAchievementsBaseURLInvalid reports whether
+// [scraper.retroachievements] base_url is set but not a valid address, so
+// ScraperRetroAchievementsBaseURL has fallen back to the public server.
+func (c *Instance) ScraperRetroAchievementsBaseURLInvalid() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	raw := strings.TrimSpace(c.vals.Scraper.RetroAchievements.BaseURL)
+	c.mu.RUnlock()
+	return raw != "" && !ValidScraperBaseURL(raw)
+}
+
 // SetScraperRetroAchievementsBaseURL sets base_url; "" restores the default.
 func (c *Instance) SetScraperRetroAchievementsBaseURL(baseURL string) {
 	c.mu.Lock()

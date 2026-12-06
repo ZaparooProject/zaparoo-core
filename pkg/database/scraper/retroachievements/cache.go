@@ -21,6 +21,8 @@ package retroachievements
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +30,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -36,9 +39,15 @@ import (
 // again.
 const listMaxAge = 7 * 24 * time.Hour
 
-// listPath is where one console's game list is kept.
+// listPath is where one console's game list is kept. Another server's lists
+// are kept apart, since its game IDs need not be the public server's.
 func (r *run) listPath(consoleID int) string {
-	return filepath.Join(r.cacheDir, "gamelist-"+strconv.Itoa(consoleID)+".json")
+	name := "gamelist-" + strconv.Itoa(consoleID) + ".json"
+	if r.client.base != config.DefaultRetroAchievementsBaseURL {
+		sum := sha256.Sum256([]byte(r.client.base))
+		name = "gamelist-" + hex.EncodeToString(sum[:6]) + "-" + strconv.Itoa(consoleID) + ".json"
+	}
+	return filepath.Join(r.cacheDir, name)
 }
 
 // gameList returns a console's games with their hashes: the stored copy

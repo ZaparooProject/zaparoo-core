@@ -254,3 +254,51 @@ func TestHashRowArcadeByName(t *testing.T) {
 	assert.False(t, r.hashRow("/roms/arcade/game.zip", stored, con).fresh)
 	assert.Empty(t, r.hashRow("/roms/dc/game.gdi", nil, console{id: 40, hash: hashNone}).md5)
 }
+
+func TestHashRowRehashesCueWhenTrackChanges(t *testing.T) {
+	t.Parallel()
+	img, want := psxDisc(t)
+	fs := afero.NewMemMapFs()
+	require.NoError(t, afero.WriteFile(fs, "/roms/psx/game.bin", toRaw(img), 0o600))
+	require.NoError(t, afero.WriteFile(fs, "/roms/psx/game.cue",
+		[]byte("FILE \"game.bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n"), 0o600))
+	mod := time.Unix(1_700_000_000, 0)
+	require.NoError(t, fs.Chtimes("/roms/psx/game.cue", mod, mod))
+	require.NoError(t, fs.Chtimes("/roms/psx/game.bin", mod, mod))
+	r := &run{fs: fs, hashing: true}
+	con := console{id: 12, hash: hashPSX}
+
+	h := r.hashRow("/roms/psx/game.cue", nil, con)
+	require.Equal(t, want, h.md5)
+	stored := []database.MediaProperty{
+		prop(tags.TagPropertyHashRetroAchievements, "0123456789abcdef0123456789abcdef"),
+		prop(tags.TagPropertyHashRetroAchievementsStat, h.stat),
+	}
+	assert.Equal(t, "0123456789abcdef0123456789abcdef", r.hashRow("/roms/psx/game.cue", stored, con).md5,
+		"an unchanged sheet and track are not read again")
+
+	later := mod.Add(time.Hour)
+	require.NoError(t, fs.Chtimes("/roms/psx/game.bin", later, later))
+	changed := r.hashRow("/roms/psx/game.cue", stored, con)
+	assert.Equal(t, want, changed.md5, "a changed track is hashed again")
+	assert.True(t, changed.fresh)
+}
+
+func TestHashRowMRAUsesSetName(t *testing.T) {
+	t.Parallel()
+	fs := afero.NewMemMapFs()
+	require.NoError(t, afero.WriteFile(fs, "/media/fat/_Arcade/Pac-Man (Midway).mra",
+		[]byte(`<misterromdescription><name>Pac-Man</name><setname>pacman</setname></misterromdescription>`), 0o600))
+	con := console{id: 27, hash: hashArcade}
+
+	r := &run{fs: fs}
+	h := r.hashRow("/media/fat/_Arcade/Pac-Man (Midway).mra", nil, con)
+	assert.Equal(t, sumOf([]byte("pacman")), h.md5, "the descriptor's set name is hashed, not its file name")
+
+	cached := &run{fs: afero.NewMemMapFs(), setNames: func(string) (string, bool) { return "PuckMan", true }}
+	assert.Equal(t, sumOf([]byte("puckman")), cached.hashRow("/media/fat/_Arcade/Pac-Man.mra", nil, con).md5,
+		"the platform's cache is used first")
+
+	bad := &run{fs: afero.NewMemMapFs(), setNames: func(string) (string, bool) { return "../x", true }}
+	assert.Empty(t, bad.hashRow("/media/fat/_Arcade/Odd.mra", nil, con).md5, "no valid set name, no hash")
+}

@@ -35,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -51,11 +52,16 @@ const propsChunk = 256
 // NewPlatformScraper returns the RetroAchievements scraper. It needs the
 // user's own web API key and talks to a public server, so it only runs when
 // asked and is never an automatic scraper.
-func NewPlatformScraper() platforms.Scraper {
+func NewPlatformScraper(cache SetNameCache) platforms.Scraper {
 	return newScraper(&deps{
 		clock: clockwork.NewRealClock(), freeSpace: helpers.FreeDiskSpace, gap: defaultGap,
+		cache: cache,
 	})
 }
+
+// SetNameCache is the MiSTer platforms' fast path from an indexed descriptor
+// to its MAME set name. A nil cache is valid.
+type SetNameCache = mame.SetNameCache
 
 // Dir is the folder downloads are stored in: the retroachievements folder
 // of the configured image folder.
@@ -73,6 +79,7 @@ type deps struct {
 	freeSpace func(string) (uint64, error)
 	hc        *http.Client
 	login     *Login
+	cache     SetNameCache
 	hashing   *bool
 	baseURL   string
 	imagesURL string
@@ -160,6 +167,7 @@ func newScraper(d *deps) platforms.Scraper {
 				hashing:      hashing,
 				cacheDir:     cacheDir,
 				statusGen:    gen,
+				setNames:     d.cache,
 			}
 			go r.loop(ctx, ch)
 			return nil
@@ -174,6 +182,8 @@ type run struct {
 	client   *client
 	unmapped *scraper.UnmappedValues
 	store    *mediastore.Store
+	// setNames resolves a MiSTer descriptor's set name; nil reads the file.
+	setNames SetNameCache
 	// mediaWanted is the set of [scraper] media kinds to download.
 	mediaWanted map[string]bool
 	// lists holds each console's game list for the run.
@@ -340,9 +350,9 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 func (r *run) record(err error) {
 	switch {
 	case errors.Is(err, ErrBadLogin):
-		recordStatus(r.clock.Now(), r.statusGen, ErrBadLogin)
+		recordStatus(r.clock.Now(), r.statusGen, r.client.base, ErrBadLogin)
 	case err == nil && r.client.used():
-		recordStatus(r.clock.Now(), r.statusGen, nil)
+		recordStatus(r.clock.Now(), r.statusGen, r.client.base, nil)
 	}
 }
 

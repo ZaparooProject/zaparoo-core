@@ -154,27 +154,35 @@ type cueTrack struct {
 	index int64
 }
 
-// openCue opens the data file a cue sheet names for track 1. Only files
-// beside or below the sheet are opened.
-func openCue(fs afero.Fs, p string) (*track, error) {
+// cueData returns track 1 of a cue sheet and the path of the data file it
+// names. Only files beside or below the sheet are named.
+func cueData(fs afero.Fs, p string) (ct cueTrack, dataPath string, err error) {
 	f, err := fs.Open(p)
 	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
+		return ct, "", fmt.Errorf("open: %w", err)
 	}
-	ct, err := parseCue(io.LimitReader(f, cueMaxBytes))
+	ct, err = parseCue(io.LimitReader(f, cueMaxBytes))
 	_ = f.Close()
 	if err != nil {
-		return nil, err
+		return ct, "", err
 	}
 	if strings.EqualFold(ct.mode, "AUDIO") {
-		return nil, errNoHash
+		return ct, "", errNoHash
 	}
 	name := strings.ReplaceAll(ct.file, `\`, "/")
 	if name == "" || path.IsAbs(name) || filepath.IsAbs(name) || filepath.VolumeName(name) != "" ||
 		strings.Contains(name, ":") || slicesContainsDotDot(name) {
-		return nil, errNoHash
+		return ct, "", errNoHash
 	}
-	dataPath := path.Join(path.Dir(p), name)
+	return ct, path.Join(path.Dir(p), name), nil
+}
+
+// openCue opens the data file a cue sheet names for track 1.
+func openCue(fs afero.Fs, p string) (*track, error) {
+	ct, dataPath, err := cueData(fs, p)
+	if err != nil {
+		return nil, err
+	}
 	df, err := fs.Open(dataPath)
 	if err != nil {
 		return nil, fmt.Errorf("open track: %w", err)

@@ -29,12 +29,15 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mra"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -89,8 +92,17 @@ func (r *run) hashRow(p string, props []database.MediaProperty, con console) row
 	case con.hash == hashNone:
 		return rowHash{}
 	case con.hash == hashArcade && !strings.EqualFold(path.Ext(p), ".neo"):
+		name := arcadeName(p)
+		if strings.EqualFold(path.Ext(p), mra.Ext) {
+			// A MiSTer descriptor is named for people; the set it loads is
+			// named inside it.
+			name = r.mraSetName(p)
+			if name == "" {
+				return rowHash{}
+			}
+		}
 		h := md5.New() //nolint:gosec // RetroAchievements identifies files by MD5
-		_, _ = h.Write([]byte(arcadeName(p)))
+		_, _ = h.Write([]byte(name))
 		sum := md5Hex(h)
 		return rowHash{md5: sum, fresh: sum != stored}
 	}
@@ -98,7 +110,23 @@ func (r *run) hashRow(p string, props []database.MediaProperty, con console) row
 	if err != nil || st.IsDir() || st.Size() <= 0 {
 		return rowHash{}
 	}
-	stat := strconv.FormatInt(st.Size(), 10) + ":" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
+	if !r.hashing && !validMD5(stored) {
+		return rowHash{}
+	}
+	stat := statText(st)
+	if strings.EqualFold(path.Ext(p), ".cue") {
+		// The hash comes from the track the sheet names, so a changed track
+		// must not reuse it.
+		_, dataPath, cerr := cueData(r.fs, p)
+		if cerr != nil {
+			return rowHash{}
+		}
+		dst, serr := r.fs.Stat(dataPath)
+		if serr != nil || dst.IsDir() {
+			return rowHash{}
+		}
+		stat += "|" + statText(dst)
+	}
 	if validMD5(stored) && filehash.PropText(props, tags.TagPropertyHashRetroAchievementsStat) == stat {
 		return rowHash{md5: stored, stat: stat}
 	}
@@ -113,6 +141,12 @@ func (r *run) hashRow(p string, props []database.MediaProperty, con console) row
 		return rowHash{}
 	}
 	return rowHash{md5: sum, stat: stat, fresh: true}
+}
+
+// statText is the size and modification time a stored hash was computed
+// for.
+func statText(st os.FileInfo) string {
+	return strconv.FormatInt(st.Size(), 10) + ":" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
 }
 
 // hashFile hashes one file by its console's rule.
@@ -342,6 +376,29 @@ var arcadeFolders = map[string]bool{
 	"genesis": true, "gamegear": true, "megadriv": true, "pcengine": true, "channelf": true,
 	"spectrum": true, "megadrive": true, "supergrafx": true, "zxspectrum": true,
 	"mastersystem": true, "colecovision": true,
+}
+
+// setNamePattern is a MAME set name.
+//
+//nolint:gochecknoglobals // Compiled once.
+var setNamePattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+// mraSetName is the MAME set a MiSTer descriptor loads, from the platform's
+// cache or else the file. A descriptor naming no valid set returns "".
+func (r *run) mraSetName(p string) string {
+	var name string
+	if r.setNames != nil {
+		if cached, ok := r.setNames(p); ok {
+			name = strings.ToLower(strings.TrimSpace(cached))
+		}
+	}
+	if name == "" {
+		name = mra.ReadSetName(r.fs, p)
+	}
+	if !setNamePattern.MatchString(name) {
+		return ""
+	}
+	return name
 }
 
 // arcadeName is the text an arcade set's hash is computed from: its file

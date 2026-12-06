@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -440,6 +441,27 @@ func TestSettingsAuthLogin_RetroAchievementsSaves(t *testing.T) {
 	assert.Equal(t, "alice", entry.Username)
 	assert.Equal(t, testRAKey, entry.Password)
 	assert.Nil(t, config.LookupAuth(config.GetAuthCfg(), config.DefaultScreenScraperBaseURL))
+
+	st, ok := retroachievements.LastStatus()
+	require.True(t, ok, "a saved login is recorded as checked")
+	assert.Equal(t, config.DefaultRetroAchievementsBaseURL, st.BaseURL)
+	assert.Empty(t, st.Error)
+}
+
+func TestSettingsAuthLogin_RetroAchievementsRefusesInvalidBaseURL(t *testing.T) {
+	calls := stubRetroAchievementsLogin(t, nil)
+	env := newLoginEnv(t, raLoginParams("alice", testRAKey))
+	env.Config.SetScraperRetroAchievementsBaseURL("ftp://ra.example")
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.Contains(t, err.Error(), "base_url")
+	assertNoRAKey(t, result, err)
+	assert.Empty(t, *calls, "the key is not sent to the public server in its place")
+	assert.Empty(t, config.GetAuthCfg())
+	_, ok := retroachievements.LastStatus()
+	assert.False(t, ok)
 }
 
 func TestSettingsAuthLogin_RetroAchievementsFailureSavesNothing(t *testing.T) {
@@ -464,6 +486,8 @@ func TestSettingsAuthLogin_RetroAchievementsFailureSavesNothing(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.want)
 			assertNoRAKey(t, result, err)
 			assert.Empty(t, config.GetAuthCfg())
+			_, ok := retroachievements.LastStatus()
+			assert.False(t, ok, "a refused login records no status")
 		})
 	}
 }
@@ -492,6 +516,21 @@ func TestSettingsAuthStatus_RetroAchievements(t *testing.T) {
 	assert.True(t, resp.Linked)
 	assert.True(t, resp.RetroAchievements.Set)
 	assert.Equal(t, "alice", resp.RetroAchievements.Username)
+	assert.Nil(t, resp.RetroAchievements.CheckedAt)
+
+	retroachievements.RecordLogin("https://ra.example", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.Nil(t, resp.RetroAchievements.CheckedAt, "a check against another server is not shown")
+
+	retroachievements.RecordLogin(config.DefaultRetroAchievementsBaseURL+"/", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.NotNil(t, resp.RetroAchievements.CheckedAt)
 
 	env.IsLocal = false
 	_, err = HandleSettingsAuthStatus(env)

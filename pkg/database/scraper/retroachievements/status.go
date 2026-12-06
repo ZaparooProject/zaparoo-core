@@ -35,6 +35,9 @@ import (
 // for settings.auth.status. It never holds a credential.
 type Status struct {
 	CheckedAt time.Time
+	// BaseURL is the server the check was made against, so a status is not
+	// reported for a login saved under another server.
+	BaseURL string
 	// Error is a short, credential-free reason when the last check failed.
 	Error string
 }
@@ -74,20 +77,22 @@ func statusGeneration() uint64 {
 	return statusGen
 }
 
-func recordNewLogin(now time.Time) {
+// RecordLogin records a login VerifyLogin accepted for baseURL, once it is
+// saved. Runs still working for the login it replaced record nothing more.
+func RecordLogin(baseURL string, now time.Time) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
 	statusGen++
-	lastStatus = &Status{CheckedAt: now}
+	lastStatus = &Status{CheckedAt: now, BaseURL: strings.TrimRight(baseURL, "/")}
 }
 
-func recordStatus(now time.Time, gen uint64, err error) {
+func recordStatus(now time.Time, gen uint64, baseURL string, err error) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
 	if gen != statusGen {
 		return
 	}
-	st := Status{CheckedAt: now}
+	st := Status{CheckedAt: now, BaseURL: baseURL}
 	if err != nil {
 		st.Error = err.Error()
 	}
@@ -102,7 +107,8 @@ type userProfile struct {
 }
 
 // VerifyLogin checks a username and web API key with one request and
-// returns nil when the server accepts them.
+// returns nil when the server accepts them. It records nothing; the caller
+// calls RecordLogin once the login is saved.
 func VerifyLogin(ctx context.Context, hc *http.Client, baseURL string, login Login) error {
 	username := strings.TrimSpace(login.Username)
 	if username == "" || login.Key == "" {
@@ -121,6 +127,5 @@ func VerifyLogin(ctx context.Context, hc *http.Client, baseURL string, login Log
 	if !strings.EqualFold(strings.TrimSpace(profile.User), username) {
 		return ErrBadLogin
 	}
-	recordNewLogin(time.Now())
 	return nil
 }

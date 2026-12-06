@@ -144,6 +144,9 @@ func newClient(hc *http.Client, clock clockwork.Clock, base, images, key string,
 		if req.URL.Query().Get("y") != "" && (req.URL.Host != host || !keyURLSafe(req.URL)) {
 			return errors.New("redirect off the configured server refused")
 		}
+		// The client sets Referer to the previous URL, which may hold the
+		// key.
+		req.Header.Del("Referer")
 		return nil
 	}
 	return &client{hc: &own, clock: clock, base: base, host: host, images: images, key: key, gap: gap}
@@ -236,7 +239,7 @@ func (c *client) do(
 			}
 			continue
 		}
-		return nil, fmt.Errorf("%w (%s)", c.statusError(resp.StatusCode, excerpt), label)
+		return nil, fmt.Errorf("%w (%s)", c.statusError(resp.StatusCode, excerpt, withKey), label)
 	}
 }
 
@@ -317,7 +320,9 @@ func (c *client) stripURL(err error) error {
 		if urlErr.Timeout() {
 			return errors.New("request timed out")
 		}
-		return errors.New(urlErr.Op + " failed: " + c.stripURL(urlErr.Err).Error())
+		// The cause is kept in the chain, so a cancellation is still seen
+		// as one; it carries no URL.
+		return fmt.Errorf("%s failed: %w", urlErr.Op, c.stripURL(urlErr.Err))
 	}
 	if c.key != "" && strings.Contains(err.Error(), c.key) {
 		return errors.New("request failed")
@@ -325,12 +330,13 @@ func (c *client) stripURL(err error) error {
 	return err
 }
 
-// statusError maps a refused reply to an error.
-func (c *client) statusError(code int, body []byte) error {
+// statusError maps a refused reply to an error. Only a request that carried
+// the key can have the key refused.
+func (c *client) statusError(code int, body []byte, withKey bool) error {
 	switch {
 	case code == http.StatusNotFound:
 		return ErrNotFound
-	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+	case withKey && (code == http.StatusUnauthorized || code == http.StatusForbidden):
 		return ErrBadLogin
 	case code == http.StatusTooManyRequests:
 		return ErrRateLimited

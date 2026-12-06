@@ -1304,7 +1304,7 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
 	launchBox := launchbox.NewPlatformScraper(nil)
-	retroAchievements := retroachievements.NewPlatformScraper()
+	retroAchievements := retroachievements.NewPlatformScraper(nil)
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,

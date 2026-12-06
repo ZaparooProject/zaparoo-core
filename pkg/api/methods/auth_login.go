@@ -134,6 +134,12 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 	var baseURL string
 	switch params.Provider {
 	case models.AuthLinkProviderRetroAchievements:
+		if env.Config.ScraperRetroAchievementsBaseURLInvalid() {
+			// The key is meant for the configured server, not the public
+			// one an invalid address falls back to.
+			return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
+				"[scraper.retroachievements] base_url is not a valid server address, so the web API key was not sent")
+		}
 		baseURL = env.Config.ScraperRetroAchievementsBaseURL()
 		err := verifyRetroAchievementsLogin(ctx, baseURL, retroachievements.Login{
 			Username: username, Key: params.Password,
@@ -156,6 +162,9 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 		Username: username, Password: params.Password,
 	}); err != nil {
 		return nil, fmt.Errorf("failed to save login: %w", err)
+	}
+	if params.Provider == models.AuthLinkProviderRetroAchievements {
+		retroachievements.RecordLogin(baseURL, time.Now())
 	}
 	log.Info().Str("provider", params.Provider).Msg("settings.auth.login saved")
 	return resp, nil
@@ -263,13 +272,15 @@ func retroAchievementsAuthStatus(env *requests.RequestEnv) (any, error) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
 	}
 	st := &models.RetroAchievementsAuthStatus{}
-	entry := config.LookupAuth(config.GetAuthCfg(), env.Config.ScraperRetroAchievementsBaseURL())
+	baseURL := env.Config.ScraperRetroAchievementsBaseURL()
+	entry := config.LookupAuth(config.GetAuthCfg(), baseURL)
 	if entry != nil && entry.Bearer == "" && entry.LinkedVia == "" &&
 		entry.Username != "" && entry.Password != "" {
 		st.Set = true
 		st.Username = entry.Username
 	}
-	if last, ok := retroachievements.LastStatus(); ok {
+	// A check made against another server says nothing about this login.
+	if last, ok := retroachievements.LastStatus(); ok && last.BaseURL == baseURL {
 		checked := last.CheckedAt.UTC().Format(time.RFC3339)
 		st.CheckedAt = &checked
 		st.Error = last.Error
