@@ -20,6 +20,7 @@
 package hasheous
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/md5" //nolint:gosec // the server's lookup key
@@ -563,6 +564,34 @@ func TestScrapeFreeOnlyWithoutKey(t *testing.T) {
 		assert.False(t, strings.HasPrefix(r.path, "/api/v1/MetadataProxy/IGDB/") &&
 			!strings.HasPrefix(r.path, "/api/v1/MetadataProxy/IGDB/Image/"), r.path)
 	}
+}
+
+// A ROM inside a zip the index lists as a folder is hashed and looked up
+// like a loose file.
+func TestScrapeHashesZipMember(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testKey)
+	h.srv.byMD5[md5Hex(romBytes)] = lookupFixture
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("Super Mario Bros. (World).nes")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(romBytes))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, afero.WriteFile(h.fs, "/roms/nes/Games.zip", buf.Bytes(), 0o600))
+	r := row(1, "Super Mario Bros. (World).nes")
+	r.Path = "/roms/nes/Games.zip/Super Mario Bros. (World).nes"
+	db := &fakeDB{media: []database.MediaWithFullPath{r}}
+
+	last := h.scrape(t, db, nil, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 1, last.Matched)
+	require.Len(t, h.srv.calls("/api/v1/Lookup/ByHash"), 1)
+	props := propMap(db.byMedia()[1].MediaProps)
+	assert.Equal(t, "4242", props[pt(tags.TagPropertyHasheousID)])
+	assert.Equal(t, md5Hex(romBytes), props[pt(tags.TagPropertyHashMD5)])
+	assert.True(t, strings.HasPrefix(props[pt(tags.TagPropertyHashStat)], "zip:"), props[pt(tags.TagPropertyHashStat)])
 }
 
 func TestScrapeTitleSearchExactOnly(t *testing.T) {

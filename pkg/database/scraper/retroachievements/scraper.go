@@ -35,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -165,6 +166,7 @@ func newScraper(d *deps) platforms.Scraper {
 				opts:         opts,
 				maxImageSize: cfg.ScraperMaxImageSize(),
 				hashing:      hashing,
+				files:        filehash.NewLocator(fs, pl),
 				cacheDir:     cacheDir,
 				statusGen:    gen,
 				setNames:     d.cache,
@@ -184,6 +186,9 @@ type run struct {
 	store    *mediastore.Store
 	// setNames resolves a MiSTer descriptor's set name; nil reads the file.
 	setNames SetNameCache
+	// files finds the files rows name, in zips and served by source path
+	// too.
+	files *filehash.Locator
 	// mediaWanted is the set of [scraper] media kinds to download.
 	mediaWanted map[string]bool
 	// lists holds each console's game list for the run.
@@ -308,6 +313,7 @@ type counts struct {
 
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
+	defer r.files.Close()
 	defer r.unmapped.LogSummary(ScraperID)
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
@@ -569,20 +575,26 @@ func (r *run) scrapeRow(
 	ctx context.Context, systemID string, con console, row *database.MediaWithFullPath,
 	props []database.MediaProperty,
 ) result {
-	h := r.hashRow(row.Path, props, con)
+	h := r.hashRow(ctx, row.Path, props, con)
 	entry, supported := r.match(row, &h)
 	if entry == nil {
+		// A row that matched before withdraws what that match stored. A
+		// FillMissing write withdraws nothing.
 		write := &database.ScrapeWrite{
-			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages, MediaProps: h.props(),
+			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages,
+			TagSource: ScraperID, DropMediaProps: matchProps,
 		}
+		h.addTo(write)
 		r.markDone(write)
 		return result{write: write}
 	}
 	game, err := r.details(ctx, int64(entry.ID))
 	if err != nil {
 		out := result{err: err}
-		if hp := h.props(); len(hp) > 0 {
-			out.write = &database.ScrapeWrite{FillMissing: r.opts.FillMissing, MediaProps: hp}
+		write := &database.ScrapeWrite{FillMissing: r.opts.FillMissing}
+		h.addTo(write)
+		if len(write.MediaProps) > 0 {
+			out.write = write
 		}
 		return out
 	}
@@ -598,7 +610,7 @@ func (r *run) scrapeRow(
 	}
 	write.FillMissing = r.opts.FillMissing
 	write.SkipImages = r.opts.SkipImages
-	write.MediaProps = append(write.MediaProps, h.props()...)
+	h.addTo(write)
 	out := result{matched: true}
 	if !r.opts.SkipImages && len(r.mediaWanted) > 0 && game != nil {
 		media := r.downloadMedia(ctx, systemID, int64(entry.ID), game)

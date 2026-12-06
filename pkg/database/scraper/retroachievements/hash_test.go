@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -213,10 +214,10 @@ func TestHashRowReusesStoredHash(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/roms/gb/game.gb", data, 0o600))
 	mod := time.Unix(1_700_000_000, 0)
 	require.NoError(t, fs.Chtimes("/roms/gb/game.gb", mod, mod))
-	r := &run{fs: fs, hashing: true}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 	con := console{id: 4, hash: hashWhole}
 
-	h := r.hashRow("/roms/gb/game.gb", nil, con)
+	h := r.hashRow(t.Context(), "/roms/gb/game.gb", nil, con)
 	assert.Equal(t, sumOf(data), h.md5)
 	assert.True(t, h.fresh)
 	props := h.props()
@@ -226,33 +227,33 @@ func TestHashRowReusesStoredHash(t *testing.T) {
 		prop(tags.TagPropertyHashRetroAchievements, "0123456789abcdef0123456789abcdef"),
 		prop(tags.TagPropertyHashRetroAchievementsStat, h.stat),
 	}
-	again := r.hashRow("/roms/gb/game.gb", stored, con)
+	again := r.hashRow(t.Context(), "/roms/gb/game.gb", stored, con)
 	assert.Equal(t, "0123456789abcdef0123456789abcdef", again.md5, "an unchanged file is not read again")
 	assert.False(t, again.fresh)
 	assert.Empty(t, again.props())
 
-	off := &run{fs: fs, hashing: false}
-	assert.Equal(t, "0123456789abcdef0123456789abcdef", off.hashRow("/roms/gb/game.gb", stored, con).md5)
-	assert.Empty(t, off.hashRow("/roms/gb/game.gb", nil, con).md5, "no hashing on a constrained platform")
+	off := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: false}
+	assert.Equal(t, "0123456789abcdef0123456789abcdef", off.hashRow(t.Context(), "/roms/gb/game.gb", stored, con).md5)
+	assert.Empty(t, off.hashRow(t.Context(), "/roms/gb/game.gb", nil, con).md5, "no hashing on a constrained platform")
 
 	later := mod.Add(time.Hour)
 	require.NoError(t, fs.Chtimes("/roms/gb/game.gb", later, later))
-	changed := r.hashRow("/roms/gb/game.gb", stored, con)
+	changed := r.hashRow(t.Context(), "/roms/gb/game.gb", stored, con)
 	assert.Equal(t, sumOf(data), changed.md5, "a changed file is hashed again")
 	assert.True(t, changed.fresh)
 }
 
 func TestHashRowArcadeByName(t *testing.T) {
 	t.Parallel()
-	r := &run{fs: afero.NewMemMapFs(), hashing: false}
+	r := &run{fs: afero.NewMemMapFs(), files: filehash.NewLocator(afero.NewMemMapFs(), nil), hashing: false}
 	con := console{id: 27, hash: hashArcade}
-	h := r.hashRow("/roms/arcade/game.zip", nil, con)
+	h := r.hashRow(t.Context(), "/roms/arcade/game.zip", nil, con)
 	assert.Equal(t, "c8d46d341bea4fd5bff866a65ff8aea9", h.md5,
 		"arcade sets are hashed by name even when hashing is off")
 	assert.True(t, h.fresh)
 	stored := []database.MediaProperty{prop(tags.TagPropertyHashRetroAchievements, h.md5)}
-	assert.False(t, r.hashRow("/roms/arcade/game.zip", stored, con).fresh)
-	assert.Empty(t, r.hashRow("/roms/dc/game.gdi", nil, console{id: 40, hash: hashNone}).md5)
+	assert.False(t, r.hashRow(t.Context(), "/roms/arcade/game.zip", stored, con).fresh)
+	assert.Empty(t, r.hashRow(t.Context(), "/roms/dc/game.gdi", nil, console{id: 40, hash: hashNone}).md5)
 }
 
 func TestHashRowRehashesCueWhenTrackChanges(t *testing.T) {
@@ -265,21 +266,21 @@ func TestHashRowRehashesCueWhenTrackChanges(t *testing.T) {
 	mod := time.Unix(1_700_000_000, 0)
 	require.NoError(t, fs.Chtimes("/roms/psx/game.cue", mod, mod))
 	require.NoError(t, fs.Chtimes("/roms/psx/game.bin", mod, mod))
-	r := &run{fs: fs, hashing: true}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 	con := console{id: 12, hash: hashPSX}
 
-	h := r.hashRow("/roms/psx/game.cue", nil, con)
+	h := r.hashRow(t.Context(), "/roms/psx/game.cue", nil, con)
 	require.Equal(t, want, h.md5)
 	stored := []database.MediaProperty{
 		prop(tags.TagPropertyHashRetroAchievements, "0123456789abcdef0123456789abcdef"),
 		prop(tags.TagPropertyHashRetroAchievementsStat, h.stat),
 	}
-	assert.Equal(t, "0123456789abcdef0123456789abcdef", r.hashRow("/roms/psx/game.cue", stored, con).md5,
+	assert.Equal(t, "0123456789abcdef0123456789abcdef", r.hashRow(t.Context(), "/roms/psx/game.cue", stored, con).md5,
 		"an unchanged sheet and track are not read again")
 
 	later := mod.Add(time.Hour)
 	require.NoError(t, fs.Chtimes("/roms/psx/game.bin", later, later))
-	changed := r.hashRow("/roms/psx/game.cue", stored, con)
+	changed := r.hashRow(t.Context(), "/roms/psx/game.cue", stored, con)
 	assert.Equal(t, want, changed.md5, "a changed track is hashed again")
 	assert.True(t, changed.fresh)
 }
@@ -291,14 +292,15 @@ func TestHashRowMRAUsesSetName(t *testing.T) {
 		[]byte(`<misterromdescription><name>Pac-Man</name><setname>pacman</setname></misterromdescription>`), 0o600))
 	con := console{id: 27, hash: hashArcade}
 
-	r := &run{fs: fs}
-	h := r.hashRow("/media/fat/_Arcade/Pac-Man (Midway).mra", nil, con)
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil)}
+	h := r.hashRow(t.Context(), "/media/fat/_Arcade/Pac-Man (Midway).mra", nil, con)
 	assert.Equal(t, sumOf([]byte("pacman")), h.md5, "the descriptor's set name is hashed, not its file name")
 
 	cached := &run{fs: afero.NewMemMapFs(), setNames: func(string) (string, bool) { return "PuckMan", true }}
-	assert.Equal(t, sumOf([]byte("puckman")), cached.hashRow("/media/fat/_Arcade/Pac-Man.mra", nil, con).md5,
+	assert.Equal(t, sumOf([]byte("puckman")),
+		cached.hashRow(t.Context(), "/media/fat/_Arcade/Pac-Man.mra", nil, con).md5,
 		"the platform's cache is used first")
 
 	bad := &run{fs: afero.NewMemMapFs(), setNames: func(string) (string, bool) { return "../x", true }}
-	assert.Empty(t, bad.hashRow("/media/fat/_Arcade/Odd.mra", nil, con).md5, "no valid set name, no hash")
+	assert.Empty(t, bad.hashRow(t.Context(), "/media/fat/_Arcade/Odd.mra", nil, con).md5, "no valid set name, no hash")
 }

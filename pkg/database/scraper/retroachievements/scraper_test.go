@@ -396,6 +396,10 @@ func TestScrapeMatchesByHashAndTitle(t *testing.T) {
 	assert.NotContains(t, tagStrings(unsupported.MediaTags), achievementsTag,
 		"a hashed dump the set does not list has no achievements")
 	assert.Empty(t, propMap(unsupported.MediaProps)[pt(tags.TagPropertyRetroAchievementsCount)])
+	assert.ElementsMatch(t, []string{
+		pt(tags.TagPropertyRetroAchievementsCount), pt(tags.TagPropertyRetroAchievementsPoints),
+	}, unsupported.DropMediaProps, "a rescrape withdraws totals the dump no longer has")
+	assert.Equal(t, ScraperID, unsupported.TagSource, "the achievements tag is withdrawn too")
 
 	unhashed := writes[3]
 	require.NotNil(t, unhashed)
@@ -410,6 +414,11 @@ func TestScrapeMatchesByHashAndTitle(t *testing.T) {
 	require.NotNil(t, miss)
 	assert.Empty(t, propMap(miss.MediaProps)[pt(tags.TagPropertyRetroAchievementsID)],
 		"a subset is not matched by title")
+	assert.Equal(t, ScraperID, miss.TagSource, "a miss withdraws the tags an earlier match claimed")
+	assert.ElementsMatch(t, []string{
+		pt(tags.TagPropertyRetroAchievementsID),
+		pt(tags.TagPropertyRetroAchievementsCount), pt(tags.TagPropertyRetroAchievementsPoints),
+	}, miss.DropMediaProps, "a miss withdraws what an earlier match stored")
 
 	assert.Len(t, h.srv.calls("/API/API_GetGameList.php"), 1)
 	assert.Len(t, h.srv.calls("/API/API_GetGame.php"), 3, "game details are read once per game")

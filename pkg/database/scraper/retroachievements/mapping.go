@@ -230,6 +230,15 @@ func (s *tagSet) add(t tags.TagType, v tags.TagValue, label string) {
 	s.list = append(s.list, database.TagInfo{Type: string(t), Tag: string(v), Label: label})
 }
 
+// totalsProps are the achievement totals a match stores.
+var totalsProps = []string{
+	tags.PropertyTypeTag(tags.TagPropertyRetroAchievementsCount),
+	tags.PropertyTypeTag(tags.TagPropertyRetroAchievementsPoints),
+}
+
+// matchProps are every property a match stores other than art and hashes.
+var matchProps = append([]string{tags.PropertyTypeTag(tags.TagPropertyRetroAchievementsID)}, totalsProps...)
+
 func prop(v tags.TagValue, text string) database.MediaProperty {
 	return database.MediaProperty{TypeTag: tags.PropertyTypeTag(v), Text: text}
 }
@@ -238,7 +247,9 @@ func prop(v tags.TagValue, text string) database.MediaProperty {
 // they could not be read, onto tags and properties. Images are added
 // separately. No personal progress is stored: the counts are the set's.
 func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.ScrapeWrite {
-	write := &database.ScrapeWrite{}
+	// The totals are withdrawn when the entry no longer has them, such as a
+	// dump the set does not support.
+	write := &database.ScrapeWrite{DropMediaProps: totalsProps}
 	var title, media tagSet
 	note := func(t tags.TagType, raw string) { r.unmapped.Note(ScraperID, t, raw) }
 

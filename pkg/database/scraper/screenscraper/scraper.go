@@ -119,6 +119,7 @@ func newScraper(d *deps) platforms.Scraper {
 			r := &run{
 				db:             db.MediaDB,
 				fs:             fs,
+				files:          filehash.NewLocator(fs, pl),
 				client:         newClient(d.hc, base, login),
 				clock:          d.clock,
 				gate:           &quotaGate{clock: d.clock, gen: statusGeneration()},
@@ -138,8 +139,11 @@ func newScraper(d *deps) platforms.Scraper {
 }
 
 type run struct {
-	db       database.MediaDBI
-	fs       afero.Fs
+	db database.MediaDBI
+	fs afero.Fs
+	// files finds the files rows name, in zips and served by source path
+	// too.
+	files    *filehash.Locator
 	clock    clockwork.Clock
 	client   *client
 	pace     *pacer
@@ -279,6 +283,7 @@ func (r *run) load(ctx context.Context, systemID string) ([]database.MediaWithFu
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
 	defer r.unmapped.LogSummary(ScraperID)
+	defer r.files.Close()
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
 		if fatal(err) || errors.Is(err, mediastore.ErrLowSpace) {
@@ -342,7 +347,7 @@ type result struct {
 // the server is not asked again; only a forced run retries it.
 func (r *run) scrapeRow(ctx context.Context, ssSystem int, j *job) result {
 	out := result{row: j.row}
-	info := filehash.Inspect(r.fs, j.row.Path, j.props, r.hashing)
+	info := filehash.Inspect(ctx, r.files, j.row.Path, j.props, r.hashing)
 	m, err := r.match(ctx, ssSystem, &j.row, j.props, &info)
 	if errors.Is(err, ErrNotFound) {
 		// A metadata-only miss keeps no sentinel, so a later run that

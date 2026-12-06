@@ -2156,6 +2156,9 @@ func (db *MediaDB) ApplyScrapeResult(
 	if err := replaceScrapeVersionKeys(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
 		return fmt.Errorf("ApplyScrapeResult: %w", err)
 	}
+	if err := dropScrapeMediaProperties(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
 	if err := deleteChangedCoverThumbRecords(ctx, writeCtx); err != nil {
 		return err
 	}
@@ -2224,6 +2227,9 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 		return err
 	}
 	if err := replaceScrapeVersionKeys(ctx, tx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeMediaProperties(ctx, tx, targets); err != nil {
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	stats.Begin = beginDuration
@@ -2382,6 +2388,59 @@ func applyOrdinaryScrapeTargetsBulk(
 func validateScrapeWriteTarget(method string, target database.ScrapeWriteTarget) error {
 	if target.Write == nil {
 		return fmt.Errorf("%s: write is nil", method)
+	}
+	for _, typeTag := range target.Write.DropMediaProps {
+		if tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: cannot drop art property %q", method, typeTag)
+		}
+	}
+	return nil
+}
+
+// dropScrapeMediaProperties deletes the properties each target's write
+// withdraws from its media row. A property the write also carries in
+// MediaProps stays, and FillMissing writes withdraw nothing.
+func dropScrapeMediaProperties(ctx context.Context, tx sqlQueryable, targets []database.ScrapeWriteTarget) error {
+	media := make(map[string][]int64)
+	var order []string
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.FillMissing {
+			continue
+		}
+		for _, typeTag := range write.DropMediaProps {
+			if slices.ContainsFunc(write.MediaProps, func(p database.MediaProperty) bool {
+				return p.TypeTag == typeTag
+			}) {
+				continue
+			}
+			if _, seen := media[typeTag]; !seen {
+				order = append(order, typeTag)
+			}
+			media[typeTag] = append(media[typeTag], mediaID)
+		}
+	}
+	for _, typeTag := range order {
+		typeDBID, err := resolvePropertyTypeTag(ctx, tx, typeTag)
+		if errors.Is(err, errPropertyTypeTagNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("resolve dropped property %q: %w", typeTag, err)
+		}
+		err = forEachTitleChunk(media[typeTag], func(chunk []int64) error {
+			_, execErr := tx.ExecContext(ctx,
+				`DELETE FROM MediaProperties WHERE TypeTagDBID = ? AND MediaDBID IN (`+
+					prepareVariadic("?", ",", len(chunk))+`)`,
+				append([]any{typeDBID}, int64Args(chunk)...)...)
+			if execErr != nil {
+				return fmt.Errorf("drop property %q: %w", typeTag, execErr)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

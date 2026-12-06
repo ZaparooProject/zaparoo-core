@@ -24,6 +24,7 @@
 package filehash
 
 import (
+	"context"
 	"crypto/md5"  //nolint:gosec // game databases identify files by MD5
 	"crypto/sha1" //nolint:gosec // game databases identify files by SHA1
 	"encoding/hex"
@@ -32,13 +33,11 @@ import (
 	"hash/crc32"
 	"io"
 	"path"
-	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
-	"github.com/spf13/afero"
 )
 
 // MaxBytes is the largest file hashed. Bigger files match by name and size
@@ -80,22 +79,29 @@ func PropText(props []database.MediaProperty, value tags.TagValue) string {
 	return ""
 }
 
-// Inspect stats a file and, when hashing is set, hashes it. Stored hashes
-// are reused while the file's size and modification time are unchanged.
-func Inspect(fs afero.Fs, p string, props []database.MediaProperty, hashing bool) Info {
+// Inspect finds a row's file and, when hashing is set, hashes it. Stored
+// hashes are reused while the file's size and modification time are
+// unchanged. A file served by source path whose size is not known is not
+// found, and one larger than SourceMaxBytes is not hashed.
+func Inspect(
+	ctx context.Context, loc *Locator, p string, props []database.MediaProperty, hashing bool,
+) Info {
 	info := Info{Name: path.Base(p)}
-	st, err := fs.Stat(p)
-	if err != nil {
+	t, ok := loc.Locate(ctx, p)
+	if !ok || t.Size < 0 {
 		return info
 	}
-	info.Found = true
-	if st.IsDir() {
+	info.Found, info.Name = true, t.Name
+	if t.Dir {
 		info.Dir = true
 		return info
 	}
-	info.Size = st.Size()
-	info.Stat = strconv.FormatInt(st.Size(), 10) + ":" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
-	if !hashing || info.Size <= 0 || info.Size > MaxBytes {
+	info.Size, info.Stat = t.Size, t.Stat
+	limit := int64(MaxBytes)
+	if t.Kind == KindSource {
+		limit = SourceMaxBytes
+	}
+	if !hashing || info.Size <= 0 || info.Size > limit {
 		return info
 	}
 	if PropText(props, tags.TagPropertyHashStat) == info.Stat {
@@ -106,15 +112,20 @@ func Inspect(fs afero.Fs, p string, props []database.MediaProperty, hashing bool
 			return info
 		}
 	}
-	if err := hashFile(fs, p, &info); err != nil {
+	if err := hashFile(&t, &info); err != nil {
 		log.Debug().Err(err).Str("path", p).Msg("scraper: file not hashed")
 		info.CRC, info.MD5, info.SHA1 = "", "", ""
 	}
 	return info
 }
 
-func hashFile(fs afero.Fs, p string, info *Info) error {
-	f, err := fs.Open(p)
+func hashFile(t *Target, info *Info) error {
+	o, err := t.Open()
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer o.Close()
+	f, err := o.FS.Open(o.Path)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
 	}
@@ -124,7 +135,7 @@ func hashFile(fs afero.Fs, p string, info *Info) error {
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
-	if n != info.Size {
+	if n != info.Size || o.Size != info.Size {
 		return errors.New("file changed while hashing")
 	}
 	info.CRC = hex.EncodeToString(c.Sum(nil))

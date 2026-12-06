@@ -1238,7 +1238,12 @@ type ScrapeWrite struct {
 	TitleTags         []TagInfo
 	TitleProps        []MediaProperty
 	MediaProps        []MediaProperty
-	VersionKeys       []VersionKey
+	// DropMediaProps names property type tags this write withdraws from the
+	// media row when it does not carry them in MediaProps, so a source that
+	// stops reporting a value removes the one it wrote before. A FillMissing
+	// write keeps them. Art properties cannot be dropped this way.
+	DropMediaProps []string
+	VersionKeys    []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,

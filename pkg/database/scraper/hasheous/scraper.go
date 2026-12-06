@@ -153,6 +153,7 @@ func newScraper(d *deps) platforms.Scraper {
 			r := &run{
 				db:           db.MediaDB,
 				fs:           fs,
+				files:        filehash.NewLocator(fs, pl),
 				clock:        d.clock,
 				client:       newClient(d.hc, d.clock, base, key, d.gap),
 				unmapped:     &scraper.UnmappedValues{},
@@ -172,8 +173,11 @@ func newScraper(d *deps) platforms.Scraper {
 }
 
 type run struct {
-	db       database.MediaDBI
-	fs       afero.Fs
+	db database.MediaDBI
+	fs afero.Fs
+	// files finds the files rows name, in zips and served by source path
+	// too.
+	files    *filehash.Locator
 	clock    clockwork.Clock
 	client   *client
 	unmapped *scraper.UnmappedValues
@@ -298,6 +302,7 @@ type counts struct {
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
 	defer r.unmapped.LogSummary(ScraperID)
+	defer r.files.Close()
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
 		ch <- scraper.ScrapeUpdate{
@@ -448,7 +453,7 @@ func (r *run) scrapeRow(
 	ctx context.Context, systemID string, row *database.MediaWithFullPath, props []database.MediaProperty,
 ) result {
 	var out result
-	info := filehash.Inspect(r.fs, row.Path, props, r.hashing)
+	info := filehash.Inspect(ctx, r.files, row.Path, props, r.hashing)
 	var reply *lookupReply
 	if !info.Dir && info.HasHashes() {
 		got, err := r.client.lookupHash(ctx, hashQuery{MD5: info.MD5, SHA1: info.SHA1, CRC: info.CRC})
