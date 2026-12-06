@@ -21,7 +21,6 @@ package kodilib
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	goimage "image"
@@ -38,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libraryserver"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/scrapertest"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
@@ -145,125 +145,6 @@ func (f *fakeKodi) image(t *testing.T, ref string) {
 	f.images[ref] = pngBytes(t)
 }
 
-type fakeDB struct {
-	database.MediaDBI
-	media        map[string][]database.MediaWithFullPath
-	scraped      map[int64]struct{}
-	runDone      map[int64]struct{}
-	fingerprints map[string]string
-	scoped       []database.MediaFullRow
-	writes       []database.ScrapeWriteTarget
-	mu           syncutil.Mutex
-}
-
-func newFakeDB() *fakeDB {
-	return &fakeDB{
-		media: map[string][]database.MediaWithFullPath{}, scraped: map[int64]struct{}{},
-		fingerprints: map[string]string{},
-	}
-}
-
-func (db *fakeDB) add(systemID string, id int64, path string) {
-	db.media[systemID] = append(db.media[systemID], database.MediaWithFullPath{
-		DBID: id, MediaTitleDBID: id + 1000, Path: path, SystemID: systemID,
-	})
-}
-
-func (db *fakeDB) IndexedSystems() ([]string, error) {
-	ids := make([]string, 0, len(db.media))
-	for id := range db.media {
-		ids = append(ids, id)
-	}
-	return ids, nil
-}
-
-func (*fakeDB) FindSystemBySystemID(id string) (database.System, error) {
-	return database.System{DBID: 7, SystemID: id}, nil
-}
-
-func (db *fakeDB) GetMediaBySystemID(id string) ([]database.MediaWithFullPath, error) {
-	return slices.Clone(db.media[id]), nil
-}
-
-func (db *fakeDB) GetScrapedMediaIDs(context.Context, string, int64) (map[int64]struct{}, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	out := make(map[int64]struct{}, len(db.scraped))
-	for k := range db.scraped {
-		out[k] = struct{}{}
-	}
-	return out, nil
-}
-
-func (db *fakeDB) GetScrapeRunMediaIDs(context.Context, string, string, int64) (map[int64]struct{}, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	out := make(map[int64]struct{}, len(db.runDone))
-	for k := range db.runDone {
-		out[k] = struct{}{}
-	}
-	return out, nil
-}
-
-func (*fakeDB) LibraryRevision(context.Context, string) (int64, error) { return 3, nil }
-
-func (db *fakeDB) GetScrapeFingerprint(_ context.Context, _, systemID string) (string, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	return db.fingerprints[systemID], nil
-}
-
-func (db *fakeDB) SetScrapeFingerprint(_ context.Context, _, systemID, fp string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	db.fingerprints[systemID] = fp
-	return nil
-}
-
-func (db *fakeDB) GetScrapeMedia(context.Context, database.ScrapeScope) ([]database.MediaFullRow, error) {
-	return db.scoped, nil
-}
-
-func (*fakeDB) GetScopedScrapeMediaIDs(
-	context.Context, database.ScrapeScope, string, string,
-) (map[int64]struct{}, error) {
-	return map[int64]struct{}{}, nil
-}
-
-func (db *fakeDB) ApplyScrapeResult(_ context.Context, mediaID, titleID int64, write *database.ScrapeWrite) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	db.writes = append(db.writes, database.ScrapeWriteTarget{MediaDBID: mediaID, MediaTitleDBID: titleID, Write: write})
-	if write.Sentinel.Type != "" {
-		db.scraped[mediaID] = struct{}{}
-	}
-	return nil
-}
-
-func (db *fakeDB) PropertyTextsWithPrefix(_ context.Context, prefix string) ([]string, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	var out []string
-	for _, w := range db.writes {
-		for _, p := range w.Write.MediaProps {
-			if strings.HasPrefix(p.Text, prefix) {
-				out = append(out, p.Text)
-			}
-		}
-	}
-	return out, nil
-}
-
-func (db *fakeDB) byMedia() map[int64]*database.ScrapeWrite {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	out := map[int64]*database.ScrapeWrite{}
-	for _, w := range db.writes {
-		out[w.MediaDBID] = w.Write
-	}
-	return out
-}
-
 type harness struct {
 	kodi   *fakeKodi
 	fs     afero.Fs
@@ -280,15 +161,15 @@ func newHarness(t *testing.T) *harness {
 	return &harness{kodi: k, fs: afero.NewMemMapFs(), cfg: cfg, server: k.srv.URL + "/jsonrpc", free: 1 << 40}
 }
 
-func (h *harness) scrape(t *testing.T, db *fakeDB, opts scraper.ScrapeOptions) []scraper.ScrapeUpdate {
+func (h *harness) scrape(t *testing.T, db *scrapertest.LibraryDB, opts scraper.ScrapeOptions) []scraper.ScrapeUpdate {
 	t.Helper()
-	s := newScraper(&deps{
-		clock: clockwork.NewRealClock(), dir: mediaDir,
-		freeSpace: func(string) (uint64, error) { return h.free, nil },
-		client: func(*config.Instance, *platforms.Launcher) *kodi.Client {
+	s := libraryserver.NewScraper(definition, &libraryserver.Deps[*kodi.Client]{
+		Clock: clockwork.NewRealClock(), Dir: mediaDir,
+		FreeSpace: func(string) (uint64, error) { return h.free, nil },
+		Client: func(*config.Instance, *platforms.Launcher) (*kodi.Client, error) {
 			c := kodi.NewLibraryClient(nil, "", nil)
 			c.SetURL(h.server)
-			return c
+			return c, nil
 		},
 	})
 	ch := make(chan scraper.ScrapeUpdate, 256)
@@ -300,7 +181,7 @@ func (h *harness) scrape(t *testing.T, db *fakeDB, opts scraper.ScrapeOptions) [
 	}
 	require.NotEmpty(t, updates)
 	require.True(t, updates[len(updates)-1].Done)
-	for _, w := range db.byMedia() {
+	for _, w := range db.ByMedia() {
 		scrapertest.RequireValidWrite(t, w)
 	}
 	return updates
@@ -308,35 +189,6 @@ func (h *harness) scrape(t *testing.T, db *fakeDB, opts scraper.ScrapeOptions) [
 
 func path(scheme string, id int, name string) string {
 	return virtualpath.CreateVirtualPath(scheme, strconv.Itoa(id), name)
-}
-
-func titleTags(w *database.ScrapeWrite, tagType tags.TagType) []string {
-	var out []string
-	for _, tag := range w.TitleTags {
-		if tag.Type == string(tagType) {
-			out = append(out, tag.Tag)
-		}
-	}
-	return out
-}
-
-func mediaTags(w *database.ScrapeWrite, tagType tags.TagType) []string {
-	var out []string
-	for _, tag := range w.MediaTags {
-		if tag.Type == string(tagType) {
-			out = append(out, tag.Tag)
-		}
-	}
-	return out
-}
-
-func propText(props []database.MediaProperty, value tags.TagValue) string {
-	for _, p := range props {
-		if p.TypeTag == tags.PropertyTypeTag(value) {
-			return p.Text
-		}
-	}
-	return ""
 }
 
 func richMovie() map[string]any {
@@ -399,64 +251,66 @@ func TestScrapeMovie(t *testing.T) {
 	for _, ref := range []string{"image://poster%2ejpg/", "image://fanart%2ejpg/", "image://logo%2epng/"} {
 		h.kodi.image(t, ref)
 	}
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
-	db.add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 99, "Gone Film"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+	db.Add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 99, "Gone Film"))
 	// A movie the device plays from a file is not Kodi's to describe.
-	db.add(systemdefs.SystemMovie, 3, "/media/movies/Other.mkv")
+	db.Add(systemdefs.SystemMovie, 3, "/media/movies/Other.mkv")
 
 	updates := h.scrape(t, db, scraper.ScrapeOptions{})
 	final := updates[len(updates)-1]
 	require.NoError(t, final.FatalErr)
 	assert.Equal(t, 1, final.Matched)
 	assert.Equal(t, 1, final.Skipped, "the movie Kodi no longer has")
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	require.Len(t, writes, 1)
 	w := writes[1]
 	require.NotNil(t, w)
 
 	assert.Equal(t, ScraperID, w.TagSource)
 	assert.Equal(t, scraper.SentinelTagInfo(ScraperID), w.Sentinel)
-	assert.Equal(t, []string{"science-fiction"}, titleTags(w, tags.TagTypeFilmGenre))
-	assert.Equal(t, []string{"2001"}, titleTags(w, tags.TagTypeYear))
-	assert.Equal(t, []string{"mpa:pg-13"}, titleTags(w, tags.TagTypeAgeRating))
-	assert.Equal(t, []string{"75"}, titleTags(w, tags.TagTypeRating))
-	assert.Equal(t, []string{"81"}, titleTags(w, tags.TagTypeCriticRating), "metacritic is preferred")
-	assert.Equal(t, []string{"jane-doe"}, titleTags(w, tags.TagTypeDirector))
-	assert.Equal(t, []string{"john-roe", "jane-doe"}, titleTags(w, tags.TagTypeWriter))
-	assert.Equal(t, []string{string(tags.NormalizeCompanyName("Big Studio"))}, titleTags(w, tags.TagTypeCredit))
-	assert.Equal(t, []string{"us"}, titleTags(w, tags.TagTypeCountry))
-	castTags := titleTags(w, tags.TagTypeCast)
-	require.Len(t, castTags, maxCastTags)
+	assert.Equal(t, []string{"science-fiction"}, scrapertest.TitleTags(w, tags.TagTypeFilmGenre))
+	assert.Equal(t, []string{"2001"}, scrapertest.TitleTags(w, tags.TagTypeYear))
+	assert.Equal(t, []string{"mpa:pg-13"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating))
+	assert.Equal(t, []string{"75"}, scrapertest.TitleTags(w, tags.TagTypeRating))
+	assert.Equal(t, []string{"81"}, scrapertest.TitleTags(w, tags.TagTypeCriticRating), "metacritic is preferred")
+	assert.Equal(t, []string{"jane-doe"}, scrapertest.TitleTags(w, tags.TagTypeDirector))
+	assert.Equal(t, []string{"john-roe", "jane-doe"}, scrapertest.TitleTags(w, tags.TagTypeWriter))
+	assert.Equal(t, []string{string(tags.NormalizeCompanyName("Big Studio"))},
+		scrapertest.TitleTags(w, tags.TagTypeCredit))
+	assert.Equal(t, []string{"us"}, scrapertest.TitleTags(w, tags.TagTypeCountry))
+	castTags := scrapertest.TitleTags(w, tags.TagTypeCast)
+	require.Len(t, castTags, libraryserver.MaxCastTags)
 	assert.Equal(t, "actor-1", castTags[0], "billing order, not list order")
 	for _, tag := range w.TitleTags {
 		if tag.Type == string(tags.TagTypeCast) && tag.Tag == "actor-1" {
 			assert.Equal(t, "Actor 1", tag.Label, "the source spelling is the label")
 		}
 	}
-	castProp := strings.Split(propText(w.TitleProps, tags.TagPropertyCast), "\n")
+	castProp := strings.Split(scrapertest.PropText(w.TitleProps, tags.TagPropertyCast), "\n")
 	assert.Len(t, castProp, 20)
 	assert.Equal(t, "Actor 20", castProp[19])
 
-	assert.Equal(t, "A long story.", propText(w.TitleProps, tags.TagPropertyDescription))
-	assert.Equal(t, "It is big.", propText(w.TitleProps, tags.TagPropertyTagline))
-	assert.Equal(t, "121", propText(w.TitleProps, tags.TagPropertyRuntime))
-	assert.Equal(t, "603", propText(w.TitleProps, tags.TagPropertyTMDBID))
-	assert.Equal(t, "tt0133093", propText(w.TitleProps, tags.TagPropertyIMDBID))
-	assert.Empty(t, propText(w.TitleProps, tags.TagPropertyTVDBID), "not a TVDB ID")
+	assert.Equal(t, "A long story.", scrapertest.PropText(w.TitleProps, tags.TagPropertyDescription))
+	assert.Equal(t, "It is big.", scrapertest.PropText(w.TitleProps, tags.TagPropertyTagline))
+	assert.Equal(t, "121", scrapertest.PropText(w.TitleProps, tags.TagPropertyRuntime))
+	assert.Equal(t, "603", scrapertest.PropText(w.TitleProps, tags.TagPropertyTMDBID))
+	assert.Equal(t, "tt0133093", scrapertest.PropText(w.TitleProps, tags.TagPropertyIMDBID))
+	assert.Empty(t, scrapertest.PropText(w.TitleProps, tags.TagPropertyTVDBID), "not a TVDB ID")
 
-	assert.Equal(t, []string{"4k"}, mediaTags(w, tags.TagTypeResolution))
-	assert.Equal(t, []string{"dolbyvision"}, mediaTags(w, tags.TagTypeHDR))
-	assert.Equal(t, []string{"7-1", "5-1"}, mediaTags(w, tags.TagTypeAudioChannels))
-	assert.Equal(t, []string{"en", "de"}, mediaTags(w, tags.TagTypeAudioLang))
-	assert.Empty(t, mediaTags(w, tags.TagTypeLang), "a sound track's language is not the title's language")
-	assert.Equal(t, []string{"en", "fr"}, mediaTags(w, tags.TagTypeSubtitle))
+	assert.Equal(t, []string{"4k"}, scrapertest.MediaTags(w, tags.TagTypeResolution))
+	assert.Equal(t, []string{"dolbyvision"}, scrapertest.MediaTags(w, tags.TagTypeHDR))
+	assert.Equal(t, []string{"7-1", "5-1"}, scrapertest.MediaTags(w, tags.TagTypeAudioChannels))
+	assert.Equal(t, []string{"en", "de"}, scrapertest.MediaTags(w, tags.TagTypeAudioLang))
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeLang), "a sound track's language is not the title's language")
+	assert.Equal(t, []string{"en", "fr"}, scrapertest.MediaTags(w, tags.TagTypeSubtitle))
 
-	poster := propText(w.MediaProps, tags.TagPropertyImagePoster)
+	poster := scrapertest.PropText(w.MediaProps, tags.TagPropertyImagePoster)
 	assert.True(t, strings.HasPrefix(poster, config.ImagePath(ImageDir)+"/"), poster)
-	assert.NotEmpty(t, propText(w.MediaProps, tags.TagPropertyImageFanart))
-	assert.NotEmpty(t, propText(w.MediaProps, tags.TagPropertyImageWheel))
-	assert.Empty(t, propText(w.MediaProps, tags.TagPropertyImageBanner), "banner is not in the default media list")
+	assert.NotEmpty(t, scrapertest.PropText(w.MediaProps, tags.TagPropertyImageFanart))
+	assert.NotEmpty(t, scrapertest.PropText(w.MediaProps, tags.TagPropertyImageWheel))
+	assert.Empty(t, scrapertest.PropText(w.MediaProps, tags.TagPropertyImageBanner),
+		"banner is not in the default media list")
 	assert.Equal(t, 3, h.kodi.imageCalls())
 }
 
@@ -481,26 +335,27 @@ func TestScrapeEpisodesShareShowArt(t *testing.T) {
 	for _, ref := range []string{"image://show-poster/", "image://show-logo/", "image://ep1/", "image://ep2/"} {
 		h.kodi.image(t, ref)
 	}
-	db := newFakeDB()
-	db.add(systemdefs.SystemTVEpisode, 1, path(shared.SchemeKodiEpisode, 1, "The Show S01E01"))
-	db.add(systemdefs.SystemTVEpisode, 2, path(shared.SchemeKodiEpisode, 2, "The Show S01E02"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemTVEpisode, 1, path(shared.SchemeKodiEpisode, 1, "The Show S01E01"))
+	db.Add(systemdefs.SystemTVEpisode, 2, path(shared.SchemeKodiEpisode, 2, "The Show S01E02"))
 
 	h.scrape(t, db, scraper.ScrapeOptions{})
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	require.Len(t, writes, 2)
 	one, two := writes[1], writes[2]
-	assert.Equal(t, []string{"2011"}, titleTags(one, tags.TagTypeYear))
-	assert.Equal(t, []string{"drama", "action", "adventure"}, titleTags(one, tags.TagTypeFilmGenre))
-	assert.Equal(t, []string{"ustv:ma"}, titleTags(one, tags.TagTypeAgeRating))
-	assert.Equal(t, []string{"a-director"}, titleTags(one, tags.TagTypeDirector))
-	assert.NotEmpty(t, titleTags(one, tags.TagTypeCredit))
-	assert.Equal(t, "55", propText(one.TitleProps, tags.TagPropertyRuntime))
+	assert.Equal(t, []string{"2011"}, scrapertest.TitleTags(one, tags.TagTypeYear))
+	assert.Equal(t, []string{"drama", "action", "adventure"}, scrapertest.TitleTags(one, tags.TagTypeFilmGenre))
+	assert.Equal(t, []string{"ustv:ma"}, scrapertest.TitleTags(one, tags.TagTypeAgeRating))
+	assert.Equal(t, []string{"a-director"}, scrapertest.TitleTags(one, tags.TagTypeDirector))
+	assert.NotEmpty(t, scrapertest.TitleTags(one, tags.TagTypeCredit))
+	assert.Equal(t, "55", scrapertest.PropText(one.TitleProps, tags.TagPropertyRuntime))
 
-	assert.Equal(t, propText(one.MediaProps, tags.TagPropertyImagePoster),
-		propText(two.MediaProps, tags.TagPropertyImagePoster), "one file for the show's poster")
-	assert.NotEmpty(t, propText(one.MediaProps, tags.TagPropertyImageWheel), "the show's logo fills the gap")
-	assert.NotEqual(t, propText(one.MediaProps, tags.TagPropertyImageThumbnail),
-		propText(two.MediaProps, tags.TagPropertyImageThumbnail))
+	assert.Equal(t, scrapertest.PropText(one.MediaProps, tags.TagPropertyImagePoster),
+		scrapertest.PropText(two.MediaProps, tags.TagPropertyImagePoster), "one file for the show's poster")
+	assert.NotEmpty(t, scrapertest.PropText(one.MediaProps, tags.TagPropertyImageWheel),
+		"the show's logo fills the gap")
+	assert.NotEqual(t, scrapertest.PropText(one.MediaProps, tags.TagPropertyImageThumbnail),
+		scrapertest.PropText(two.MediaProps, tags.TagPropertyImageThumbnail))
 	assert.Equal(t, 4, h.kodi.imageCalls(), "shared art is downloaded once")
 }
 
@@ -528,39 +383,41 @@ func TestScrapeMusic(t *testing.T) {
 		h.kodi.image(t, ref)
 	}
 	h.cfg.SetScraperKodiMedia([]string{"boxart", "boxartback", "thumbnail"})
-	db := newFakeDB()
-	db.add(systemdefs.SystemMusicTrack, 1, path(shared.SchemeKodiSong, 3, "The Who - Song"))
-	db.add(systemdefs.SystemMusicAlbum, 2, path(shared.SchemeKodiAlbum, 4, "The Who - Who's Next (1971)"))
-	db.add(systemdefs.SystemMusicArtist, 3, path(shared.SchemeKodiArtist, 6, "The Who"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMusicTrack, 1, path(shared.SchemeKodiSong, 3, "The Who - Song"))
+	db.Add(systemdefs.SystemMusicAlbum, 2, path(shared.SchemeKodiAlbum, 4, "The Who - Who's Next (1971)"))
+	db.Add(systemdefs.SystemMusicArtist, 3, path(shared.SchemeKodiArtist, 6, "The Who"))
 
 	h.scrape(t, db, scraper.ScrapeOptions{})
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	require.Len(t, writes, 3)
 
 	song := writes[1]
-	assert.Equal(t, []string{"pop-rock"}, titleTags(song, tags.TagTypeMusicGenre))
-	assert.Equal(t, []string{"hard-rock"}, titleTags(song, tags.TagTypeMusicStyle))
-	assert.Equal(t, []string{"brash"}, titleTags(song, tags.TagTypeMusicMood))
-	assert.Equal(t, []string{"the-who"}, titleTags(song, tags.TagTypeArtist))
-	assert.Equal(t, []string{"the-who"}, titleTags(song, tags.TagTypeAlbumArtist))
-	assert.Equal(t, []string{"whos-next"}, titleTags(song, tags.TagTypeAlbum))
-	assert.Equal(t, "6f9c9b63-1d5b-4a63-9e3d-1c2b3a4d5e6f", propText(song.TitleProps, tags.TagPropertyMusicBrainzID))
-	assert.NotEmpty(t, propText(song.MediaProps, tags.TagPropertyImageBoxart), "the album's cover")
+	assert.Equal(t, []string{"pop-rock"}, scrapertest.TitleTags(song, tags.TagTypeMusicGenre))
+	assert.Equal(t, []string{"hard-rock"}, scrapertest.TitleTags(song, tags.TagTypeMusicStyle))
+	assert.Equal(t, []string{"brash"}, scrapertest.TitleTags(song, tags.TagTypeMusicMood))
+	assert.Equal(t, []string{"the-who"}, scrapertest.TitleTags(song, tags.TagTypeArtist))
+	assert.Equal(t, []string{"the-who"}, scrapertest.TitleTags(song, tags.TagTypeAlbumArtist))
+	assert.Equal(t, []string{"whos-next"}, scrapertest.TitleTags(song, tags.TagTypeAlbum))
+	assert.Equal(t, "6f9c9b63-1d5b-4a63-9e3d-1c2b3a4d5e6f",
+		scrapertest.PropText(song.TitleProps, tags.TagPropertyMusicBrainzID))
+	assert.NotEmpty(t, scrapertest.PropText(song.MediaProps, tags.TagPropertyImageBoxart), "the album's cover")
 
 	album := writes[2]
-	assert.Equal(t, []string{"the-who"}, titleTags(album, tags.TagTypeAlbumArtist))
-	assert.Equal(t, []string{"hard-rock"}, titleTags(album, tags.TagTypeMusicStyle))
-	assert.Equal(t, []string{"revolution"}, titleTags(album, tags.TagTypeMusicTheme))
-	assert.Equal(t, []string{"90"}, titleTags(album, tags.TagTypeRating))
-	assert.NotEmpty(t, titleTags(album, tags.TagTypeCredit), "the record label")
-	assert.Equal(t, propText(song.MediaProps, tags.TagPropertyImageBoxart),
-		propText(album.MediaProps, tags.TagPropertyImageBoxart), "one file for one cover")
-	assert.NotEmpty(t, propText(album.MediaProps, tags.TagPropertyImageBoxartBack))
+	assert.Equal(t, []string{"the-who"}, scrapertest.TitleTags(album, tags.TagTypeAlbumArtist))
+	assert.Equal(t, []string{"hard-rock"}, scrapertest.TitleTags(album, tags.TagTypeMusicStyle))
+	assert.Equal(t, []string{"revolution"}, scrapertest.TitleTags(album, tags.TagTypeMusicTheme))
+	assert.Equal(t, []string{"90"}, scrapertest.TitleTags(album, tags.TagTypeRating))
+	assert.NotEmpty(t, scrapertest.TitleTags(album, tags.TagTypeCredit), "the record label")
+	assert.Equal(t, scrapertest.PropText(song.MediaProps, tags.TagPropertyImageBoxart),
+		scrapertest.PropText(album.MediaProps, tags.TagPropertyImageBoxart), "one file for one cover")
+	assert.NotEmpty(t, scrapertest.PropText(album.MediaProps, tags.TagPropertyImageBoxartBack))
 
 	artist := writes[3]
-	assert.Equal(t, []string{"the-who"}, titleTags(artist, tags.TagTypeArtist))
-	assert.Equal(t, "9fdaa16b-a6c4-4831-b87c-bc9ca8ce7eaa", propText(artist.TitleProps, tags.TagPropertyMusicBrainzID))
-	assert.NotEmpty(t, propText(artist.MediaProps, tags.TagPropertyImageThumbnail))
+	assert.Equal(t, []string{"the-who"}, scrapertest.TitleTags(artist, tags.TagTypeArtist))
+	assert.Equal(t, "9fdaa16b-a6c4-4831-b87c-bc9ca8ce7eaa",
+		scrapertest.PropText(artist.TitleProps, tags.TagPropertyMusicBrainzID))
+	assert.NotEmpty(t, scrapertest.PropText(artist.MediaProps, tags.TagPropertyImageThumbnail))
 	assert.Equal(t, 3, h.kodi.imageCalls())
 }
 
@@ -568,24 +425,24 @@ func TestScrapeFillMissingSkipsUnchangedLibrary(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
 
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
-	require.Len(t, db.writes, 1)
-	require.NotEmpty(t, db.fingerprints[systemdefs.SystemMovie])
+	require.Len(t, db.Writes, 1)
+	require.NotEmpty(t, db.Fingerprints[systemdefs.SystemMovie])
 
 	updates := h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
 	assert.Zero(t, updates[len(updates)-1].Processed)
-	assert.Len(t, db.writes, 1, "an unchanged library is not read again")
+	assert.Len(t, db.Writes, 1, "an unchanged library is not read again")
 
 	changed := richMovie()
 	changed["plot"] = "A new story."
 	h.kodi.list("VideoLibrary.GetMovies", "movies", changed)
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
-	require.Len(t, db.writes, 2, "an edit on the server is read")
-	assert.Equal(t, "A new story.", propText(db.writes[1].Write.TitleProps, tags.TagPropertyDescription))
-	assert.True(t, db.writes[1].Write.FillMissing)
+	require.Len(t, db.Writes, 2, "an edit on the server is read")
+	assert.Equal(t, "A new story.", scrapertest.PropText(db.Writes[1].Write.TitleProps, tags.TagPropertyDescription))
+	assert.True(t, db.Writes[1].Write.FillMissing)
 }
 
 // A fill-missing run after one that skipped images, or with another media
@@ -595,24 +452,24 @@ func TestScrapeFillMissingRereadsForImageSettings(t *testing.T) {
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
 	h.kodi.image(t, "image://poster%2ejpg/")
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
 
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true, SkipImages: true})
-	require.Len(t, db.writes, 1)
-	require.NotEmpty(t, db.fingerprints[systemdefs.SystemMovie])
+	require.Len(t, db.Writes, 1)
+	require.NotEmpty(t, db.Fingerprints[systemdefs.SystemMovie])
 	assert.Zero(t, h.kodi.imageCalls())
 
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
-	require.Len(t, db.writes, 2, "images now asked for are fetched")
-	assert.NotEmpty(t, propText(db.writes[1].Write.MediaProps, tags.TagPropertyImagePoster))
+	require.Len(t, db.Writes, 2, "images now asked for are fetched")
+	assert.NotEmpty(t, scrapertest.PropText(db.Writes[1].Write.MediaProps, tags.TagPropertyImagePoster))
 
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
-	assert.Len(t, db.writes, 2, "the same settings again are passed over")
+	assert.Len(t, db.Writes, 2, "the same settings again are passed over")
 
 	h.cfg.SetScraperKodiMedia([]string{"boxart", "banner"})
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
-	assert.Len(t, db.writes, 3, "another media list is read again")
+	assert.Len(t, db.Writes, 3, "another media list is read again")
 }
 
 // A resumed forced or fill-missing run passes over the rows its earlier
@@ -621,24 +478,24 @@ func TestScrapeResumedRunLeavesStateOpen(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
-	db.add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 13, "Other Film"))
-	db.runDone = map[int64]struct{}{1: {}}
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.Add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 13, "Other Film"))
+	db.RunDone = map[int64]struct{}{1: {}}
 
 	h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true, SkipImages: true, RunID: "run-1"})
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	assert.NotContains(t, writes, int64(1), "the earlier attempt's row is passed over")
-	assert.Empty(t, db.fingerprints[systemdefs.SystemMovie])
+	assert.Empty(t, db.Fingerprints[systemdefs.SystemMovie])
 }
 
 // A system with nothing indexed from Kodi does not ask the server.
 func TestScrapeSystemWithoutKodiRowsDoesNotConnect(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, "/media/movies/Other.mkv")
-	db.media[systemdefs.SystemMovie] = append(db.media[systemdefs.SystemMovie], database.MediaWithFullPath{
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, "/media/movies/Other.mkv")
+	db.Media[systemdefs.SystemMovie] = append(db.Media[systemdefs.SystemMovie], database.MediaWithFullPath{
 		DBID: 2, MediaTitleDBID: 1002, Path: path(shared.SchemeKodiMovie, 12, "Gone"),
 		SystemID: systemdefs.SystemMovie, IsMissing: true,
 	})
@@ -659,28 +516,28 @@ func TestScrapeImageFailureResetsPerSection(t *testing.T) {
 	})
 	h.kodi.status["image://poster%2ejpg/"] = http.StatusUnauthorized
 	h.kodi.image(t, "image://show-poster/")
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
-	db.add(systemdefs.SystemTVShow, 2, path(shared.SchemeKodiShow, 5, "The Show"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.Add(systemdefs.SystemTVShow, 2, path(shared.SchemeKodiShow, 5, "The Show"))
 
 	h.scrape(t, db, scraper.ScrapeOptions{})
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	require.Len(t, writes, 2)
 	assert.Empty(t, writes[1].Sentinel.Type, "the movie's art is retried")
-	assert.NotEmpty(t, propText(writes[2].MediaProps, tags.TagPropertyImagePoster))
+	assert.NotEmpty(t, scrapertest.PropText(writes[2].MediaProps, tags.TagPropertyImagePoster))
 }
 
 func TestScrapeOrdinaryRunSkipsScrapedRows(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
 	h.scrape(t, db, scraper.ScrapeOptions{})
 	h.scrape(t, db, scraper.ScrapeOptions{})
-	assert.Len(t, db.writes, 1)
+	assert.Len(t, db.Writes, 1)
 	h.scrape(t, db, scraper.ScrapeOptions{Force: true})
-	assert.Len(t, db.writes, 2, "a forced run writes again")
+	assert.Len(t, db.Writes, 2, "a forced run writes again")
 }
 
 func TestScrapeSkipImages(t *testing.T) {
@@ -688,11 +545,11 @@ func TestScrapeSkipImages(t *testing.T) {
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
 	h.kodi.image(t, "image://poster%2ejpg/")
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film (2001)"))
 	h.scrape(t, db, scraper.ScrapeOptions{SkipImages: true})
-	require.Len(t, db.writes, 1)
-	w := db.writes[0].Write
+	require.Len(t, db.Writes, 1)
+	w := db.Writes[0].Write
 	assert.True(t, w.SkipImages)
 	assert.Empty(t, w.MediaProps)
 	assert.NotEmpty(t, w.TitleTags)
@@ -711,18 +568,18 @@ func TestScrapeArtworkFailures(t *testing.T) {
 	other["art"] = map[string]string{"poster": "image://broken/"}
 	h.kodi.list("VideoLibrary.GetMovies", "movies", movie, other)
 	h.kodi.status["image://broken/"] = http.StatusInternalServerError
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
-	db.add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 13, "Other Film"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.Add(systemdefs.SystemMovie, 2, path(shared.SchemeKodiMovie, 13, "Other Film"))
 
 	updates := h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
 	require.NoError(t, updates[len(updates)-1].FatalErr)
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	require.Len(t, writes, 2)
 	assert.NotEmpty(t, writes[1].Sentinel.Type, "missing art does not hold the row open")
 	assert.Empty(t, writes[2].Sentinel.Type, "failed art is retried")
-	assert.NotEmpty(t, titleTags(writes[2], tags.TagTypeFilmGenre), "text still lands")
-	assert.Empty(t, db.fingerprints[systemdefs.SystemMovie], "the system is not done")
+	assert.NotEmpty(t, scrapertest.TitleTags(writes[2], tags.TagTypeFilmGenre), "text still lands")
+	assert.Empty(t, db.Fingerprints[systemdefs.SystemMovie], "the system is not done")
 	hasRowErr := slices.ContainsFunc(updates, func(u scraper.ScrapeUpdate) bool { return u.Err != nil })
 	assert.True(t, hasRowErr)
 }
@@ -733,13 +590,13 @@ func TestScrapeLowSpaceKeepsText(t *testing.T) {
 	h.free = 0
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
 	h.kodi.image(t, "image://poster%2ejpg/")
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
 	updates := h.scrape(t, db, scraper.ScrapeOptions{})
 	require.NoError(t, updates[len(updates)-1].FatalErr)
-	require.Len(t, db.writes, 1)
-	assert.NotEmpty(t, db.writes[0].Write.TitleTags)
-	assert.Empty(t, db.writes[0].Write.Sentinel.Type)
+	require.Len(t, db.Writes, 1)
+	assert.NotEmpty(t, db.Writes[0].Write.TitleTags)
+	assert.Empty(t, db.Writes[0].Write.Sentinel.Type)
 	assert.Zero(t, h.kodi.imageCalls())
 }
 
@@ -753,8 +610,8 @@ func TestScrapeUnreachableServer(t *testing.T) {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
 	h.server = "http://kodi:hunter2@" + addr + "/jsonrpc"
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
 	updates := h.scrape(t, db, scraper.ScrapeOptions{})
 	for _, u := range updates {
 		require.NoError(t, u.FatalErr)
@@ -762,7 +619,7 @@ func TestScrapeUnreachableServer(t *testing.T) {
 			assert.NotContains(t, u.Err.Error(), "hunter2")
 		}
 	}
-	assert.Empty(t, db.writes)
+	assert.Empty(t, db.Writes)
 }
 
 func TestScrapeCredentialsStayOutOfStoredPaths(t *testing.T) {
@@ -774,11 +631,11 @@ func TestScrapeCredentialsStayOutOfStoredPaths(t *testing.T) {
 	h.server = u.String()
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
 	h.kodi.image(t, "image://poster%2ejpg/")
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
 	h.scrape(t, db, scraper.ScrapeOptions{})
-	require.Len(t, db.writes, 1)
-	for _, p := range db.writes[0].Write.MediaProps {
+	require.Len(t, db.Writes, 1)
+	for _, p := range db.Writes[0].Write.MediaProps {
 		assert.NotContains(t, p.Text, "hunter2")
 		assert.NotContains(t, p.Text, "kodi:")
 	}
@@ -794,9 +651,9 @@ func TestScrapeScoped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
-	db := newFakeDB()
+	db := scrapertest.NewLibraryDB()
 	p := path(shared.SchemeKodiMovie, 12, "Big Film")
-	db.scoped = []database.MediaFullRow{{
+	db.Scoped = []database.MediaFullRow{{
 		Media:  database.Media{DBID: 1, MediaTitleDBID: 10, Path: p},
 		Title:  database.MediaTitle{DBID: 10, Name: "Big Film", Slug: "bigfilm"},
 		System: database.System{DBID: 7, SystemID: systemdefs.SystemMovie},
@@ -806,8 +663,8 @@ func TestScrapeScoped(t *testing.T) {
 	final := updates[len(updates)-1]
 	require.NoError(t, final.FatalErr)
 	assert.Equal(t, 1, final.Matched)
-	require.Len(t, db.writes, 1)
-	assert.Equal(t, int64(10), db.writes[0].MediaTitleDBID)
+	require.Len(t, db.Writes, 1)
+	assert.Equal(t, int64(10), db.Writes[0].MediaTitleDBID)
 }
 
 // A scoped row whose artwork failed still lands, and the failure is
@@ -819,9 +676,9 @@ func TestScrapeScopedReportsArtworkFailure(t *testing.T) {
 	movie["art"] = map[string]string{"poster": "image://broken/"}
 	h.kodi.list("VideoLibrary.GetMovies", "movies", movie)
 	h.kodi.status["image://broken/"] = http.StatusInternalServerError
-	db := newFakeDB()
+	db := scrapertest.NewLibraryDB()
 	p := path(shared.SchemeKodiMovie, 12, "Big Film")
-	db.scoped = []database.MediaFullRow{{
+	db.Scoped = []database.MediaFullRow{{
 		Media:  database.Media{DBID: 1, MediaTitleDBID: 10, Path: p},
 		Title:  database.MediaTitle{DBID: 10, Name: "Big Film", Slug: "bigfilm"},
 		System: database.System{DBID: 7, SystemID: systemdefs.SystemMovie},
@@ -829,8 +686,8 @@ func TestScrapeScopedReportsArtworkFailure(t *testing.T) {
 	scope := &database.ScrapeScope{SystemID: systemdefs.SystemMovie, Path: p, MediaID: 1}
 	updates := h.scrape(t, db, scraper.ScrapeOptions{Scope: scope})
 	require.NoError(t, updates[len(updates)-1].FatalErr)
-	require.Len(t, db.writes, 1)
-	assert.Empty(t, db.writes[0].Write.Sentinel.Type)
+	require.Len(t, db.Writes, 1)
+	assert.Empty(t, db.Writes[0].Write.Sentinel.Type)
 	var srcErr *scraper.SourceError
 	hasRowErr := slices.ContainsFunc(updates, func(u scraper.ScrapeUpdate) bool { return errors.As(u.Err, &srcErr) })
 	assert.True(t, hasRowErr)
@@ -840,11 +697,11 @@ func TestScrapeOnlyRequestedSystems(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.kodi.list("VideoLibrary.GetMovies", "movies", richMovie())
-	db := newFakeDB()
-	db.add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
-	db.add(systemdefs.SystemMusicTrack, 2, path(shared.SchemeKodiSong, 3, "Song"))
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeKodiMovie, 12, "Big Film"))
+	db.Add(systemdefs.SystemMusicTrack, 2, path(shared.SchemeKodiSong, 3, "Song"))
 	h.scrape(t, db, scraper.ScrapeOptions{Systems: []string{systemdefs.SystemMusicTrack}})
-	writes := db.byMedia()
+	writes := db.ByMedia()
 	assert.NotContains(t, writes, int64(1))
 	h.kodi.mu.Lock()
 	defer h.kodi.mu.Unlock()
@@ -856,7 +713,7 @@ func TestScrapeRejectsBadOptions(t *testing.T) {
 	h := newHarness(t)
 	s := NewPlatformScraper()
 	ch := make(chan scraper.ScrapeUpdate, 1)
-	db := &database.Database{MediaDB: newFakeDB()}
+	db := &database.Database{MediaDB: scrapertest.NewLibraryDB()}
 	require.Error(t, s.Scrape(t.Context(), h.cfg, nil, h.fs, db,
 		scraper.ScrapeOptions{Force: true, FillMissing: true}, platforms.ScraperCustomOptions{}, ch))
 	require.Error(t, s.Scrape(t.Context(), h.cfg, nil, h.fs, &database.Database{},

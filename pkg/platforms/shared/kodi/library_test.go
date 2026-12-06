@@ -193,7 +193,7 @@ func TestDownloadImage(t *testing.T) {
 	ref := "image://smb%3a%2f%2fnas%2fposter.jpg/"
 
 	var buf bytes.Buffer
-	head, n, err := client.DownloadImage(context.Background(), ref, 1<<20, &buf)
+	head, n, err := client.DownloadImage(context.Background(), ref, 0, 1<<20, &buf)
 	require.NoError(t, err)
 	assert.Equal(t, "/image/"+url.PathEscape(ref), gotPath)
 	assert.Equal(t, "Bearer tok", gotAuth)
@@ -201,16 +201,16 @@ func TestDownloadImage(t *testing.T) {
 	assert.Equal(t, body, buf.Bytes())
 	assert.Equal(t, body[:min(len(body), 512)], head)
 
-	_, _, err = client.DownloadImage(context.Background(), ref, 100, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), ref, 0, 100, &bytes.Buffer{})
 	require.Error(t, err, "a reply over the limit is refused")
 
-	_, _, err = client.DownloadImage(context.Background(), "image://missing/", 1<<20, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), "image://missing/", 0, 1<<20, &bytes.Buffer{})
 	require.ErrorIs(t, err, kodi.ErrImageNotFound)
 
-	_, _, err = client.DownloadImage(context.Background(), "image://locked/", 1<<20, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), "image://locked/", 0, 1<<20, &bytes.Buffer{})
 	require.ErrorIs(t, err, platforms.ErrScannerSourceUnreachable)
 
-	_, _, err = client.DownloadImage(context.Background(), "", 1<<20, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), "", 0, 1<<20, &bytes.Buffer{})
 	require.ErrorIs(t, err, kodi.ErrImageNotFound)
 }
 
@@ -233,7 +233,7 @@ func TestLibraryClient_CredentialsStayOutOfErrors(t *testing.T) {
 	assert.NotContains(t, err.Error(), "hunter2")
 	assert.NotContains(t, err.Error(), "s3cret")
 
-	_, _, err = client.DownloadImage(context.Background(), "image://x/", 1<<20, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), "image://x/", 0, 1<<20, &bytes.Buffer{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, platforms.ErrScannerSourceUnreachable)
 	assert.NotContains(t, err.Error(), "hunter2")
@@ -263,7 +263,7 @@ func TestLibraryClient_RedirectLoginStaysOutOfErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "hunter2")
 
-	_, _, err = client.DownloadImage(context.Background(), "image://x/", 1<<20, &bytes.Buffer{})
+	_, _, err = client.DownloadImage(context.Background(), "image://x/", 0, 1<<20, &bytes.Buffer{})
 	require.Error(t, err)
 	assert.False(t, followed, "an image redirect is not followed")
 	assert.NotContains(t, err.Error(), "s3cret")
@@ -277,7 +277,7 @@ func TestDownloadImage_CanceledContext(t *testing.T) {
 	client.SetURL(srv.URL + "/jsonrpc")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := client.DownloadImage(ctx, "image://x/", 1<<20, &bytes.Buffer{})
+	_, _, err := client.DownloadImage(ctx, "image://x/", 0, 1<<20, &bytes.Buffer{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 }

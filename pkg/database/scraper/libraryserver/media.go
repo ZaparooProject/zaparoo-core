@@ -17,45 +17,67 @@
 // You should have received a copy of the GNU General Public License
 // along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 
-package kodilib
+package libraryserver
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/kodi"
 	"github.com/rs/zerolog/log"
 )
 
-// ImageDir is the folder, under the configured image folder, artwork is
-// stored in.
-const ImageDir = "kodi"
+// Art is one artwork file an item offers: the media kind it is, the property
+// it fills and the server's reference to it.
+type Art struct {
+	Kind     string
+	Property tags.TagValue
+	Ref      string
+}
 
-// imageMaxBytes bounds one downloaded image. Kodi sends artwork at its
-// original size; it is scaled down after download.
-const imageMaxBytes = 16 << 20
+// Slot names one key of an item's art map and what it becomes.
+type Slot struct {
+	Key      string
+	Kind     string
+	Property tags.TagValue
+}
+
+// ArtRefs lists an item's artwork in slot order. The first key that names a
+// file fills a property; later keys for the same property are fallbacks.
+func ArtRefs(art map[string]string, slots []Slot) []Art {
+	var out []Art
+	for _, slot := range slots {
+		ref := strings.TrimSpace(art[slot.Key])
+		if ref == "" || slices.ContainsFunc(out, func(a Art) bool { return a.Property == slot.Property }) {
+			continue
+		}
+		out = append(out, Art{Kind: slot.Kind, Property: slot.Property, Ref: ref})
+	}
+	return out
+}
 
 // downloadArt stores the configured kinds of an item's artwork. A file is
 // stored once per server and art reference, so episodes share their show's
 // poster. A download that failed but may work later is returned as the
 // error, with whatever did arrive.
-func (r *run) downloadArt(ctx context.Context, c *kodi.Client, art []artRef) ([]database.MediaProperty, error) {
+func (r *run[C]) downloadArt(ctx context.Context, c Client, art []Art) ([]database.MediaProperty, error) {
 	var (
 		props    []database.MediaProperty
 		firstErr error
 	)
 	for _, a := range art {
-		if !r.mediaWanted[a.kind] {
+		if !r.mediaWanted[a.Kind] {
 			continue
 		}
-		rel, err := r.storeArt(ctx, c, a.ref)
+		rel, err := r.storeArt(ctx, c, a.Ref)
 		if err != nil {
 			r.artworkPending = true
 			if firstErr == nil {
@@ -70,7 +92,7 @@ func (r *run) downloadArt(ctx context.Context, c *kodi.Client, art []artRef) ([]
 			continue
 		}
 		props = append(props, database.MediaProperty{
-			TypeTag: tags.PropertyTypeTag(a.property), Text: r.store.PropertyText(rel),
+			TypeTag: tags.PropertyTypeTag(a.Property), Text: r.store.PropertyText(rel),
 		})
 	}
 	return props, firstErr
@@ -80,7 +102,7 @@ func (r *run) downloadArt(ctx context.Context, c *kodi.Client, art []artRef) ([]
 // reference's file, downloading it unless it is already stored. It returns
 // "" for art the server does not have or sent unusable. Files are named
 // after the size asked for, so a changed max_image_size downloads again.
-func (r *run) storeArt(ctx context.Context, c *kodi.Client, ref string) (string, error) {
+func (r *run[C]) storeArt(ctx context.Context, c Client, ref string) (string, error) {
 	if r.imageErr != nil {
 		return "", r.imageErr
 	}
@@ -99,19 +121,19 @@ func (r *run) storeArt(ctx context.Context, c *kodi.Client, ref string) (string,
 	}
 	//nolint:wrapcheck // the store's and client's errors are already labelled
 	rel, err := r.store.SaveImage(relDir, stem, r.maxImageSize, func(w io.Writer) ([]byte, int64, error) {
-		return c.DownloadImage(ctx, ref, imageMaxBytes, w)
+		return c.DownloadImage(ctx, ref, r.maxImageSize, r.def.ImageMaxBytes, w)
 	})
 	switch {
 	case err == nil:
 		r.images[key] = rel
 		return rel, nil
-	case errors.Is(err, kodi.ErrImageNotFound) || errors.Is(err, mediastore.ErrBadMedia):
-		log.Debug().Err(err).Msg("kodi: artwork skipped")
+	case errors.Is(err, r.def.ImageNotFound) || errors.Is(err, mediastore.ErrBadMedia):
+		log.Debug().Err(err).Msgf("%s: artwork skipped", r.def.ID)
 		r.images[key] = ""
 		return "", nil
 	case errors.Is(err, mediastore.ErrLowSpace) || errors.Is(err, platforms.ErrScannerSourceUnreachable):
-		log.Warn().Err(err).Msg("kodi: artwork downloads stopped for this run")
+		log.Warn().Err(err).Msgf("%s: artwork downloads stopped for this run", r.def.ID)
 		r.imageErr = err
 	}
-	return "", fmt.Errorf("kodi: store artwork: %w", err)
+	return "", fmt.Errorf("%s: store artwork: %w", r.def.ID, err)
 }

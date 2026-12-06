@@ -442,3 +442,28 @@ func TestScraperMedia_KodiDefault(t *testing.T) {
 	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("kodi"))
 	assert.Equal(t, DefaultScraperMedia, cfg.ScraperMedia("arcadedb"))
 }
+
+func TestScraperMedia_JellyfinOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.jellyfin]\nmedia = [\"poster\", \"banner\"]\n",
+	))
+	assert.Equal(t, []string{"poster", "banner"}, cfg.ScraperMedia("jellyfin"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("kodi"), "an override is per scraper")
+
+	cfg.SetScraperJellyfinMedia([]string{"poster"})
+	assert.Equal(t, []string{"poster"}, cfg.ScraperMedia("jellyfin"))
+	cfg.SetScraperJellyfinMedia(nil)
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("jellyfin"))
+}
+
+func TestScraperMedia_JellyfinDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(""))
+	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("jellyfin"))
+	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("jellyfin"))
+}

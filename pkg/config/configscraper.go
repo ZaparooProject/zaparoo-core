@@ -33,6 +33,7 @@ type Scraper struct {
 	// means DefaultScraperMedia; an empty list downloads nothing.
 	Media              *[]string                 `toml:"media,omitempty"`
 	Kodi               ScraperKodi               `toml:"kodi,omitempty"`
+	Jellyfin           ScraperJellyfin           `toml:"jellyfin,omitempty"`
 	LibretroThumbnails ScraperLibretroThumbnails `toml:"libretro_thumbnails,omitempty"`
 	GamelistXML        ScraperGamelistXML        `toml:"gamelist_xml,omitempty"`
 	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
@@ -71,6 +72,13 @@ type ScraperArcadeDB struct {
 // ScraperKodi is [scraper.kodi]. The server address and login come from the
 // Kodi launcher settings, not here.
 type ScraperKodi struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+}
+
+// ScraperJellyfin is [scraper.jellyfin]. The server address and login come
+// from the Jellyfin launcher settings and auth.toml, not here.
+type ScraperJellyfin struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 }
@@ -252,8 +260,8 @@ var DefaultScraperMedia = []string{
 	ScraperMediaBoxart, ScraperMediaScreenshot, ScraperMediaTitleshot, ScraperMediaWheel,
 }
 
-// DefaultScraperMediaKodi is what the Kodi scraper fetches when neither
-// [scraper.kodi] media nor [scraper] media is set. Films, shows and albums
+// DefaultScraperMediaKodi is what the Kodi and Jellyfin scrapers fetch when
+// neither their own media list nor [scraper] media is set. Films, shows and albums
 // are shown by their poster, backdrop, logo and cover, which the shared
 // default would mostly leave out.
 var DefaultScraperMediaKodi = []string{
@@ -263,7 +271,7 @@ var DefaultScraperMediaKodi = []string{
 // scraperDefaultMedia is the default for a scraper whose sources differ
 // from games enough to want its own.
 func scraperDefaultMedia(scraperID string) []string {
-	if scraperID == "kodi" {
+	if scraperID == "kodi" || scraperID == "jellyfin" {
 		return DefaultScraperMediaKodi
 	}
 	return DefaultScraperMedia
@@ -321,6 +329,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.ArcadeDB.Media
 	case "kodi":
 		return c.vals.Scraper.Kodi.Media
+	case "jellyfin":
+		return c.vals.Scraper.Jellyfin.Media
 	default:
 		return nil
 	}
@@ -412,6 +422,19 @@ func (c *Instance) SetScraperKodiMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.Kodi.Media = &v
+}
+
+// SetScraperJellyfinMedia sets [scraper.jellyfin] media; nil removes the
+// override.
+func (c *Instance) SetScraperJellyfinMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.Jellyfin.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.Jellyfin.Media = &v
 }
 
 // ScraperMaxImageSize is [scraper] max_image_size, or the default when unset

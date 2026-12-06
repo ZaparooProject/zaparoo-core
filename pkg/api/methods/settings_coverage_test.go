@@ -186,6 +186,7 @@ var configKeyAPI = map[string]any{
 	"scraper.max_image_size":               settingsField("scraperMaxImageSize"),
 	"scraper.media":                        settingsField("scraperMedia"),
 	"scraper.kodi.media":                   fileOnly(reasonScraperSource),
+	"scraper.jellyfin.media":               fileOnly(reasonScraperSource),
 	"scraper.hasheous.base_url":            fileOnly(reasonScraperSource),
 	"scraper.hasheous.media":               fileOnly(reasonScraperSource),
 	"scraper.screenscraper.base_url":       fileOnly(reasonScraperSource),
