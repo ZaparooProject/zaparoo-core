@@ -20,6 +20,7 @@
 package libraryserver
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -77,15 +78,18 @@ func TestBuilderNamesAndCompanies(t *testing.T) {
 func TestBuilderDatesAndScores(t *testing.T) {
 	t.Parallel()
 	b := NewBuilder("test", &scraper.UnmappedValues{})
-	b.DateYear("1999-03-31")
-	b.DateYear("99")
-	b.DateYear("abcd-01-01")
-	b.Year(0)
+	assert.True(t, b.DateYear("1999-03-31"))
+	assert.False(t, b.DateYear("99"))
+	assert.False(t, b.DateYear("abcd-01-01"))
+	assert.False(t, b.DateYear("0000-01-01"))
+	assert.False(t, b.Year(0))
 	b.Runtime(8160)
 	b.Runtime(-1)
 	assert.True(t, b.Score(tags.TagTypeRating, 7.25))
 	assert.False(t, b.Score(tags.TagTypeCriticRating, 0))
 	assert.False(t, b.Score(tags.TagTypeCriticRating, 10.5))
+	assert.False(t, b.Score(tags.TagTypeCriticRating, math.NaN()))
+	assert.False(t, b.Score(tags.TagTypeCriticRating, math.Inf(1)))
 	w := b.Write()
 	scrapertest.RequireValidWrite(t, w)
 	assert.Equal(t, []string{"1999"}, scrapertest.TitleTags(w, tags.TagTypeYear))

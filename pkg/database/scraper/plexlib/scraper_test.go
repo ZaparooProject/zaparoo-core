@@ -391,8 +391,8 @@ func TestScrapeMovie(t *testing.T) {
 	}, h.px.calls("image:"), "Plex scales to max_image_size and keeps logos PNG")
 }
 
-// Episodes take their show's genres, studio, rating and art, and share one
-// file for it.
+// Episodes take their show's genres, studio, content rating and art, and
+// share one file for it.
 func TestScrapeEpisodesShareShowArt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

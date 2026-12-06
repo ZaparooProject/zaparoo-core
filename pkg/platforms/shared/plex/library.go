@@ -294,6 +294,13 @@ func parseImageRef(ref string) (imageType string, ok bool) {
 	return parts[1], true
 }
 
+// IsImageRef reports whether ref is a server image path DownloadImage
+// accepts.
+func IsImageRef(ref string) bool {
+	_, ok := parseImageRef(ref)
+	return ok
+}
+
 // DownloadImage writes the image a server image path names to w, reading at
 // most limit bytes. A maxSize above 0 has the server scale the image to fit
 // in a maxSize square; it never scales up. Logos stay PNG to keep their

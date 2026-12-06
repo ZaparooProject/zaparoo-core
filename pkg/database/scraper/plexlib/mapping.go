@@ -51,14 +51,14 @@ const (
 // Dolby Vision base layer compatibility IDs: the format a player without
 // Dolby Vision falls back to.
 const (
-	doviCompatHDR10 = 1
-	doviCompatHLG   = 4
+	doviCompatHDR10       = 1
+	doviCompatHLG         = 4
+	doviCompatBlurayHDR10 = 6
 )
 
 // Art slots per item kind, in download order.
 //
-// TODO: square art, theme music and episode snapshots from the image list
-// are not stored.
+// TODO: square art and theme music from the image list are not stored.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (
@@ -96,9 +96,11 @@ var (
 )
 
 // artMap names every image an item offers by art key. The references are
-// the server's image paths, which change when the image does.
+// the server's image paths, which change when the image does. A reference
+// that is not a server image path is left out, so a fallback can take its
+// slot.
 func artMap(item *plex.LibraryItem) map[string]string {
-	return map[string]string{
+	refs := map[string]string{
 		artThumb:            item.Thumb,
 		artArt:              item.Art,
 		artBanner:           item.Banner,
@@ -107,6 +109,12 @@ func artMap(item *plex.LibraryItem) map[string]string {
 		artGrandparentThumb: item.GrandparentThumb,
 		artGrandparentArt:   item.GrandparentArt,
 	}
+	for key, ref := range refs {
+		if !plex.IsImageRef(ref) {
+			delete(refs, key)
+		}
+	}
+	return refs
 }
 
 func tagNames(list []plex.Tag) []string {
@@ -123,7 +131,7 @@ func tagNames(list []plex.Tag) []string {
 func hdrFormats(s *plex.Stream) []string {
 	if s.DOVIPresent {
 		switch s.DOVIBLCompatID {
-		case doviCompatHDR10:
+		case doviCompatHDR10, doviCompatBlurayHDR10:
 			return []string{"dolbyvision", "hdr10"}
 		case doviCompatHLG:
 			return []string{"dolbyvision", "hlg"}
@@ -133,7 +141,8 @@ func hdrFormats(s *plex.Stream) []string {
 	}
 	switch strings.ToLower(strings.TrimSpace(s.ColorTrc)) {
 	case transferPQ:
-		if strings.Contains(s.DisplayTitle, "HDR10+") || strings.Contains(s.ExtendedDisplayTitle, "HDR10+") {
+		title := strings.ToLower(s.DisplayTitle + " " + s.ExtendedDisplayTitle)
+		if strings.Contains(title, "hdr10+") {
 			return []string{"hdr10plus"}
 		}
 		return []string{"hdr10"}
@@ -208,12 +217,12 @@ func people(b *libraryserver.Builder, item *plex.LibraryItem) {
 func ratings(b *libraryserver.Builder, item *plex.LibraryItem) {
 	audience := float64(item.AudienceRating)
 	critic := float64(item.Rating)
-	b.Score(tags.TagTypeRating, audience)
+	hasAudience := b.Score(tags.TagTypeRating, audience)
 	switch {
 	case critic <= 0:
 	case strings.Contains(strings.ToLower(item.RatingImage), "rottentomatoes"):
 		b.Score(tags.TagTypeCriticRating, critic)
-	case audience <= 0:
+	case !hasAudience:
 		b.Score(tags.TagTypeRating, critic)
 	}
 }
@@ -253,12 +262,13 @@ func certification(b *libraryserver.Builder, raw string) {
 	b.Certification(raw)
 }
 
-func year(b *libraryserver.Builder, item *plex.LibraryItem) {
+// year writes an item's year, or the year of its release date, and reports
+// whether it wrote one.
+func year(b *libraryserver.Builder, item *plex.LibraryItem) bool {
 	if item.Year > 0 {
-		b.Year(int(item.Year))
-	} else {
-		b.DateYear(item.OriginallyAvailableAt)
+		return b.Year(int(item.Year))
 	}
+	return b.DateYear(item.OriginallyAvailableAt)
 }
 
 func runtime(b *libraryserver.Builder, item *plex.LibraryItem) {
@@ -291,17 +301,22 @@ func movieWrite(m *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*databas
 }
 
 // showFacts writes what a show says about itself, shared with its episodes.
-func showFacts(b *libraryserver.Builder, s *plex.LibraryItem) {
+// It reports whether the show has a content rating.
+func showFacts(b *libraryserver.Builder, s *plex.LibraryItem) bool {
 	b.FilmGenres(tagNames(s.Genre))
 	b.Company(s.Studio)
-	certification(b, s.ContentRating)
 	b.Countries(tagNames(s.Country))
+	if strings.TrimSpace(s.ContentRating) == "" {
+		return false
+	}
+	certification(b, s.ContentRating)
+	return true
 }
 
 // showWrite maps a library show.
 //
-// TODO: collections, labels, the original title and the network are not
-// stored.
+// TODO: collections, Plex labels, the original title and the network are
+// not stored.
 func showWrite(s *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(s.Summary)
@@ -316,7 +331,8 @@ func showWrite(s *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database
 }
 
 // episodeWrite maps a library episode, with its show's genres, studio,
-// rating and countries. show is nil when the show is not in the library.
+// content rating and countries. show is nil when the show is not in the
+// library; the episode's own content rating is used when the show has none.
 //
 // TODO: the season and episode numbers are not stored as tags; they are in
 // the name.
@@ -335,28 +351,29 @@ func episodeWrite(
 	people(b, e)
 	ids(b, e)
 	streams(b, e.Media)
-	if show != nil {
-		showFacts(b, show)
-	} else {
+	if show == nil || !showFacts(b, show) {
 		certification(b, e.ContentRating)
 	}
 	return b.Write(), libraryserver.ArtRefs(artMap(e), episodeArt)
 }
 
 // albumFacts writes what an album says about itself, shared with its
-// tracks. Plex keeps an album's record label as its studio.
-func albumFacts(b *libraryserver.Builder, a *plex.LibraryItem) {
-	year(b, a)
+// tracks. Plex keeps an album's record label as its studio. It reports
+// whether the album has a year.
+func albumFacts(b *libraryserver.Builder, a *plex.LibraryItem) bool {
+	hasYear := year(b, a)
 	b.MusicGenres(tagNames(a.Genre))
 	for _, style := range a.Style {
 		b.Name(tags.TagTypeMusicStyle, style.Tag)
 	}
 	b.MusicMoods(tagNames(a.Mood))
 	b.Company(a.Studio)
+	return hasYear
 }
 
 // trackWrite maps a library track, with its album's genres, styles, moods,
-// year and label. album is nil when the album is not in the library. Plex
+// year and label. album is nil when the album is not in the library; the
+// track's own year is used when the album has none. Plex
 // sets a track's own artist only when it differs from the album's.
 //
 // TODO: track-level genres and moods, track and disc numbers and the
@@ -372,9 +389,7 @@ func trackWrite(
 	b.Name(tags.TagTypeArtist, artist)
 	b.Name(tags.TagTypeAlbumArtist, t.GrandparentTitle)
 	b.Name(tags.TagTypeAlbum, t.ParentTitle)
-	if album != nil {
-		albumFacts(b, album)
-	} else {
+	if album == nil || !albumFacts(b, album) {
 		b.Year(int(t.Year))
 	}
 	b.MusicBrainz(guidIDs(t)["mbid"])
@@ -383,8 +398,8 @@ func trackWrite(
 
 // albumWrite maps a library album.
 //
-// TODO: collections, labels and the release type (album or single) are not
-// stored.
+// TODO: collections, Plex labels and the release type (album or single)
+// are not stored.
 func albumWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Summary)

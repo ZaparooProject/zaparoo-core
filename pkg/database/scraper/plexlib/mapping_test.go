@@ -21,6 +21,7 @@ package plexlib
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -73,6 +74,13 @@ func TestHDRFormats(t *testing.T) {
 		"dovi with sdr": {stream: plex.Stream{DOVIPresent: true, DOVIBLCompatID: 2}, want: []string{"dolbyvision"}},
 		"dovi and hdr10": {
 			stream: plex.Stream{DOVIPresent: true, DOVIBLCompatID: 1}, want: []string{"dolbyvision", "hdr10"},
+		},
+		"dovi on uhd blu-ray": {
+			stream: plex.Stream{DOVIPresent: true, DOVIBLCompatID: 6}, want: []string{"dolbyvision", "hdr10"},
+		},
+		"hdr10plus any case": {
+			stream: plex.Stream{ColorTrc: "smpte2084", DisplayTitle: "4K hdr10+ (HEVC)"},
+			want:   []string{"hdr10plus"},
 		},
 		"dovi and hlg": {
 			stream: plex.Stream{DOVIPresent: true, DOVIBLCompatID: 4}, want: []string{"dolbyvision", "hlg"},
@@ -142,6 +150,13 @@ func TestRatings(t *testing.T) {
 			rating: []string{"70"},
 		},
 		"out of range": {item: plex.LibraryItem{Rating: 11, AudienceRating: -1}},
+		"another source stands in for an unusable audience rating": {
+			item:   plex.LibraryItem{Rating: 6.6, AudienceRating: 12, RatingImage: "imdb://image.rating"},
+			rating: []string{"66"},
+		},
+		"not a number": {
+			item: plex.LibraryItem{Rating: plex.FlexFloat(math.NaN()), AudienceRating: plex.FlexFloat(math.NaN())},
+		},
 	} {
 		b := newBuilder(&scraper.UnmappedValues{})
 		ratings(b, &tc.item)
@@ -234,6 +249,41 @@ func TestEpisodeWithoutShow(t *testing.T) {
 	assert.Equal(t, []string{"2010"}, scrapertest.TitleTags(w, tags.TagTypeYear))
 	assert.Equal(t, []string{"ustv:14"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating), "its own rating")
 	assert.Empty(t, scrapertest.TitleTags(w, tags.TagTypeFilmGenre))
+}
+
+func TestEpisodeRatingFallsBackWhenShowHasNone(t *testing.T) {
+	t.Parallel()
+	e := &plex.LibraryItem{ContentRating: "TV-14"}
+	show := &plex.LibraryItem{Genre: []plex.Tag{{Tag: "Drama"}}}
+	w, _ := episodeWrite(e, show, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"ustv:14"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating))
+	assert.Equal(t, []string{"drama"}, scrapertest.TitleTags(w, tags.TagTypeFilmGenre))
+
+	show.ContentRating = "TV-MA"
+	w, _ = episodeWrite(e, show, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"ustv:ma"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating), "the show's rating first")
+}
+
+func TestTrackYearFallsBackWhenAlbumHasNone(t *testing.T) {
+	t.Parallel()
+	track := &plex.LibraryItem{Year: 1971}
+	album := &plex.LibraryItem{Genre: []plex.Tag{{Tag: "Rock"}}}
+	w, _ := trackWrite(track, album, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"1971"}, scrapertest.TitleTags(w, tags.TagTypeYear))
+
+	album.OriginallyAvailableAt = "1969-08-01"
+	w, _ = trackWrite(track, album, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"1969"}, scrapertest.TitleTags(w, tags.TagTypeYear), "the album's year first")
+}
+
+func TestArtSkipsForeignRefs(t *testing.T) {
+	t.Parallel()
+	e := &plex.LibraryItem{
+		Art: "http://elsewhere.invalid/x.jpg", GrandparentArt: ref("5", "art", "3"),
+	}
+	_, art := episodeWrite(e, nil, &scraper.UnmappedValues{})
+	assert.Equal(t, ref("5", "art", "3"), artByProperty(art)[tags.TagPropertyImageFanart],
+		"the show's art fills a slot the episode's foreign ref would take")
 }
 
 func TestTrackArtist(t *testing.T) {

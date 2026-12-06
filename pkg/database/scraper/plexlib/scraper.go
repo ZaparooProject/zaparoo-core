@@ -166,7 +166,7 @@ func parents(
 }
 
 // loadEpisodes reads every episode and the shows they belong to, whose
-// genres, studio, rating and countries every episode shares.
+// genres, studio, content rating and countries every episode shares.
 func loadEpisodes(ctx context.Context, c *plex.Client, server string) (*libraryserver.Source, error) {
 	shows, sum, err := parents(ctx, c, (*plex.Client).LibraryShows, "show")
 	if err != nil {

@@ -58,9 +58,10 @@ var (
 	// ErrNotFound reports a library item, PIN or endpoint the server says
 	// does not exist.
 	ErrNotFound = errors.New("plex: not found")
-	// ErrUnauthorized reports a request the server refused the token for. It
-	// is always wrapped with ErrScannerSourceUnreachable, so a scan keeps the
-	// existing index.
+	// ErrUnauthorized reports a request the server refused the token for.
+	// The client wraps it with ErrScannerSourceUnreachable, so a scan keeps
+	// the existing index; the scraper returns it bare when a stored token is
+	// refused, so the run ends with an error.
 	ErrUnauthorized = errors.New("plex refused the token, link Plex again")
 )
 
