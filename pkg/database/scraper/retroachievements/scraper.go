@@ -35,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -165,15 +166,10 @@ func newScraper(d *deps) platforms.Scraper {
 				opts:         opts,
 				maxImageSize: cfg.ScraperMaxImageSize(),
 				hashing:      hashing,
+				files:        filehash.NewLocator(fs, pl),
 				cacheDir:     cacheDir,
 				statusGen:    gen,
 				setNames:     d.cache,
-			}
-			if files, ok := pl.(platforms.SourceFileReader); ok {
-				r.sourceFiles = files
-			}
-			if dirs, ok := pl.(platforms.SourceRootReader); ok {
-				r.sourceDirs = dirs
 			}
 			go r.loop(ctx, ch)
 			return nil
@@ -190,14 +186,9 @@ type run struct {
 	store    *mediastore.Store
 	// setNames resolves a MiSTer descriptor's set name; nil reads the file.
 	setNames SetNameCache
-	// sourceFiles and sourceDirs read files the platform serves by source
-	// path; nil when it serves none.
-	sourceFiles platforms.SourceFileReader
-	sourceDirs  platforms.SourceRootReader
-	// sourceListings caches source folder listings for the run.
-	sourceListings map[string][]platforms.SourceEntry
-	// zip is the archive whose members were hashed last.
-	zip *openedZip
+	// files finds the files rows name, in zips and served by source path
+	// too.
+	files *filehash.Locator
 	// mediaWanted is the set of [scraper] media kinds to download.
 	mediaWanted map[string]bool
 	// lists holds each console's game list for the run.
@@ -322,7 +313,7 @@ type counts struct {
 
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
-	defer r.closeZip()
+	defer r.files.Close()
 	defer r.unmapped.LogSummary(ScraperID)
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {

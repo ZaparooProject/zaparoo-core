@@ -24,13 +24,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"io"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
@@ -77,8 +77,8 @@ func TestHashRowZipMember(t *testing.T) {
 	), 0o600))
 	mod := time.Unix(1_700_000_000, 0)
 	require.NoError(t, fs.Chtimes("/roms/nes/Pack.zip", mod, mod))
-	r := &run{fs: fs, hashing: true}
-	t.Cleanup(r.closeZip)
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
+	t.Cleanup(r.files.Close)
 	con := console{id: 7, hash: hashNES}
 
 	h := r.hashRow(t.Context(), "/roms/nes/Pack.zip/Mario.nes", nil, con)
@@ -115,9 +115,9 @@ func TestHashRowZipMemberDisc(t *testing.T) {
 			zipMember{name: "game.cue", data: cue, stored: stored},
 			zipMember{name: "game.bin", data: toRaw(img), stored: stored},
 		), 0o600))
-		r := &run{fs: fs, hashing: true}
+		r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 		h := r.hashRow(t.Context(), "/roms/psx/Game.zip/game.cue", nil, console{id: 12, hash: hashPSX})
-		r.closeZip()
+		r.files.Close()
 		assert.Equal(t, want, h.md5, "stored=%v", stored)
 	}
 }
@@ -128,37 +128,8 @@ func TestHashRowStandaloneZipStillHashed(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/roms/nes/Mario.zip",
 		zipMembers(t, zipMember{name: "Mario.nes", data: mario}), 0o600))
-	r := &run{fs: fs, hashing: true}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 	assert.Equal(t, marioSum, r.hashRow(t.Context(), "/roms/nes/Mario.zip", nil, console{id: 7, hash: hashNES}).md5)
-}
-
-func TestStreamReaderRewindsAFewTimes(t *testing.T) {
-	t.Parallel()
-	data := filled(0x1000)
-	zr, err := zip.NewReader(bytes.NewReader(zipMembers(t, zipMember{name: "a", data: data})), int64(len(
-		zipMembers(t, zipMember{name: "a", data: data}))))
-	require.NoError(t, err)
-	ra, err := memberReader(nil, zr.File[0])
-	require.NoError(t, err)
-	s, ok := ra.(*streamReader)
-	require.True(t, ok)
-	t.Cleanup(func() { _ = s.Close() })
-
-	buf := make([]byte, 16)
-	for range zipRewinds + 1 {
-		_, err = s.ReadAt(buf, 0x800)
-		require.NoError(t, err)
-		assert.Equal(t, data[0x800:0x810], buf)
-		_, err = s.ReadAt(buf, 0x10)
-		if err != nil {
-			break
-		}
-		assert.Equal(t, data[0x10:0x20], buf)
-	}
-	require.ErrorIs(t, err, errNoHash, "going back is bounded")
-
-	_, err = (&streamReader{zf: zr.File[0]}).ReadAt(buf, int64(len(data)-8))
-	require.ErrorIs(t, err, io.EOF)
 }
 
 // sourcePlatform serves files by source path, as Android does.
@@ -222,7 +193,7 @@ func TestHashRowSourceFile(t *testing.T) {
 	pl.dirs[sourcePath(t, "NES")] = []platforms.SourceEntry{
 		{Name: "Mario & Luigi.nes", Size: int64(len(mario))},
 	}
-	r := &run{fs: afero.NewMemMapFs(), hashing: true, sourceFiles: pl, sourceDirs: pl}
+	r := &run{fs: afero.NewMemMapFs(), files: filehash.NewLocator(afero.NewMemMapFs(), pl), hashing: true}
 	con := console{id: 7, hash: hashNES}
 
 	h := r.hashRow(t.Context(), game, nil, con)
@@ -239,7 +210,7 @@ func TestHashRowSourceFile(t *testing.T) {
 	assert.Equal(t, 1, pl.readCount())
 
 	pl.dirs[sourcePath(t, "NES")][0].Size++
-	r.sourceListings = nil
+	r.files = filehash.NewLocator(r.fs, pl)
 	assert.Equal(t, marioSum, r.hashRow(t.Context(), game, stored, con).md5, "a resized file is read again")
 	assert.Equal(t, 2, pl.readCount())
 }
@@ -252,7 +223,7 @@ func TestHashRowSourceFileLimits(t *testing.T) {
 	mario, marioSum := nesROM("mario rom bytes")
 	pl := newSourcePlatform(t, map[string][]byte{cue: []byte("FILE"), unlisted: mario, unsized: mario})
 	pl.dirs[sourcePath(t, "NES")] = []platforms.SourceEntry{{Name: "Unsized.nes", Size: -1}}
-	r := &run{fs: afero.NewMemMapFs(), hashing: true, sourceFiles: pl, sourceDirs: pl}
+	r := &run{fs: afero.NewMemMapFs(), files: filehash.NewLocator(afero.NewMemMapFs(), pl), hashing: true}
 
 	assert.Empty(t, r.hashRow(t.Context(), cue, nil, console{id: 12, hash: hashPSX}).md5,
 		"a disc cannot be read at random offsets")
@@ -264,7 +235,7 @@ func TestHashRowSourceFileLimits(t *testing.T) {
 	assert.Equal(t, marioSum, h.md5, "a file the listing has no size for is read whole")
 	assert.Empty(t, h.stat, "and is never reused")
 
-	none := &run{fs: afero.NewMemMapFs(), hashing: true}
+	none := &run{fs: afero.NewMemMapFs(), files: filehash.NewLocator(afero.NewMemMapFs(), nil), hashing: true}
 	assert.Empty(t, none.hashRow(t.Context(), unsized, nil, console{id: 7, hash: hashNES}).md5,
 		"a platform that serves no files hashes no source path")
 }
@@ -300,6 +271,21 @@ func TestScrapeHashesSourceAndZipMembers(t *testing.T) {
 	assert.Equal(t, "1447", propMap(writes[2].MediaProps)[pt(tags.TagPropertyRetroAchievementsID)])
 }
 
+// cutReader is the start of a longer file, read as a served file's first
+// bytes are.
+type cutReader []byte
+
+func (b cutReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= int64(len(b)) {
+		return 0, filehash.ErrUnreadable
+	}
+	n := copy(p, b[off:])
+	if n < len(p) {
+		return n, filehash.ErrUnreadable
+	}
+	return n, nil
+}
+
 func TestHashNDSDeclinesIconPastReadPrefix(t *testing.T) {
 	t.Parallel()
 	img := make([]byte, 0x400)
@@ -312,8 +298,8 @@ func TestHashNDSDeclinesIconPastReadPrefix(t *testing.T) {
 	copy(img[0x200:], filled(0x30))
 	copy(img[0x300:], filled(0x100))
 
-	_, err := hashNDSFile(prefixReader(img[:0x300]), int64(len(img)))
-	require.ErrorIs(t, err, errNoHash, "an icon past the bytes read is not hashed as zeros")
+	_, err := hashNDSFile(cutReader(img[:0x300]), int64(len(img)))
+	require.ErrorIs(t, err, filehash.ErrUnreadable, "an icon past the bytes read is not hashed as zeros")
 
 	icon := make([]byte, 0xA00)
 	copy(icon, img[0x300:])

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -213,7 +214,7 @@ func TestHashRowReusesStoredHash(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/roms/gb/game.gb", data, 0o600))
 	mod := time.Unix(1_700_000_000, 0)
 	require.NoError(t, fs.Chtimes("/roms/gb/game.gb", mod, mod))
-	r := &run{fs: fs, hashing: true}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 	con := console{id: 4, hash: hashWhole}
 
 	h := r.hashRow(t.Context(), "/roms/gb/game.gb", nil, con)
@@ -231,7 +232,7 @@ func TestHashRowReusesStoredHash(t *testing.T) {
 	assert.False(t, again.fresh)
 	assert.Empty(t, again.props())
 
-	off := &run{fs: fs, hashing: false}
+	off := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: false}
 	assert.Equal(t, "0123456789abcdef0123456789abcdef", off.hashRow(t.Context(), "/roms/gb/game.gb", stored, con).md5)
 	assert.Empty(t, off.hashRow(t.Context(), "/roms/gb/game.gb", nil, con).md5, "no hashing on a constrained platform")
 
@@ -244,7 +245,7 @@ func TestHashRowReusesStoredHash(t *testing.T) {
 
 func TestHashRowArcadeByName(t *testing.T) {
 	t.Parallel()
-	r := &run{fs: afero.NewMemMapFs(), hashing: false}
+	r := &run{fs: afero.NewMemMapFs(), files: filehash.NewLocator(afero.NewMemMapFs(), nil), hashing: false}
 	con := console{id: 27, hash: hashArcade}
 	h := r.hashRow(t.Context(), "/roms/arcade/game.zip", nil, con)
 	assert.Equal(t, "c8d46d341bea4fd5bff866a65ff8aea9", h.md5,
@@ -265,7 +266,7 @@ func TestHashRowRehashesCueWhenTrackChanges(t *testing.T) {
 	mod := time.Unix(1_700_000_000, 0)
 	require.NoError(t, fs.Chtimes("/roms/psx/game.cue", mod, mod))
 	require.NoError(t, fs.Chtimes("/roms/psx/game.bin", mod, mod))
-	r := &run{fs: fs, hashing: true}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
 	con := console{id: 12, hash: hashPSX}
 
 	h := r.hashRow(t.Context(), "/roms/psx/game.cue", nil, con)
@@ -291,7 +292,7 @@ func TestHashRowMRAUsesSetName(t *testing.T) {
 		[]byte(`<misterromdescription><name>Pac-Man</name><setname>pacman</setname></misterromdescription>`), 0o600))
 	con := console{id: 27, hash: hashArcade}
 
-	r := &run{fs: fs}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil)}
 	h := r.hashRow(t.Context(), "/media/fat/_Arcade/Pac-Man (Midway).mra", nil, con)
 	assert.Equal(t, sumOf([]byte("pacman")), h.md5, "the descriptor's set name is hashed, not its file name")
 

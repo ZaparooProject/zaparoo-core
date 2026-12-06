@@ -30,11 +30,9 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"os"
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -123,38 +121,32 @@ func (r *run) hashRow(ctx context.Context, p string, props []database.MediaPrope
 		sum := md5Hex(h)
 		return rowHash{md5: sum, fresh: sum != stored}
 	}
-	tgt, ok := r.locate(ctx, p, con.hash)
+	tgt, stat, ok := r.locate(ctx, p, con.hash)
 	if !ok {
 		return rowHash{}
 	}
 	if !r.hashing && !validMD5(stored) {
 		return rowHash{}
 	}
-	stat := tgt.stat
 	if stat != "" && validMD5(stored) && filehash.PropText(props, tags.TagPropertyHashRetroAchievementsStat) == stat {
 		return rowHash{md5: stored, stat: stat}
 	}
 	if !r.hashing {
 		return rowHash{}
 	}
-	fs, fp, size, err := tgt.open()
+	o, err := tgt.Open()
 	if err == nil {
 		var sum string
-		sum, err = hashFile(fs, fp, size, con.hash)
+		sum, err = hashFile(o.FS, o.Path, o.Size, con.hash)
+		o.Close()
 		if err == nil {
 			return rowHash{md5: sum, stat: stat, fresh: true}
 		}
 	}
-	if !errors.Is(err, errNoHash) {
+	if !errors.Is(err, errNoHash) && !errors.Is(err, filehash.ErrUnreadable) {
 		log.Debug().Err(err).Str("path", p).Msg("retroachievements: file not hashed")
 	}
 	return rowHash{}
-}
-
-// statText is the size and modification time a stored hash was computed
-// for.
-func statText(st os.FileInfo) string {
-	return strconv.FormatInt(st.Size(), 10) + ":" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
 }
 
 // hashFile hashes one file by its console's rule.
