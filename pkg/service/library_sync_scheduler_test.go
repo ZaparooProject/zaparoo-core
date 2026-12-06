@@ -159,6 +159,58 @@ func TestLibrarySyncLoop_FailureBacksOffButIdleDoesNot(t *testing.T) {
 		"being off is not a failure, so the next index change runs a pass")
 }
 
+// TestLibrarySyncLoop_BusyDatabaseIsAskedAgainSoon pins that a pass which
+// stepped aside because the media database was busy is retried at each check.
+// Counted as a success, it held the upload back for the whole recheck, since
+// optimizing, scraping and a busy writer send no notification when they
+// finish. The pass here is asked for by turning sync on before the startup
+// delay ends, and its retries must not wait for that delay either.
+func TestLibrarySyncLoop_BusyDatabaseIsAskedAgainSoon(t *testing.T) {
+	t.Parallel()
+	for _, busy := range []error{librarysync.ErrNotSettled, mediadb.ErrTransactionActive} {
+		t.Run(busy.Error(), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				runner := &fakeLibrarySyncRunner{}
+				runner.setErr(busy)
+				ctx, cancel := context.WithCancel(context.Background())
+				requests := make(chan struct{}, 1)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					librarySyncLoop(ctx, runner, nil, requests, nil, &librarySyncTimings{
+						check: time.Minute, startup: 24 * time.Hour, recheck: time.Hour,
+						initialBackoff: time.Hour, maxBackoff: time.Hour,
+					})
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+
+				requests <- struct{}{}
+				synctest.Wait()
+				require.Equal(t, int32(1), runner.passes.Load(), "turning sync on runs a pass")
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(2), runner.passes.Load(), "a busy pass is asked again at the next check")
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(3), runner.passes.Load(), "and at each check while the database stays busy")
+
+				runner.setErr(nil)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, int32(4), runner.passes.Load(), "the upload runs once the database settles")
+				time.Sleep(30 * time.Minute)
+				synctest.Wait()
+				assert.Equal(t, int32(4), runner.passes.Load(), "an upload stops the retries until the recheck")
+			})
+		})
+	}
+}
+
 // TestLibrarySyncPass_OffDoesNotWaitForIdle pins that a pass with Library sync
 // off returns as soon as it has applied the setting. The idle scheduler here
 // never falls idle, so a pass that waits for it before checking the setting
@@ -569,6 +621,35 @@ func TestLibraryStateLoop_DeferredStartupPassKeepsAsking(t *testing.T) {
 		time.Sleep(30 * time.Minute)
 		synctest.Wait()
 		assert.Equal(t, deferred+1, runner.passes.Load(), "a synced pass stops the retries")
+	})
+}
+
+// TestLibraryStateLoop_EditAfterADeferredPassRunsStraightAway pins an edit made
+// just after a pass that found the media database busy. The deferral is not a
+// failure, so it must not hold the edit back: it used to wait for the retry,
+// and the retry for the check tick after it, up to two minutes in all.
+func TestLibraryStateLoop_EditAfterADeferredPassRunsStraightAway(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := &fakeLibraryStateRunner{}
+		runner.setErr(librarysync.ErrNotSettled)
+		var pipe atomic.Bool
+		loop := startTestLibraryStateLoop(t, runner, &pipe, &libraryStateTimings{
+			check: time.Minute, startup: 30 * time.Second, debounce: time.Second,
+			interval: time.Hour, intervalNoPipe: time.Hour, initialBackoff: time.Hour, maxBackoff: time.Hour,
+		})
+		defer loop.stop()
+
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), runner.passes.Load(), "the startup pass defers")
+
+		runner.setErr(nil)
+		time.Sleep(5 * time.Second)
+		loop.requests <- struct{}{}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, int32(2), runner.passes.Load(), "the edit runs after the debounce, not at the retry")
 	})
 }
 
