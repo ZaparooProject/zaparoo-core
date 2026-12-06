@@ -150,8 +150,9 @@ func (b *Builder) Year(year int) bool {
 	if year <= 0 {
 		return false
 	}
-	b.Title(tags.TagTypeYear, tags.TagValue(strconv.Itoa(year)))
-	return true
+	value := strconv.Itoa(year)
+	b.Title(tags.TagTypeYear, tags.TagValue(value))
+	return tags.IsValidTagValue(tags.TagTypeYear, value)
 }
 
 // DateYear adds the year of a date that starts "YYYY" and reports whether

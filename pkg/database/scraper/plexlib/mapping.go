@@ -262,13 +262,10 @@ func certification(b *libraryserver.Builder, raw string) {
 	b.Certification(raw)
 }
 
-// year writes an item's year, or the year of its release date, and reports
-// whether it wrote one.
+// year writes an item's year, else the year of its release date, and
+// reports whether it wrote one.
 func year(b *libraryserver.Builder, item *plex.LibraryItem) bool {
-	if item.Year > 0 {
-		return b.Year(int(item.Year))
-	}
-	return b.DateYear(item.OriginallyAvailableAt)
+	return b.Year(int(item.Year)) || b.DateYear(item.OriginallyAvailableAt)
 }
 
 func runtime(b *libraryserver.Builder, item *plex.LibraryItem) {
@@ -342,9 +339,7 @@ func episodeWrite(
 	b := newBuilder(unmapped)
 	b.Description(e.Summary)
 	runtime(b, e)
-	if e.OriginallyAvailableAt != "" {
-		b.DateYear(e.OriginallyAvailableAt)
-	} else {
+	if !b.DateYear(e.OriginallyAvailableAt) {
 		b.Year(int(e.Year))
 	}
 	ratings(b, e)

@@ -83,6 +83,8 @@ func TestBuilderDatesAndScores(t *testing.T) {
 	assert.False(t, b.DateYear("abcd-01-01"))
 	assert.False(t, b.DateYear("0000-01-01"))
 	assert.False(t, b.Year(0))
+	assert.False(t, b.Year(1939), "a year the tag rules reject")
+	assert.False(t, b.DateYear("2100-01-01"))
 	b.Runtime(8160)
 	b.Runtime(-1)
 	assert.True(t, b.Score(tags.TagTypeRating, 7.25))

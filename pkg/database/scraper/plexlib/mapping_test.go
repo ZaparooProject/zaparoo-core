@@ -264,12 +264,29 @@ func TestEpisodeRatingFallsBackWhenShowHasNone(t *testing.T) {
 	assert.Equal(t, []string{"ustv:ma"}, scrapertest.TitleTags(w, tags.TagTypeAgeRating), "the show's rating first")
 }
 
+func TestEpisodeYearFallsBackWhenAirdateUnusable(t *testing.T) {
+	t.Parallel()
+	for _, airdate := range []string{"", " ", "TBA", "1900-01-01"} {
+		e := &plex.LibraryItem{Year: 2010, OriginallyAvailableAt: airdate}
+		w, _ := episodeWrite(e, nil, &scraper.UnmappedValues{})
+		assert.Equal(t, []string{"2010"}, scrapertest.TitleTags(w, tags.TagTypeYear), airdate)
+	}
+	w, _ := episodeWrite(
+		&plex.LibraryItem{Year: 2010, OriginallyAvailableAt: "2011-02-03"}, nil, &scraper.UnmappedValues{},
+	)
+	assert.Equal(t, []string{"2011"}, scrapertest.TitleTags(w, tags.TagTypeYear), "the airdate first")
+}
+
 func TestTrackYearFallsBackWhenAlbumHasNone(t *testing.T) {
 	t.Parallel()
 	track := &plex.LibraryItem{Year: 1971}
 	album := &plex.LibraryItem{Genre: []plex.Tag{{Tag: "Rock"}}}
 	w, _ := trackWrite(track, album, &scraper.UnmappedValues{})
 	assert.Equal(t, []string{"1971"}, scrapertest.TitleTags(w, tags.TagTypeYear))
+
+	album.Year = 1939
+	w, _ = trackWrite(track, album, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"1971"}, scrapertest.TitleTags(w, tags.TagTypeYear), "an album year the rules reject")
 
 	album.OriginallyAvailableAt = "1969-08-01"
 	w, _ = trackWrite(track, album, &scraper.UnmappedValues{})
