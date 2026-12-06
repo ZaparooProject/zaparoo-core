@@ -129,6 +129,11 @@ func TestWriteTokenHistoryStopsRetryingAtShutdown(t *testing.T) {
 	err := writeTokenHistory(ctx, db, tokenHistoryEntry(), []time.Duration{time.Hour}, sleepContext)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "attempts=1")
+	// The cut-off write logs as shutdown, not as a lock failure.
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, zerolog.DebugLevel, historyFailureLevel(err))
+	_, contended := database.LockContention(err)
+	assert.True(t, contended)
 }
 
 // The user database maintenance steps write to one SQLite file and must not

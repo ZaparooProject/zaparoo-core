@@ -49,6 +49,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/google/uuid"
 	"github.com/mackerelio/go-osstat/uptime"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -1126,7 +1127,7 @@ func launchPlaylistMedia(
 	he.Success = err == nil || disabled
 	err = svc.DB.UserDB.AddHistory(&he)
 	if err != nil {
-		log.Error().Err(err).Msgf("error adding history")
+		log.WithLevel(historyFailureLevel(err)).Err(err).Msg("error adding history")
 	}
 	return nil
 }
@@ -1847,7 +1848,7 @@ func handleQueuedToken(
 		case nextActionArmed:
 			he.Success = true
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			// Arming the next action is this token's whole job, so it has
 			// succeeded and a run request gets the sound it was held for.
@@ -1861,7 +1862,7 @@ func handleQueuedToken(
 		case nextActionInvalid, nextActionBlocked:
 			he.Success = false
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
 			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
@@ -1909,7 +1910,7 @@ func handleQueuedToken(
 			t.Completion.Complete(admitErr)
 			he.Success = false
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			reportRunFailure(svc, &t, admitErr, nil)
 			return
@@ -2029,7 +2030,7 @@ func recordTokenHistory(svc *ServiceContext, he *database.HistoryEntry) {
 		if histErr := writeTokenHistory(
 			ctx, svc.DB.UserDB, he, tokenHistoryRetryDelays, sleepContext,
 		); histErr != nil {
-			log.WithLevel(database.StorageFailureLevel(histErr)).Err(histErr).Msg("error adding history")
+			log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 		}
 	}()
 }
@@ -2058,11 +2059,17 @@ func writeTokenHistory(
 		if !contended {
 			return err //nolint:wrapcheck // the caller logs it as the history write failure
 		}
-		if attempt >= len(retryDelays) || sleep(ctx, retryDelays[attempt]) != nil {
+		var sleepErr error
+		if attempt < len(retryDelays) {
+			sleepErr = sleep(ctx, retryDelays[attempt])
+		}
+		if attempt >= len(retryDelays) || sleepErr != nil {
+			// A shutdown that ends the wait stays in the chain, so the
+			// write is logged as cut off rather than as a lock failure.
 			return fmt.Errorf("token history write [sqlite_code=%d sqlite_extended_code=%d "+
 				"attempts=%d elapsed_ms=%d]: %w",
 				int(sqliteErr.Code), int(sqliteErr.ExtendedCode), attempt+1,
-				time.Since(started).Milliseconds(), err)
+				time.Since(started).Milliseconds(), errors.Join(err, sleepErr))
 		}
 	}
 }
@@ -2119,4 +2126,14 @@ func logRunFailure(err error, msg string) {
 		return
 	}
 	log.Error().Err(err).Msg(msg)
+}
+
+// historyFailureLevel is the level a failed history write logs at. A write
+// cut off by Core shutting down is expected, and a failing disk is a storage
+// condition rather than a Core fault.
+func historyFailureLevel(err error) zerolog.Level {
+	if errors.Is(err, context.Canceled) {
+		return zerolog.DebugLevel
+	}
+	return database.StorageFailureLevel(err)
 }

@@ -44,6 +44,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/rs/zerolog"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	assertmock "github.com/stretchr/testify/mock"
@@ -3022,4 +3023,13 @@ func TestReapplyMediaUserFieldsAfterScrape_FailureQueuesReconcile(t *testing.T) 
 	userDB.On("ListMediaUserFields").Return([]database.MediaUserField{}, nil)
 	reapplyMediaUserFieldsAfterScrape(&requests.RequestEnv{State: st}, db)
 	assert.Equal(t, int32(1), reconciler.queued.Load(), "a restore that worked queues nothing")
+}
+
+// A scraper whose server is not set or cannot be reached is the user's setup
+// and stays out of error reporting; other start failures are still errors.
+func TestScrapeStartFailureLevel(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, zerolog.WarnLevel, scrapeStartFailureLevel(
+		fmt.Errorf("romm: %w: %w", platforms.ErrScannerSourceUnreachable, errors.New("not configured"))))
+	assert.Equal(t, zerolog.ErrorLevel, scrapeStartFailureLevel(errors.New("romm: media database is required")))
 }

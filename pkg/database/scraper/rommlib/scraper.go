@@ -123,7 +123,12 @@ func newScraper(
 				return errors.New("romm: media database is required")
 			}
 			c, err := romm.ClientFromConfig(cfg)
-			if err != nil {
+			switch {
+			case errors.Is(err, romm.ErrNotConfigured):
+				// No server set is passed over like one that cannot be
+				// reached, as the Jellyfin scraper does; a bad address is a fault.
+				return fmt.Errorf("romm: %w: %w", platforms.ErrScannerSourceUnreachable, err)
+			case err != nil:
 				return fmt.Errorf("romm: %w", err)
 			}
 			if fs == nil {
