@@ -32,21 +32,22 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/librarysync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// fakeLibrarySyncRunner holds no mutex: it runs inside synctest bubbles, and
+// under the deadlock build tag a syncutil lock taken in a bubble ties the
+// detector's shared timer to it, which the next lock outside then aborts on.
 type fakeLibrarySyncRunner struct {
-	err       error
-	delay     time.Duration
+	err       atomic.Pointer[error]
+	delay     atomic.Int64
 	passes    atomic.Int32
 	disabled  atomic.Bool
 	lastStart atomic.Int64
 	lastEnd   atomic.Int64
-	mu        syncutil.Mutex
 }
 
 func (r *fakeLibrarySyncRunner) Enabled() bool { return !r.disabled.Load() }
@@ -58,26 +59,25 @@ func (*fakeLibrarySyncRunner) DeleteInventory(context.Context) (bool, error) { r
 func (r *fakeLibrarySyncRunner) SyncInventory(context.Context, bool) (librarysync.InventoryResult, error) {
 	r.passes.Add(1)
 	r.lastStart.Store(time.Now().UnixMicro())
-	r.mu.Lock()
-	delay, err := r.delay, r.err
-	r.mu.Unlock()
-	if delay > 0 {
+	if delay := time.Duration(r.delay.Load()); delay > 0 {
 		time.Sleep(delay)
 	}
 	r.lastEnd.Store(time.Now().UnixMicro())
+	var err error
+	if p := r.err.Load(); p != nil {
+		err = *p
+	}
 	return librarysync.InventoryResult{Outcome: librarysync.InventoryUploaded}, err
 }
 
-func (r *fakeLibrarySyncRunner) setDelay(d time.Duration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.delay = d
-}
+func (r *fakeLibrarySyncRunner) setDelay(d time.Duration) { r.delay.Store(int64(d)) }
 
 func (r *fakeLibrarySyncRunner) setErr(err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.err = err
+	if err == nil {
+		r.err.Store(nil)
+		return
+	}
+	r.err.Store(&err)
 }
 
 func testLibrarySyncTimings(startup time.Duration) *librarySyncTimings {
