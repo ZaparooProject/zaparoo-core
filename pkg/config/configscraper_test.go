@@ -531,3 +531,28 @@ func TestScraperLaunchBoxSettingsSurviveSave(t *testing.T) {
 	assert.Equal(t, DefaultLaunchBoxImagesURL, reloaded.ScraperLaunchBoxImagesURL())
 	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"))
 }
+
+func TestScraperMedia_PlexOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.plex]\nmedia = [\"poster\", \"banner\"]\n",
+	))
+	assert.Equal(t, []string{"poster", "banner"}, cfg.ScraperMedia("plex"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("jellyfin"), "an override is per scraper")
+
+	cfg.SetScraperPlexMedia([]string{"poster"})
+	assert.Equal(t, []string{"poster"}, cfg.ScraperMedia("plex"))
+	cfg.SetScraperPlexMedia(nil)
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("plex"))
+}
+
+func TestScraperMedia_PlexDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(""))
+	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("plex"))
+	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("plex"))
+}

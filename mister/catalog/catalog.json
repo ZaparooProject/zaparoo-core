@@ -3688,18 +3688,19 @@
       "extensions": [
         ".cue",
         ".chd",
+        ".iso",
         ".mgl"
       ],
       "slots": [
         {
           "mgl": {
             "method": "s",
-            "delay": 1,
-            "index": 2
+            "delay": 1
           },
           "extensions": [
             ".cue",
-            ".chd"
+            ".chd",
+            ".iso"
           ]
         }
       ]
