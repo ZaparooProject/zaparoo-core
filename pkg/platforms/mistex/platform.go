@@ -21,6 +21,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -427,13 +428,16 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	mameData := mame.NewPlatformScraper(mame.SetNameCache(mister.NewArcadeSetNameCache(p)))
 	arcadeDB := adbscraper.NewPlatformScraper(adbscraper.SetNameCache(mister.NewArcadeSetNameCache(p)))
 	launchBox := launchbox.NewPlatformScraper(launchbox.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	retroAchievements := retroachievements.NewPlatformScraper(
+		retroachievements.SetNameCache(mister.NewArcadeSetNameCache(p)))
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
-		mameData.ID:   mameData,
-		arcadeDB.ID:   arcadeDB,
-		launchBox.ID:  launchBox,
-		rommServer.ID: rommServer,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		rommServer.ID:        rommServer,
 	}
 }
 

@@ -15,6 +15,7 @@ Current scraper implementations:
 - `mame` fills in what MAME's own machine list says about arcade sets, from data embedded with the arcade set names: players, controls and button count, vertical screens, the set a clone belongs to and MAME's driver status. It matches set archives and MiSTer `.mra` descriptors by MAME set name only, needs no network, runs automatically after indexing, and is registered on every platform.
 - `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
 - `launchbox` fetches game facts and artwork from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com): release year, developer, publisher, genre, players, release type, ESRB rating, community rating, description, Steam and Wikipedia links, and box, screenshot, logo, fanart, disc, banner, flyer, marquee, cabinet and poster images. It downloads the whole database as one archive and matches rows by exact title on the system's LaunchBox platform; arcade rows also match by MAME set name. It talks to a public server, so it runs only when asked and is registered on every platform. See [LaunchBox Behavior](#launchbox-behavior).
+- `retroachievements` fetches game facts and artwork from [RetroAchievements](https://retroachievements.org) with the user's own web API key: whether the file has an achievement set, with the set's achievement count and points, publisher, developer, genre, release year, and box, title screen and gameplay images. It matches files by the hash RetroAchievements emulators compute, else by exact title on the system. It talks to a public server and needs a saved login, so it runs only when asked and is registered on every platform. See [RetroAchievements Behavior](#retroachievements-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
@@ -43,6 +44,7 @@ Current scraper implementations:
 | `pkg/database/scraper/plexlib/` | Plex library film, TV and music metadata and artwork importer, by rating key |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/launchbox/` | LaunchBox Games Database archive download and streaming reader, title and set-name matching, field mapping and image downloader |
+| `pkg/database/scraper/retroachievements/` | RetroAchievements Web API client, stored game lists, rcheevos-compatible file and disc hashing, hash and title matching, field mapping and image downloader |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
 | `pkg/database/gamedatabase/` | Embedded GameDataBase bundles, one per platform, and their streaming reader |
@@ -188,7 +190,7 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `jellyfin`, `plex`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `retroachievements` when the game's details were read, `romm`, `kodi`, `jellyfin`, `plex`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
@@ -1028,6 +1030,59 @@ Videos, DOSBox settings, MAME list items and platform details are not used.
 When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing, over the size cap, or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
 
 Images come from the images server one at a time, a quarter of a second apart, at their original size capped at 32 MB, and are scaled down to `[scraper] max_image_size`. A rate-limited or maintenance reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth rate-limited reply ends the run. Files are stored under the image folder as `launchbox/<system ID>/<game ID>/<kind>-<checksum>-<size>.<ext>`, recorded as `images://launchbox/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
+
+## RetroAchievements Behavior
+
+`retroachievements` is a manual, downloading scraper backed by the [RetroAchievements](https://retroachievements.org) Web API. It supports fill-missing and metadata-only runs and covers every system with a RetroAchievements console.
+
+### Login
+
+The scraper needs the user's username and web API key, saved with `settings.auth.login` (provider `retroachievements`), which checks them against the server first. The login is stored in `auth.toml` under the base URL, reported by `settings.auth.status` and cleared with `settings.auth.unlink`. Without one the scraper refuses to start with `ErrNoLogin`.
+
+The key travels as the `y=` query parameter, only to the configured server, over HTTPS or plain HTTP to localhost or a private address; a plain-HTTP public server makes the run refuse with `ErrInsecureServer`. It is never sent to the images server or on a redirect to another host, and never appears in a stored value, an error or a log. A refused key ends the run with `ErrBadLogin`, and the last result is kept for `settings.auth.status`. Nothing about the user's own progress is read or stored.
+
+`[scraper.retroachievements] base_url` points the API requests at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`; the login is looked up under `base_url`.
+
+### Requests
+
+Requests go one at a time, one second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth refusal ends the run. Errors name the endpoint only.
+
+Each system's game list, with every game's hashes (`API_GetGameList` with `h=1`), is kept as `retroachievements/gamelist-<console ID>.json` in Core's data folder and used for a week; a forced run fetches it again. When a fetch fails, a stored list is used whatever its age. A game's details (`API_GetGame`) are read once per run, however many files match it.
+
+### Matching
+
+1. The file's RetroAchievements hash, computed the way the rcheevos library RetroAchievements emulators use computes it: header skipping, N64 byte order, NDS code sections, the boot executable of a PlayStation, PlayStation 2, PSP, Sega CD, Saturn or Neo Geo CD disc, and so on. Arcade sets are hashed by file name. Files are hashed during the scrape, never during indexing, reading at most 64 MB. The hash is stored as `property:hash-retroachievements`, with `hash-retroachievements-stat` recording the size and modification time it was computed for, and reused while they match. Resource-constrained platforms (MiSTer) skip hashing except for arcade sets.
+2. When the hash matches nothing, or there is none, the exact title on the system, slugged the way the indexer slugs filenames. A title with no tilde label wins; a labelled title (`~Hack~ Title`) matches when it is the only one with that title. Two games with one title match neither. A subset (`Title [Subset - Bonus]`) is a separate achievement set and is never matched by title.
+
+A file matched by title has the game's achievement set only when Core has no hash for it. A hashed file the game does not list is a dump the set does not support: it gets the game's facts and images but no `achievements` tag, count or points.
+
+Some files have no hash here and match by title only: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii, 3DS, PlayStation 3, DOS, Zeebo, FM Towns CDs, `.arduboy` archives, NDS, GameCube and disc images inside zips, CHD images on a filesystem that is not the host's own, cue sheets whose first track is audio, and `.m3u` playlists.
+
+A row with no match is marked done and keeps its hash; a forced run tries again. A row whose game details could not be read keeps its hash and stays pending.
+
+### Field Mapping
+
+| RetroAchievements | Stored as | Notes |
+|---|---|---|
+| `ID` | `MediaProperties: retroachievements-id` | |
+| `NumAchievements` | `MediaTags: achievements:retroachievements`, `MediaProperties: retroachievements-count` | Only when the set has achievements and supports the file |
+| `Points` | `MediaProperties: retroachievements-points` | As for the count |
+| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`. Other labels are reported as unmapped |
+| `Publisher`, `Developer` | `MediaTitleTags: publisher`, `developer` | `NormalizeCompanyName`, each name in a comma or slash list |
+| `Genre` | `MediaTitleTags: genre`, `theme` | Through a genre table; Horror, Stealth and Sandbox are themes. Unlisted genres are reported as unmapped |
+| `Released` | `MediaTitleTags: year` | |
+
+### Media
+
+`[scraper.retroachievements] media`, else `[scraper] media`, lists what is downloaded.
+
+| Kind | RetroAchievements field | Property |
+|---|---|---|
+| `boxart` | `ImageBoxArt` | `image-boxart` |
+| `titleshot` | `ImageTitle` | `image-titleshot` |
+| `screenshot` | `ImageIngame` | `image-screenshot` |
+
+Only `/Images/<id>.<png, jpg, gif or webp>` paths are fetched, from the images server, and the server's "no image" placeholders are skipped. Images are capped at 16 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `retroachievements/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://retroachievements/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 

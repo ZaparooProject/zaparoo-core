@@ -26,10 +26,12 @@ import (
 	"fmt"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -372,4 +374,191 @@ func TestSettingsAuthUnlink_OnlineLeavesScreenScraperLogin(t *testing.T) {
 	_, err := HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{}))
 	require.NoError(t, err)
 	assert.NotNil(t, config.LookupAuth(config.GetAuthCfg(), config.DefaultScreenScraperBaseURL))
+}
+
+const testRAKey = "ra-web-api-key-secret"
+
+type raLoginCall struct {
+	baseURL string
+	login   retroachievements.Login
+}
+
+// stubRetroAchievementsLogin replaces the RetroAchievements login check for
+// one test. Tests using it cannot run in parallel: the check and the auth
+// config are globals.
+func stubRetroAchievementsLogin(t *testing.T, err error) *[]raLoginCall {
+	t.Helper()
+	calls := &[]raLoginCall{}
+	orig := verifyRetroAchievementsLogin
+	verifyRetroAchievementsLogin = func(_ context.Context, baseURL string, login retroachievements.Login) error {
+		*calls = append(*calls, raLoginCall{baseURL: baseURL, login: login})
+		return err
+	}
+	t.Cleanup(func() { verifyRetroAchievementsLogin = orig })
+	t.Cleanup(config.ClearAuthCfgForTesting)
+	t.Cleanup(retroachievements.ClearStatus)
+	return calls
+}
+
+func raLoginParams(username, key string) map[string]string {
+	return map[string]string{"provider": "retroachievements", "username": username, "password": key}
+}
+
+func assertNoRAKey(t *testing.T, v any, err error) {
+	t.Helper()
+	if err != nil {
+		assert.NotContains(t, err.Error(), testRAKey)
+	}
+	if v != nil {
+		out, merr := json.Marshal(v)
+		require.NoError(t, merr)
+		assert.NotContains(t, string(out), testRAKey)
+	}
+}
+
+func TestSettingsAuthLogin_RetroAchievementsSaves(t *testing.T) {
+	calls := stubRetroAchievementsLogin(t, nil)
+	ssCalls := stubScreenScraperLogin(t, nil)
+	env := newLoginEnv(t, raLoginParams(" alice ", testRAKey))
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.NoError(t, err)
+	assertNoRAKey(t, result, err)
+	resp, ok := result.(models.SettingsAuthLoginResponse)
+	require.True(t, ok)
+	assert.Equal(t, "retroachievements", resp.Provider)
+	assert.Equal(t, "alice", resp.Username)
+	assert.Nil(t, resp.Quota)
+
+	require.Len(t, *calls, 1)
+	assert.Empty(t, *ssCalls)
+	assert.Equal(t, config.DefaultRetroAchievementsBaseURL, (*calls)[0].baseURL)
+	assert.Equal(t, "alice", (*calls)[0].login.Username)
+	assert.Equal(t, testRAKey, (*calls)[0].login.Key)
+
+	entry := config.LookupAuth(config.GetAuthCfg(), config.DefaultRetroAchievementsBaseURL+"/API/x.php")
+	require.NotNil(t, entry)
+	assert.Equal(t, "alice", entry.Username)
+	assert.Equal(t, testRAKey, entry.Password)
+	assert.Nil(t, config.LookupAuth(config.GetAuthCfg(), config.DefaultScreenScraperBaseURL))
+
+	st, ok := retroachievements.LastStatus()
+	require.True(t, ok, "a saved login is recorded as checked")
+	assert.Equal(t, config.DefaultRetroAchievementsBaseURL, st.BaseURL)
+	assert.Empty(t, st.Error)
+}
+
+func TestSettingsAuthLogin_RetroAchievementsRefusesInvalidBaseURL(t *testing.T) {
+	calls := stubRetroAchievementsLogin(t, nil)
+	env := newLoginEnv(t, raLoginParams("alice", testRAKey))
+	env.Config.SetScraperRetroAchievementsBaseURL("ftp://ra.example")
+
+	result, err := HandleSettingsAuthLogin(env)
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.Contains(t, err.Error(), "base_url")
+	assertNoRAKey(t, result, err)
+	assert.Empty(t, *calls, "the key is not sent to the public server in its place")
+	assert.Empty(t, config.GetAuthCfg())
+	_, ok := retroachievements.LastStatus()
+	assert.False(t, ok)
+}
+
+func TestSettingsAuthLogin_RetroAchievementsFailureSavesNothing(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{err: retroachievements.ErrBadLogin, want: "refused the username or web API key"},
+		{err: retroachievements.ErrInsecureServer, want: "not secure"},
+		{err: retroachievements.ErrRateLimited, want: "busy"},
+		{err: fmt.Errorf("%w: HTTP 503", retroachievements.ErrBusy), want: "busy"},
+		{err: errors.New("dial tcp: y=" + testRAKey), want: "could not reach"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			stubRetroAchievementsLogin(t, tt.err)
+			env := newLoginEnv(t, raLoginParams("alice", testRAKey))
+
+			result, err := HandleSettingsAuthLogin(env)
+			require.Error(t, err)
+			assert.Nil(t, result)
+			assert.Contains(t, err.Error(), tt.want)
+			assertNoRAKey(t, result, err)
+			assert.Empty(t, config.GetAuthCfg())
+			_, ok := retroachievements.LastStatus()
+			assert.False(t, ok, "a refused login records no status")
+		})
+	}
+}
+
+func TestSettingsAuthStatus_RetroAchievements(t *testing.T) {
+	stubRetroAchievementsLogin(t, nil)
+	env := newLoginEnv(t, map[string]string{"provider": "retroachievements"})
+
+	result, err := HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	require.NotNil(t, resp.RetroAchievements)
+	assert.Nil(t, resp.ScreenScraper)
+	assert.False(t, resp.Linked)
+	assert.False(t, resp.RetroAchievements.Set)
+
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultRetroAchievementsBaseURL, config.CredentialEntry{
+		Username: "alice", Password: testRAKey,
+	}))
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	assertNoRAKey(t, result, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.True(t, resp.Linked)
+	assert.True(t, resp.RetroAchievements.Set)
+	assert.Equal(t, "alice", resp.RetroAchievements.Username)
+	assert.Nil(t, resp.RetroAchievements.CheckedAt)
+
+	retroachievements.RecordLogin("https://ra.example", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.Nil(t, resp.RetroAchievements.CheckedAt, "a check against another server is not shown")
+
+	retroachievements.RecordLogin(config.DefaultRetroAchievementsBaseURL+"/", time.Now())
+	result, err = HandleSettingsAuthStatus(env)
+	require.NoError(t, err)
+	resp, ok = result.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	assert.NotNil(t, resp.RetroAchievements.CheckedAt)
+
+	env.IsLocal = false
+	_, err = HandleSettingsAuthStatus(env)
+	require.Error(t, err, "a remote client without admin access cannot read logins")
+}
+
+func TestSettingsAuthUnlink_RetroAchievements(t *testing.T) {
+	stubRetroAchievementsLogin(t, nil)
+	env := newAuthUnlinkTestEnv(t)
+
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultRetroAchievementsBaseURL, config.CredentialEntry{
+		Username: "alice", Password: testRAKey,
+	}))
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultScreenScraperBaseURL, config.CredentialEntry{
+		Username: "alice", Password: testSSPassword,
+	}))
+	require.NoError(t, env.Config.SaveAuthEntry("https://api.zaparoo.com",
+		config.CredentialEntry{Bearer: "b1", LinkedVia: "https://api.zaparoo.com"}))
+
+	result, err := HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{"provider": "retroachievements"}))
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthUnlinkResponse)
+	require.True(t, ok)
+	assert.Equal(t, []string{config.DefaultRetroAchievementsBaseURL}, resp.Domains)
+
+	creds := config.GetAuthCfg()
+	require.Len(t, creds, 2, "the ScreenScraper login and the Online link stay")
+	assert.Nil(t, config.LookupAuth(creds, config.DefaultRetroAchievementsBaseURL))
+	_, ok = retroachievements.LastStatus()
+	assert.False(t, ok)
 }

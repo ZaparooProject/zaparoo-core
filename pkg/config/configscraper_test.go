@@ -532,6 +532,76 @@ func TestScraperLaunchBoxSettingsSurviveSave(t *testing.T) {
 	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"))
 }
 
+func TestScraperRetroAchievementsURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{
+			name: "unset", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+		},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.retroachievements]\nbase_url = \"http://127.0.0.1:8080/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+			toml: "[scraper.retroachievements]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+			toml: "[scraper.retroachievements]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperRetroAchievementsBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperRetroAchievementsImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultRetroAchievementsBaseURL, (*Instance)(nil).ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, DefaultRetroAchievementsImagesURL, (*Instance)(nil).ScraperRetroAchievementsImagesURL())
+}
+
+func TestScraperRetroAchievementsSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	cfg.SetScraperRetroAchievementsBaseURL("http://127.0.0.1:9005")
+	cfg.SetScraperRetroAchievementsImagesURL("http://127.0.0.1:9006")
+	cfg.SetScraperRetroAchievementsMedia([]string{"boxart", "titleshot"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9005", reloaded.ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9006", reloaded.ScraperRetroAchievementsImagesURL())
+	assert.Equal(t, []string{"boxart", "titleshot"}, reloaded.ScraperMedia("retroachievements"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperRetroAchievementsBaseURL("")
+	reloaded.SetScraperRetroAchievementsImagesURL("")
+	reloaded.SetScraperRetroAchievementsMedia(nil)
+	assert.Equal(t, DefaultRetroAchievementsBaseURL, reloaded.ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, DefaultRetroAchievementsImagesURL, reloaded.ScraperRetroAchievementsImagesURL())
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("retroachievements"))
+}
+
 func TestScraperMedia_PlexOverride(t *testing.T) {
 	t.Parallel()
 

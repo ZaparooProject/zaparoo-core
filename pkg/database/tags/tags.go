@@ -184,6 +184,7 @@ const (
 	TagTypeAudioChannels TagType = "audiochannels" // Channel layout of a file's audio tracks (5-1)
 	TagTypeAudioLang     TagType = "audiolang"     // Language of a file's audio tracks, as lang values
 	TagTypeSubtitle      TagType = "subtitle"      // Subtitle language of a file, as lang values
+	TagTypeAchievements  TagType = "achievements"  // Achievement service with a set for the file
 	TagTypeUser          TagType = "user"
 )
 
@@ -1380,6 +1381,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyHasheousID,
 		TagPropertyIGDBID,
 		TagPropertyRetroAchievementsID,
+		TagPropertyRetroAchievementsCount,
+		TagPropertyRetroAchievementsPoints,
 		TagPropertySteamGridDBID,
 		TagPropertyLaunchBoxID,
 		TagPropertyTheGamesDBID,
@@ -1393,6 +1396,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyHashMD5,
 		TagPropertyHashSHA1,
 		TagPropertyHashStat,
+		TagPropertyHashRetroAchievements,
+		TagPropertyHashRetroAchievementsStat,
 		TagPropertyImageBezel,
 		TagPropertyImageMix,
 		TagPropertyImagePhysical,
@@ -1431,6 +1436,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	// Audio track and subtitle languages share lang's values.
 	TagTypeAudioLang: langValues,
 	TagTypeSubtitle:  langValues,
+
+	TagTypeAchievements: {TagAchievementsRetroAchievements},
 
 	// Types with a format rule and no list. Listed so seeding creates them.
 	TagTypeRating:       {},
