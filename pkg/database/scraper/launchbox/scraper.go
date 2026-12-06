@@ -48,6 +48,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
@@ -421,8 +422,22 @@ func (r *run) prepare(systemID string, rows []database.MediaWithFullPath) *work 
 
 // fileStem is a path's lowercased filename without its extension.
 func fileStem(p string) string {
-	base := path.Base(filepath.ToSlash(p))
+	base := rowFileName(p)
 	return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(base, path.Ext(base))))
+}
+
+// rowFileName is a row's filename: the decoded last segment of a source
+// path, whose segments are escaped ("%28Japan%29"), or the path's base.
+func rowFileName(p string) string {
+	prefix := platforms.SourceScheme + "://"
+	if len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix) {
+		parsed, err := virtualpath.ParseVirtualPathSegments(p)
+		if err != nil || len(parsed.Segments) == 0 {
+			return ""
+		}
+		return parsed.Segments[len(parsed.Segments)-1]
+	}
+	return path.Base(filepath.ToSlash(p))
 }
 
 // readCatalog downloads the archive and reads what the rows need from it.
@@ -456,6 +471,19 @@ func (r *run) readCatalog(ctx context.Context, jobs []*work) error {
 	if err != nil {
 		return err
 	}
+	if err := r.readArchive(ctx, archive, w); err != nil {
+		if ctx.Err() == nil {
+			// An archive that cannot be read is downloaded again next run,
+			// rather than kept for as long as the server's copy is unchanged.
+			r.forgetETag()
+		}
+		return err
+	}
+	return nil
+}
+
+// readArchive reads what the rows want from the archive into r.cat.
+func (r *run) readArchive(ctx context.Context, archive string, w *wants) error {
 	f, err := r.fs.Open(archive)
 	if err != nil {
 		return fmt.Errorf("launchbox: open archive: %w", err)
@@ -589,7 +617,7 @@ func (r *run) scrapeRow(ctx context.Context, job *work, i int) result {
 	write.SkipImages = r.opts.SkipImages
 	if !r.opts.SkipImages && len(r.mediaWanted) > 0 {
 		relDir := job.systemID + "/" + strconv.FormatInt(g.id, 10)
-		media := r.downloadMedia(ctx, relDir, r.cat.images[g.id], rowRegions(path.Base(row.Path)))
+		media := r.downloadMedia(ctx, relDir, r.cat.images[g.id], rowRegions(rowFileName(row.Path)))
 		write.MediaProps = append(write.MediaProps, media.props...)
 		out.err = media.err
 	}
@@ -617,7 +645,9 @@ func (r *run) setName(p string) (name string, archive bool) {
 	ext := filepath.Ext(p)
 	switch {
 	case arcadenames.SetArchive(ext):
-		name, archive = strings.ToLower(mra.SetStem(p)), true
+		// A source path is reduced to its decoded filename first: SetStem
+		// refuses anything with a scheme.
+		name, archive = strings.ToLower(mra.SetStem(rowFileName(p))), true
 	case strings.EqualFold(ext, mra.Ext):
 		if r.cache != nil {
 			if cached, ok := r.cache(p); ok {

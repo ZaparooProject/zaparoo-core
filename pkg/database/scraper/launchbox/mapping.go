@@ -161,7 +161,9 @@ func (b *writeBuilder) note(tagType tags.TagType, raw string) {
 	}
 }
 
-func (b *writeBuilder) add(target *[]database.TagInfo, tagType tags.TagType, value tags.TagValue, label string) {
+func (b *writeBuilder) add(
+	target *[]database.TagInfo, dest string, tagType tags.TagType, value tags.TagValue, label string,
+) {
 	if value == "" {
 		return
 	}
@@ -169,7 +171,8 @@ func (b *writeBuilder) add(target *[]database.TagInfo, tagType tags.TagType, val
 		b.note(tagType, string(value))
 		return
 	}
-	key := string(tagType) + ":" + string(value)
+	// Title and media tags are stored apart, so each keeps its own copy.
+	key := dest + "|" + string(tagType) + ":" + string(value)
 	if _, dup := b.seen[key]; dup {
 		return
 	}
@@ -179,11 +182,11 @@ func (b *writeBuilder) add(target *[]database.TagInfo, tagType tags.TagType, val
 }
 
 func (b *writeBuilder) title(tagType tags.TagType, value tags.TagValue) {
-	b.add(&b.write.TitleTags, tagType, value, "")
+	b.add(&b.write.TitleTags, "title", tagType, value, "")
 }
 
 func (b *writeBuilder) media(tagType tags.TagType, value tags.TagValue) {
-	b.add(&b.write.MediaTags, tagType, value, "")
+	b.add(&b.write.MediaTags, "media", tagType, value, "")
 }
 
 func (b *writeBuilder) titleProp(property tags.TagValue, text string) {
@@ -278,7 +281,7 @@ func company(b *writeBuilder, tagType tags.TagType, raw string) {
 	if _, skip := skipCompanies[strings.ToLower(name)]; skip {
 		return
 	}
-	b.add(&b.write.TitleTags, tagType, tags.NormalizeCompanyName(name), name)
+	b.add(&b.write.TitleTags, "title", tagType, tags.NormalizeCompanyName(name), name)
 }
 
 func genre(b *writeBuilder, raw string) {

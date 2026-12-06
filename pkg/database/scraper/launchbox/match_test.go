@@ -23,6 +23,9 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/go-slugs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -109,8 +112,41 @@ func TestSluggerSlugsOncePerMediaType(t *testing.T) {
 	assert.Empty(t, s.slugs(platformNES, ""))
 }
 
+func TestTitleSlugsKeepASuppliedTitle(t *testing.T) {
+	t.Parallel()
+	got := titleSlugs(nil, slugs.MediaTypeGame, "Agar.io")
+	require.Len(t, got, 2, "filename parsing drops the .io")
+	assert.Contains(t, got, slugs.Slugify(slugs.MediaTypeGame, "Agar.io"), "a launcher's title is slugged as it is")
+	assert.Contains(t, got, gameSlug("Agar.io"))
+}
+
 func TestFileStem(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "super mario bros. (usa)", fileStem("/roms/NES/Super Mario Bros. (USA).nes"))
 	assert.Equal(t, "sf2", fileStem("C:/roms/mame/SF2.ZIP"))
+	assert.Equal(t, "rockman (japan)", fileStem(sourceRow(t, "NES", "Rockman (Japan).nes")))
+}
+
+func sourceRow(t *testing.T, segments ...string) string {
+	t.Helper()
+	p, err := virtualpath.CreateVirtualPathSegments(platforms.SourceScheme, "sd", segments)
+	require.NoError(t, err)
+	return p
+}
+
+func TestRowFileNameDecodesSourcePaths(t *testing.T) {
+	t.Parallel()
+	p := sourceRow(t, "NES", "Rockman (Japan).nes")
+	require.NotContains(t, p, "(", "the stored path is escaped")
+	assert.Equal(t, "Rockman (Japan).nes", rowFileName(p))
+	assert.Equal(t, []tags.TagValue{tags.TagRegionJP}, rowRegions(rowFileName(p)))
+	assert.Equal(t, "Game.nes", rowFileName("/roms/NES/Game.nes"))
+}
+
+func TestSetNameFromSourcePath(t *testing.T) {
+	t.Parallel()
+	r := &run{}
+	name, archive := r.setName(sourceRow(t, "arcade", "sf2.zip"))
+	assert.Equal(t, "sf2", name)
+	assert.True(t, archive)
 }

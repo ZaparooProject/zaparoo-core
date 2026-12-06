@@ -50,6 +50,11 @@ const (
 	imageGap = 250 * time.Millisecond
 	// maxRedirects caps the redirects one request may follow.
 	maxRedirects = 5
+	// headerTimeout bounds the wait for a reply's headers.
+	headerTimeout = 30 * time.Second
+	// stallTimeout ends a download when one read waits this long, so a
+	// stalled transfer fails while a slow one that keeps moving does not.
+	stallTimeout = 60 * time.Second
 )
 
 var (
@@ -66,6 +71,8 @@ var (
 	errTooManyRedirects = errors.New("launchbox: too many redirects")
 	// errTooLarge means a reply was larger than its limit.
 	errTooLarge = errors.New("launchbox: reply too large")
+	// errStalled means a reply stopped sending for stallTimeout.
+	errStalled = errors.New("launchbox: transfer stalled")
 )
 
 // fatal reports whether an error ends the whole run rather than one row.
@@ -89,8 +96,14 @@ type client struct {
 func newClient(hc *http.Client, clock clockwork.Clock, base string, gap time.Duration) *client {
 	if hc == nil {
 		// No overall timeout: the metadata archive is large and a slow link
-		// takes minutes. Reads still end with the run's context.
-		hc = &http.Client{Transport: useragent.Transport(nil)}
+		// takes minutes. The headers and each read are bounded instead.
+		var base http.RoundTripper
+		if t, ok := http.DefaultTransport.(*http.Transport); ok {
+			t = t.Clone()
+			t.ResponseHeaderTimeout = headerTimeout
+			base = t
+		}
+		hc = &http.Client{Transport: useragent.Transport(base)}
 	}
 	base = strings.TrimRight(base, "/")
 	c := &client{clock: clock, base: base, gap: gap}
@@ -166,8 +179,10 @@ func (c *client) get(ctx context.Context, path, label string, header http.Header
 		if err := c.pace(ctx); err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
+		reqCtx, cancel := context.WithCancelCause(ctx)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, reqURL, http.NoBody)
 		if err != nil {
+			cancel(nil)
 			return nil, fmt.Errorf("launchbox: %s: build request failed", label)
 		}
 		for k, v := range header {
@@ -175,13 +190,16 @@ func (c *client) get(ctx context.Context, path, label string, header http.Header
 		}
 		resp, err := c.hc.Do(req)
 		if err != nil {
+			cancel(nil)
 			return nil, fmt.Errorf("launchbox: %s: %w", label, stripURL(err))
 		}
 		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotModified {
+			resp.Body = c.watch(reqCtx, cancel, resp.Body)
 			return resp, nil
 		}
 		_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyMax))
 		_ = resp.Body.Close()
+		cancel(nil)
 		if readErr != nil {
 			return nil, fmt.Errorf("launchbox: %s: read reply: %w", label, stripURL(readErr))
 		}
@@ -195,6 +213,38 @@ func (c *client) get(ctx context.Context, path, label string, header http.Header
 		}
 		return nil, fmt.Errorf("%w (%s)", statusError(resp.StatusCode), label)
 	}
+}
+
+// stallBody fails a read that waits longer than stallTimeout by cancelling
+// its request.
+type stallBody struct {
+	rc     io.ReadCloser
+	ctx    context.Context //nolint:containedctx // the request's own context
+	timer  clockwork.Timer
+	cancel context.CancelCauseFunc
+}
+
+func (c *client) watch(ctx context.Context, cancel context.CancelCauseFunc, rc io.ReadCloser) *stallBody {
+	timer := c.clock.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	timer.Stop()
+	return &stallBody{rc: rc, ctx: ctx, timer: timer, cancel: cancel}
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	b.timer.Reset(stallTimeout)
+	n, err := b.rc.Read(p)
+	b.timer.Stop()
+	if err != nil && errors.Is(context.Cause(b.ctx), errStalled) {
+		return n, errStalled
+	}
+	return n, err //nolint:wrapcheck // the caller labels it
+}
+
+func (b *stallBody) Close() error {
+	b.timer.Stop()
+	err := b.rc.Close()
+	b.cancel(nil)
+	return err //nolint:wrapcheck // closing a reply
 }
 
 // download streams a reply into w, so a large file is never held in memory,
@@ -244,7 +294,7 @@ func retryAfter(v string, now time.Time) time.Duration {
 	v = strings.TrimSpace(v)
 	wait := defaultRetryWait
 	if secs, err := strconv.Atoi(v); err == nil {
-		wait = time.Duration(secs) * time.Second
+		wait = time.Duration(min(secs, int(maxRetryWait/time.Second))) * time.Second
 	} else if at, err := http.ParseTime(v); err == nil {
 		wait = at.Sub(now)
 	}

@@ -39,22 +39,30 @@ func (s *slugger) add(platform string, mediaType slugs.MediaType) {
 	s.types[platform] = appendUnique(s.types[platform], mediaType)
 }
 
-// slug is one title's slug for one media type.
-func slug(mediaType slugs.MediaType, title string) string {
+// titleSlugs are one title's slugs for one media type: as the indexer slugs
+// a filename, and as it slugs a title a launcher supplies, which skips
+// filename parsing ("Agar.io" keeps its ".io").
+func titleSlugs(out []string, mediaType slugs.MediaType, title string) []string {
 	if title == "" {
-		return ""
+		return out
 	}
-	return slugs.Slugify(mediaType, filetitle.Parse(title, false, mediaType))
-}
-
-// slugs are a title's slugs on a platform, one per media type.
-func (s *slugger) slugs(platform, title string) []string {
-	types := s.types[platform]
-	out := make([]string, 0, len(types))
-	for _, mediaType := range types {
-		if v := slug(mediaType, title); v != "" {
+	for _, v := range []string{
+		slugs.Slugify(mediaType, filetitle.Parse(title, false, mediaType)),
+		slugs.Slugify(mediaType, title),
+	} {
+		if v != "" {
 			out = appendUnique(out, v)
 		}
+	}
+	return out
+}
+
+// slugs are a title's slugs on a platform, for each media type.
+func (s *slugger) slugs(platform, title string) []string {
+	types := s.types[platform]
+	out := make([]string, 0, 2*len(types))
+	for _, mediaType := range types {
+		out = titleSlugs(out, mediaType, title)
 	}
 	return out
 }
@@ -102,15 +110,13 @@ func (c *catalog) match(t *target) (*game, bool) {
 			if !ok {
 				continue
 			}
-			s := slug(t.mediaType, name)
-			if s == "" {
-				continue
-			}
-			if id, ok := unique(c.names[key(platform, s)]); ok {
-				return c.found(id)
-			}
-			if id, ok := unique(c.alts[key(platform, s)]); ok {
-				return c.found(id)
+			for _, s := range titleSlugs(nil, t.mediaType, name) {
+				if id, ok := unique(c.names[key(platform, s)]); ok {
+					return c.found(id)
+				}
+				if id, ok := unique(c.alts[key(platform, s)]); ok {
+					return c.found(id)
+				}
 			}
 		}
 	}

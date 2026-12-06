@@ -22,6 +22,7 @@ package launchbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -207,10 +208,16 @@ func (r *run) downloadMedia(ctx context.Context, relDir string, images []image, 
 		}
 		rel, err := r.storeKind(ctx, relDir, k, candidates(images, k, regions, r.defaultRegions))
 		if err != nil {
+			if ctx.Err() != nil {
+				// Cancellation wins over an earlier image's error, so the
+				// row is left as interrupted rather than counted.
+				out.err = fmt.Errorf("launchbox: %w", ctx.Err())
+				return out
+			}
 			if out.err == nil || errors.Is(err, mediastore.ErrLowSpace) || fatal(err) {
 				out.err = err
 			}
-			if errors.Is(err, mediastore.ErrLowSpace) || fatal(err) || ctx.Err() != nil {
+			if errors.Is(err, mediastore.ErrLowSpace) || fatal(err) {
 				return out
 			}
 			continue
@@ -231,7 +238,7 @@ func (r *run) downloadMedia(ctx context.Context, relDir string, images []image, 
 func (r *run) storeKind(ctx context.Context, relDir string, k *kind, images []image) (string, error) {
 	for i := range images[:min(len(images), imageTries)] {
 		rel, err := r.storeImage(ctx, relDir, k.name, &images[i])
-		if errors.Is(err, ErrNotFound) || errors.Is(err, mediastore.ErrBadMedia) || errors.Is(err, errForeignURL) {
+		if unusable(err) {
 			log.Debug().Err(err).Str("kind", k.name).Str("image", images[i].fileName).
 				Msg("launchbox: media skipped")
 			continue
@@ -239,6 +246,13 @@ func (r *run) storeKind(ctx context.Context, relDir string, k *kind, images []im
 		return rel, err
 	}
 	return "", nil
+}
+
+// unusable reports an image error that the next image of the kind may avoid:
+// missing, not an image, too large or off the server.
+func unusable(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, mediastore.ErrBadMedia) ||
+		errors.Is(err, errTooLarge) || errors.Is(err, errForeignURL)
 }
 
 // storeImage returns the slash path, under the scraper's folder, of one

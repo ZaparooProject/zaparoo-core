@@ -515,6 +515,26 @@ func TestScrapeDropsUnreadableArchiveOnConstrainedPlatform(t *testing.T) {
 	}
 }
 
+func TestScrapeUnreadableArchiveIsDownloadedAgain(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	good := sampleArchive(t)
+	h.srv.set(func(f *fakeServer) {
+		f.archive = buildZip(t, zipMember{name: metadataFile, body: "<LaunchBox><Game><Name>x</Game>"})
+	})
+	last, _ := h.scrape(t, sampleLibrary(), scraper.ScrapeOptions{SkipImages: true})
+	require.Error(t, last.FatalErr)
+	exists, err := afero.Exists(h.fs, archiveDir+"/"+etagName)
+	require.NoError(t, err)
+	assert.False(t, exists, "an unreadable archive keeps no ETag")
+
+	h.srv.set(func(f *fakeServer) { f.archive = good })
+	last, _ = h.scrape(t, sampleLibrary(), scraper.ScrapeOptions{SkipImages: true})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, []string{"", ""}, h.srv.conditional, "the second run downloads unconditionally")
+	assert.Equal(t, 3, last.Matched)
+}
+
 func TestScrapeDropsArchiveOnConstrainedPlatform(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -541,7 +561,11 @@ func TestScrapeSkipImagesFetchesNoMedia(t *testing.T) {
 	assert.Empty(t, h.srv.calls("/img/"))
 	for _, w := range db.byMedia() {
 		assert.True(t, w.SkipImages)
-		assert.Empty(t, w.MediaProps[:0])
+		for _, p := range w.MediaProps {
+			for i := range kinds {
+				assert.NotEqual(t, tags.PropertyTypeTag(kinds[i].property), p.TypeTag)
+			}
+		}
 	}
 }
 

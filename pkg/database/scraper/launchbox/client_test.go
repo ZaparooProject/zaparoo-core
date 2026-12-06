@@ -21,6 +21,7 @@ package launchbox
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -122,6 +123,7 @@ func TestRetryAfter(t *testing.T) {
 	assert.Equal(t, 3*time.Second, retryAfter("3", now))
 	assert.Equal(t, defaultRetryWait, retryAfter("", now))
 	assert.Equal(t, maxRetryWait, retryAfter("100000", now))
+	assert.Equal(t, maxRetryWait, retryAfter("9223372037", now), "too large to multiply into a Duration")
 	assert.Equal(t, time.Duration(0), retryAfter("-5", now))
 	assert.Equal(t, 10*time.Second, retryAfter(now.Add(10*time.Second).Format(http.TimeFormat), now))
 }
@@ -152,6 +154,28 @@ func TestClientPaces(t *testing.T) {
 	}
 	clock.Advance(time.Second)
 	require.NoError(t, <-done)
+}
+
+func TestClientFailsStalledDownload(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("partial"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	clock := clockwork.NewFakeClock()
+	c := newClient(nil, clock, srv.URL, 0)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := c.download(t.Context(), "/file", "file", 1<<20, io.Discard)
+		done <- err
+	}()
+	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+	clock.Advance(stallTimeout)
+	require.ErrorIs(t, <-done, errStalled)
 }
 
 func mustURL(t *testing.T, raw string) *url.URL {

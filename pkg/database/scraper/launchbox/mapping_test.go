@@ -211,6 +211,11 @@ func TestMameSetTags(t *testing.T) {
 
 	self := build(t, &gameRec{}, &mameRec{FileName: "sf2", CloneOf: "sf2"}, true)
 	assert.Empty(t, tagsOf(self.MediaTags, tags.TagTypeMameParent))
+
+	hack := build(t, &gameRec{ReleaseType: "ROM Hack"}, &mameRec{FileName: "sf2h", IsHack: "true"}, true)
+	want := []string{string(tags.TagUnlicensedHack)}
+	assert.Equal(t, want, tagsOf(hack.TitleTags, tags.TagTypeUnlicensed))
+	assert.Equal(t, want, tagsOf(hack.MediaTags, tags.TagTypeUnlicensed), "a title tag does not hide the set's own")
 }
 
 func TestMameControllers(t *testing.T) {

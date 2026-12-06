@@ -20,10 +20,18 @@
 package launchbox
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mediastore"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
+	"github.com/jonboulle/clockwork"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,6 +118,45 @@ func TestPickSkipsUnsafeNames(t *testing.T) {
 	}
 	_, ok := pickFirst([]image{{fileName: "0a1b-2c3d.JPG", kind: "clear logo"}}, wheel, nil, nil)
 	assert.True(t, ok)
+}
+
+func TestUnusableImageErrors(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{ErrNotFound, mediastore.ErrBadMedia, errTooLarge, errForeignURL} {
+		assert.True(t, unusable(fmt.Errorf("wrapped: %w", err)), err.Error())
+	}
+	for _, err := range []error{ErrBusy, ErrRateLimited, mediastore.ErrLowSpace, context.Canceled} {
+		assert.False(t, unusable(err), err.Error())
+	}
+}
+
+func TestDownloadMediaCancelWinsOverEarlierError(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "box") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		cancel()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	r := &run{
+		images: newClient(nil, clockwork.NewRealClock(), srv.URL, 0),
+		store: mediastore.New(afero.NewMemMapFs(), "/m", ImageDir, func(string) (uint64, error) {
+			return 1 << 40, nil
+		}),
+		mediaWanted:  map[string]bool{config.ScraperMediaBoxart: true, config.ScraperMediaScreenshot: true},
+		maxImageSize: 64,
+	}
+	images := []image{
+		{fileName: "box.png", kind: "Box - Front"},
+		{fileName: "shot.png", kind: "Screenshot - Gameplay"},
+	}
+	got := r.downloadMedia(ctx, "NES/1", images, nil)
+	require.ErrorIs(t, got.err, context.Canceled, "the row is left as interrupted")
 }
 
 func TestKindsAreKnownMediaKinds(t *testing.T) {

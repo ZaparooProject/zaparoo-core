@@ -176,6 +176,15 @@ func (r *run) cleanArchive() {
 	}
 }
 
+// forgetETag removes the stored ETag, so the next run downloads the archive
+// whether or not the server's copy changed.
+func (r *run) forgetETag() {
+	p := filepath.Join(r.archiveDir, etagName)
+	if err := r.fs.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Debug().Err(err).Msg("launchbox: archive ETag not removed")
+	}
+}
+
 func (r *run) exists(p string) bool {
 	st, err := r.fs.Stat(p)
 	return err == nil && st.Mode().IsRegular()

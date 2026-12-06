@@ -25,8 +25,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZaparooProject/go-slugs"
+	"github.com/ZaparooProject/go-slugs/filetitle"
 	"github.com/stretchr/testify/require"
 )
+
+// slug is a title's slug as the indexer makes it from a filename.
+func slug(mediaType slugs.MediaType, title string) string {
+	return slugs.Slugify(mediaType, filetitle.Parse(title, false, mediaType))
+}
 
 // member is one file of a test archive.
 type zipMember struct {

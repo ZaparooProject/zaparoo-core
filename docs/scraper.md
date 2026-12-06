@@ -971,7 +971,7 @@ Images come at their original size, capped at 16 MB, and are scaled down to `[sc
 
 ### Database Archive
 
-The whole database is one archive, `Metadata.zip`, holding `Metadata.xml` and the optional `Files.xml` and `Mame.xml`. It is kept as `launchbox/Metadata.zip` in Core's data folder with its ETag, and each run asks the server whether it changed; an unchanged archive is not downloaded again. A download is capped at 2 GB, must leave 500 MB free, and is written beside the archive and checked to be a zip holding `Metadata.xml` before it replaces it. When the server cannot be reached or the download fails, a stored archive is used as it is. On a platform marked as short on storage, the archive is deleted after each run.
+The whole database is one archive, `Metadata.zip`, holding `Metadata.xml` and the optional `Files.xml` and `Mame.xml`. It is kept as `launchbox/Metadata.zip` in Core's data folder with its ETag, and each run asks the server whether it changed; an unchanged archive is not downloaded again. A download is capped at 2 GB, must leave 500 MB free, and is written beside the archive and checked to be a zip holding `Metadata.xml` before it replaces it. When the server cannot be reached or the download fails, a stored archive is used as it is. A stored archive that cannot be read loses its ETag, so the next run downloads it again. A download that stops sending data for a minute fails. On a platform marked as short on storage, the archive is deleted after each run.
 
 The archive is read as a stream, keeping only the records of the platforms and titles the run's rows need; a single element over 16 MB ends the run.
 
@@ -1023,7 +1023,7 @@ Videos, DOSBox settings, MAME list items and platform details are not used.
 | `cabinet` | `Arcade - Cabinet` | `image-cabinet` |
 | `poster` | `Poster` | `image-poster` |
 
-When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
+When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing, over the size cap, or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
 
 Images come from the images server one at a time, a quarter of a second apart, at their original size capped at 32 MB, and are scaled down to `[scraper] max_image_size`. A rate-limited or maintenance reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth rate-limited reply ends the run. Files are stored under the image folder as `launchbox/<system ID>/<game ID>/<kind>-<checksum>-<size>.<ext>`, recorded as `images://launchbox/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
 
