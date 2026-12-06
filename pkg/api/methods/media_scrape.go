@@ -791,7 +791,8 @@ func startMediaScrapeOperation(
 			ch <- scraper.ScrapeUpdate{FatalErr: startErr, Done: true}
 			close(ch)
 		} else if startErr != nil {
-			log.WithLevel(scrapeStartFailureLevel(startErr)).Err(startErr).Str("scraper", scraperID).Msg("failed to start scraper")
+			log.WithLevel(scrapeStartFailureLevel(startErr)).Err(startErr).Str("scraper", scraperID).
+				Msg("failed to start scraper")
 			cancelFunc()
 			scrapingStatusInstance.clear()
 			failureStatus := mediadb.IndexingStatusFailed
