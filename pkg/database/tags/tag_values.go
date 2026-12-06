@@ -104,6 +104,8 @@ const (
 	TagPlayers10   TagValue = "10"
 	TagPlayers12   TagValue = "12"
 	TagPlayers16   TagValue = "16"
+	TagPlayers32   TagValue = "32"
+	TagPlayers64   TagValue = "64"
 	TagPlayersMMO  TagValue = "mmo"
 	TagPlayersVS   TagValue = "vs"
 	TagPlayersCoop TagValue = "coop"
@@ -257,6 +259,8 @@ const (
 	TagGameGenreNotAGameSound           TagValue = "notagame:sound"
 	TagGameGenreSimManagement           TagValue = "sim:management"
 	TagGameGenreSportsRoller            TagValue = "sports:roller"
+	TagGameGenreParlorCasino            TagValue = "parlor:casino"
+	TagGameGenreSimVehicle              TagValue = "sim:vehicle"
 )
 
 // Save tag values
@@ -494,6 +498,7 @@ const (
 	TagReleaseNotForResale TagValue = "not-for-resale"
 	TagReleaseKiosk        TagValue = "kiosk"
 	TagReleaseIndie        TagValue = "indie"
+	TagReleaseEarlyAccess  TagValue = "early-access"
 )
 
 // Dump tag values

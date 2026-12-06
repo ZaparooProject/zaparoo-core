@@ -181,6 +181,9 @@ var configKeyAPI = map[string]any{
 
 	"scraper.arcadedb.base_url":            fileOnly(reasonScraperSource),
 	"scraper.arcadedb.media":               fileOnly(reasonScraperSource),
+	"scraper.launchbox.base_url":           fileOnly(reasonScraperSource),
+	"scraper.launchbox.images_url":         fileOnly(reasonScraperSource),
+	"scraper.launchbox.media":              fileOnly(reasonScraperSource),
 	"scraper.gamelist_xml.custom_path":     fileOnly(reasonRoots),
 	"scraper.libretro_thumbnails.base_url": fileOnly("Core fetches images from this host"),
 	"scraper.max_image_size":               settingsField("scraperMaxImageSize"),
