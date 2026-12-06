@@ -36,8 +36,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esapi"
 	inboxservice "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -789,7 +791,7 @@ func startMediaScrapeOperation(
 			ch <- scraper.ScrapeUpdate{FatalErr: startErr, Done: true}
 			close(ch)
 		} else if startErr != nil {
-			log.Error().Err(startErr).Str("scraper", scraperID).Msg("failed to start scraper")
+			log.WithLevel(scrapeStartFailureLevel(startErr)).Err(startErr).Str("scraper", scraperID).Msg("failed to start scraper")
 			cancelFunc()
 			scrapingStatusInstance.clear()
 			failureStatus := mediadb.IndexingStatusFailed
@@ -1141,4 +1143,14 @@ func HandleScrapers(env requests.RequestEnv) (any, error) {
 		})
 	}
 	return models.ScrapersResponse{Scrapers: infos}, nil
+}
+
+// scrapeStartFailureLevel is the level a scraper that failed to start logs
+// at. A source with no server set, or one that cannot be reached, is the
+// user's setup rather than a Core fault.
+func scrapeStartFailureLevel(err error) zerolog.Level {
+	if errors.Is(err, platforms.ErrScannerSourceUnreachable) {
+		return zerolog.WarnLevel
+	}
+	return zerolog.ErrorLevel
 }
