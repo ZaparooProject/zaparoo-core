@@ -467,3 +467,67 @@ func TestScraperMedia_JellyfinDefault(t *testing.T) {
 	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("jellyfin"))
 	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("jellyfin"))
 }
+
+func TestScraperLaunchBoxURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{name: "unset", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.launchbox]\nbase_url = \"http://127.0.0.1:8080/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL,
+			toml: "[scraper.launchbox]\nbase_url = \"https://example.test/?key=x\"\n" +
+				"images_url = \"https://example.test/?key=x\"\n",
+		},
+		{
+			name: "not http", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL,
+			toml: "[scraper.launchbox]\nbase_url = \"file:///tmp\"\nimages_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperLaunchBoxBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperLaunchBoxImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultLaunchBoxBaseURL, (*Instance)(nil).ScraperLaunchBoxBaseURL())
+	assert.Equal(t, DefaultLaunchBoxImagesURL, (*Instance)(nil).ScraperLaunchBoxImagesURL())
+}
+
+func TestScraperLaunchBoxSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	cfg.SetScraperLaunchBoxBaseURL("http://127.0.0.1:9003")
+	cfg.SetScraperLaunchBoxImagesURL("http://127.0.0.1:9004")
+	cfg.SetScraperLaunchBoxMedia([]string{"boxart", "wheel"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9003", reloaded.ScraperLaunchBoxBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9004", reloaded.ScraperLaunchBoxImagesURL())
+	assert.Equal(t, []string{"boxart", "wheel"}, reloaded.ScraperMedia("launchbox"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("arcadedb"), "an override is per scraper")
+
+	reloaded.SetScraperLaunchBoxBaseURL("")
+	reloaded.SetScraperLaunchBoxImagesURL("")
+	reloaded.SetScraperLaunchBoxMedia(nil)
+	assert.Equal(t, DefaultLaunchBoxBaseURL, reloaded.ScraperLaunchBoxBaseURL())
+	assert.Equal(t, DefaultLaunchBoxImagesURL, reloaded.ScraperLaunchBoxImagesURL())
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"))
+}

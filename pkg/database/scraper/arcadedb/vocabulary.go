@@ -43,9 +43,9 @@ const themeErotic tags.TagValue = "erotic"
 // and "Tabletop" is board. Gambling, medal and electromechanical machines are
 // parlor games.
 //
-// TODO: catver has no checkers, Chinese chess, renju, bingo or casino genre
-// value, so those categories write only their family's genre until the
-// vocabulary gains one (parlor:casino lands with LaunchBox).
+// TODO: catver has no checkers, Chinese chess, renju or bingo genre value,
+// so those categories write only their family's genre until the vocabulary
+// gains one.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var genreTable = map[string][]tags.TagValue{
@@ -185,7 +185,7 @@ var genreTable = map[string][]tags.TagValue{
 	"handheld / plug n' play tv game / bowling":          {tags.TagGameGenreParlorBowling},
 	"handheld / plug n' play tv game / boxe":             {tags.TagGameGenreSportsBoxing},
 	"handheld / plug n' play tv game / cards":            {tags.TagGameGenreBoardCards},
-	"handheld / plug n' play tv game / casino":           {tags.TagGameGenreParlor},
+	"handheld / plug n' play tv game / casino":           {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
 	"handheld / plug n' play tv game / cooking":          {tags.TagGameGenreSimCooking},
 	"handheld / plug n' play tv game / criket":           {tags.TagGameGenreSportsCricket},
 	"handheld / plug n' play tv game / dance":            {tags.TagGameGenreRhythmDance},
@@ -255,7 +255,7 @@ var genreTable = map[string][]tags.TagValue{
 	"medal game / baseball":            {tags.TagGameGenreParlor, tags.TagGameGenreSportsBaseball},
 	"medal game / bingo":               {tags.TagGameGenreParlor},
 	"medal game / cards":               {tags.TagGameGenreParlor, tags.TagGameGenreBoardCards},
-	"medal game / casino":              {tags.TagGameGenreParlor},
+	"medal game / casino":              {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
 	"medal game / children's game":     {tags.TagGameGenreParlor},
 	"medal game / coin pusher":         {tags.TagGameGenreParlor},
 	"medal game / compilation":         {tags.TagGameGenreParlor},
@@ -600,4 +600,20 @@ func appendNew(values []tags.TagValue, value tags.TagValue) []tags.TagValue {
 		}
 	}
 	return append(values, value)
+}
+
+// CategoryGenres maps a catver category, as MAME catalogs write it
+// ("Maze / Shooter Small", "Tabletop / Mahjong * Mature *"), onto genre
+// values. mature reports a mature category; known is false for a category
+// the table does not cover, which the caller reports.
+func CategoryGenres(category string) (values []tags.TagValue, mature, known bool) {
+	key, mature := categoryKey(category)
+	values, known = genreTags(key)
+	return values, mature, known
+}
+
+// PlayerModes reads nplayers.ini modes ("2P sim", "4P alt / 2P sim") into
+// player values. ok is false for a value it cannot read.
+func PlayerModes(nplayers string) (values []tags.TagValue, ok bool) {
+	return playerTags(nplayers, 0)
 }

@@ -39,6 +39,7 @@ type Scraper struct {
 	ScreenScraper      ScraperScreenScraper      `toml:"screenscraper,omitempty"`
 	Hasheous           ScraperHasheous           `toml:"hasheous,omitempty"`
 	ArcadeDB           ScraperArcadeDB           `toml:"arcadedb,omitempty"`
+	LaunchBox          ScraperLaunchBox          `toml:"launchbox,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -67,6 +68,16 @@ type ScraperArcadeDB struct {
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the server address, such as a test server.
 	BaseURL string `toml:"base_url,omitempty"`
+}
+
+// ScraperLaunchBox is [scraper.launchbox].
+type ScraperLaunchBox struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the metadata server address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
+	// ImagesURL replaces the image server address.
+	ImagesURL string `toml:"images_url,omitempty"`
 }
 
 // ScraperKodi is [scraper.kodi]. The server address and login come from the
@@ -220,6 +231,51 @@ func (c *Instance) SetScraperArcadeDBBaseURL(baseURL string) {
 	c.vals.Scraper.ArcadeDB.BaseURL = baseURL
 }
 
+// DefaultLaunchBoxBaseURL is the public LaunchBox Games Database server the
+// metadata archive comes from.
+const DefaultLaunchBoxBaseURL = "https://gamesdb.launchbox-app.com"
+
+// DefaultLaunchBoxImagesURL is the public server LaunchBox images come from.
+const DefaultLaunchBoxImagesURL = "https://images.launchbox-app.com"
+
+// ScraperLaunchBoxBaseURL is [scraper.launchbox] base_url, or the public
+// server when unset or invalid.
+func (c *Instance) ScraperLaunchBoxBaseURL() string {
+	if c == nil {
+		return DefaultLaunchBoxBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.LaunchBox.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultLaunchBoxBaseURL, "scraper.launchbox")
+}
+
+// SetScraperLaunchBoxBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperLaunchBoxBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.LaunchBox.BaseURL = baseURL
+}
+
+// ScraperLaunchBoxImagesURL is [scraper.launchbox] images_url, or the public
+// image server when unset or invalid.
+func (c *Instance) ScraperLaunchBoxImagesURL() string {
+	if c == nil {
+		return DefaultLaunchBoxImagesURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.LaunchBox.ImagesURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultLaunchBoxImagesURL, "scraper.launchbox")
+}
+
+// SetScraperLaunchBoxImagesURL sets images_url; "" restores the default.
+func (c *Instance) SetScraperLaunchBoxImagesURL(imagesURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.LaunchBox.ImagesURL = imagesURL
+}
+
 // Media kinds a downloading scraper can fetch.
 const (
 	ScraperMediaBoxart     = "boxart"
@@ -327,6 +383,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.Hasheous.Media
 	case "arcadedb":
 		return c.vals.Scraper.ArcadeDB.Media
+	case "launchbox":
+		return c.vals.Scraper.LaunchBox.Media
 	case "kodi":
 		return c.vals.Scraper.Kodi.Media
 	case "jellyfin":
@@ -410,6 +468,19 @@ func (c *Instance) SetScraperArcadeDBMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.ArcadeDB.Media = &v
+}
+
+// SetScraperLaunchBoxMedia sets [scraper.launchbox] media; nil removes the
+// override.
+func (c *Instance) SetScraperLaunchBoxMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.LaunchBox.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.LaunchBox.Media = &v
 }
 
 // SetScraperKodiMedia sets [scraper.kodi] media; nil removes the override.

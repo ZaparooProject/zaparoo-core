@@ -320,6 +320,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		// Player counts
 		TagPlayers1, TagPlayers2, TagPlayers3, TagPlayers4, TagPlayers5, TagPlayers6,
 		TagPlayers7, TagPlayers8, TagPlayers9, TagPlayers10, TagPlayers12, TagPlayers16,
+		TagPlayers32, TagPlayers64,
 
 		// Player modes
 		TagPlayersMMO,          // Massively multiplayer online
@@ -424,6 +425,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagGameGenreNotAGameSlideshow,   // Picture slideshows
 		TagGameGenreNotAGameSound,       // Audio-only content,
 		TagGameGenreSimManagement, TagGameGenreSportsRoller,
+		TagGameGenreParlorCasino, TagGameGenreSimVehicle,
 	},
 
 	TagTypeAddon: {
@@ -1188,6 +1190,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagReleaseHomebrew, TagReleaseUnreleased, TagReleasePublicDomain,
 		TagReleaseReissue, TagReleaseClassics, TagReleasePromo,
 		TagReleaseNotForResale, TagReleaseKiosk, TagReleaseIndie,
+		TagReleaseEarlyAccess,
 	},
 
 	TagTypeRegion: {

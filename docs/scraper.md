@@ -14,6 +14,7 @@ Current scraper implementations:
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
 - `mame` fills in what MAME's own machine list says about arcade sets, from data embedded with the arcade set names: players, controls and button count, vertical screens, the set a clone belongs to and MAME's driver status. It matches set archives and MiSTer `.mra` descriptors by MAME set name only, needs no network, runs automatically after indexing, and is registered on every platform.
 - `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
+- `launchbox` fetches game facts and artwork from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com): release year, developer, publisher, genre, players, release type, ESRB rating, community rating, description, Steam and Wikipedia links, and box, screenshot, logo, fanart, disc, banner, flyer, marquee, cabinet and poster images. It downloads the whole database as one archive and matches rows by exact title on the system's LaunchBox platform; arcade rows also match by MAME set name. It talks to a public server, so it runs only when asked and is registered on every platform. See [LaunchBox Behavior](#launchbox-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
@@ -39,6 +40,7 @@ Current scraper implementations:
 | `pkg/database/scraper/kodilib/` | Kodi library film, TV and music metadata and artwork importer, by library ID |
 | `pkg/database/scraper/jellyfinlib/` | Jellyfin library film, TV and music metadata and artwork importer, by item ID |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
+| `pkg/database/scraper/launchbox/` | LaunchBox Games Database archive download and streaming reader, title and set-name matching, field mapping and image downloader |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
 | `pkg/database/gamedatabase/` | Embedded GameDataBase bundles, one per platform, and their streaming reader |
@@ -960,6 +962,70 @@ Button labels and colours, the YouTube video ID, the short title and the icon ar
 | `video` | `url_video_shortplay`, else `url_video_shortplay_hd` | `video` |
 
 Images come at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`; videos are capped at 256 MB. Files are stored under the image folder as `arcadedb/<system ID>/<set>/<kind>-<set>[-<size>].<ext>`, recorded as `images://arcadedb/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.
+
+## LaunchBox Behavior
+
+`launchbox` is a manual, downloading scraper backed by the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). It supports fill-missing and metadata-only runs and covers every system with a LaunchBox platform.
+
+`[scraper.launchbox] base_url` points the database download at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`.
+
+### Database Archive
+
+The whole database is one archive, `Metadata.zip`, holding `Metadata.xml` and the optional `Files.xml` and `Mame.xml`. It is kept as `launchbox/Metadata.zip` in Core's data folder with its ETag, and each run asks the server whether it changed; an unchanged archive is not downloaded again. A download is capped at 2 GB, must leave 500 MB free, and is written beside the archive and checked to be a zip holding `Metadata.xml` before it replaces it. When the server cannot be reached or the download fails, a stored archive is used as it is. On a platform marked as short on storage, the archive is deleted after each run.
+
+The archive is read as a stream, keeping only the records of the platforms and titles the run's rows need; a single element over 16 MB ends the run.
+
+### Matching
+
+Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`). A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
+
+An arcade row's set name comes from a `.zip` or `.7z` file name, or the set name inside an `.mra`, read through the MiSTer and MiSTeX set-name cache when the platform keeps one.
+
+### Field Mapping
+
+| LaunchBox | Stored as | Notes |
+|---|---|---|
+| `DatabaseID` | `MediaTitleProperties: launchbox-id` | |
+| `ReleaseDate`, else `ReleaseYear` | `MediaTitleTags: year` | |
+| `Developer`, `Publisher` | `MediaTitleTags: developer`, `publisher` | `NormalizeCompanyName`, the source spelling as the label; unknown and bootleg makers are dropped |
+| `Genres` | `MediaTitleTags: genre`, `theme`, `multigame:compilation`, `players:mmo` | Horror, Sandbox and Stealth are themes. Unlisted genres are reported as unmapped |
+| `MaxPlayers`, `Cooperative` | `MediaTitleTags: players` | The player count; `Cooperative` adds `players:coop` |
+| `ReleaseType` | `MediaTitleTags: release`, `unlicensed`, `supplement` | Homebrew, ROM hack, unlicensed, unreleased, DLC and early access; Released writes nothing |
+| `ESRB` | `MediaTitleTags: agerating` | `K-A` is read as `E`; Not Rated and Rating Pending write nothing |
+| `CommunityRating` | `MediaTitleTags: rating` | Out of 5, times 20; a game no one rated has none |
+| `Overview` | `MediaTitleProperties: description` | Cut to 4000 characters at most |
+| `SteamAppID` | `MediaTitleProperties: steam-id` | |
+| `WikipediaURL` | `MediaTitleProperties: wikipedia` | An `https` Wikipedia link only |
+| Set name | `MediaProperties: mame-setname` | Arcade rows |
+
+`Mame.xml` adds, for an arcade row whose set it lists, what the game record left empty: its genre (through the same category table as `arcadedb`), players, year, developer and publisher. Its series goes to `MediaTitleTags: search:franchise:<name>` through `tags.LookupFranchise`, its controllers to `MediaTitleTags: input`, and a mature set adds `theme:erotic`. What the set says about itself goes on the file: its parent as `mameparent`, its languages as `lang`, bootlegs and hacks as `unlicensed`, and, on set archives only, its driver status as `mamestatus`.
+
+Videos, DOSBox settings, MAME list items and platform details are not used.
+
+### Media
+
+`[scraper.launchbox] media`, else `[scraper] media`, lists what is downloaded.
+
+| Kind | LaunchBox image type | Property |
+|---|---|---|
+| `boxart` | `Box - Front`, else `Box - Front - Reconstructed` | `image-boxart` |
+| `boxart3d` | `Box - 3D` | `image-boxart3d` |
+| `boxartback` | `Box - Back`, else `Box - Back - Reconstructed` | `image-boxartback` |
+| `boxartside` | `Box - Spine` | `image-boxartside` |
+| `screenshot` | `Screenshot - Gameplay` | `image-screenshot` |
+| `titleshot` | `Screenshot - Game Title` | `image-titleshot` |
+| `wheel` | `Clear Logo` | `image-wheel` |
+| `fanart` | `Fanart - Background` | `image-fanart` |
+| `physical` | `Disc`, else `Cart - Front` | `image-physical` |
+| `banner` | `Banner` | `image-banner` |
+| `flyer` | `Advertisement Flyer - Front` | `image-flyer` |
+| `marquee` | `Arcade - Marquee` | `image-marquee` |
+| `cabinet` | `Arcade - Cabinet` | `image-cabinet` |
+| `poster` | `Poster` | `image-poster` |
+
+When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
+
+Images come from the images server one at a time, a quarter of a second apart, at their original size capped at 32 MB, and are scaled down to `[scraper] max_image_size`. A rate-limited or maintenance reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth rate-limited reply ends the run. Files are stored under the image folder as `launchbox/<system ID>/<game ID>/<kind>-<checksum>-<size>.<ext>`, recorded as `images://launchbox/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 

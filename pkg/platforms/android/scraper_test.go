@@ -334,6 +334,7 @@ func TestAppScraperIncludesProfileLaunchers(t *testing.T) {
 	require.Contains(t, p.Scrapers(nil), "gamedatabase")
 	require.Contains(t, p.Scrapers(nil), "mame")
 	require.Contains(t, p.Scrapers(nil), "arcadedb")
+	require.Contains(t, p.Scrapers(nil), "launchbox")
 }
 
 // Both installed-apps systems are covered, so a non-game app still gets its

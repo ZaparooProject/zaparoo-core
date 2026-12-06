@@ -36,6 +36,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
@@ -318,6 +319,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	catalog := gamedatabase.NewPlatformScraper(nil)
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
+	launchBox := launchbox.NewPlatformScraper(nil)
 	scrapers := map[string]platforms.Scraper{
 		thumbnails.ID:      thumbnails,
 		screenScraper.ID:   screenScraper,
@@ -326,6 +328,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		catalog.ID:         catalog,
 		mameData.ID:        mameData,
 		arcadeDB.ID:        arcadeDB,
+		launchBox.ID:       launchBox,
 		rommServer.ID:      rommServer,
 	}
 	if p.host != nil {

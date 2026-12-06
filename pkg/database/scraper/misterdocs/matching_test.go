@@ -525,7 +525,7 @@ func TestBuildPendingWrites_UnmappedValuesDroppedAndNoted(t *testing.T) {
 	records := []sourceRecords{{
 		Artwork: []artworkRecord{{Name: "Game (USA)", Key: "Game"}},
 		GameInfo: map[string]gameInfoRecord{
-			"Game": {Genre: "Gardening/Platform", Players: "1-32", Year: "1850", Developer: "Studio"},
+			"Game": {Genre: "Gardening/Platform", Players: "1-128", Year: "1850", Developer: "Studio"},
 		},
 	}}
 
