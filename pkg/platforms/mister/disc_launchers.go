@@ -338,7 +338,6 @@ func createPhysicalDiscLaunchers(pl *Platform) []platforms.Launcher {
 				}
 				log.Info().Str("system", system).Str("target", target).Msg("playing the disc in the drive")
 				if err := pl.launchBasicFilePath(target); err != nil {
-					logMGLLaunchError(err)
 					return nil, err
 				}
 				return nil, nil //nolint:nilnil // FPGA launches have no process handle.
@@ -396,7 +395,6 @@ func createPSXCDPlayerLauncher(pl *Platform) platforms.Launcher {
 					log.Warn().Err(err).Msg("failed to close console before FPGA launch")
 				}
 				if err := pl.launchBasicFilePath(mgl); err != nil {
-					logMGLLaunchError(err)
 					return nil, err
 				}
 				return nil, nil //nolint:nilnil // FPGA launches have no process handle.

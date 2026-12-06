@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -890,6 +891,12 @@ func TestRunCommandSystemErrorReporting(t *testing.T) {
 			level: "warn",
 		},
 		{
+			name: "console the device will not show is expected",
+			err: fmt.Errorf("failed to forward command: failed to open console for script: %w",
+				platforms.ErrConsoleUnavailable),
+			level: "warn",
+		},
+		{
 			name:  "unavailable launcher is expected",
 			err:   fmt.Errorf("failed to send request: %w", platforms.ErrLauncherUnavailable),
 			level: "warn",
@@ -917,6 +924,15 @@ func TestRunCommandSystemErrorReporting(t *testing.T) {
 		{
 			name:  "launch blocked by hook is expected",
 			err:   state.ErrLaunchBlockedByHook,
+			level: "warn",
+		},
+		{
+			name: "missing core repair error is expected",
+			err: platforms.NewLaunchRepairErrorWithReason(
+				platforms.LaunchRepairLauncherComponentMissing,
+				map[string]string{platforms.LaunchRepairParamLauncher: "MiSTer"},
+				"the MiSTer core PCFX is not installed",
+			),
 			level: "warn",
 		},
 		{
@@ -956,6 +972,29 @@ func TestRunCommandSystemErrorReporting(t *testing.T) {
 			pl.AssertExpectations(t)
 		})
 	}
+}
+
+// A failure before the command itself runs is logged by RunCommand too, once,
+// so callers can rely on every RunCommand failure having been reported.
+func TestRunCommandLogsEarlyFailureOnce(t *testing.T) {
+	var buf bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&buf).Level(zerolog.WarnLevel)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
+	_, err := RunCommand(
+		t.Context(), mocks.NewMockPlatform(), &config.Instance{}, playlists.PlaylistController{}, tokens.Token{},
+		zapscript.Command{Name: zapscript.ZapScriptCmdLaunchSystem, Args: []string{"GameCom"}},
+		1, 0, nil, &RunCommandOptions{}, &zapscript.ArgExprEnv{},
+	)
+	require.Error(t, err)
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	require.Len(t, lines, 1, buf.String())
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
+	assert.Equal(t, "error", entry["level"])
+	assert.Equal(t, err.Error(), entry["error"])
 }
 
 func TestRunCommandDelayCutShortIsNotLoggedAsAnError(t *testing.T) {
@@ -1558,6 +1597,15 @@ func TestRunCommandBoundedTokenAllowsArgumentlessCommand(t *testing.T) {
 	)
 
 	require.NoError(t, err)
+}
+
+func TestIsExpectedRunError_LaunchRepairError(t *testing.T) {
+	t.Parallel()
+	repair := platforms.NewLaunchRepairErrorWithReason(
+		platforms.LaunchRepairLauncherComponentMissing, nil, "the MiSTer core NDS is not installed",
+	)
+	wrapped := fmt.Errorf("launch media: error launching: failed to launch: %w", repair)
+	assert.True(t, IsExpectedRunError(wrapped))
 }
 
 func TestIsExpectedRunError_Nil(t *testing.T) {

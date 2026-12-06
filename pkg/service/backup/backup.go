@@ -2030,17 +2030,17 @@ func safeStatusError(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, errRemoteNotAvailable):
+	case errors.Is(err, ErrRemoteNotAvailable):
 		return "not available for this account"
-	case errors.Is(err, errRemoteQuotaExceeded):
+	case errors.Is(err, ErrRemoteQuotaExceeded):
 		return "storage quota exceeded"
-	case errors.Is(err, errRemoteUnlinked):
+	case errors.Is(err, ErrRemoteUnlinked):
 		return "device not linked"
-	case errors.Is(err, errRemoteRateLimited):
+	case errors.Is(err, ErrRemoteRateLimited):
 		return "rate limited"
 	case errors.Is(err, errRemoteIntegrityRetry):
 		return "files changed during backup"
-	case errors.Is(err, errRemoteNewerSchema):
+	case errors.Is(err, ErrRemoteNewerSchema):
 		return "requires newer Core version"
 	case errors.As(err, &busy):
 		return "another backup was running"

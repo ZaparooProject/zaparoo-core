@@ -688,6 +688,7 @@ func (r *Reader) WriteTarget(ctx context.Context, text string, opts readers.Writ
 func logWriteError(err error) {
 	if errors.Is(err, readers.ErrTagNotDetected) ||
 		errors.Is(err, readers.ErrUnsupportedTagType) ||
+		errors.Is(err, readers.ErrTagRemoved) ||
 		errors.Is(err, readers.ErrReaderDisconnected) {
 		log.Warn().Msgf("error writing to tag: %s", err)
 	} else {
@@ -1216,8 +1217,13 @@ func (r *Reader) writeTag(req *WriteRequest) {
 		Kind: tags.Kind(target),
 	}, req.Text)
 	if err != nil {
-		if errors.Is(err, nfctag.ErrVerify) {
+		switch {
+		case errors.Is(err, nfctag.ErrVerify):
 			err = &DataCorruptedError{Device: r.conn.ConnectionString(), Err: err}
+		case errors.Is(err, nfc.Error(nfc.ERFTRANS)):
+			// The tag answered the poll and then stopped answering: it
+			// left the field, as when it is pulled away too soon.
+			err = fmt.Errorf("%w: %w", readers.ErrTagRemoved, err)
 		}
 		req.Result <- WriteRequestResult{
 			Err: fmt.Errorf("failed to write to tag: %w", err),

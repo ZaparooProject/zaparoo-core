@@ -77,7 +77,7 @@ func logHookError(err error, hookName string) {
 		log.Warn().Err(err).Msgf("skipped %s script", hookName)
 		return
 	}
-	log.Error().Err(err).Msgf("error running %s script", hookName)
+	logRunFailure(err, "error running "+hookName+" script")
 }
 
 // runConfiguredServiceHooks runs on_boot and on_ready. firstBootStart and

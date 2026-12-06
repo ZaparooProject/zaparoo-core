@@ -2955,7 +2955,7 @@ func TestManagerCorruptStatusFailsRemoteClosed(t *testing.T) {
 	require.NoError(t, os.WriteFile(env.Manager.statusPath(), []byte(`{"remote":`), 0o600))
 
 	_, err := env.Manager.newRemoteClient()
-	require.ErrorIs(t, err, errRemoteUnlinked)
+	require.ErrorIs(t, err, ErrRemoteUnlinked)
 	assert.True(t, env.Manager.coordinator.RemoteUnlinked())
 	assert.False(t, env.Manager.Status().Remote.Linked)
 }
@@ -3556,8 +3556,8 @@ func TestExtractPackObjectRejectsHashMismatch(t *testing.T) {
 func TestEnsureRemoteUploadCapacity(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, ensureRemoteUploadCapacity(100, 200, 100))
-	require.ErrorIs(t, ensureRemoteUploadCapacity(100, 200, 101), errRemoteQuotaExceeded)
-	require.ErrorIs(t, ensureRemoteUploadCapacity(201, 200, 0), errRemoteQuotaExceeded)
+	require.ErrorIs(t, ensureRemoteUploadCapacity(100, 200, 101), ErrRemoteQuotaExceeded)
+	require.ErrorIs(t, ensureRemoteUploadCapacity(201, 200, 0), ErrRemoteQuotaExceeded)
 	require.Error(t, ensureRemoteUploadCapacity(-1, 200, 1))
 }
 
@@ -3576,7 +3576,7 @@ func TestRemoteUploadKeepsServerQuotaCheckAuthoritative(t *testing.T) {
 	err := client.doBytes(
 		context.Background(), http.MethodPut, "/v1/device/backup-packs/hash", []byte("pack"), nil, nil,
 	)
-	require.ErrorIs(t, err, errRemoteQuotaExceeded)
+	require.ErrorIs(t, err, ErrRemoteQuotaExceeded)
 }
 
 func TestRemoteObjectsSortByCategoryPathThenOffset(t *testing.T) {
@@ -4462,7 +4462,7 @@ func TestManagerRunRemoteMarksUnlinkedOn401(t *testing.T) {
 	configureRemoteTestAuth(t, env.Manager, server.URL)
 
 	_, err := env.Manager.RunRemote(context.Background(), RemoteBackupTypeManual)
-	require.ErrorIs(t, err, errRemoteUnlinked)
+	require.ErrorIs(t, err, ErrRemoteUnlinked)
 
 	status := env.Manager.Status()
 	assert.False(t, status.Remote.Linked,
@@ -4475,7 +4475,7 @@ func TestManagerRunRemoteMarksUnlinkedOn401(t *testing.T) {
 	require.NotNil(t, entry)
 	assert.Equal(t, "test-token", entry.Bearer, "revocation retains the credential for explicit relinking")
 	_, err = env.Manager.ListRemote(context.Background())
-	require.ErrorIs(t, err, errRemoteUnlinked, "retained bearer must not be reused after a 401")
+	require.ErrorIs(t, err, ErrRemoteUnlinked, "retained bearer must not be reused after a 401")
 
 	env.Manager.MarkRemoteLinked()
 	status = env.Manager.Status()
@@ -5141,7 +5141,7 @@ func TestRemoteStatusErrorRateLimited(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("Too Many Requests\n")),
 		}
 		err := remoteStatusError(resp)
-		require.ErrorIs(t, err, errRemoteRateLimited)
+		require.ErrorIs(t, err, ErrRemoteRateLimited)
 		var rateLimited *remoteRateLimitedError
 		require.ErrorAs(t, err, &rateLimited)
 		assert.Equal(t, 30*time.Second, rateLimited.retryAfter)
@@ -5157,7 +5157,7 @@ func TestRemoteStatusErrorRateLimited(t *testing.T) {
 			)),
 		}
 		err := remoteStatusError(resp)
-		require.ErrorIs(t, err, errRemoteRateLimited)
+		require.ErrorIs(t, err, ErrRemoteRateLimited)
 		var rateLimited *remoteRateLimitedError
 		require.ErrorAs(t, err, &rateLimited)
 		assert.Equal(t, time.Duration(0), rateLimited.retryAfter)
@@ -5191,7 +5191,7 @@ func TestRemoteClientRetryRateLimited(t *testing.T) {
 			attempts++
 			return &remoteRateLimitedError{retryAfter: time.Millisecond}
 		})
-		require.ErrorIs(t, err, errRemoteRateLimited)
+		require.ErrorIs(t, err, ErrRemoteRateLimited)
 		assert.Equal(t, remoteRateLimitMaxAttempts, attempts)
 	})
 
@@ -5200,9 +5200,9 @@ func TestRemoteClientRetryRateLimited(t *testing.T) {
 		attempts := 0
 		err := newClient().retryRateLimited(context.Background(), func() error {
 			attempts++
-			return errRemoteQuotaExceeded
+			return ErrRemoteQuotaExceeded
 		})
-		require.ErrorIs(t, err, errRemoteQuotaExceeded)
+		require.ErrorIs(t, err, ErrRemoteQuotaExceeded)
 		assert.Equal(t, 1, attempts)
 	})
 

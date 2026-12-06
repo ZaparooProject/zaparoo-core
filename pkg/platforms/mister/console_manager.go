@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mistermain"
 	"github.com/rs/zerolog/log"
@@ -89,14 +90,19 @@ type MiSTerConsoleManager struct {
 	// stock menu; Main only grants its console lease while it does. nil reads
 	// Main's status file. Tests replace it.
 	frontendActive func() bool
-	activeVT       string
-	leaseNonce     string
+	// pressKey sends a key to Main. nil uses the platform's virtual keyboard.
+	// Tests replace it.
+	pressKey   func(string) error
+	activeVT   string
+	leaseNonce string
 	// staleLeaseNonce is a lease whose release failed. Main may still hold
 	// it, so the next Open releases it before acquiring a new one.
 	staleLeaseNonce string
 	framebufferWait time.Duration
-	mu              syncutil.RWMutex
-	active          bool
+	// switchTimeout bounds the wait for Main to show the console after F9.
+	switchTimeout time.Duration
+	mu            syncutil.RWMutex
+	active        bool
 }
 
 func newConsoleManager(p *Platform) *MiSTerConsoleManager {
@@ -109,6 +115,7 @@ func newConsoleManager(p *Platform) *MiSTerConsoleManager {
 		leaseController: newMainConsoleLeaseController(afero.NewOsFs()),
 		executor:        &command.RealExecutor{},
 		framebufferWait: 2 * time.Second,
+		switchTimeout:   5 * time.Second,
 	}
 }
 
@@ -163,7 +170,7 @@ func (m *MiSTerConsoleManager) Open(ctx context.Context, vt string) error {
 		}
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(m.switchTimeout)
 	backoff := 50 * time.Millisecond
 	maxBackoff := 500 * time.Millisecond
 
@@ -185,7 +192,7 @@ func (m *MiSTerConsoleManager) Open(ctx context.Context, vt string) error {
 		}
 
 		// Press F9 to signal MiSTer_Main to release framebuffer
-		err = m.platform.KeyboardPress("{f9}")
+		err = m.press("{f9}")
 		if err != nil {
 			return fmt.Errorf("failed to press F9 key: %w", err)
 		}
@@ -229,12 +236,31 @@ func (m *MiSTerConsoleManager) Open(ctx context.Context, vt string) error {
 		}
 	}
 
-	// Timeout - log final state
 	finalTTY, _ := m.getTTY()
+	if coreName == misterconfig.MenuCore {
+		// On the menu, Main answers F9 with a switch to tty1 unless it ignores
+		// the key: fb_terminal=0 in MiSTer.ini, its INI picker or joystick
+		// mapping open, or its own program on the console. Each is the
+		// device's state, not a Core fault.
+		log.Warn().Str("currentTTY", finalTTY).Str("targetVT", vt).
+			Msg("MiSTer menu did not show the console, check fb_terminal in MiSTer.ini")
+		return fmt.Errorf("%w: MiSTer menu ignored the console key, check fb_terminal in MiSTer.ini",
+			platforms.ErrConsoleUnavailable)
+	}
 	log.Error().Str("currentTTY", finalTTY).Str("expectedTTY", "tty"+f9ConsoleVT).
 		Str("targetVT", vt).Str("core", coreName).
 		Msg("timeout waiting for console switch")
-	return errors.New("timeout waiting for console switch after 5s")
+	return fmt.Errorf("timeout waiting for console switch after %s", m.switchTimeout)
+}
+
+func (m *MiSTerConsoleManager) press(key string) error {
+	if m.pressKey != nil {
+		return m.pressKey(key)
+	}
+	if err := m.platform.KeyboardPress(key); err != nil {
+		return fmt.Errorf("press %s: %w", key, err)
+	}
+	return nil
 }
 
 // leaseUsable reports whether Main's console lease applies: Main grants it
@@ -340,7 +366,7 @@ func (m *MiSTerConsoleManager) Close() error {
 		if err != nil {
 			closeErr = fmt.Errorf("failed to release Main console lease: %w", err)
 		}
-	} else if err := m.platform.KeyboardPress("{f12}"); err != nil {
+	} else if err := m.press("{f12}"); err != nil {
 		closeErr = fmt.Errorf("failed to press F12 key: %w", err)
 	}
 

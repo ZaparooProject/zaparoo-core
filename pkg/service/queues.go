@@ -617,7 +617,7 @@ func executeTokenZapScript(
 			return beforeErr
 		}
 		if err != nil {
-			return &runfailure.CommandError{Name: cmd.Name, Err: err}
+			return &runfailure.CommandError{Name: cmd.Name, Err: err, Logged: true}
 		}
 
 		// Background slot commands don't disturb primary media, so they must not
@@ -1072,11 +1072,7 @@ func launchPlaylistMedia(
 	// fail sound or record a failed history entry.
 	disabled := errors.Is(err, state.ErrRunZapScriptDisabled)
 	if err != nil && !disabled {
-		if zapscript.IsExpectedRunError(err) {
-			log.Warn().Err(err).Msgf("error launching token")
-		} else {
-			log.Error().Err(err).Msgf("error launching token")
-		}
+		logRunFailure(err, "error launching token")
 		path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
 		// The playlist was stored as playing before this item was tried.
@@ -1976,11 +1972,7 @@ func launchQueuedToken(
 	disabled := errors.Is(err, state.ErrRunZapScriptDisabled)
 	failed := err != nil && !disabled
 	if failed {
-		if zapscript.IsExpectedRunError(err) {
-			log.Warn().Err(err).Msgf("error launching token")
-		} else {
-			log.Error().Err(err).Msgf("error launching token")
-		}
+		logRunFailure(err, "error launching token")
 	}
 
 	he.Success = err == nil || disabled
@@ -2107,4 +2099,24 @@ func runTokenZapScriptRecovering(
 		err = runTokenZapScriptWithContext(runCtx, svc, t, plsc, nil, false)
 	}()
 	return err
+}
+
+// logRunFailure logs the failure a token or hook run ended with. A cancelled
+// run is not a failure worth a warning. A command failure the command runner
+// already logged, and an expected condition, stay at Warn so one fault is
+// reported once rather than once per layer.
+func logRunFailure(err error, msg string) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		log.Debug().Err(err).Msg(msg)
+		return
+	}
+	if cmdErr, ok := errors.AsType[*runfailure.CommandError](err); ok && cmdErr.Logged {
+		log.Warn().Err(err).Msg(msg)
+		return
+	}
+	if zapscript.IsExpectedRunError(err) || zapscript.IsLoggedRunError(err) {
+		log.Warn().Err(err).Msg(msg)
+		return
+	}
+	log.Error().Err(err).Msg(msg)
 }

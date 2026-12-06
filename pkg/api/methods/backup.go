@@ -89,7 +89,26 @@ func backupMethodError(action string, err error) error {
 	if errors.Is(err, backupsvc.ErrBackupNotFound) {
 		return models.ClientErrf(models.ErrorCategoryNotFound, "failed to %s: %w", action, err)
 	}
+	// The account, the server or the backup refused: nothing failed in Core.
+	if category := remoteBackupCategory(err); category != "" {
+		return models.ClientErrf(category, "failed to %s: %w", action, err)
+	}
 	return fmt.Errorf("failed to %s: %w", action, err)
+}
+
+func remoteBackupCategory(err error) string {
+	switch {
+	case errors.Is(err, backupsvc.ErrRemoteNewerSchema):
+		return models.ErrorCategoryUnsupported
+	case errors.Is(err, backupsvc.ErrRemoteNotAvailable), errors.Is(err, backupsvc.ErrRemoteUnlinked):
+		return models.ErrorCategoryUnavailable
+	case errors.Is(err, backupsvc.ErrRemoteQuotaExceeded):
+		return models.ErrorCategoryTooLarge
+	case errors.Is(err, backupsvc.ErrRemoteRateLimited):
+		return models.ErrorCategoryBusy
+	default:
+		return ""
+	}
 }
 
 func backupRestoreResponse(env *requests.RequestEnv, result any) any {
@@ -310,7 +329,7 @@ func HandleBackupRemoteList(env requests.RequestEnv) (any, error) {
 	}
 	backups, err := newBackupManager(&env).ListRemote(env.Context)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list remote backups: %w", err)
+		return nil, backupMethodError("list remote backups", err)
 	}
 	return backups, nil
 }

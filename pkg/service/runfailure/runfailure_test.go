@@ -141,6 +141,10 @@ func TestClassify(t *testing.T) {
 			category: models.ErrorCategoryExecutionFailed, message: "no launcher can open this file",
 		},
 		{
+			name: "console unavailable", err: fmt.Errorf("open console: %w", platforms.ErrConsoleUnavailable),
+			category: models.ErrorCategoryUnavailable, message: "the console could not be shown",
+		},
+		{
 			name: "launcher unavailable", err: platforms.ErrLauncherUnavailable,
 			category: models.ErrorCategoryExecutionFailed, message: "the launcher is unavailable",
 		},

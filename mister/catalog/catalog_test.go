@@ -165,6 +165,26 @@ func TestPathToMGLDefN64DDDisk(t *testing.T) {
 	}
 }
 
+// The ao486 core takes CD images on IDE 1-0 ("S4,VHDISOCUECHD,IDE 1-0") and
+// hard disks on IDE 0-0.
+func TestPathToMGLDefAo486(t *testing.T) {
+	t.Parallel()
+
+	core, err := catalog.Get("ao486")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"Game.chd": 4, "Game.iso": 4, "Game.cue": 4, "Game.vhd": 2} {
+		def, err := catalog.PathToMGLDef(core, name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if def.Method != "s" || def.Index != want {
+			t.Fatalf("%s params: want s/%d, got %#v", name, want, def)
+		}
+	}
+}
+
 // The Apple-II core mounts WOZ images in its first floppy drive (S0).
 func TestAppleIIWOZUsesFirstDrive(t *testing.T) {
 	t.Parallel()
