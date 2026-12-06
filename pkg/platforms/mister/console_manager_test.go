@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -636,4 +637,54 @@ func TestMiSTerConsoleManager_Open_StaleLeaseReleaseFailureStillOpens(t *testing
 	assert.Equal(t, "stale-nonce", lease.releasedKey)
 	assert.Equal(t, "7", lease.acquiredVT)
 	assert.Empty(t, cm.staleLeaseNonce, "the stale lease is tried once, not on every Open")
+}
+
+// Main ignores F9 on the menu when fb_terminal=0 is set in MiSTer.ini, so the
+// console stays on the VT Core primed. That is the device's setup, reported
+// as an unavailable console rather than an unexplained timeout.
+func TestMiSTerConsoleManager_Open_MenuIgnoringF9IsConsoleUnavailable(t *testing.T) {
+	t.Parallel()
+
+	mockExec := &mocks.MockCommandExecutor{}
+	mockExec.On("Run", mock.Anything, "chvt", []string{"2"}).Return(nil)
+
+	var presses atomic.Int32
+	cm := newConsoleManager(&Platform{})
+	cm.frontendActive = func() bool { return false }
+	cm.coreNameGetter = &mockCoreNameGetter{coreName: "MENU"}
+	cm.ttyReader = &mockTTYReader{tty: "tty2"}
+	cm.fbChecker = &mockFramebufferChecker{ready: true}
+	cm.executor = mockExec
+	cm.switchTimeout = 100 * time.Millisecond
+	cm.pressKey = func(key string) error {
+		assert.Equal(t, "{f9}", key)
+		presses.Add(1)
+		return nil
+	}
+
+	err := cm.Open(context.Background(), "2")
+	require.ErrorIs(t, err, platforms.ErrConsoleUnavailable)
+	require.ErrorContains(t, err, "fb_terminal")
+	assert.Positive(t, presses.Load())
+	assert.False(t, cm.active)
+	mockExec.AssertExpectations(t)
+}
+
+// Away from the menu nothing in Main's own state explains an ignored F9, so
+// the timeout stays an unexplained failure.
+func TestMiSTerConsoleManager_Open_CoreTimeoutIsNotConsoleUnavailable(t *testing.T) {
+	t.Parallel()
+
+	cm := newConsoleManager(&Platform{})
+	cm.frontendActive = func() bool { return false }
+	cm.coreNameGetter = &mockCoreNameGetter{coreName: "NES"}
+	cm.ttyReader = &mockTTYReader{tty: "tty3"}
+	cm.fbChecker = &mockFramebufferChecker{ready: true}
+	cm.switchTimeout = 100 * time.Millisecond
+	cm.pressKey = func(string) error { return nil }
+
+	err := cm.Open(context.Background(), "3")
+	require.ErrorContains(t, err, "timeout waiting for console switch")
+	require.NotErrorIs(t, err, platforms.ErrConsoleUnavailable)
+	assert.False(t, cm.active)
 }

@@ -60,6 +60,11 @@ var ErrScannerUnavailable = errors.New("optional scanner source is unavailable")
 // user's network and setup, not a Core fault. Scanning stays incomplete.
 var ErrScannerSourceUnreachable = errors.New("scanner source is unreachable")
 
+// ErrConsoleUnavailable reports that the device would not show its Linux
+// console, so a visible script or console program cannot run. On MiSTer this
+// is Main ignoring the console key, such as with fb_terminal=0 in MiSTer.ini.
+var ErrConsoleUnavailable = errors.New("the console could not be shown")
+
 // ErrScriptAlreadyRunning reports a script launch refused because the platform's
 // script runner is occupied. The caller must still receive the refusal.
 var ErrScriptAlreadyRunning = errors.New("a script is already running")

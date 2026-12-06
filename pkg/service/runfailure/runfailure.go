@@ -158,6 +158,8 @@ func Classify(err error) (category, message string) {
 		return models.ErrorCategoryExecutionFailed, "no launcher can open this file"
 	case errors.Is(err, platforms.ErrLauncherUnavailable):
 		return models.ErrorCategoryExecutionFailed, "the launcher is unavailable"
+	case errors.Is(err, platforms.ErrConsoleUnavailable):
+		return models.ErrorCategoryUnavailable, "the console could not be shown"
 	case errors.Is(err, playtime.ErrLimitReached):
 		return models.ErrorCategoryPlaytimeLimit, "playtime limit reached"
 	default:

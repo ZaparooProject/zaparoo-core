@@ -891,6 +891,12 @@ func TestRunCommandSystemErrorReporting(t *testing.T) {
 			level: "warn",
 		},
 		{
+			name: "console the device will not show is expected",
+			err: fmt.Errorf("failed to forward command: failed to open console for script: %w",
+				platforms.ErrConsoleUnavailable),
+			level: "warn",
+		},
+		{
 			name:  "unavailable launcher is expected",
 			err:   fmt.Errorf("failed to send request: %w", platforms.ErrLauncherUnavailable),
 			level: "warn",

@@ -200,6 +200,7 @@ var expectedRunErrors = []error{
 	helpers.ErrNoLauncher,
 	virtualpath.ErrSchemeMismatch,
 	platforms.ErrScriptAlreadyRunning,
+	platforms.ErrConsoleUnavailable,
 	platforms.ErrLauncherUnavailable,
 	// A playlist move refused while another launch runs is busy, the same as
 	// a launch the guard refuses.
