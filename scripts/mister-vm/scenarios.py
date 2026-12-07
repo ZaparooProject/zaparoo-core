@@ -79,6 +79,19 @@ class Harness:
             self.disconnect()
             raise
 
+    def drain(self, timeout=0.2):
+        """Record notifications that arrived after the last RPC response."""
+        if self.socket is None:
+            return self.notifications
+        try:
+            while True:
+                self.notifications.append(json.loads(self.socket.recv(timeout=timeout)))
+        except TimeoutError:
+            return self.notifications
+        except (OSError, WebSocketException):
+            self.disconnect()
+            raise
+
     def boot(self, install=True):
         self.vm = VM(self.assets, self.output / 'disk.qcow2', self.output / f'boot-{len(self.processes)}.log',
                      port=self.port, fixtures=self.output / 'fixtures.ext4')
@@ -153,7 +166,9 @@ def launch(h):
     # inside a ZIP on this hot path; that contract stands.
     h.record('missing_path_history', wait(lambda: h.rpc('tokens.history'), lambda r: any(x['text'] == MISSING and not x['success'] for x in r['entries'])))
     def failed():
-        return [x for x in h.notifications if x.get('method') == 'run.failed' and x['params'].get('script') == MISSING]
+        # The failure can arrive after the last RPC response, so read the
+        # socket rather than only what earlier calls happened to collect.
+        return [x for x in h.drain() if x.get('method') == 'run.failed' and x['params'].get('script') == MISSING]
 
     h.record('missing_path_failure', wait(failed, lambda r: r and r[-1]['params'].get('category') == 'media_not_found')[-1])
     assert h.state()['core'] == 'MENU'
