@@ -3105,6 +3105,36 @@ func TestHandleMediaScrapeStatus_ReportsQueuedJobsAfterEarlierRun(t *testing.T) 
 	assert.False(t, status.Done)
 }
 
+// The versioned operation status is authoritative: a job whose operation write
+// recorded the failure must not be reported as running just because the legacy
+// status write after it did not land.
+func TestHandleMediaScrapeStatus_FailedOperationNotReportedRunning(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	scrapingStatusInstance.setLatest(&models.ScrapingStatusResponse{
+		ScraperID: "failed-scraper", State: scrapeStateFailed, Done: true,
+	})
+	t.Cleanup(ClearScrapingStatus)
+
+	operation := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusFailed, ScraperID: "failed-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingStatus").Return(mediadb.IndexingStatusRunning, nil).Maybe()
+	mockDB.On("GetScrapingOperation").Return(operation, true, nil).Maybe()
+	mockDB.On("GetScrapedMediaCount", assertmock.Anything, assertmock.Anything).Return(3, nil).Maybe()
+	env := makeScrapeEnv(t, map[string]platforms.Scraper{}, mockDB, nil)
+
+	result, err := HandleMediaScrapeStatus(env)
+	require.NoError(t, err)
+	status, ok := result.(models.ScrapingStatusResponse)
+	require.True(t, ok)
+	assert.Equal(t, scrapeStateFailed, status.State)
+	assert.False(t, status.Scraping)
+	assert.True(t, status.Done)
+}
+
 // RC 2.25.0: a media.scrape refused because indexing had queued jobs still
 // announced itself as running and then failed, so status showed a failed run
 // for a scraper that never started.

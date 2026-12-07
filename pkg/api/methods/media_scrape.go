@@ -1189,7 +1189,9 @@ func persistedScrapingStatus(env requests.RequestEnv) (models.ScrapingStatusResp
 		return models.ScrapingStatusResponse{}, false
 	}
 	operation, found, err := env.Database.MediaDB.GetScrapingOperation()
-	if err != nil || !found || operation.ScraperID == "" {
+	// The operation's own status wins over the legacy one, which can be left
+	// running when its write fails after the operation recorded the outcome.
+	if err != nil || !found || operation.ScraperID == "" || !operation.IsResumable(status) {
 		return models.ScrapingStatusResponse{}, false
 	}
 	return models.ScrapingStatusResponse{
