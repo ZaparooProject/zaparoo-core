@@ -982,6 +982,35 @@ func TestHandleScrapers(t *testing.T) {
 	}
 }
 
+// The platform hands scrapers over as a map, so without sorting the list
+// came back in a different order on each call.
+func TestHandleScrapers_SortedByName(t *testing.T) {
+	t.Parallel()
+
+	scrapers := map[string]platforms.Scraper{}
+	for id, name := range map[string]string{
+		"vps": "VPS", "arcadedb": "ArcadeDB", "gamelist.xml": "ES gamelist.xml",
+		"screenscraper": "ScreenScraper", "hasheous": "Hasheous", "mame": "MAME",
+		"launchbox": "LaunchBox", "steamgriddb": "SteamGridDB",
+	} {
+		scrapers[id] = emptyPlatformScraper(id, name)
+	}
+	env := makeScrapeEnvWithPlatform(t, scrapers)
+
+	want := []string{"arcadedb", "gamelist.xml", "hasheous", "launchbox", "mame", "screenscraper", "steamgriddb", "vps"}
+	for range 20 {
+		result, err := HandleScrapers(env)
+		require.NoError(t, err)
+		resp, ok := result.(models.ScrapersResponse)
+		require.True(t, ok)
+		got := make([]string, 0, len(resp.Scrapers))
+		for _, s := range resp.Scrapers {
+			got = append(got, s.ID)
+		}
+		require.Equal(t, want, got)
+	}
+}
+
 func TestHandleScrapers_ReportsSkipImagesSupport(t *testing.T) {
 	t.Parallel()
 

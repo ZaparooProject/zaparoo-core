@@ -24,6 +24,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -1232,6 +1233,14 @@ func HandleScrapers(env requests.RequestEnv) (any, error) {
 			SupportsSkipImages: s.SupportsSkipImages,
 		})
 	}
+	// The platform returns a map; sorting by name keeps the list stable
+	// between calls and in the order a client shows it.
+	slices.SortFunc(infos, func(a, b models.ScraperInfo) int {
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return models.ScrapersResponse{Scrapers: infos}, nil
 }
 
