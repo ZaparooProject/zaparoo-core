@@ -786,9 +786,11 @@ func startMediaScrapeOperation(
 		// Refuse before announcing a run, so a request that cannot start does
 		// not replace the reported status. persistStart checks again under the
 		// write lease.
-		if _, _, pending, err := storedScrapeJob(env.Database.MediaDB); err != nil {
+		job, err := readStoredScrapeJob(env.Database.MediaDB)
+		if err != nil {
 			return nil, err
-		} else if pending {
+		}
+		if job.resumable {
 			return nil, errScrapeJobsPending()
 		}
 	}

@@ -46,26 +46,32 @@ func errScrapeJobsPending() error {
 		"scraping jobs are pending; cancel them before starting another scrape")
 }
 
-// storedScrapeJob reads the durable scrape job and whether it is still waiting
+// storedScrapeJob is the durable scrape job and whether it is still waiting
 // to run or resume.
-func storedScrapeJob(db database.MediaDBI) (
-	stored database.ScrapingOperation, found, resumable bool, err error,
-) {
-	stored, found, err = db.GetScrapingOperation()
+type storedScrapeJob struct {
+	operation database.ScrapingOperation
+	found     bool
+	resumable bool
+}
+
+func readStoredScrapeJob(db database.MediaDBI) (storedScrapeJob, error) {
+	operation, found, err := db.GetScrapingOperation()
 	if err != nil {
-		return stored, false, false, fmt.Errorf("read pending scrape jobs: %w", err)
+		return storedScrapeJob{}, fmt.Errorf("read pending scrape jobs: %w", err)
 	}
+	job := storedScrapeJob{operation: operation, found: found}
 	if !found {
-		return stored, false, false, nil
+		return job, nil
 	}
-	status := stored.Status
-	if stored.Version == 0 || status == "" {
+	status := operation.Status
+	if operation.Version == 0 || status == "" {
 		status, err = db.GetScrapingStatus()
 		if err != nil {
-			return stored, true, false, fmt.Errorf("read pending scrape status: %w", err)
+			return job, fmt.Errorf("read pending scrape status: %w", err)
 		}
 	}
-	return stored, true, stored.IsResumable(status), nil
+	job.resumable = operation.IsResumable(status)
+	return job, nil
 }
 
 // persistStart rechecks recovery after acquiring the write lease. Cancellation
@@ -76,20 +82,21 @@ func (s *scrapingStatus) persistStart(db database.MediaDBI, operation *database.
 	if s.cancelRequested {
 		return context.Canceled
 	}
-	stored, found, resumable, err := storedScrapeJob(db)
+	job, err := readStoredScrapeJob(db)
 	if err != nil {
 		return err
 	}
-	if resume && (!found || stored.ScraperID != operation.ScraperID || stored.RunID != operation.RunID) {
+	stored := job.operation
+	if resume && (!job.found || stored.ScraperID != operation.ScraperID || stored.RunID != operation.RunID) {
 		return errScrapeJobRetired
 	}
-	if found {
+	if job.found {
 		if resume {
-			if !resumable {
+			if !job.resumable {
 				return errScrapeJobRetired
 			}
 			*operation = stored
-		} else if resumable {
+		} else if job.resumable {
 			return errScrapeJobsPending()
 		}
 	}
