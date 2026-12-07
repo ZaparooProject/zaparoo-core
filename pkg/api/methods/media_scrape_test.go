@@ -25,9 +25,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -2211,13 +2213,15 @@ func TestHandleMediaScrape_EmitsFatalStatus(t *testing.T) {
 func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 	// Not parallel — manipulates shared scrapingStatusInstance.
 	for _, tc := range []struct {
-		name     string
-		updates  []scraper.ScrapeUpdate
-		wantBody []string
-		wantAdds int
+		name         string
+		wantCategory string
+		updates      []scraper.ScrapeUpdate
+		wantBody     []string
+		notBody      []string
+		wantAdds     int
 	}{
 		{
-			name: "source errors",
+			name: "source errors", wantCategory: inboxservice.CategoryScrapeSourceUnreadable,
 			updates: []scraper.ScrapeUpdate{
 				{SystemID: "C64", Err: &scraper.SourceError{
 					Path: "/games/C64/gamelist.xml",
@@ -2237,6 +2241,36 @@ func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 				"/games/C64/gamelist.xml: file is larger than the 16 MB limit",
 				"/games/NES/gamelist.xml: denied",
 			},
+		},
+		{
+			// An unreachable service fails each row's lookup. Those rows are the
+			// user's games, so they must not be reported as unreadable metadata
+			// files, and the message names the service and the cause.
+			name: "lookup failures", wantCategory: inboxservice.CategoryScrapeLookupFailed,
+			updates: []scraper.ScrapeUpdate{
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/dinorex.zip",
+					Err:  fmt.Errorf("query: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/sf2.zip",
+					Err:  fmt.Errorf("query: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/1942.zip", Err: errors.New("server busy"),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/pacman.zip", Err: context.Canceled,
+				}},
+			},
+			wantAdds: 1,
+			wantBody: []string{
+				"Source Scraper could not finish 3 items because a lookup or download failed:",
+				"connection refused (2 items)",
+				"server busy (1 item)",
+				"/roms/arcade/dinorex.zip",
+			},
+			notBody: []string{"metadata files", "pacman.zip"},
 		},
 		{
 			name:    "ordinary errors only",
@@ -2329,13 +2363,18 @@ func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 
 			require.Len(t, added, tc.wantAdds)
 			if tc.wantAdds > 0 {
-				assert.Equal(t, inboxservice.CategoryScrapeSourceUnreadable, added[0].Category)
+				assert.Equal(t, tc.wantCategory, added[0].Category)
 				assert.Equal(t, inboxservice.SeverityWarning, added[0].Severity)
 				for _, want := range tc.wantBody {
 					assert.Contains(t, added[0].Body, want)
 				}
+				for _, unwanted := range tc.notBody {
+					assert.NotContains(t, added[0].Body, unwanted)
+				}
 				assert.NotContains(t, added[0].Body, "one write failed")
-				assert.Equal(t, 1, strings.Count(added[0].Body, "/games/C64/gamelist.xml"))
+				if tc.wantCategory == inboxservice.CategoryScrapeSourceUnreadable {
+					assert.Equal(t, 1, strings.Count(added[0].Body, "/games/C64/gamelist.xml"))
+				}
 			}
 		})
 	}

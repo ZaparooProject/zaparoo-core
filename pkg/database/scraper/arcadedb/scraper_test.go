@@ -433,6 +433,11 @@ func TestScrapeServerErrorSkipsRow(t *testing.T) {
 	require.Len(t, errs, 2)
 	require.ErrorIs(t, errs[0], ErrBusy)
 	assert.NotContains(t, errs[0].Error(), h.srv.url)
+	// A failed lookup names the game, which is not an unreadable metadata file.
+	var rowErr *scraper.RowError
+	require.ErrorAs(t, errs[0], &rowErr)
+	var sourceErr *scraper.SourceError
+	assert.NotErrorAs(t, errs[0], &sourceErr)
 	assert.Empty(t, db.byMedia())
 }
 

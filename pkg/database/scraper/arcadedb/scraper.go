@@ -349,7 +349,7 @@ func (r *run) scrapeSystem(
 		}
 		if res.err != nil && stopErr == nil {
 			log.Debug().Err(res.err).Str("path", row.Path).Msg("arcadedb: row not finished")
-			progress(&scraper.SourceError{Path: row.Path, Err: res.err})
+			progress(&scraper.RowError{Path: row.Path, Err: res.err})
 			continue
 		}
 		if stopErr != nil {
