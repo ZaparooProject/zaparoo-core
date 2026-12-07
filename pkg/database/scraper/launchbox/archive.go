@@ -40,7 +40,7 @@ const (
 	// not downloaded again.
 	etagName = "Metadata.etag"
 	// archiveMaxBytes bounds the downloaded archive.
-	archiveMaxBytes = 2 << 30
+	archiveMaxBytes int64 = 2 << 30
 	// etagMaxBytes bounds a stored ETag.
 	etagMaxBytes = 1024
 )

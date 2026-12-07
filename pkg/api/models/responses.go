@@ -1518,7 +1518,21 @@ type SettingsAuthStatusResponse struct {
 	ScreenScraper *ScreenScraperAuthStatus `json:"screenscraper,omitempty"`
 	// RetroAchievements is set when the request named that provider.
 	RetroAchievements *RetroAchievementsAuthStatus `json:"retroachievements,omitempty"`
-	Linked            bool                         `json:"linked"`
+	// SteamGridDB is set when the request named that provider.
+	SteamGridDB *SteamGridDBAuthStatus `json:"steamgriddb,omitempty"`
+	Linked      bool                   `json:"linked"`
+}
+
+// SteamGridDBAuthStatus reports whether a SteamGridDB API key is saved and
+// what the server last said about it. It never carries the key.
+type SteamGridDBAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until a
+	// login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether an API key is saved.
+	Set bool `json:"set"`
 }
 
 // RetroAchievementsAuthStatus is the saved RetroAchievements username and
@@ -1603,6 +1617,9 @@ const (
 	// AuthLinkProviderRetroAchievements is a username and web API key
 	// login (settings.auth.login); the key goes in the password field.
 	AuthLinkProviderRetroAchievements = "retroachievements"
+	// AuthLinkProviderSteamGridDB is an API key login (settings.auth.login);
+	// the key goes in the password field and the username is unused.
+	AuthLinkProviderSteamGridDB = "steamgriddb"
 )
 
 // Auth link session statuses (settings.auth.link).

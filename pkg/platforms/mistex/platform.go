@@ -24,6 +24,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -430,6 +431,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	launchBox := launchbox.NewPlatformScraper(launchbox.SetNameCache(mister.NewArcadeSetNameCache(p)))
 	retroAchievements := retroachievements.NewPlatformScraper(
 		retroachievements.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	steamGridDB := steamgriddb.NewPlatformScraper()
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
@@ -437,6 +439,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		arcadeDB.ID:          arcadeDB,
 		launchBox.ID:         launchBox,
 		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
 		rommServer.ID:        rommServer,
 	}
 }

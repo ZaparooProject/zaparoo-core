@@ -30,3 +30,10 @@ stdout 'screenscraper'
 idle
 api media.scrape {"scraperId":"screenscraper","systems":["SNES"]}
 notification -timeout 60s media.scraping scraperId=screenscraper state=failed done=true 'error=failed to start media scrape'
+
+# SteamGridDB is listed, but without a saved API key it refuses to start.
+api scrapers
+stdout 'steamgriddb'
+idle
+api media.scrape {"scraperId":"steamgriddb","systems":["SNES"]}
+notification -timeout 60s media.scraping scraperId=steamgriddb state=failed done=true 'error=failed to start media scrape'

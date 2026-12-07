@@ -43,6 +43,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -322,6 +323,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
 	launchBox := launchbox.NewPlatformScraper(nil)
 	retroAchievements := retroachievements.NewPlatformScraper(nil)
+	steamGridDB := steamgriddb.NewPlatformScraper()
 	scrapers := map[string]platforms.Scraper{
 		thumbnails.ID:        thumbnails,
 		screenScraper.ID:     screenScraper,
@@ -332,6 +334,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		arcadeDB.ID:          arcadeDB,
 		launchBox.ID:         launchBox,
 		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
 		rommServer.ID:        rommServer,
 	}
 	if p.host != nil {

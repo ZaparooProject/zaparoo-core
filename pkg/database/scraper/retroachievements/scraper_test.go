@@ -386,6 +386,8 @@ func TestScrapeMatchesByHashAndTitle(t *testing.T) {
 	assert.NotEmpty(t, props[pt(tags.TagPropertyImageBoxart)])
 	assert.NotEmpty(t, props[pt(tags.TagPropertyImageScreenshot)])
 	assert.Empty(t, props[pt(tags.TagPropertyImageTitleshot)], "the placeholder image is skipped")
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt,
+		"a write with all the game's art withdraws earlier art it does not carry")
 	title := tagStrings(w.TitleTags)
 	assert.Contains(t, title, "year:1985")
 	assert.Contains(t, title, string(tags.TagTypeGenre)+":"+string(tags.TagGameGenreActionPlatformer))
@@ -419,6 +421,7 @@ func TestScrapeMatchesByHashAndTitle(t *testing.T) {
 		pt(tags.TagPropertyRetroAchievementsID),
 		pt(tags.TagPropertyRetroAchievementsCount), pt(tags.TagPropertyRetroAchievementsPoints),
 	}, miss.DropMediaProps, "a miss withdraws what an earlier match stored")
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", miss.DropOwnArt, "a miss withdraws its earlier art")
 
 	assert.Len(t, h.srv.calls("/API/API_GetGameList.php"), 1)
 	assert.Len(t, h.srv.calls("/API/API_GetGame.php"), 3, "game details are read once per game")
@@ -555,6 +558,29 @@ func TestScrapeSkipImages(t *testing.T) {
 	assert.True(t, w.SkipImages)
 }
 
+func TestScrapeFailedImageKeepsEarlierArt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.SetScraperRetroAchievementsMedia([]string{
+		config.ScraperMediaBoxart, config.ScraperMediaScreenshot,
+		config.ScraperMediaTitleshot,
+	})
+	h.srv.lists["7"] = `[{"Title": "Super Mario Bros.", "ID": 1446}]`
+	h.srv.games["1446"] = marioGame
+	h.srv.status["/Images/054321.png"] = http.StatusServiceUnavailable
+	db := &fakeDB{media: []database.MediaWithFullPath{row(1, "Super Mario Bros..nes")}}
+	h.scrape(t, db, nil, scraper.ScrapeOptions{})
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.NotEmpty(t, propMap(w.MediaProps)[pt(tags.TagPropertyImageBoxart)])
+	assert.Empty(t, w.Sentinel, "a row missing a download is fetched again next run")
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt)
+	assert.ElementsMatch(t, []string{
+		tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
+		tags.PropertyTypeTag(tags.TagPropertyImageTitleshot),
+	}, w.DropOwnArtTypes, "the screenshot that failed to download keeps its earlier file")
+}
+
 func TestScrapeConstrainedPlatformDoesNotHash(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -601,4 +627,20 @@ func TestSupportedSystemsSorted(t *testing.T) {
 		_, err := systemdefs.GetSystem(id)
 		assert.NoError(t, err, id)
 	}
+}
+
+func TestScrapeMatchDropsOnlyCheckedKinds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// The media list no longer asks for title or in-game shots.
+	h.cfg.SetScraperRetroAchievementsMedia([]string{config.ScraperMediaBoxart})
+	h.srv.lists["7"] = `[{"Title": "Super Mario Bros.", "ID": 1446}]`
+	h.srv.games["1446"] = marioGame
+	db := &fakeDB{media: []database.MediaWithFullPath{row(1, "Super Mario Bros..nes")}}
+	h.scrape(t, db, nil, scraper.ScrapeOptions{})
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt)
+	assert.Equal(t, []string{tags.PropertyTypeTag(tags.TagPropertyImageBoxart)}, w.DropOwnArtTypes,
+		"art of kinds no longer asked for is kept")
 }

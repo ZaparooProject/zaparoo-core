@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -102,6 +103,37 @@ func New(fs afero.Fs, root, dirName string, freeSpace func(string) (uint64, erro
 // slash path Save or Cached returned.
 func (s *Store) PropertyText(rel string) string {
 	return config.ImagePath(s.dirName + "/" + rel)
+}
+
+// Folder is the images:// folder every PropertyText of the store is under,
+// for ScrapeWrite.DropOwnArt.
+func (s *Store) Folder() string {
+	return config.ImagePath(s.dirName) + "/"
+}
+
+// Dropping records the folders of the store's files that props name, so
+// CleanDirs also looks at them. A write that sets DropOwnArt passes the
+// row's stored properties, so the files of the art it drops go too.
+func (s *Store) Dropping(props []database.MediaProperty) {
+	folder := s.Folder()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range props {
+		rel, ok := strings.CutPrefix(props[i].Text, folder)
+		if !ok {
+			continue
+		}
+		// A stored path is not trusted to stay under the folder.
+		relDir := path.Dir(rel)
+		if relDir == "." || relDir != path.Clean(relDir) || strings.Contains(relDir, `\`) ||
+			!filepath.IsLocal(filepath.FromSlash(relDir)) {
+			continue
+		}
+		if s.touched == nil {
+			s.touched = map[string]struct{}{}
+		}
+		s.touched[relDir] = struct{}{}
+	}
 }
 
 // Cached returns the slash path of a stored file named stem, with an

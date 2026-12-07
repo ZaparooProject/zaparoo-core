@@ -42,6 +42,7 @@ type Scraper struct {
 	ArcadeDB           ScraperArcadeDB           `toml:"arcadedb,omitempty"`
 	LaunchBox          ScraperLaunchBox          `toml:"launchbox,omitempty"`
 	RetroAchievements  ScraperRetroAchievements  `toml:"retroachievements,omitempty"`
+	SteamGridDB        ScraperSteamGridDB        `toml:"steamgriddb,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -88,6 +89,17 @@ type ScraperRetroAchievements struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the web API server address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
+	// ImagesURL replaces the image server address.
+	ImagesURL string `toml:"images_url,omitempty"`
+}
+
+// ScraperSteamGridDB is [scraper.steamgriddb]. The API key lives in auth.toml
+// under the base URL, never here.
+type ScraperSteamGridDB struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the API address, such as a test server.
 	BaseURL string `toml:"base_url,omitempty"`
 	// ImagesURL replaces the image server address.
 	ImagesURL string `toml:"images_url,omitempty"`
@@ -315,17 +327,17 @@ func (c *Instance) ScraperRetroAchievementsBaseURL() string {
 	return scraperBaseURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
 }
 
-// ScraperRetroAchievementsBaseURLInvalid reports whether
-// [scraper.retroachievements] base_url is set but not a valid address, so
-// ScraperRetroAchievementsBaseURL has fallen back to the public server.
-func (c *Instance) ScraperRetroAchievementsBaseURLInvalid() bool {
+// ScraperRetroAchievementsLoginURL is ScraperRetroAchievementsBaseURL for
+// sending a key, read once; ok is false when base_url is set but invalid.
+// See ScraperSteamGridDBLoginURL.
+func (c *Instance) ScraperRetroAchievementsLoginURL() (baseURL string, ok bool) {
 	if c == nil {
-		return false
+		return DefaultRetroAchievementsBaseURL, true
 	}
 	c.mu.RLock()
-	raw := strings.TrimSpace(c.vals.Scraper.RetroAchievements.BaseURL)
+	raw := c.vals.Scraper.RetroAchievements.BaseURL
 	c.mu.RUnlock()
-	return raw != "" && !ValidScraperBaseURL(raw)
+	return loginURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
 }
 
 // SetScraperRetroAchievementsBaseURL sets base_url; "" restores the default.
@@ -353,6 +365,73 @@ func (c *Instance) SetScraperRetroAchievementsImagesURL(imagesURL string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.vals.Scraper.RetroAchievements.ImagesURL = imagesURL
+}
+
+// DefaultSteamGridDBBaseURL is the public SteamGridDB API.
+const DefaultSteamGridDBBaseURL = "https://www.steamgriddb.com/api/v2"
+
+// DefaultSteamGridDBImagesURL is the public server SteamGridDB images come
+// from.
+const DefaultSteamGridDBImagesURL = "https://cdn2.steamgriddb.com"
+
+// ScraperSteamGridDBBaseURL is [scraper.steamgriddb] base_url, or the public
+// API when unset or invalid.
+func (c *Instance) ScraperSteamGridDBBaseURL() string {
+	if c == nil {
+		return DefaultSteamGridDBBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.SteamGridDB.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultSteamGridDBBaseURL, "scraper.steamgriddb")
+}
+
+// ScraperSteamGridDBLoginURL is ScraperSteamGridDBBaseURL for sending a key,
+// read once so a reload cannot change it between the check and the use. ok is
+// false when base_url is set but invalid: the key is meant for that server,
+// not the public API an invalid address falls back to.
+func (c *Instance) ScraperSteamGridDBLoginURL() (baseURL string, ok bool) {
+	if c == nil {
+		return DefaultSteamGridDBBaseURL, true
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.SteamGridDB.BaseURL
+	c.mu.RUnlock()
+	return loginURL(raw, DefaultSteamGridDBBaseURL, "scraper.steamgriddb")
+}
+
+// loginURL resolves a base_url read once for sending a credential.
+func loginURL(raw, def, section string) (string, bool) {
+	if s := strings.TrimSpace(raw); s != "" && !ValidScraperBaseURL(s) {
+		return "", false
+	}
+	return scraperBaseURL(raw, def, section), true
+}
+
+// SetScraperSteamGridDBBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperSteamGridDBBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.SteamGridDB.BaseURL = baseURL
+}
+
+// ScraperSteamGridDBImagesURL is [scraper.steamgriddb] images_url, or the
+// public image server when unset or invalid.
+func (c *Instance) ScraperSteamGridDBImagesURL() string {
+	if c == nil {
+		return DefaultSteamGridDBImagesURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.SteamGridDB.ImagesURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultSteamGridDBImagesURL, "scraper.steamgriddb")
+}
+
+// SetScraperSteamGridDBImagesURL sets images_url; "" restores the default.
+func (c *Instance) SetScraperSteamGridDBImagesURL(imagesURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.SteamGridDB.ImagesURL = imagesURL
 }
 
 // Media kinds a downloading scraper can fetch.
@@ -403,11 +482,20 @@ var DefaultScraperMediaKodi = []string{
 	ScraperMediaPoster, ScraperMediaFanart, ScraperMediaWheel, ScraperMediaThumbnail, ScraperMediaBoxart,
 }
 
+// DefaultScraperMediaSteamGridDB is what the SteamGridDB scraper fetches when
+// no media list is set: every kind it has.
+var DefaultScraperMediaSteamGridDB = []string{
+	ScraperMediaPoster, ScraperMediaBanner, ScraperMediaFanart, ScraperMediaWheel,
+}
+
 // scraperDefaultMedia is the default for a scraper whose sources differ
 // from games enough to want its own.
 func scraperDefaultMedia(scraperID string) []string {
-	if scraperID == "kodi" || scraperID == "jellyfin" || scraperID == "plex" {
+	switch scraperID {
+	case "kodi", "jellyfin", "plex":
 		return DefaultScraperMediaKodi
+	case "steamgriddb":
+		return DefaultScraperMediaSteamGridDB
 	}
 	return DefaultScraperMedia
 }
@@ -466,6 +554,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.LaunchBox.Media
 	case "retroachievements":
 		return c.vals.Scraper.RetroAchievements.Media
+	case "steamgriddb":
+		return c.vals.Scraper.SteamGridDB.Media
 	case "kodi":
 		return c.vals.Scraper.Kodi.Media
 	case "jellyfin":
@@ -577,6 +667,19 @@ func (c *Instance) SetScraperRetroAchievementsMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.RetroAchievements.Media = &v
+}
+
+// SetScraperSteamGridDBMedia sets [scraper.steamgriddb] media; nil removes
+// the override.
+func (c *Instance) SetScraperSteamGridDBMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.SteamGridDB.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.SteamGridDB.Media = &v
 }
 
 // SetScraperKodiMedia sets [scraper.kodi] media; nil removes the override.

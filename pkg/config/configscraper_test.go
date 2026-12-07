@@ -626,3 +626,81 @@ func TestScraperMedia_PlexDefault(t *testing.T) {
 	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("plex"))
 	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("plex"))
 }
+
+func TestScraperSteamGridDBURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		toml        string
+		wantBase    string
+		wantImages  string
+		wantInvalid bool
+	}{
+		{name: "unset", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080/api/v2", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.steamgriddb]\nbase_url = \"http://127.0.0.1:8080/api/v2/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL,
+			wantInvalid: true,
+			toml: "[scraper.steamgriddb]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL,
+			wantInvalid: true,
+			toml: "[scraper.steamgriddb]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperSteamGridDBBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperSteamGridDBImagesURL())
+			login, ok := cfg.ScraperSteamGridDBLoginURL()
+			assert.Equal(t, !tt.wantInvalid, ok)
+			if ok {
+				assert.Equal(t, tt.wantBase, login)
+			}
+		})
+	}
+	assert.Equal(t, DefaultSteamGridDBBaseURL, (*Instance)(nil).ScraperSteamGridDBBaseURL())
+	assert.Equal(t, DefaultSteamGridDBImagesURL, (*Instance)(nil).ScraperSteamGridDBImagesURL())
+	login, ok := (*Instance)(nil).ScraperSteamGridDBLoginURL()
+	assert.True(t, ok)
+	assert.Equal(t, DefaultSteamGridDBBaseURL, login)
+}
+
+func TestScraperSteamGridDBSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, cfg.ScraperMedia("steamgriddb"))
+	cfg.SetScraperSteamGridDBBaseURL("http://127.0.0.1:9005")
+	cfg.SetScraperSteamGridDBImagesURL("http://127.0.0.1:9006")
+	cfg.SetScraperSteamGridDBMedia([]string{"poster", "wheel"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9005", reloaded.ScraperSteamGridDBBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9006", reloaded.ScraperSteamGridDBImagesURL())
+	assert.Equal(t, []string{"poster", "wheel"}, reloaded.ScraperMedia("steamgriddb"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperSteamGridDBBaseURL("")
+	reloaded.SetScraperSteamGridDBImagesURL("")
+	reloaded.SetScraperSteamGridDBMedia(nil)
+	assert.Equal(t, DefaultSteamGridDBBaseURL, reloaded.ScraperSteamGridDBBaseURL())
+	assert.Equal(t, DefaultSteamGridDBImagesURL, reloaded.ScraperSteamGridDBImagesURL())
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, reloaded.ScraperMedia("steamgriddb"))
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, (*Instance)(nil).ScraperMedia("steamgriddb"))
+}

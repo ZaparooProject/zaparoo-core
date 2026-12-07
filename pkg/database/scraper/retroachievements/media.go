@@ -25,6 +25,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,9 +74,28 @@ func images(game *gameDetails) []image {
 		}
 		out = append(out, image{kind: kind, property: property, id: id, path: p})
 	}
-	add(config.ScraperMediaBoxart, tags.TagPropertyImageBoxart, game.ImageBoxArt)
-	add(config.ScraperMediaTitleshot, tags.TagPropertyImageTitleshot, game.ImageTitle)
-	add(config.ScraperMediaScreenshot, tags.TagPropertyImageScreenshot, game.ImageIngame)
+	add(artKinds[0].kind, artKinds[0].property, game.ImageBoxArt)
+	add(artKinds[1].kind, artKinds[1].property, game.ImageTitle)
+	add(artKinds[2].kind, artKinds[2].property, game.ImageIngame)
+	return out
+}
+
+// artKinds is every kind of art the scraper stores, in images order.
+var artKinds = []struct {
+	kind     string
+	property tags.TagValue
+}{
+	{config.ScraperMediaBoxart, tags.TagPropertyImageBoxart},
+	{config.ScraperMediaTitleshot, tags.TagPropertyImageTitleshot},
+	{config.ScraperMediaScreenshot, tags.TagPropertyImageScreenshot},
+}
+
+// allArtTypes is the property type tag of every kind the scraper stores.
+func allArtTypes() []string {
+	out := make([]string, 0, len(artKinds))
+	for _, k := range artKinds {
+		out = append(out, tags.PropertyTypeTag(k.property))
+	}
 	return out
 }
 
@@ -83,19 +103,34 @@ func images(game *gameDetails) []image {
 type mediaResult struct {
 	err   error
 	props []database.MediaProperty
+	// checked are the art property type tags the downloads speak for: the
+	// kinds stored and the wanted kinds the game does not have.
+	checked []string
 }
 
 // downloadMedia fetches the configured kinds. A failed download leaves the
-// row for a later run with whatever did arrive.
+// row for a later run with whatever did arrive. An unusable file is skipped
+// but leaves its kind unchecked, so the earlier art of that kind stays.
 func (r *run) downloadMedia(ctx context.Context, systemID string, gameID int64, game *gameDetails) mediaResult {
 	var out mediaResult
+	offered := images(game)
+	for _, k := range artKinds {
+		if r.mediaWanted[k.kind] && !slices.ContainsFunc(offered, func(img image) bool { return img.kind == k.kind }) {
+			out.checked = append(out.checked, tags.PropertyTypeTag(k.property))
+		}
+	}
 	relID := strconv.FormatInt(gameID, 10)
-	for _, img := range images(game) {
+	for _, img := range offered {
 		if !r.mediaWanted[img.kind] {
 			continue
 		}
 		rel, err := r.storeImage(ctx, systemID+"/"+relID, &img)
-		if errors.Is(err, ErrNotFound) || errors.Is(err, mediastore.ErrBadMedia) {
+		if errors.Is(err, ErrNotFound) {
+			log.Debug().Str("game", relID).Str("kind", img.kind).Msg("retroachievements: image gone from the server")
+			out.checked = append(out.checked, tags.PropertyTypeTag(img.property))
+			continue
+		}
+		if errors.Is(err, mediastore.ErrBadMedia) {
 			log.Debug().Err(err).Str("game", relID).Str("kind", img.kind).Msg("retroachievements: media skipped")
 			continue
 		}
@@ -110,9 +145,9 @@ func (r *run) downloadMedia(ctx context.Context, systemID string, gameID int64, 
 			}
 			continue
 		}
-		out.props = append(out.props, database.MediaProperty{
-			TypeTag: tags.PropertyTypeTag(img.property), Text: r.store.PropertyText(rel),
-		})
+		typeTag := tags.PropertyTypeTag(img.property)
+		out.props = append(out.props, database.MediaProperty{TypeTag: typeTag, Text: r.store.PropertyText(rel)})
+		out.checked = append(out.checked, typeTag)
 	}
 	return out
 }

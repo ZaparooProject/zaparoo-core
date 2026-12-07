@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/container"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
@@ -2159,6 +2160,9 @@ func (db *MediaDB) ApplyScrapeResult(
 	if err := dropScrapeMediaProperties(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
 		return fmt.Errorf("ApplyScrapeResult: %w", err)
 	}
+	if err := dropScrapeOwnArt(ctx, writeCtx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
 	if err := deleteChangedCoverThumbRecords(ctx, writeCtx); err != nil {
 		return err
 	}
@@ -2230,6 +2234,9 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	if err := dropScrapeMediaProperties(ctx, tx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeOwnArt(ctx, writeCtx, targets); err != nil {
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	stats.Begin = beginDuration
@@ -2393,6 +2400,113 @@ func validateScrapeWriteTarget(method string, target database.ScrapeWriteTarget)
 		if tags.IsArtPropertyTypeTag(typeTag) {
 			return fmt.Errorf("%s: cannot drop art property %q", method, typeTag)
 		}
+	}
+	if p := target.Write.DropOwnArt; p != "" && !validOwnArtFolder(p) {
+		return fmt.Errorf("%s: art folder %q is not images://<name>/", method, p)
+	}
+	for _, typeTag := range target.Write.DropOwnArtTypes {
+		if !tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: %q is not an art property", method, typeTag)
+		}
+	}
+	return nil
+}
+
+// validOwnArtFolder reports whether p names one top-level images:// folder,
+// so an own-art drop can never reach another source's files.
+func validOwnArtFolder(p string) bool {
+	name, ok := strings.CutSuffix(p, "/")
+	if !ok {
+		return false
+	}
+	name = strings.TrimPrefix(name, config.ImagePath(""))
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		return false
+	}
+	for _, c := range name {
+		if c < 0x21 || c > 0x7e {
+			return false
+		}
+	}
+	return config.ImagePath(name)+"/" == p
+}
+
+// dropScrapeOwnArt deletes the art each target's write withdraws with
+// DropOwnArt: art properties of the media row stored under the write's own
+// folder, of a type in DropOwnArtTypes the write does not carry.
+// FillMissing and SkipImages writes withdraw nothing.
+func dropScrapeOwnArt(
+	ctx context.Context, writeCtx *scrapeWriteTxContext, targets []database.ScrapeWriteTarget,
+) error {
+	byFolder := make(map[string][]int64)
+	var order []string
+	carried := make(map[int64]database.ScrapeWrite, len(targets))
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.DropOwnArt == "" || len(write.DropOwnArtTypes) == 0 ||
+			write.FillMissing || write.SkipImages {
+			continue
+		}
+		if _, seen := byFolder[write.DropOwnArt]; !seen {
+			order = append(order, write.DropOwnArt)
+		}
+		byFolder[write.DropOwnArt] = append(byFolder[write.DropOwnArt], mediaID)
+		carried[mediaID] = *write
+	}
+	type owned struct{ mediaID, typeID int64 }
+	var drop []owned
+	for _, folder := range order {
+		err := forEachTitleChunk(byFolder[folder], func(chunk []int64) error {
+			//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?".
+			rows, err := writeCtx.tx.QueryContext(ctx, `
+				SELECT mp.MediaDBID, mp.TypeTagDBID, tt.Type, t.Tag
+				FROM MediaProperties mp
+				JOIN Tags t ON t.DBID = mp.TypeTagDBID
+				JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+				WHERE mp.MediaDBID IN (`+prepareVariadic("?", ",", len(chunk))+`)
+					AND substr(mp.Text, 1, ?) = ?`,
+				append(int64Args(chunk), len(folder), folder)...)
+			if err != nil {
+				return fmt.Errorf("list own art under %q: %w", folder, err)
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var o owned
+				var tagType, tag string
+				if err := rows.Scan(&o.mediaID, &o.typeID, &tagType, &tag); err != nil {
+					return fmt.Errorf("scan own art: %w", err)
+				}
+				typeTag := tagType + ":" + tag
+				if !tags.IsArtPropertyTypeTag(typeTag) {
+					continue
+				}
+				write := carried[o.mediaID]
+				if write.DropOwnArt != folder || !slices.Contains(write.DropOwnArtTypes, typeTag) {
+					continue
+				}
+				carries := func(p database.MediaProperty) bool { return p.TypeTag == typeTag }
+				if slices.ContainsFunc(write.MediaProps, carries) {
+					continue
+				}
+				drop = append(drop, o)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterate own art: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for _, o := range drop {
+		if _, err := writeCtx.tx.ExecContext(ctx,
+			`DELETE FROM MediaProperties WHERE MediaDBID = ? AND TypeTagDBID = ?`,
+			o.mediaID, o.typeID,
+		); err != nil {
+			return fmt.Errorf("drop own art: %w", err)
+		}
+		writeCtx.changedImageMediaIDs[o.mediaID] = struct{}{}
 	}
 	return nil
 }
