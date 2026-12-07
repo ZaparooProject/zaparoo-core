@@ -521,7 +521,7 @@ jobs:
           mkdir -p _build/mac_universal
           lipo -create -output _build/mac_universal/zaparoo \
             _unsigned/arm64/zaparoo _unsigned/amd64/zaparoo
-          lipo -verify_arch arm64 x86_64 _build/mac_universal/zaparoo
+          lipo _build/mac_universal/zaparoo -verify_arch arm64 x86_64
           ./scripts/mac/assemble.sh _build/mac_universal/zaparoo "$VERSION" _build/mac_universal
       - name: Import Developer ID certificate
         if: ${{ !inputs.test_build }}
