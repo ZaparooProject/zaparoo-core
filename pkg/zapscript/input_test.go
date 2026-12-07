@@ -194,6 +194,42 @@ mode = "unrestricted"
 	assert.NoError(t, checkInputKey(cfg, platformids.Mister, "{super}"))
 }
 
+func TestCheckInputKey_AliasesCannotBypassBlockList(t *testing.T) {
+	t.Parallel()
+
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+`)
+
+	// The block list names keys, but a key can be spelled several ways. Every
+	// spelling that presses a blocked key or combo stays blocked.
+	for _, key := range []string{
+		"{win}", "{lwin}", "{rwin}", "{WIN}",
+		"{lmeta}", "{leftmeta}", "{rmeta}", "{rightmeta}",
+		"{win+r}", "{ctrl+rwin}", "{press:lwin}", "{hold:rmeta}",
+		"{lalt+f4}", "{ralt+f4}", "{f4+alt}",
+		"{rctrl+alt+delete}", "{alt+ctrl+del}", "{lctrl+ralt+t}",
+	} {
+		err := checkInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+		err = CheckAPIInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+	}
+
+	// A refused key is the setting working, so it stays out of error logs.
+	assert.True(t, IsExpectedRunError(checkInputKey(cfg, platformids.Windows, "{win}")))
+	assert.True(t, IsExpectedRunError(checkInputKey(newCfgFromTOML(t, `
+[zapscript.input]
+allow = ["{f1}"]
+`), platformids.Windows, "{f2}")))
+
+	// Keys that share part of a blocked combo are not blocked by it.
+	for _, key := range []string{"{alt}", "{f4}", "{ctrl+t}", "{ctrl+alt+f8}", "a"} {
+		assert.NoError(t, checkInputKey(cfg, platformids.Windows, key), key)
+	}
+}
+
 func TestCheckInputKey_ControlTokensCannotBypassBlockList(t *testing.T) {
 	t.Parallel()
 

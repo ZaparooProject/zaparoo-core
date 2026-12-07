@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -97,6 +98,67 @@ func isKeyInList(key string, list []string) bool {
 	return false
 }
 
+// sameSideModifier folds right-hand modifiers onto their left-hand codes, so
+// a block list entry naming one side covers both.
+var sameSideModifier = map[int]int{
+	97:  29,  // rctrl -> ctrl
+	54:  42,  // rshift -> shift
+	100: 56,  // ralt -> alt
+	126: 125, // rmeta -> meta
+}
+
+// physicalKeys resolves a key or combo to the set of physical keys it presses,
+// so aliases ({win}, {lwin}, {super}) and either-side modifiers compare equal.
+func physicalKeys(key string) (map[int]struct{}, bool) {
+	if strings.HasPrefix(key, "{") {
+		key = strings.ToLower(key)
+	}
+	codes, _, err := keyboardmap.ParseKeyCombo(key)
+	if err != nil {
+		return nil, false
+	}
+	set := make(map[int]struct{}, len(codes)+1)
+	for _, code := range keyboardmap.ExpandShift(codes) {
+		if left, ok := sameSideModifier[code]; ok {
+			code = left
+		}
+		set[code] = struct{}{}
+	}
+	return set, true
+}
+
+// isKeyBlocked matches a key against the block list by the keys it presses,
+// not by how it is spelled. An entry for a combo blocks that exact combo under
+// any alias; an entry for a single key also blocks every combo that includes
+// it, so blocking {super} blocks {win+r}.
+func isKeyBlocked(key string, list []string) bool {
+	if isKeyInList(key, list) {
+		return true
+	}
+	pressed, ok := physicalKeys(key)
+	if !ok {
+		return false
+	}
+	for _, item := range list {
+		blocked, ok := physicalKeys(item)
+		if !ok {
+			continue
+		}
+		if len(blocked) == 1 {
+			for code := range blocked {
+				if _, hit := pressed[code]; hit {
+					return true
+				}
+			}
+			continue
+		}
+		if maps.Equal(blocked, pressed) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkInputKey returns an error if the key is not permitted under the current
 // input config. Precedence: allow list → block list → mode check.
 //
@@ -155,7 +217,7 @@ func checkInputKeyLists(cfg *config.Instance, platformID, key string) (settled b
 	if blockList == nil && isDesktopPlatform(platformID) {
 		blockList = defaultDesktopBlockList
 	}
-	if isKeyInList(key, blockList) {
+	if isKeyBlocked(key, blockList) {
 		return false, fmt.Errorf("%w: %s", ErrInputBlocked, key)
 	}
 
