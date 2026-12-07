@@ -622,7 +622,9 @@ func lookup(
 }
 
 // matchTitle finds the only game whose name is exactly the row's title.
-// When several share it, the row's year must pick one.
+// When several share it, the row's year must pick one. SteamGridDB holds one
+// entry per title across every platform, so a lone match from another year
+// than the row's is a different game with the same name.
 func (r *run) matchTitle(ctx context.Context, row *pendingRow, year int) (*game, error) {
 	slug := row.TitleSlug
 	name := strings.TrimSpace(row.name)
@@ -658,6 +660,9 @@ func (r *run) matchTitle(ctx context.Context, row *pendingRow, year int) (*game,
 	case 0:
 		return nil, nil //nolint:nilnil // no game has the title
 	case 1:
+		if got := exact[0].year(); year != 0 && got != 0 && got != year {
+			return nil, nil //nolint:nilnil // the only game with the title is from another year
+		}
 		return exact[0], nil
 	}
 	if year == 0 {
