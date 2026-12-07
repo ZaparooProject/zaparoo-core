@@ -20,16 +20,15 @@
 package helpers
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"go.bug.st/serial"
 	"go.bug.st/serial/enumerator"
 )
@@ -67,93 +66,109 @@ var ignoreDevices = []serialDevice{
 	{Vid: "1209", Pid: "4d69"},
 }
 
+// serialSysTTYDir is where sysfs describes each tty, including the USB
+// device behind a USB serial port.
+const serialSysTTYDir = "/sys/class/tty"
+
+// ignoreSerialDevice reports whether the serial port at path should be left
+// out of the list: it no longer exists, or its USB device is on the ignore
+// list. The IDs come from sysfs, which holds the same vendor and product IDs
+// udev reports, without starting a udevadm process per port on every
+// auto-detect pass, and on systems such as MiSTer that have no udevadm.
 func ignoreSerialDevice(path string) bool {
+	return ignoreSerialDeviceIn(serialSysTTYDir, path)
+}
+
+func ignoreSerialDeviceIn(sysTTY, path string) bool {
 	if _, err := os.Stat(path); err != nil { //nolint:gosec // G703: device path from OS
 		return true
 	}
-
-	if _, err := os.Stat("/usr/bin/udevadm"); err != nil {
-		log.Debug().Msgf("udevadm not found, skipping ignore list check")
-		return false
-	}
-
-	// Validate device path to prevent command injection
-	if !strings.HasPrefix(path, "/dev/") {
-		log.Error().Str("path", path).Msg("invalid device path")
-		return false
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	//nolint:gosec // Safe: path validated to start with /dev/, udevadm uses absolute path
-	cmd := exec.CommandContext(ctx, "/usr/bin/udevadm", "info", "--name="+path)
-	out, err := cmd.Output()
-	if err != nil {
-		// udevadm exits non-zero for a device it does not know and is killed
-		// by the timeout on a slow system; both just skip the ignore list.
-		log.Warn().Err(err).Str("path", path).Msg("udevadm failed")
-		return false
-	}
-
-	vid := ""
-	pid := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "E: ID_VENDOR_ID=") {
-			vid = strings.TrimPrefix(line, "E: ID_VENDOR_ID=")
-		} else if strings.HasPrefix(line, "E: ID_MODEL_ID=") {
-			pid = strings.TrimPrefix(line, "E: ID_MODEL_ID=")
-		}
-	}
-
+	vid, pid := usbSerialIDs(filepath.Join(sysTTY, filepath.Base(path), "device"))
 	if vid == "" || pid == "" {
 		return false
 	}
-
 	return ignoredSerialIDs(vid, pid)
 }
 
-func getLinuxList() ([]string, error) {
-	path := "/dev"
+// usbSerialIDs reads the vendor and product ID of the USB device a tty
+// belongs to. The tty's device link points at a USB interface, or at a port
+// below one, so the IDs are a level or two further up.
+func usbSerialIDs(sysDevice string) (vid, pid string) {
+	dir, err := filepath.EvalSymlinks(sysDevice)
+	if err != nil {
+		return "", ""
+	}
+	for range 4 {
+		vidRaw, vidErr := os.ReadFile(filepath.Join(dir, "idVendor"))  //nolint:gosec // sysfs path
+		pidRaw, pidErr := os.ReadFile(filepath.Join(dir, "idProduct")) //nolint:gosec // sysfs path
+		if vidErr == nil && pidErr == nil {
+			return strings.TrimSpace(string(vidRaw)), strings.TrimSpace(string(pidRaw))
+		}
+		dir = filepath.Dir(dir)
+	}
+	return "", ""
+}
 
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+// serialLister lists the USB serial ports in a device directory. Reader
+// auto-detection asks on every pass, so the answer is kept until the
+// directory changes, which it does whenever a node is added or removed.
+type serialLister struct {
+	modTime time.Time
+	dev     string
+	sysTTY  string
+	devices []string
+	mu      syncutil.Mutex
+	listed  bool
+}
+
+var linuxSerialLister = &serialLister{dev: "/dev", sysTTY: serialSysTTYDir}
+
+func getLinuxList() ([]string, error) {
+	return linuxSerialLister.list()
+}
+
+func (l *serialLister) list() ([]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	info, err := os.Stat(l.dev)
+	if os.IsNotExist(err) {
+		l.listed = false
 		return []string{}, nil
 	}
-
-	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open /dev directory: %w", err)
+		l.listed = false
+		return nil, fmt.Errorf("failed to stat %s: %w", l.dev, err)
 	}
-	defer func(f *os.File) {
-		closeErr := f.Close()
-		if closeErr != nil {
-			log.Warn().Err(closeErr).Msg("failed to close serial device folder")
-		}
-	}(f)
+	if l.listed && info.ModTime().Equal(l.modTime) {
+		return slices.Clone(l.devices), nil
+	}
 
-	files, err := f.Readdir(0)
+	// ReadDir, unlike Readdir, does not lstat every entry of /dev.
+	entries, err := os.ReadDir(l.dev)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read /dev directory: %w", err)
+		l.listed = false
+		return nil, fmt.Errorf("failed to read %s directory: %w", l.dev, err)
 	}
 
-	devices := make([]string, 0, len(files))
-
-	for _, v := range files {
-		if v.IsDir() {
+	devices := make([]string, 0, 4)
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
 			continue
 		}
-
-		if !strings.HasPrefix(v.Name(), "ttyUSB") && !strings.HasPrefix(v.Name(), "ttyACM") {
+		if !strings.HasPrefix(name, "ttyUSB") && !strings.HasPrefix(name, "ttyACM") {
 			continue
 		}
-
-		if ignoreSerialDevice(filepath.Join(path, v.Name())) {
+		path := filepath.Join(l.dev, name)
+		if ignoreSerialDeviceIn(l.sysTTY, path) {
 			continue
 		}
-
-		devices = append(devices, filepath.Join(path, v.Name()))
+		devices = append(devices, path)
 	}
 
-	return devices, nil
+	l.devices, l.modTime, l.listed = devices, info.ModTime(), true
+	return slices.Clone(devices), nil
 }
 
 // ignoredSerialIDs reports whether a USB vendor and product ID pair is on the
