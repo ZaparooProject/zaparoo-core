@@ -165,6 +165,23 @@ type run struct {
 	replies      map[string]*game
 	opts         scraper.ScrapeOptions
 	maxImageSize int
+	// unreachable counts rows in a row whose requests got no reply.
+	unreachable int
+}
+
+// maxUnreachableRows is how many rows in a row may get no reply before the
+// run stops: a server that is down would otherwise fail every row in turn.
+const maxUnreachableRows = 3
+
+// serverDown records one row's error and reports whether the server has
+// stopped answering.
+func (r *run) serverDown(err error) bool {
+	if !errors.Is(err, ErrUnreachable) {
+		r.unreachable = 0
+		return false
+	}
+	r.unreachable++
+	return r.unreachable >= maxUnreachableRows
 }
 
 func (r *run) wait(ctx context.Context) error {
@@ -327,7 +344,7 @@ func (r *run) scrapeSystem(
 			break
 		}
 		c.processed++
-		if fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace) {
+		if fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace) || r.serverDown(res.err) {
 			// Store this row with what it got, then stop the run.
 			stopErr = res.err
 		}

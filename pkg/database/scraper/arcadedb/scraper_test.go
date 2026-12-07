@@ -24,6 +24,7 @@ import (
 	"context"
 	goimage "image"
 	"image/png"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -449,4 +450,44 @@ func TestScrapeOnlyArcadeSystems(t *testing.T) {
 	require.NoError(t, last.FatalErr)
 	assert.Zero(t, last.TotalSteps)
 	assert.Empty(t, h.srv.calls("/"))
+}
+
+// RC 2.25.0: with the server down, every row still waited its turn and
+// failed on its own, so a large arcade library spent the whole run failing.
+// A run stops once a few rows in a row get no reply at all.
+func TestScrapeUnreachableServerStopsRun(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	h.srv.url = closed.URL
+	var media []database.MediaWithFullPath
+	for i := range 10 {
+		media = append(media, row(int64(i+1), fmt.Sprintf("set%d.zip", i)))
+	}
+	db := &fakeDB{media: media}
+
+	var last scraper.ScrapeUpdate
+	for u := range h.start(t, db, scraper.ScrapeOptions{}) {
+		last = u
+	}
+	require.ErrorIs(t, last.FatalErr, ErrUnreachable)
+	assert.Equal(t, maxUnreachableRows, last.Processed)
+	assert.NotContains(t, last.FatalErr.Error(), closed.URL)
+	assert.Empty(t, db.byMedia(), "nothing is marked done")
+}
+
+// One request with no reply between answered ones is a blip, not a server
+// that is down.
+func TestScrapeUnreachableCountResetsOnReply(t *testing.T) {
+	t.Parallel()
+	r := &run{}
+	for range maxUnreachableRows - 1 {
+		assert.False(t, r.serverDown(fmt.Errorf("query: %w", ErrUnreachable)))
+	}
+	assert.False(t, r.serverDown(nil))
+	for range maxUnreachableRows - 1 {
+		assert.False(t, r.serverDown(ErrUnreachable))
+	}
+	assert.True(t, r.serverDown(ErrUnreachable))
 }
