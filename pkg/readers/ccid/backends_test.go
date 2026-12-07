@@ -513,3 +513,38 @@ func TestUSBPath_RoundTrip(t *testing.T) {
 		assert.Equal(t, tt.iface, iface)
 	}
 }
+
+func TestDetect_SharedBackendsKeepThePCSCContextBetweenPasses(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakePCSC{names: []string{pcscACR122}, status: map[string]pcscStatus{pcscACR122: {}}}
+	establishes := 0
+	shared := &detectBackends{newBackends: func() []backend {
+		return []backend{newPCSCBackend(func() (pcscContext, error) {
+			establishes++
+			return svc.establish()
+		})}
+	}}
+	newPass := func() *Reader {
+		r := newTestReader()
+		r.detect = shared
+		return r
+	}
+
+	for range 5 {
+		r := newPass()
+		assert.Equal(t, DriverID+":"+pcscACR122, r.Detect(nil))
+		require.NoError(t, r.Close())
+	}
+	assert.Equal(t, 1, establishes, "five passes, each on a new Reader, establish one context")
+	assert.Zero(t, svc.released, "closing a Reader that only detected leaves the shared context alone")
+
+	// The service goes away: the stale context is released, and the next
+	// pass after it returns establishes a new one.
+	svc.listErr = errors.New("service stopped")
+	assert.Empty(t, newPass().Detect(nil))
+	assert.Equal(t, 1, svc.released, "a context that cannot list is released")
+	svc.listErr = nil
+	assert.Equal(t, DriverID+":"+pcscACR122, newPass().Detect(nil))
+	assert.Equal(t, 2, establishes, "and established again on the next pass")
+}

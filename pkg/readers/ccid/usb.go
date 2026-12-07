@@ -26,6 +26,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"sort"
 	"strconv"
@@ -43,6 +44,9 @@ const (
 	usbDeviceDescLen = 18
 	// driverUSBFS is the kernel's name for an interface a program has claimed.
 	driverUSBFS = "usbfs"
+	// maxDescriptorsSize bounds a read of a device's descriptors file, which
+	// holds the device descriptor and every configuration descriptor.
+	maxDescriptorsSize = 64 * 1024
 )
 
 var errBadUSBPath = errors.New("not a USB reader path")
@@ -108,6 +112,23 @@ func (b *usbBackend) readTrimmed(name string) string {
 	return strings.TrimSpace(string(data))
 }
 
+// readDescriptors reads a device's raw descriptors. sysfs reports the file's
+// size as the largest it could be, about 64 KiB, and afero.ReadFile sizes its
+// buffer from that, so reading it that way allocated 64 KiB per USB device on
+// every auto-detect pass for a few hundred bytes of data.
+func (b *usbBackend) readDescriptors(dir string) ([]byte, error) {
+	file, err := b.fs.Open(path.Join(dir, "descriptors"))
+	if err != nil {
+		return nil, fmt.Errorf("open descriptors: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, maxDescriptorsSize))
+	if err != nil {
+		return nil, fmt.Errorf("read descriptors: %w", err)
+	}
+	return raw, nil
+}
+
 // interfaceDriver returns the kernel driver bound to an interface, or an
 // empty string when it is free.
 func (b *usbBackend) interfaceDriver(sysName string, ifaceNumber uint8) string {
@@ -134,7 +155,7 @@ func (b *usbBackend) interfaceDriver(sysName string, ifaceNumber uint8) string {
 // targets returns every smart card interface on one USB device.
 func (b *usbBackend) targets(sysName string) []usbTarget {
 	dir := path.Join(sysfsUSBDevices, sysName)
-	raw, err := afero.ReadFile(b.fs, path.Join(dir, "descriptors"))
+	raw, err := b.readDescriptors(dir)
 	if err != nil || len(raw) < usbDeviceDescLen {
 		return nil
 	}
