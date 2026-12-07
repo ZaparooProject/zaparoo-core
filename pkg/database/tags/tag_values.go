@@ -1103,6 +1103,12 @@ const (
 	TagBasedCartoonnetwork TagValue = "cartoonnetwork"
 	TagBasedHannabarbera   TagValue = "hannabarbera"
 	TagBasedNickelodeon    TagValue = "nickelodeon"
+	TagBasedTV             TagValue = "tv"
+	TagBasedComics         TagValue = "comics"
+	TagBasedVideoGame      TagValue = "videogame"
+	TagBasedToy            TagValue = "toy"
+	TagBasedCelebrity      TagValue = "celebrity"
+	TagBasedCartoon        TagValue = "cartoon"
 	TagBasedBased          TagValue = "based"
 )
 
@@ -1816,6 +1822,63 @@ const (
 
 	// Stern
 	TagArcadeBoardSternBerzerk TagValue = "stern:berzerk"
+)
+
+// Pinball machine boards, by the CPU board (MPU) a machine runs on. Stern
+// Pinball's boards are stern:; Stern Electronics, the earlier company, is
+// sternelectronics:. Atari's pinball generations are kept apart from its
+// video boards.
+const (
+	TagArcadeBoardAtariPinballGen1        TagValue = "atari:gen1"
+	TagArcadeBoardAtariPinballGen2        TagValue = "atari:gen2"
+	TagArcadeBoardAtariPinballGen3        TagValue = "atari:gen3"
+	TagArcadeBoardBallyAS251717           TagValue = "bally:as2518-17"
+	TagArcadeBoardBallyAS251735           TagValue = "bally:as2518-35"
+	TagArcadeBoardBallyAS2518133          TagValue = "bally:as2518-133"
+	TagArcadeBoardBally6803               TagValue = "bally:6803"
+	TagArcadeBoardCapcomA0015405          TagValue = "capcom:a0015405"
+	TagArcadeBoardDataEastVersion1        TagValue = "dataeast:version1"
+	TagArcadeBoardDataEastVersion2        TagValue = "dataeast:version2"
+	TagArcadeBoardDataEastVersion3        TagValue = "dataeast:version3"
+	TagArcadeBoardDataEastVersion3B       TagValue = "dataeast:version3b"
+	TagArcadeBoardGamePlanMPU2            TagValue = "gameplan:mpu2"
+	TagArcadeBoardGottliebSystem1         TagValue = "gottlieb:system1"
+	TagArcadeBoardGottliebSystem80        TagValue = "gottlieb:system80"
+	TagArcadeBoardGottliebSystem80A       TagValue = "gottlieb:system80a"
+	TagArcadeBoardGottliebSystem80B       TagValue = "gottlieb:system80b"
+	TagArcadeBoardGottliebSystem3         TagValue = "gottlieb:system3"
+	TagArcadeBoardMultimorphicP3ROC       TagValue = "multimorphic:p3roc"
+	TagArcadeBoardPinheckSystem           TagValue = "pinheck:system"
+	TagArcadeBoardPlaymaticMPU4           TagValue = "playmatic:mpu4"
+	TagArcadeBoardPlaymaticMPU5           TagValue = "playmatic:mpu5"
+	TagArcadeBoardRecelSystem3            TagValue = "recel:system3"
+	TagArcadeBoardSegaWhitestar           TagValue = "sega:whitestar"
+	TagArcadeBoardSternSAM                TagValue = "stern:sam"
+	TagArcadeBoardSternSPIKE              TagValue = "stern:spike"
+	TagArcadeBoardSternSPIKE2             TagValue = "stern:spike2"
+	TagArcadeBoardSternWhitestar          TagValue = "stern:whitestar"
+	TagArcadeBoardSternElectronicsM100    TagValue = "sternelectronics:m100"
+	TagArcadeBoardSternElectronicsM200    TagValue = "sternelectronics:m200"
+	TagArcadeBoardWilliamsSystem3         TagValue = "williams:system3"
+	TagArcadeBoardWilliamsSystem4         TagValue = "williams:system4"
+	TagArcadeBoardWilliamsSystem6         TagValue = "williams:system6"
+	TagArcadeBoardWilliamsSystem6A        TagValue = "williams:system6a"
+	TagArcadeBoardWilliamsSystem7         TagValue = "williams:system7"
+	TagArcadeBoardWilliamsSystem8         TagValue = "williams:system8"
+	TagArcadeBoardWilliamsSystem9         TagValue = "williams:system9"
+	TagArcadeBoardWilliamsSystem11        TagValue = "williams:system11"
+	TagArcadeBoardWilliamsSystem11A       TagValue = "williams:system11a"
+	TagArcadeBoardWilliamsSystem11B       TagValue = "williams:system11b"
+	TagArcadeBoardWilliamsSystem11C       TagValue = "williams:system11c"
+	TagArcadeBoardWilliamsWPCAlpha        TagValue = "williams:wpcalphanumeric"
+	TagArcadeBoardWilliamsWPCDotMatrix    TagValue = "williams:wpcdotmatrix"
+	TagArcadeBoardWilliamsWPCFliptronics1 TagValue = "williams:wpcfliptronics1"
+	TagArcadeBoardWilliamsWPCFliptronics2 TagValue = "williams:wpcfliptronics2"
+	TagArcadeBoardWilliamsWPCDCS          TagValue = "williams:wpcdcs"
+	TagArcadeBoardWilliamsWPCS            TagValue = "williams:wpcs"
+	TagArcadeBoardWilliamsWPC95           TagValue = "williams:wpc95"
+	TagArcadeBoardZaccariaGen1            TagValue = "zaccaria:gen1"
+	TagArcadeBoardZaccariaGen2            TagValue = "zaccaria:gen2"
 
 	// Sun Electronics
 	TagArcadeBoardSunElectronicsArabian  TagValue = "sunelectronics:arabian"
@@ -2060,6 +2123,9 @@ const (
 	TagArtVector    TagValue = "vector"
 	TagArtDigitized TagValue = "digitized"
 	TagArtHanddrawn TagValue = "handdrawn"
+
+	// Artwork themes
+	TagArtPsychedelic TagValue = "psychedelic"
 )
 
 // Accessibility tag values
@@ -2204,6 +2270,8 @@ const (
 	TagPropertyRetroAchievementsCount  TagValue = "retroachievements-count"
 	TagPropertyRetroAchievementsPoints TagValue = "retroachievements-points"
 	TagPropertySteamGridDBID           TagValue = "steamgriddb-id" // SteamGridDB game ID
+	TagPropertyVPSID                   TagValue = "vps-id"         // Virtual Pinball Spreadsheet game ID
+	TagPropertyIPDBID                  TagValue = "ipdb-id"        // Internet Pinball Database machine ID
 	TagPropertyLaunchBoxID             TagValue = "launchbox-id"   // LaunchBox Games Database ID
 	TagPropertyTheGamesDBID            TagValue = "thegamesdb-id"  // TheGamesDB game ID
 	TagPropertyGiantBombID             TagValue = "giantbomb-id"   // Giant Bomb game ID
@@ -2380,3 +2448,13 @@ const (
 // TagAchievementsRetroAchievements marks a file RetroAchievements has an
 // achievement set for.
 const TagAchievementsRetroAchievements TagValue = "retroachievements"
+
+// Pinball machine types. A machine has one, apart from flipperless, which is
+// written beside it.
+const (
+	TagPinballElectromechanical TagValue = "electromechanical"
+	TagPinballSolidState        TagValue = "solidstate"
+	TagPinballMechanical        TagValue = "mechanical"
+	TagPinballDigitalOnly       TagValue = "digitalonly"
+	TagPinballFlipperless       TagValue = "flipperless"
+)

@@ -67,6 +67,8 @@ func TestIsScannerOwnedType(t *testing.T) {
 		{tagType: TagTypeAudioChannels, owned: false},
 		{tagType: TagTypeAudioLang, owned: false},
 		{tagType: TagTypeSubtitle, owned: false},
+		{tagType: TagTypePinball, owned: false},
+		{tagType: TagTypeDesigner, owned: false},
 		{tagType: ScraperType("igdb"), owned: false},
 		{tagType: ScraperRunType("igdb"), owned: false},
 		// An unknown type is scanner-owned by default: new scanner tag types

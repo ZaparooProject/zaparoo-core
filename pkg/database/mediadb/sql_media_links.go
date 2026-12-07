@@ -69,6 +69,8 @@ var linkedMediaCopiesProperty = map[tags.TagValue]bool{
 	tags.TagPropertyRetroAchievementsCount:    true,
 	tags.TagPropertyRetroAchievementsPoints:   true,
 	tags.TagPropertySteamGridDBID:             true,
+	tags.TagPropertyVPSID:                     true,
+	tags.TagPropertyIPDBID:                    true,
 	tags.TagPropertyLaunchBoxID:               true,
 	tags.TagPropertyTheGamesDBID:              true,
 	tags.TagPropertyGiantBombID:               true,

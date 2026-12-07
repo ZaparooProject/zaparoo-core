@@ -185,6 +185,8 @@ const (
 	TagTypeAudioLang     TagType = "audiolang"     // Language of a file's audio tracks, as lang values
 	TagTypeSubtitle      TagType = "subtitle"      // Subtitle language of a file, as lang values
 	TagTypeAchievements  TagType = "achievements"  // Achievement service with a set for the file
+	TagTypePinball       TagType = "pinball"       // Pinball machine type (electromechanical, solidstate)
+	TagTypeDesigner      TagType = "designer"      // Game designer, free text
 	TagTypeUser          TagType = "user"
 )
 
@@ -703,6 +705,24 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagArcadeBoardSNK6502, TagArcadeBoardSNK68000, TagArcadeBoardSNKAlpha68K, TagArcadeBoardSNKTripleZ80,
 		// Stern
 		TagArcadeBoardSternBerzerk,
+		// Pinball machine boards (MPUs)
+		TagArcadeBoardAtariPinballGen1, TagArcadeBoardAtariPinballGen2, TagArcadeBoardAtariPinballGen3,
+		TagArcadeBoardBallyAS251717, TagArcadeBoardBallyAS251735, TagArcadeBoardBallyAS2518133,
+		TagArcadeBoardBally6803, TagArcadeBoardCapcomA0015405, TagArcadeBoardDataEastVersion1,
+		TagArcadeBoardDataEastVersion2, TagArcadeBoardDataEastVersion3, TagArcadeBoardDataEastVersion3B,
+		TagArcadeBoardGamePlanMPU2, TagArcadeBoardGottliebSystem1, TagArcadeBoardGottliebSystem80,
+		TagArcadeBoardGottliebSystem80A, TagArcadeBoardGottliebSystem80B, TagArcadeBoardGottliebSystem3,
+		TagArcadeBoardMultimorphicP3ROC, TagArcadeBoardPinheckSystem, TagArcadeBoardPlaymaticMPU4,
+		TagArcadeBoardPlaymaticMPU5, TagArcadeBoardRecelSystem3, TagArcadeBoardSegaWhitestar,
+		TagArcadeBoardSternSAM, TagArcadeBoardSternSPIKE, TagArcadeBoardSternSPIKE2,
+		TagArcadeBoardSternWhitestar, TagArcadeBoardSternElectronicsM100, TagArcadeBoardSternElectronicsM200,
+		TagArcadeBoardWilliamsSystem3, TagArcadeBoardWilliamsSystem4, TagArcadeBoardWilliamsSystem6,
+		TagArcadeBoardWilliamsSystem6A, TagArcadeBoardWilliamsSystem7, TagArcadeBoardWilliamsSystem8,
+		TagArcadeBoardWilliamsSystem9, TagArcadeBoardWilliamsSystem11, TagArcadeBoardWilliamsSystem11A,
+		TagArcadeBoardWilliamsSystem11B, TagArcadeBoardWilliamsSystem11C, TagArcadeBoardWilliamsWPCAlpha,
+		TagArcadeBoardWilliamsWPCDotMatrix, TagArcadeBoardWilliamsWPCFliptronics1,
+		TagArcadeBoardWilliamsWPCFliptronics2, TagArcadeBoardWilliamsWPCDCS, TagArcadeBoardWilliamsWPCS,
+		TagArcadeBoardWilliamsWPC95, TagArcadeBoardZaccariaGen1, TagArcadeBoardZaccariaGen2,
 		// Sun Electronics
 		TagArcadeBoardSunElectronicsArabian, TagArcadeBoardSunElectronicsKangaroo,
 		// Taito
@@ -833,6 +853,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagBasedManganime, TagBasedMovie, TagBasedDisney, TagBasedDND, TagBasedJurassicpark,
 		TagBasedLooneytunes, TagBasedMarvel, TagBasedSimpsons, TagBasedSmurfs, TagBasedStarwars, TagBasedTMNT,
 		TagBasedCartoonnetwork, TagBasedHannabarbera, TagBasedNickelodeon,
+		TagBasedTV, TagBasedComics, TagBasedVideoGame, TagBasedToy, TagBasedCelebrity, TagBasedCartoon,
 		TagBasedBased,
 	},
 	TagTypeSearch: {
@@ -1339,6 +1360,7 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagArt2D, TagArt3D,
 		// Art styles
 		TagArtPixelart, TagArtCelshaded, TagArtVector, TagArtDigitized, TagArtHanddrawn,
+		TagArtPsychedelic,
 	},
 
 	TagTypeAccessibility: {
@@ -1384,6 +1406,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyRetroAchievementsCount,
 		TagPropertyRetroAchievementsPoints,
 		TagPropertySteamGridDBID,
+		TagPropertyVPSID,
+		TagPropertyIPDBID,
 		TagPropertyLaunchBoxID,
 		TagPropertyTheGamesDBID,
 		TagPropertyGiantBombID,
@@ -1438,6 +1462,15 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	TagTypeSubtitle:  langValues,
 
 	TagTypeAchievements: {TagAchievementsRetroAchievements},
+
+	TagTypePinball: {
+		TagPinballElectromechanical, TagPinballSolidState, TagPinballMechanical,
+		TagPinballDigitalOnly, TagPinballFlipperless,
+	},
+
+	TagTypeDesigner: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
 
 	// Types with a format rule and no list. Listed so seeding creates them.
 	TagTypeRating:       {},
