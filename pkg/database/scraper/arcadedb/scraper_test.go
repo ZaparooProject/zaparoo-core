@@ -22,9 +22,9 @@ package arcadedb
 import (
 	"bytes"
 	"context"
+	"fmt"
 	goimage "image"
 	"image/png"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -461,7 +461,7 @@ func TestScrapeUnreachableServerStopsRun(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	h.srv.url = closed.URL
-	var media []database.MediaWithFullPath
+	media := make([]database.MediaWithFullPath, 0, 10)
 	for i := range 10 {
 		media = append(media, row(int64(i+1), fmt.Sprintf("set%d.zip", i)))
 	}
