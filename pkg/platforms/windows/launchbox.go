@@ -557,6 +557,10 @@ func (s *LaunchBoxPipeServer) deliverStopResult(result launchBoxStopResultEvent)
 	}
 }
 
+// errLaunchBoxNotConnected is the device's state, not a bug: LaunchBox is
+// closed or its plugin has not connected yet.
+var errLaunchBoxNotConnected = fmt.Errorf("LaunchBox plugin not connected: %w", platforms.ErrLauncherUnavailable)
+
 // sendCommand writes a command to the plugin.
 //
 // Each write has a deadline. A plugin that stops reading, such as LaunchBox
@@ -572,7 +576,7 @@ func (s *LaunchBoxPipeServer) sendCommand(cmd pluginCommand) error {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
 	if s.writer == nil || s.conn == nil {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 	if err := s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
 		log.Debug().Err(err).Msg("failed to set LaunchBox pipe write deadline")
@@ -1117,7 +1121,7 @@ func (p *Platform) stopLaunchBoxGame(_ *config.Instance) error {
 	p.launchBoxPipeLock.Unlock()
 
 	if pipe == nil || !pipe.IsConnected() {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), launchBoxStopTimeout)
@@ -1266,7 +1270,7 @@ func (p *Platform) NewLaunchBoxLauncher() platforms.Launcher {
 			p.launchBoxPipeLock.Unlock()
 
 			if pipe == nil || !pipe.IsConnected() {
-				return nil, errors.New("LaunchBox plugin not connected")
+				return nil, errLaunchBoxNotConnected
 			}
 
 			if err := pipe.LaunchGame(id); err != nil {

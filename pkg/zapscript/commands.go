@@ -186,6 +186,8 @@ var expectedRunErrors = []error{
 	ErrCommandNotPermitted,
 	ErrLaunchNotAdmitted,
 	ErrExecuteNotAllowed,
+	ErrInputNotAllowed,
+	ErrInputBlocked,
 	ErrExecuteTimeout,
 	ErrExecuteExitStatus,
 	ErrHTTPNotAllowed,

@@ -33,6 +33,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -323,6 +324,9 @@ func TestLaunchBoxPipeServerRequestPlatformsNotConnected(t *testing.T) {
 	err := server.RequestPlatforms()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
+	// LaunchBox being closed is the device's state, not a Core fault, so it
+	// must not be logged at error level.
+	require.ErrorIs(t, err, platforms.ErrLauncherUnavailable)
 }
 
 func TestLaunchBoxPipeServerRequestGamesForPlatformSyncNotConnected(t *testing.T) {
