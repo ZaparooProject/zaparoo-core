@@ -409,7 +409,7 @@ func gameAndWatchCore() (*cores.Core, error) {
 			Mgl: &cores.MGLParams{
 				Delay:  1,
 				Method: "f",
-				Index:  1,
+				Index:  0,
 			},
 		},
 	}

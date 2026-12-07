@@ -715,6 +715,19 @@ func TestGameAndWatchCore_ResolvesOwnRBF(t *testing.T) {
 	assert.Equal(t, gameAndWatchRBFInfo.Path, rbfInfo.Path)
 }
 
+// agg23's core declares its cartridge as the unnumbered "FS0,gnw" entry. Main
+// drops an MGL whose index matches no entry, so the slot must be f/0.
+func TestGameAndWatchCore_SlotMatchesCoreMenu(t *testing.T) {
+	t.Parallel()
+
+	core, err := gameAndWatchCore()
+	require.NoError(t, err)
+	params, err := cores.PathToMGLDef(core, "Octopus.gnw")
+	require.NoError(t, err)
+	assert.Equal(t, "f", params.Method)
+	assert.Equal(t, 0, params.Index)
+}
+
 // agg23's core only has a .gnw slot, so other media is refused while the MGL
 // is built, before anything is written to the SD card or command interface.
 func TestLaunchAggGnw_RefusesNonGnwMedia(t *testing.T) {

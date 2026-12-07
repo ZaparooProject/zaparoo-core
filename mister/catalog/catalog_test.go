@@ -362,7 +362,7 @@ func TestAddedCoreSlots(t *testing.T) {
 		{"TI89", "os.89u", "f", 0},
 		{"Solarus", "quest.sol", "s", 0},
 		{"BennuGD", "game.dcb", "s", 0},
-		{"SBC7", "program.h7x", "f", 1},
+		{"SBC7", "program.h7x", "f", 0},
 		{"NDS", "game.nds", "f", 3},
 		{"CommanderX16", "card.img", "s", 0},
 		{"CommanderX16", "cart.crt", "s", 2},
@@ -418,5 +418,73 @@ func TestAquariusCartridgeHasNoSlot(t *testing.T) {
 	}
 	if _, err := catalog.PathToMGLDef(core, "cart.bin"); err == nil {
 		t.Fatal("both Aquarius file entries are unnumbered, so MGL can only reach the tape")
+	}
+}
+
+// TestMGLSlotsMatchCoreMenu pins MGL slots to the F/S entry each core declares
+// in its CONF_STR. Since Main_MiSTer 20261203 an MGL whose type and index
+// match no menu entry is dropped instead of loaded, so an off-by-one index
+// leaves the core at its menu. An unnumbered entry such as "F,NES" is index 0.
+func TestMGLSlotsMatchCoreMenu(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		core   string
+		file   string
+		method string
+		index  int
+	}{
+		{"NES", "game.nes", "f", 0},          // F,NES
+		{"NESMusic", "song.nsf", "f", 0},     // F,NES
+		{"FDS", "disk.fds", "f", 0},          // F,NES
+		{"SNES", "game.sfc", "f", 1},         // FS1,SFCSMCBINBS
+		{"SNESMusic", "song.spc", "f", 4},    // FS4,SPC
+		{"GBA", "game.gba", "f", 0},          // FS,GBA
+		{"GBA2P", "game.gba", "f", 0},        // FS,GBA
+		{"Sega32X", "game.32x", "f", 0},      // FS,32X
+		{"AtariLynx", "game.lnx", "f", 0},    // FS,LNXLYX
+		{"ChannelF", "game.bin", "f", 0},     // FS,ROMBIN
+		{"Apogee", "game.rka", "f", 0},       // F,RKARKRGAM
+		{"Arcadia", "game.bin", "f", 0},      // F,BIN
+		{"Astrocade", "game.bin", "f", 0},    // F,BIN
+		{"ColecoAdam", "game.col", "f", 0},   // F,COLBINROM
+		{"Galaksija", "tape.tap", "f", 0},    // F,TAP
+		{"GameNWatch", "game.bin", "f", 0},   // F,BIN
+		{"Interact", "tape.cin", "f", 0},     // F,CINK7
+		{"Jupiter", "tape.ace", "f", 0},      // F,ACE
+		{"Orao", "tape.tap", "f", 0},         // F,TAP
+		{"VC4000", "game.bin", "f", 0},       // F,BIN
+		{"UK101", "prog.txt", "f", 0},        // D0F,TXTBASLOD
+		{"Atari5200", "game.a52", "f", 1},    // F1,CARA52BINROM
+		{"AcornAtom", "disk.vhd", "s", 0},    // SC0,VHD
+		{"CDI", "disc.chd", "s", 0},          // S0,CUECHD
+		{"MultiComp", "disk.img", "s", 0},    // S,IMG
+		{"MSX", "card.vhd", "s", 0},          // h0SC0,VHD
+		{"MSX1", "game.rom", "f", 3},         // H1F3,ROM (FC2 is the FW pack)
+		{"Jaguar", "game.jag", "f", 1},       // FS1,JAGJ64ROMBIN
+		{"MacPlus", "floppy.dsk", "s", 2},    // S2,DSK Pri Floppy
+		{"VIC20", "disk.d64", "s", 1},        // S1,D64G64 #8
+		{"AmigaCD32", "disc.chd", "s", 4},    // Minimig maps index 4 to the CD32 drive
+		{"NeoGeoPocket", "game.ngp", "f", 4}, // jtframe FS4,ngpngc
+		{"NeoGeoPocketColor", "game.ngc", "f", 4},
+	}
+
+	for i := range tests {
+		tt := tests[i]
+		t.Run(tt.core+"/"+tt.file, func(t *testing.T) {
+			t.Parallel()
+
+			core, err := catalog.Get(tt.core)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params, err := catalog.PathToMGLDef(core, tt.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if params.Method != tt.method || params.Index != tt.index {
+				t.Fatalf("want %s/%d, got %s/%d", tt.method, tt.index, params.Method, params.Index)
+			}
+		})
 	}
 }

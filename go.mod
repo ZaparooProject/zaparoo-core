@@ -13,7 +13,7 @@ require (
 	github.com/ZaparooProject/go-pn532 v0.29.0
 	github.com/ZaparooProject/go-slugs v0.1.1
 	github.com/ZaparooProject/go-zapscript v0.28.1
-	github.com/ZaparooProject/zaparoo-core/mister v0.1.1
+	github.com/ZaparooProject/zaparoo-core/mister v0.1.2
 	github.com/adrg/xdg v0.5.3
 	github.com/andygrunwald/vdf v1.1.0
 	github.com/bendahl/uinput v1.7.0

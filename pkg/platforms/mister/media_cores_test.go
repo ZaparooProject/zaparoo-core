@@ -157,7 +157,7 @@ func TestDVDAndNGPCMediaDefinitions(t *testing.T) {
 	}{
 		{nil, "FPGA DVD", "DVDPlayer", ".iso", "_Other/DVD", "DVD", "s", 0},
 		{&hybridDVDCore, "Hybrid DVD", "DVDPlayer", ".iso", "DVD_Player", "DVD-Player", "f", 0},
-		{nil, "Jotego NGPC", "NeoGeoPocketColor", ".ngc", "_Arcade/JTNGPC", "JTNGPC", "f", 1},
+		{nil, "Jotego NGPC", "NeoGeoPocketColor", ".ngc", "_Arcade/JTNGPC", "JTNGPC", "f", 4},
 		{&kitrinxNGPCCore, "Kitrinx NGC", "NeoGeoPocketColor", ".ngc", "_Console/NGPC", "NGPC", "f", 1},
 		{&kitrinxNGPCCore, "Kitrinx NPC", "NeoGeoPocketColor", ".npc", "_Console/NGPC", "NGPC", "f", 1},
 		{&kitrinxNGPCCore, "Kitrinx mono", "NeoGeoPocketColor", ".ngp", "_Console/NGPC", "NGPC", "f", 1},
