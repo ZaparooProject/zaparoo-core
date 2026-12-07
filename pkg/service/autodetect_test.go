@@ -1148,3 +1148,127 @@ func TestAutoDetector_DetectReaders_PathlessReaderOpenedOnce(t *testing.T) {
 	close(st.Notifications)
 	<-done
 }
+
+// emptyDetectPlatform returns a platform whose one auto-detect driver never
+// finds anything, and a counter of how often it was asked.
+func emptyDetectPlatform(t *testing.T, cfg *config.Instance) (*mocks.MockPlatform, func() int) {
+	t.Helper()
+	reader := mocks.NewMockReader()
+	reader.On("Metadata").Return(readers.DriverMetadata{
+		ID:                "simpleserial",
+		DefaultEnabled:    true,
+		DefaultAutoDetect: true,
+	})
+	reader.On("IDs").Return([]string{"simpleserial"}).Maybe()
+	reader.On("Detect", mock.Anything).Return("")
+	reader.On("Close").Return(nil)
+	pl := mocks.NewMockPlatform()
+	pl.On("SupportedReaders", cfg).Return([]readers.Reader{reader})
+	return pl, func() int {
+		calls := 0
+		for _, call := range reader.Calls {
+			if call.Method == "Detect" {
+				calls++
+			}
+		}
+		return calls
+	}
+}
+
+// tickDetect runs the reader manager's connect step once a second for the
+// given number of seconds, as its ticker does.
+func tickDetect(
+	t *testing.T,
+	clock *clockwork.FakeClock,
+	pl *mocks.MockPlatform,
+	cfg *config.Instance,
+	st *state.State,
+	ad *AutoDetector,
+	seconds int,
+) {
+	t.Helper()
+	iq := make(chan readers.Scan, 10)
+	for range seconds {
+		clock.Advance(time.Second)
+		require.NoError(t, connectReaders(pl, cfg, st, iq, ad, nil))
+	}
+}
+
+func TestAutoDetector_BacksOffWhenNothingIsFound(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+
+	// Passes at 1, 2, 4, 8, then every 5 seconds: 1+2+4 then 5s steps.
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, 1, detectCalls(), "the first pass runs straight away")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, 2, detectCalls(), "the second pass runs a second later")
+	tickDetect(t, clock, pl, cfg, st, ad, 2)
+	assert.Equal(t, 3, detectCalls(), "the wait doubles to two seconds")
+	tickDetect(t, clock, pl, cfg, st, ad, 4)
+	assert.Equal(t, 4, detectCalls(), "then four")
+	tickDetect(t, clock, pl, cfg, st, ad, 60)
+	assert.Equal(t, 16, detectCalls(), "then every five seconds, never longer")
+}
+
+func TestAutoDetector_WakeResetsBackoff(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+
+	tickDetect(t, clock, pl, cfg, st, ad, 30)
+	before := detectCalls()
+	ad.Wake()
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+1, detectCalls(), "a woken detector runs on the next tick")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+2, detectCalls(), "and starts its backoff again from one second")
+}
+
+func TestAutoDetector_HotplugTokenChangeRunsPassAtOnce(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+	token := "a"
+	ad.hotplug = func() string { return token }
+
+	tickDetect(t, clock, pl, cfg, st, ad, 30)
+	before := detectCalls()
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	require.Equal(t, before, detectCalls(), "backed off, so the next tick skips detection")
+
+	token = "b"
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+1, detectCalls(), "a changed token runs detection on the next tick")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+2, detectCalls(), "and resets the backoff")
+}
+
+func TestAutoDetector_ConnectKeepsMinimumInterval(t *testing.T) {
+	t.Parallel()
+
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+	for range 5 {
+		ad.recordPass(false)
+	}
+	ad.recordPass(true)
+	clock.Advance(time.Second)
+	assert.True(t, ad.Due(), "after a pass that connected a reader the next runs a second later")
+}
