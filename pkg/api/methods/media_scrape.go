@@ -145,12 +145,17 @@ func (s *scrapingStatus) setLatest(status *models.ScrapingStatusResponse) {
 }
 
 func (s *scrapingStatus) getLatest() models.ScrapingStatusResponse {
+	status, _ := s.getLatestAndRunning()
+	return status
+}
+
+func (s *scrapingStatus) getLatestAndRunning() (models.ScrapingStatusResponse, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	status := s.latest
 	status.Force = s.force
 	status.SkipImages = s.running && s.skipImages
-	return status
+	return status, s.running
 }
 
 func (s *scrapingStatus) setCancelFunc(cancelFunc context.CancelFunc) {
@@ -777,6 +782,16 @@ func startMediaScrapeOperation(
 	if startErr != nil && len(operation.Pending) == 0 && !resume {
 		return nil, startErr
 	}
+	if !resume {
+		// Refuse before announcing a run, so a request that cannot start does
+		// not replace the reported status. persistStart checks again under the
+		// write lease.
+		if _, _, pending, err := storedScrapeJob(env.Database.MediaDB); err != nil {
+			return nil, err
+		} else if pending {
+			return nil, errScrapeJobsPending()
+		}
+	}
 
 	lease, err := startScraping(env.Database.MediaDB, params.ScraperID, params.Force, params.SkipImages)
 	if err != nil {
@@ -1127,13 +1142,18 @@ func checkpointScrapingWAL(mediaDB database.MediaDBI, scraperID string) (corrupt
 //
 //nolint:gocritic // API handler signature; large env param cannot be passed by pointer
 func HandleMediaScrapeStatus(env requests.RequestEnv) (any, error) {
-	status := scrapingStatusInstance.getLatest()
+	status, running := scrapingStatusInstance.getLatestAndRunning()
+	if !running && !status.Scraping {
+		// Jobs queued by indexing, or left for resume, are reported ahead of
+		// the last finished run: a new scrape is refused until they run.
+		if persisted, ok := persistedScrapingStatus(env); ok {
+			status = persisted
+		}
+	}
 	if status.State == "" {
 		status.State = scrapeStateIdle
 		if status.Scraping {
 			status.State = scrapeStateRunning
-		} else if persisted, ok := persistedScrapingStatus(env); ok {
-			status = persisted
 		}
 	}
 	if status.Scraping && env.ScrapePauser != nil {

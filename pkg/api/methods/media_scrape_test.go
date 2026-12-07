@@ -3072,3 +3072,75 @@ func TestScrapeStartFailureLevel(t *testing.T) {
 		fmt.Errorf("romm: %w: %w", platforms.ErrScannerSourceUnreachable, errors.New("not configured"))))
 	assert.Equal(t, zerolog.ErrorLevel, scrapeStartFailureLevel(errors.New("romm: media database is required")))
 }
+
+// RC 2.25.0: after an earlier scrape finished, indexing queued more scrape
+// jobs, but media.scrape.status kept reporting the finished run with
+// scraping:false. A client waiting for scraping:false then had its own
+// media.scrape refused because jobs were pending.
+func TestHandleMediaScrapeStatus_ReportsQueuedJobsAfterEarlierRun(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	scrapingStatusInstance.setLatest(&models.ScrapingStatusResponse{
+		ScraperID: "earlier-scraper", State: scrapeStateCompleted, Done: true,
+	})
+	t.Cleanup(ClearScrapingStatus)
+
+	operation := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "queued-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingStatus").Return(mediadb.IndexingStatusPending, nil).Maybe()
+	mockDB.On("GetScrapingOperation").Return(operation, true, nil).Maybe()
+	mockDB.On("GetScrapedMediaCount", assertmock.Anything, assertmock.Anything).Return(3, nil).Maybe()
+	env := makeScrapeEnv(t, map[string]platforms.Scraper{}, mockDB, nil)
+
+	result, err := HandleMediaScrapeStatus(env)
+	require.NoError(t, err)
+	status, ok := result.(models.ScrapingStatusResponse)
+	require.True(t, ok)
+	assert.Equal(t, "queued-scraper", status.ScraperID)
+	assert.Equal(t, scrapeStateRunning, status.State)
+	assert.True(t, status.Scraping)
+	assert.False(t, status.Done)
+}
+
+// RC 2.25.0: a media.scrape refused because indexing had queued jobs still
+// announced itself as running and then failed, so status showed a failed run
+// for a scraper that never started.
+func TestHandleMediaScrape_RefusedForQueuedJobsLeavesStatusAlone(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	previous := models.ScrapingStatusResponse{
+		ScraperID: "earlier-scraper", State: scrapeStateCompleted, Done: true,
+	}
+	scrapingStatusInstance.setLatest(&previous)
+	t.Cleanup(ClearScrapingStatus)
+
+	queued := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "queued-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingOperation").Return(queued, true, nil)
+	env, ns := makeScrapeEnvWithNotifications(t,
+		map[string]platforms.Scraper{"test-scraper": emptyPlatformScraper("test-scraper", "Test Scraper")},
+		mockDB,
+		models.MediaScrapeParams{ScraperID: "test-scraper"},
+	)
+
+	_, err := HandleMediaScrape(env)
+	require.Error(t, err)
+	assert.Equal(t, models.ErrorCategoryBusy, models.ErrorCategoryOf(err))
+	assert.Contains(t, err.Error(), "scraping jobs are pending")
+	assert.False(t, IsScrapingRunning())
+	assert.Equal(t, database.MediaWriteOperationNone, mockDB.ActiveMediaWriteOperation())
+	assert.Equal(t, previous.State, scrapingStatusInstance.getLatest().State)
+	assert.Equal(t, previous.ScraperID, scrapingStatusInstance.getLatest().ScraperID)
+	for len(ns) > 0 {
+		n := <-ns
+		assert.NotEqual(t, models.NotificationMediaScraping, n.Method,
+			"a refused scrape must not publish a scraping status")
+	}
+	mockDB.AssertNotCalled(t, "SetScrapingOperation", assertmock.Anything)
+}
