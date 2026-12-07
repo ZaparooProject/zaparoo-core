@@ -180,6 +180,28 @@ func TestClientPacesRequests(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
+func TestClientPacesRedirects(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/here" {
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		http.Redirect(w, r, "/here", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	clock := clockwork.NewFakeClock()
+	c := newClient(nil, clock, time.Second)
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.readAll(t.Context(), srv.URL+"/there", "test", 64)
+		done <- err
+	}()
+	require.NoError(t, clock.BlockUntilContext(t.Context(), 1), "the redirect waits for the gap")
+	clock.Advance(time.Second)
+	require.NoError(t, <-done)
+}
+
 func TestClientCancelWhileWaiting(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

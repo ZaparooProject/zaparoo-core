@@ -284,7 +284,7 @@ func (h *harness) deps() *deps {
 	}
 }
 
-func (h *harness) start(t *testing.T, db *fakeDB, opts scraper.ScrapeOptions) <-chan scraper.ScrapeUpdate {
+func (h *harness) start(t *testing.T, db database.MediaDBI, opts scraper.ScrapeOptions) <-chan scraper.ScrapeUpdate {
 	t.Helper()
 	updates := make(chan scraper.ScrapeUpdate, 256)
 	require.NoError(t, newScraper(h.deps()).Scrape(t.Context(), h.cfg, nil, h.fs,
@@ -302,7 +302,7 @@ func drain(t *testing.T, updates <-chan scraper.ScrapeUpdate) (last scraper.Scra
 	return last, all
 }
 
-func (h *harness) scrape(t *testing.T, db *fakeDB, opts scraper.ScrapeOptions) scraper.ScrapeUpdate {
+func (h *harness) scrape(t *testing.T, db database.MediaDBI, opts scraper.ScrapeOptions) scraper.ScrapeUpdate {
 	t.Helper()
 	last, _ := drain(t, h.start(t, db, opts))
 	return last
@@ -318,10 +318,10 @@ func propMap(props []database.MediaProperty) map[string]string {
 
 func pt(v tags.TagValue) string { return tags.PropertyTypeTag(v) }
 
-// art is the images:// path the scraper stores for a picture.
+// art is the images:// path the scraper stores for the server file name.
 func (h *harness) art(gameID, kind, name string) string {
-	return config.ImagePath(ImageDir + "/" + systemdefs.SystemPinball + "/" + gameID + "/" + kind + "-" + name + "-" +
-		strconv.Itoa(h.cfg.ScraperMaxImageSize()) + ".png")
+	return config.ImagePath(ImageDir + "/" + systemdefs.SystemPinball + "/" + gameID + "/" + kind + "-" +
+		strings.Replace(name, ".", "-", 1) + "-" + strconv.Itoa(h.cfg.ScraperMaxImageSize()) + ".png")
 }
 
 func hasTag(list []database.TagInfo, t tags.TagType, v tags.TagValue) bool {
@@ -348,8 +348,9 @@ func TestScrapeMatchesByFileName(t *testing.T) {
 	props := propMap(w.MediaProps)
 	assert.Equal(t, "afm1", props[vpsIDProperty])
 	assert.Equal(t, "3781", props[ipdbIDProperty])
-	assert.Equal(t, h.art("afm1", config.ScraperMediaMarquee, "afm_b2s_1"), props[pt(tags.TagPropertyImageMarquee)])
-	assert.Equal(t, h.art("afm1", config.ScraperMediaScreenshot, "afm_vpx_new"),
+	assert.Equal(t, h.art("afm1", config.ScraperMediaMarquee, "afm_b2s_1.webp"),
+		props[pt(tags.TagPropertyImageMarquee)])
+	assert.Equal(t, h.art("afm1", config.ScraperMediaScreenshot, "afm_vpx_new.webp"),
 		props[pt(tags.TagPropertyImageScreenshot)], "the newest playfield of the row's own format")
 	assert.Equal(t, ScraperID, w.TagSource)
 	assert.Equal(t, idProps, w.DropMediaProps)
@@ -360,7 +361,7 @@ func TestScrapeMatchesByFileName(t *testing.T) {
 	assert.True(t, hasTag(w.TitleTags, tags.TagTypePinball, tags.TagPinballSolidState))
 	assert.True(t, hasTag(w.TitleTags, tags.TagTypeArcadeBoard, tags.TagArcadeBoardWilliamsWPC95))
 
-	got, err := afero.ReadFile(h.fs, mediaDir+"/"+systemdefs.SystemPinball+"/afm1/marquee-afm_b2s_1-"+
+	got, err := afero.ReadFile(h.fs, mediaDir+"/"+systemdefs.SystemPinball+"/afm1/marquee-afm_b2s_1-webp-"+
 		strconv.Itoa(h.cfg.ScraperMaxImageSize())+".png")
 	require.NoError(t, err)
 	assert.NotEmpty(t, got)
@@ -432,7 +433,9 @@ func TestScrapeFillMissingKeepsArt(t *testing.T) {
 	db.add(2, "/pinball/Nothing.vpx", "Nothing")
 	last := h.scrape(t, db, scraper.ScrapeOptions{FillMissing: true})
 	require.NoError(t, last.FatalErr)
-	for id, w := range db.byMedia() {
+	writes := db.byMedia()
+	require.Len(t, writes, 2, "the match and the miss are both written")
+	for id, w := range writes {
 		assert.True(t, w.FillMissing, id)
 		assert.Empty(t, w.DropOwnArt, id)
 		assert.Empty(t, w.DropOwnArtTypes, id)
@@ -485,6 +488,23 @@ func TestScrapeImageGoneDropsItsKind(t *testing.T) {
 	assert.Contains(t, props, pt(tags.TagPropertyImageScreenshot))
 	assert.ElementsMatch(t, allArtTypes(), w.DropOwnArtTypes, "the missing marquee withdraws the old one")
 	assert.NotEmpty(t, w.Sentinel.Tag)
+}
+
+func TestScrapeUnusableImageNameKeepsItsKind(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, strings.Replace(afmJSON, "afm_b2s_1.webp", "afm_b2s_1.gif", 1))
+	db := &fakeDB{}
+	db.add(1, "/pinball/Attack from Mars (Bally 1995).vpx", "Attack from Mars")
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	props := propMap(w.MediaProps)
+	assert.NotContains(t, props, pt(tags.TagPropertyImageMarquee))
+	assert.Contains(t, props, pt(tags.TagPropertyImageScreenshot))
+	assert.Equal(t, []string{pt(tags.TagPropertyImageScreenshot)}, w.DropOwnArtTypes,
+		"a skipped name is not taken as the marquee being gone")
+	assert.Empty(t, h.srv.calls(imgPath+"/afm_b2s_1.gif"))
 }
 
 func TestScrapeImageServerErrorLeavesRowOpen(t *testing.T) {
@@ -563,7 +583,9 @@ func TestScrapeRunTagMarksRows(t *testing.T) {
 	db.add(2, "/pinball/Nothing.vpx", "Nothing")
 	require.NoError(t, h.scrape(t, db, scraper.ScrapeOptions{RunID: "run-1"}).FatalErr)
 	want := scraper.RunTagInfo(ScraperID, "run-1")
-	for id, w := range db.byMedia() {
+	writes := db.byMedia()
+	require.Len(t, writes, 2, "the match and the miss are both written")
+	for id, w := range writes {
 		assert.Contains(t, w.MediaTags, want, id)
 	}
 }

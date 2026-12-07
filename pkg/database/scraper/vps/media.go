@@ -74,7 +74,8 @@ var tableFormats = map[string]string{".vpx": "VPX", ".vpt": "VP9", ".fpt": "FP"}
 type image struct {
 	kind     string
 	property tags.TagValue
-	url      string
+	// url is empty when the database names a file that cannot be fetched.
+	url string
 	// name is the file's name on the server, which names the stored copy.
 	name string
 }
@@ -143,9 +144,10 @@ func (r *run) choose(g *game, rowPath string) []image {
 		if raw == "" {
 			continue
 		}
-		if u, name, ok := r.imageURL(raw); ok {
-			out = append(out, image{kind: spec.kind, property: spec.property, url: u, name: name})
-		}
+		// A name that cannot be fetched is still listed, without an address,
+		// so the kind's earlier art is not taken as gone.
+		u, name, _ := r.imageURL(raw)
+		out = append(out, image{kind: spec.kind, property: spec.property, url: u, name: name})
 	}
 	return out
 }
@@ -185,6 +187,10 @@ func (r *run) downloadMedia(ctx context.Context, systemID string, g *game, image
 	relDir := systemID + "/" + g.id
 	for i := range images {
 		img := &images[i]
+		if img.url == "" {
+			log.Debug().Str("game", g.id).Str("kind", img.kind).Msg("vps: image name not usable")
+			continue
+		}
 		rel, err := r.storeImage(ctx, relDir, img)
 		if errors.Is(err, ErrNotFound) {
 			log.Debug().Str("game", g.id).Str("kind", img.kind).Msg("vps: image gone from the server")
@@ -219,7 +225,9 @@ func (r *run) downloadMedia(ctx context.Context, systemID string, g *game, image
 // the server's file name and the size asked for, so a new image or a
 // changed max_image_size downloads again.
 func (r *run) storeImage(ctx context.Context, relDir string, img *image) (string, error) {
-	stem := img.kind + "-" + strings.TrimSuffix(img.name, path.Ext(img.name)) + "-" + strconv.Itoa(r.maxImageSize)
+	// The server's extension stays in the name, so a.png and a.jpg are
+	// stored apart.
+	stem := img.kind + "-" + strings.Replace(img.name, ".", "-", 1) + "-" + strconv.Itoa(r.maxImageSize)
 	if !r.opts.Force {
 		if rel, ok := r.store.Cached(relDir, stem, mediastore.Image); ok {
 			return rel, nil

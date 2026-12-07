@@ -120,8 +120,14 @@ func TestIPDBID(t *testing.T) {
 		"https://www.ipdb.org/machine.cgi?id=12a":         "",
 		"https://www.ipdb.org/search.pl?id=12":            "",
 		"https://user:pass@www.ipdb.org/machine.cgi?id=1": "",
-		"":   "",
-		"::": "",
+		"https://IPDB.org/machine.cgi?id=9":               "9",
+		"https://example.org/machine.cgi?id=4032":         "",
+		"https://ipdb.org.example/machine.cgi?id=1":       "",
+		"ftp://www.ipdb.org/machine.cgi?id=1":             "",
+		"/machine.cgi?id=1":                               "",
+		"//www.ipdb.org/machine.cgi?id=1":                 "",
+		"":                                                "",
+		"::":                                              "",
 	} {
 		assert.Equal(t, want, ipdbID(in), in)
 	}

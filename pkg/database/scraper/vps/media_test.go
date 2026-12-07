@@ -89,6 +89,14 @@ func TestChoose(t *testing.T) {
 	bare := gameOf(t, mmJSON)
 	assert.Empty(t, names("/t/mm.vpx", bare))
 
+	gif := *afm
+	gif.imgURL = upstream + "afm.gif"
+	for _, img := range r.choose(&gif, "/t/afm.vpx") {
+		if img.kind == config.ScraperMediaMarquee {
+			assert.Empty(t, img.url, "an unusable name is listed without an address")
+		}
+	}
+
 	r = mediaRun(config.ScraperMediaScreenshot)
 	assert.Equal(t, map[string]string{config.ScraperMediaScreenshot: "afm_vpx_new.webp"}, names("/t/afm.vpx", afm))
 }

@@ -200,7 +200,11 @@ func TestParseGames(t *testing.T) {
 	assert.Equal(t, 1991, games[1].Year)
 	assert.Equal(t, "Williams System 11", games[1].MPU)
 
-	for _, bad := range []string{``, `{}`, `"x"`, `[1,`, `[{"id":`, `[{} {}]`} {
+	games, err = parseGames(strings.NewReader("[{\"id\":\"a\"}]\n \t"))
+	require.NoError(t, err, "trailing white space is allowed")
+	require.Len(t, games, 1)
+
+	for _, bad := range []string{``, `{}`, `"x"`, `[1,`, `[{"id":`, `[{} {}]`, `[] garbage`, `[][]`, `[]{}`} {
 		_, err = parseGames(strings.NewReader(bad))
 		require.Error(t, err, bad)
 	}

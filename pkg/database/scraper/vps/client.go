@@ -93,6 +93,7 @@ func newClient(hc *http.Client, clock clockwork.Clock, gap time.Duration) *clien
 	}
 	// A copy, so the caller's client keeps its own redirect policy.
 	own := *hc
+	c := &client{hc: &own, clock: clock, gap: gap}
 	own.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
 			return errors.New("too many redirects")
@@ -103,9 +104,10 @@ func newClient(hc *http.Client, clock clockwork.Clock, gap time.Duration) *clien
 		if !strings.EqualFold(req.URL.Host, first.Host) || (first.Scheme == "https" && req.URL.Scheme != "https") {
 			return errors.New("redirect off the configured server refused")
 		}
-		return nil
+		// A followed redirect is another request, so it keeps the gap too.
+		return c.pace(req.Context())
 	}
-	return &client{hc: &own, clock: clock, gap: gap}
+	return c
 }
 
 // pace waits until the gap since the last request was sent has passed. The

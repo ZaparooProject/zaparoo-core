@@ -1149,7 +1149,7 @@ A row matches, in order:
 2. the name, manufacturer and year in the file name, or in a virtual path's name such as a PinUP Popper game's, written the way virtual pinball tables are named, such as `Attack from Mars (Bally 1995) VPW 2.0.vpx`;
 3. the title's name with the row's year tag and one of its developer tags.
 
-Names match by slug, manufacturers by their normalized company name, and the year exactly. A key two games share matches neither, and a title alone never matches, because many tables share a name. A row that does not match is marked done, and withdraws the IDs and VPS art an earlier match stored; only a forced run looks at it again.
+Names match by slug, manufacturers by their normalized company name, and the year exactly. A key two games share matches neither, and a title alone never matches, because many tables share a name. A row that does not match is marked done, and withdraws the IDs and VPS art an earlier match stored; only a forced run looks at it again. A fill-missing run looks at every row, marked or not, and keeps what an earlier match stored when a row no longer matches.
 
 ### Field Mapping
 
@@ -1179,7 +1179,7 @@ The write carries everything VPS knows about a game, so the tags it stores are c
 | `marquee` | The game's backglass image, else the newest backglass file's | `image-marquee` |
 | `screenshot` | The newest playfield image of the row's table format (`.vpx`, `.fpt` and so on), else of any format | `image-screenshot` |
 
-VPS has no cover art and lists wheel images without addresses, so no other kind is fetched. Only the file name is taken from the database: an image is always fetched from the configured images server, and a name that is not a plain `webp`, `png` or `jpg` file name is skipped. Images are capped at 32 MB, must be PNG, JPEG or WebP, and are scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `vps/<system ID>/<game ID>/<kind>-<file name>-<size>.<ext>`, recorded as `images://vps/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image the server no longer has withdraws the earlier art of its kind; an image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
+VPS has no cover art and lists wheel images without addresses, so no other kind is fetched. Only the file name is taken from the database: an image is always fetched from the configured images server, and a name that is not a plain `webp`, `png` or `jpg` file name is skipped. Images are capped at 32 MB, must be PNG, JPEG or WebP, and are scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `vps/<system ID>/<game ID>/<kind>-<file name>-<size>.<ext>`, with the server file name's dot a dash, recorded as `images://vps/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image the server no longer has withdraws the earlier art of its kind, while a file name that is skipped keeps it; an image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 

@@ -279,5 +279,10 @@ func parseGames(r io.Reader) ([]rawGame, error) {
 	if delim, ok := tok.(json.Delim); !ok || delim != ']' {
 		return nil, errors.New("vps: database is not a list of games")
 	}
+	// Anything after the list means the file is not the database, so a
+	// stored copy is kept rather than replaced.
+	if _, err = dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("vps: database has data after the list of games")
+	}
 	return games, nil
 }

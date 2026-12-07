@@ -221,11 +221,15 @@ func (s *tagSet) add(t tags.TagType, v tags.TagValue, label string) {
 	s.list = append(s.list, database.TagInfo{Type: string(t), Tag: string(v), Label: label})
 }
 
+// ipdbHosts are the hosts an IPDB machine link is read from.
+var ipdbHosts = map[string]bool{"ipdb.org": true, "www.ipdb.org": true}
+
 // ipdbID reads the machine number from an IPDB link, such as
 // "https://www.ipdb.org/machine.cgi?id=4032".
 func ipdbID(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || path.Base(u.Path) != "machine.cgi" {
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") ||
+		!ipdbHosts[strings.ToLower(u.Hostname())] || path.Base(u.Path) != "machine.cgi" {
 		return ""
 	}
 	id := u.Query().Get("id")
