@@ -344,8 +344,15 @@ func (r *run) scrapeSystem(
 			break
 		}
 		c.processed++
-		if fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace) || r.serverDown(res.err) {
+		// A row that got no reply is still one of the failed rows, even when
+		// it is the one that shows the server is down.
+		reportRow := res.err != nil
+		switch {
+		case fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace):
 			// Store this row with what it got, then stop the run.
+			stopErr = res.err
+			reportRow = false
+		case r.serverDown(res.err):
 			stopErr = res.err
 		}
 		if res.write != nil {
@@ -364,15 +371,16 @@ func (r *run) scrapeSystem(
 		} else {
 			c.skipped++
 		}
-		if res.err != nil && stopErr == nil {
+		if reportRow {
 			log.Debug().Err(res.err).Str("path", row.Path).Msg("arcadedb: row not finished")
 			progress(&scraper.RowError{Path: row.Path, Err: res.err})
-			continue
 		}
 		if stopErr != nil {
 			break
 		}
-		progress(nil)
+		if !reportRow {
+			progress(nil)
+		}
 	}
 	// Work that finished is kept even when the run was cancelled.
 	if err := batch.Flush(context.WithoutCancel(ctx)); err != nil {

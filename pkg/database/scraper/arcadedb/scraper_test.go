@@ -22,6 +22,7 @@ package arcadedb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	goimage "image"
 	"image/png"
@@ -468,11 +469,19 @@ func TestScrapeUnreachableServerStopsRun(t *testing.T) {
 	db := &fakeDB{media: media}
 
 	var last scraper.ScrapeUpdate
+	var failedRows []string
 	for u := range h.start(t, db, scraper.ScrapeOptions{}) {
 		last = u
+		var rowErr *scraper.RowError
+		if errors.As(u.Err, &rowErr) {
+			failedRows = append(failedRows, rowErr.Path)
+		}
 	}
 	require.ErrorIs(t, last.FatalErr, ErrUnreachable)
 	assert.Equal(t, maxUnreachableRows, last.Processed)
+	// Every row that got no reply is reported, including the one that
+	// stopped the run.
+	assert.Len(t, failedRows, maxUnreachableRows)
 	assert.NotContains(t, last.FatalErr.Error(), closed.URL)
 	assert.Empty(t, db.byMedia(), "nothing is marked done")
 }
