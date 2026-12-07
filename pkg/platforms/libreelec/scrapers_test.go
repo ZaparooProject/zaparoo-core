@@ -25,6 +25,7 @@ func TestScrapers_RegisterGamelistAndMediaFolder(t *testing.T) {
 	require.Contains(t, scrapers, "launchbox")
 	require.Contains(t, scrapers, "retroachievements")
 	require.Contains(t, scrapers, "steamgriddb")
+	require.Contains(t, scrapers, "vps")
 	require.Contains(t, scrapers, "kodi")
 	assert.NotNil(t, scrapers["kodi"].Scrape)
 	require.Contains(t, scrapers, "jellyfin")

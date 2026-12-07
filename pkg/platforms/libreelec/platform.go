@@ -48,6 +48,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -309,6 +310,7 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	launchBox := launchbox.NewPlatformScraper(nil)
 	retroAchievements := retroachievements.NewPlatformScraper(nil)
 	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
@@ -317,6 +319,7 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		launchBox.ID:         launchBox,
 		retroAchievements.ID: retroAchievements,
 		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
 		rommServer.ID:        rommServer,
 		kodiServer.ID:        kodiServer,
 		jellyfinServer.ID:    jellyfinServer,

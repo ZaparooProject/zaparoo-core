@@ -337,6 +337,7 @@ func TestAppScraperIncludesProfileLaunchers(t *testing.T) {
 	require.Contains(t, p.Scrapers(nil), "launchbox")
 	require.Contains(t, p.Scrapers(nil), "retroachievements")
 	require.Contains(t, p.Scrapers(nil), "steamgriddb")
+	require.Contains(t, p.Scrapers(nil), "vps")
 }
 
 // Both installed-apps systems are covered, so a non-game app still gets its

@@ -17,6 +17,7 @@ Current scraper implementations:
 - `launchbox` fetches game facts and artwork from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com): release year, developer, publisher, genre, players, release type, ESRB rating, community rating, description, Steam and Wikipedia links, and box, screenshot, logo, fanart, disc, banner, flyer, marquee, cabinet and poster images. It downloads the whole database as one archive and matches rows by exact title on the system's LaunchBox platform; arcade rows also match by MAME set name. It talks to a public server, so it runs only when asked and is registered on every platform. See [LaunchBox Behavior](#launchbox-behavior).
 - `retroachievements` fetches game facts and artwork from [RetroAchievements](https://retroachievements.org) with the user's own web API key: whether the file has an achievement set, with the set's achievement count and points, publisher, developer, genre, release year, and box, title screen and gameplay images. It matches files by the hash RetroAchievements emulators compute, else by exact title on the system. It talks to a public server and needs a saved login, so it runs only when asked and is registered on every platform. See [RetroAchievements Behavior](#retroachievements-behavior).
 - `steamgriddb` fetches game artwork from [SteamGridDB](https://www.steamgriddb.com) with the user's own API key: posters, banners, hero backgrounds and logos. It matches rows by Steam app ID, then by a stored SteamGridDB ID, then by exact title on the system. It talks to a public server and needs a saved key, so it runs only when asked and is registered on every platform. See [SteamGridDB Behavior](#steamgriddb-behavior).
+- `vps` fetches table facts and art from the [Virtual Pinball Spreadsheet](https://virtualpinballspreadsheet.github.io) for `Pinball` media: year, manufacturer, players, machine type, board, designers and themes, VPS and IPDB IDs, and backglass and playfield images. It downloads the whole database as one file and matches rows by a stored VPS ID, then by the name, manufacturer and year in the file name, then by title, year and developer. It talks to a public server, so it runs only when asked and is registered on every platform. See [VPS Behavior](#vps-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
@@ -46,6 +47,7 @@ Current scraper implementations:
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
 | `pkg/database/scraper/launchbox/` | LaunchBox Games Database archive download and streaming reader, title and set-name matching, field mapping and image downloader |
 | `pkg/database/scraper/retroachievements/` | RetroAchievements Web API client, stored game lists, rcheevos-compatible file and disc hashing, hash and title matching, field mapping and image downloader |
+| `pkg/database/scraper/vps/` | Virtual Pinball Spreadsheet database download and stored copy, ID, file name and title matching, field and theme mapping, image choice and downloader |
 | `pkg/database/scraper/steamgriddb/` | SteamGridDB API client, Steam ID, SteamGridDB ID and title matching, image choice and downloader |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
@@ -208,7 +210,7 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 |---|---|---|
 | Closed list | every type not listed below, including `genre`, `region`, `lang`, `arcadeboard`, `players`, `input`, `search` | one of the type's values in `CanonicalTagDefinitions` |
 | Strict format | `year`, `builddate`, `rating`, `criticrating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
-| Free text | `developer`, `publisher`, `credit`; `director`, `writer`, `cast`, `artist`, `albumartist`, `album`, `musicstyle` | a company name in the form `NormalizeCompanyName` produces, or for the others a name in the form `NormalizePersonName` produces: lower-case words joined by single dashes, accents folded. `NormalizePersonName` keeps a leading article, so `The Who` is `the-who` |
+| Free text | `developer`, `publisher`, `credit`; `designer`, `director`, `writer`, `cast`, `artist`, `albumartist`, `album`, `musicstyle` | a company name in the form `NormalizeCompanyName` produces, or for the others a name in the form `NormalizePersonName` produces: lower-case words joined by single dashes, accents folded. `NormalizePersonName` keeps a leading article, so `The Who` is `the-who` |
 
 Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
 
@@ -218,7 +220,7 @@ Names are the only free text because they are the only values that cannot be lis
 
 What this means for a scraper:
 
-- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`, `hasheous-id`, `igdb-id`, `retroachievements-id`, `steamgriddb-id`, `launchbox-id`, `thegamesdb-id`, `giantbomb-id`, `mobygames-id`, `steam-id`, `gog-id`, `epic-id`), a Wikipedia article is `property:wikipedia` holding its URL, and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
+- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`, `hasheous-id`, `igdb-id`, `retroachievements-id`, `steamgriddb-id`, `vps-id`, `ipdb-id`, `launchbox-id`, `thegamesdb-id`, `giantbomb-id`, `mobygames-id`, `steam-id`, `gog-id`, `epic-id`), a Wikipedia article is `property:wikipedia` holding its URL, and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
 - **Map or drop.** A scraper maps its source's wording onto an existing canonical value, through a table in its package or a shared lookup (`tags.LookupRegionWord`, `LookupLanguageWord`, `LookupArcadeBoard`, `LookupFranchise`). A source value with no mapping is dropped, never stored as it was written. Genres follow the GameDataBase taxonomy (`shmup:v`, `action:platformer`, `parlor:pinball`), series are `search:franchise:<name>`, and boards are `arcadeboard:<vendor>:<board>`.
 - **Say what was dropped.** Record each dropped value with `scraper.UnmappedValues.Note` and call `LogSummary` once at the end of a run. The summary is logged at info with counts and examples per tag type, so the mapping tables can be grown from what real sources contain.
 - **No labels on shared values.** A closed or format value is one row shared by every title that carries it, so it has no per-source display name. Only free-text tags keep the source's spelling as a label (`t-and-e-soft` labelled `T&E Soft`).
@@ -1126,6 +1128,58 @@ A file's own ID wins over its title's. An ID the server does not know falls thro
 Image lists are asked for static images with no adult, humor or epilepsy flag, and the reply is checked again: a flagged image, one that is not PNG, JPEG or WebP, a grid in another size, or an address off the images server is skipped. The highest score wins, the lowest image ID on a tie. Grids in other sizes (460×215, 342×482, 512×512, 1024×1024) and icons are not fetched.
 
 Images are capped at 32 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `steamgriddb/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://steamgriddb/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. A file that is not a static PNG, JPEG or WebP image, whatever the list said, is skipped and the earlier image of that kind kept. An image the server no longer has is skipped; any other failed download keeps the row pending with the images that did arrive. Downloads stop when the image folder would drop below 500 MB free.
+
+## VPS Behavior
+
+`vps` is a manual, downloading scraper backed by the [Virtual Pinball Spreadsheet](https://virtualpinballspreadsheet.github.io) database. It supports fill-missing and metadata-only runs and covers the `Pinball` system.
+
+`[scraper.vps] base_url` points the database download at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`. A redirect off the configured server is refused rather than followed, and a login in either address never appears in a stored value, an error or a log.
+
+### Database File
+
+The whole database is one JSON file, `db/vpsdb.json` under the base URL, with a change stamp in `lastUpdated.json`. It is kept as `vps/vpsdb.json` in Core's data folder with the stamp beside it, and read once per run, when the first row needs it. Each run reads the server's stamp; an unchanged stamp keeps the stored copy, and a forced run downloads it again. A download is capped at 128 MB, must leave that much plus 500 MB free, and is written beside the stored copy and parsed before it replaces it, so a broken download never replaces a good copy. When the server cannot be reached or the download fails, a stored copy is used as it is; with none, the run fails. A stored copy that cannot be read is downloaded again.
+
+Requests go one at a time, a fifth of a second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth ends the run. A server error or maintenance reply fails that request only.
+
+### Matching
+
+A row matches, in order:
+
+1. a stored `vps-id` property, the file's own before its title's, naming a game in the database;
+2. the name, manufacturer and year in the file name, or in a virtual path's name such as a PinUP Popper game's, written the way virtual pinball tables are named, such as `Attack from Mars (Bally 1995) VPW 2.0.vpx`;
+3. the title's name with the row's year tag and one of its developer tags.
+
+Names match by slug, manufacturers by their normalized company name, and the year exactly. A key two games share matches neither, and a title alone never matches, because many tables share a name. A row that does not match is marked done, and withdraws the IDs and VPS art an earlier match stored; only a forced run looks at it again. A fill-missing run looks at every row, marked or not, and keeps what an earlier match stored when a row no longer matches.
+
+### Field Mapping
+
+| VPS field | Destination | Notes |
+|---|---|---|
+| `id` | `MediaProperties: vps-id` | |
+| `ipdbUrl` | `MediaProperties: ipdb-id` | The machine number of an `ipdb.org` link; any other link stores nothing |
+| `year` | `MediaTitleTags: year` | |
+| `players` | `MediaTitleTags: players` | Counts with no canonical value are reported as unmapped |
+| `manufacturer` | `MediaTitleTags: developer` | `Original`, a table made for virtual pinball, writes `MediaTags: release:homebrew` instead |
+| (every table) | `MediaTitleTags: genre` | `parlor:pinball` and `parlor` |
+| `type` | `MediaTitleTags: pinball` | `EM` electromechanical, `SS` solid state, `PM` mechanical, `DG` digital only |
+| `MPU` | `MediaTitleTags: arcadeboard` | Board names map onto `arcadeboard` values; `Intel Celeron`, a PC, has none |
+| `designers` | `MediaTitleTags: designer` | Normalized person names, the raw name kept as the label |
+| `theme` | `MediaTitleTags: theme`, `based`, `art`, `pinball`, `genre`, `search`, `designer` | See below |
+
+Themes the vocabulary names map onto `theme` with their parent. A few stand for several themes (`Las Vegas` is `theme` Las Vegas and Gambling). Source themes map onto `based` (`Movie`, `TV Show`, `Video Game`, `Comics`, `Licensed Theme`), psychedelic art onto `art:psychedelic`, `Flipperless` and `Bagatelle` onto `pinball:flipperless`, test and tutorial tables onto a not-a-game genre, and themes that name a table's designer onto `designer`. `Pinball`, which is every table, is dropped, as is any theme with no mapping.
+
+The write carries everything VPS knows about a game, so the tags it stores are claimed for `vps` and earlier ones it no longer reports are withdrawn.
+
+### Media
+
+`[scraper.vps] media`, else `[scraper] media`, lists what is downloaded; the default is `marquee` and `screenshot`.
+
+| Kind | VPS image | Property |
+|---|---|---|
+| `marquee` | The game's backglass image, else the newest backglass file's | `image-marquee` |
+| `screenshot` | The newest playfield image of the row's table format (`.vpx`, `.fpt` and so on), else of any format | `image-screenshot` |
+
+VPS has no cover art and lists wheel images without addresses, so no other kind is fetched. Only the file name is taken from the database: an image is always fetched from the configured images server, and a name that is not a plain `webp`, `png` or `jpg` file name is skipped. Images are capped at 32 MB, must be PNG, JPEG or WebP, and are scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `vps/<system ID>/<game ID>/<kind>-<file name>-<size>.<ext>`, with the server file name's dot a dash, recorded as `images://vps/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image the server no longer has withdraws the earlier art of its kind, while a file name that is skipped keeps it; an image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 

@@ -43,6 +43,7 @@ type Scraper struct {
 	LaunchBox          ScraperLaunchBox          `toml:"launchbox,omitempty"`
 	RetroAchievements  ScraperRetroAchievements  `toml:"retroachievements,omitempty"`
 	SteamGridDB        ScraperSteamGridDB        `toml:"steamgriddb,omitempty"`
+	VPS                ScraperVPS                `toml:"vps,omitempty"`
 	// MaxImageSize caps the longest side, in pixels, of a downloaded image.
 	// 0 means DefaultScraperMaxImageSize.
 	MaxImageSize int `toml:"max_image_size,omitempty"`
@@ -100,6 +101,17 @@ type ScraperSteamGridDB struct {
 	// Media overrides [scraper] media for this scraper when set.
 	Media *[]string `toml:"media,omitempty"`
 	// BaseURL replaces the API address, such as a test server.
+	BaseURL string `toml:"base_url,omitempty"`
+	// ImagesURL replaces the image server address.
+	ImagesURL string `toml:"images_url,omitempty"`
+}
+
+// ScraperVPS is [scraper.vps].
+type ScraperVPS struct {
+	// Media overrides [scraper] media for this scraper when set.
+	Media *[]string `toml:"media,omitempty"`
+	// BaseURL replaces the address the database files are read from, such as
+	// a mirror.
 	BaseURL string `toml:"base_url,omitempty"`
 	// ImagesURL replaces the image server address.
 	ImagesURL string `toml:"images_url,omitempty"`
@@ -434,6 +446,52 @@ func (c *Instance) SetScraperSteamGridDBImagesURL(imagesURL string) {
 	c.vals.Scraper.SteamGridDB.ImagesURL = imagesURL
 }
 
+// DefaultVPSBaseURL is where the Virtual Pinball Spreadsheet database files
+// are published.
+const DefaultVPSBaseURL = "https://raw.githubusercontent.com/VirtualPinballSpreadsheet/vps-db/main"
+
+// DefaultVPSImagesURL is the public server Virtual Pinball Spreadsheet images
+// come from.
+const DefaultVPSImagesURL = "https://virtualpinballspreadsheet.github.io/vps-db/img"
+
+// ScraperVPSBaseURL is [scraper.vps] base_url, or the public copy when unset
+// or invalid.
+func (c *Instance) ScraperVPSBaseURL() string {
+	if c == nil {
+		return DefaultVPSBaseURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.VPS.BaseURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultVPSBaseURL, "scraper.vps")
+}
+
+// SetScraperVPSBaseURL sets base_url; "" restores the default.
+func (c *Instance) SetScraperVPSBaseURL(baseURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.VPS.BaseURL = baseURL
+}
+
+// ScraperVPSImagesURL is [scraper.vps] images_url, or the public image server
+// when unset or invalid.
+func (c *Instance) ScraperVPSImagesURL() string {
+	if c == nil {
+		return DefaultVPSImagesURL
+	}
+	c.mu.RLock()
+	raw := c.vals.Scraper.VPS.ImagesURL
+	c.mu.RUnlock()
+	return scraperBaseURL(raw, DefaultVPSImagesURL, "scraper.vps")
+}
+
+// SetScraperVPSImagesURL sets images_url; "" restores the default.
+func (c *Instance) SetScraperVPSImagesURL(imagesURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Scraper.VPS.ImagesURL = imagesURL
+}
+
 // Media kinds a downloading scraper can fetch.
 const (
 	ScraperMediaBoxart     = "boxart"
@@ -488,6 +546,10 @@ var DefaultScraperMediaSteamGridDB = []string{
 	ScraperMediaPoster, ScraperMediaBanner, ScraperMediaFanart, ScraperMediaWheel,
 }
 
+// DefaultScraperMediaVPS is what the VPS scraper fetches when no media list
+// is set: every kind it has.
+var DefaultScraperMediaVPS = []string{ScraperMediaMarquee, ScraperMediaScreenshot}
+
 // scraperDefaultMedia is the default for a scraper whose sources differ
 // from games enough to want its own.
 func scraperDefaultMedia(scraperID string) []string {
@@ -496,6 +558,8 @@ func scraperDefaultMedia(scraperID string) []string {
 		return DefaultScraperMediaKodi
 	case "steamgriddb":
 		return DefaultScraperMediaSteamGridDB
+	case "vps":
+		return DefaultScraperMediaVPS
 	}
 	return DefaultScraperMedia
 }
@@ -556,6 +620,8 @@ func (c *Instance) scraperMediaOverride(scraperID string) *[]string {
 		return c.vals.Scraper.RetroAchievements.Media
 	case "steamgriddb":
 		return c.vals.Scraper.SteamGridDB.Media
+	case "vps":
+		return c.vals.Scraper.VPS.Media
 	case "kodi":
 		return c.vals.Scraper.Kodi.Media
 	case "jellyfin":
@@ -680,6 +746,18 @@ func (c *Instance) SetScraperSteamGridDBMedia(kinds []string) {
 	}
 	v := slices.Clone(kinds)
 	c.vals.Scraper.SteamGridDB.Media = &v
+}
+
+// SetScraperVPSMedia sets [scraper.vps] media; nil removes the override.
+func (c *Instance) SetScraperVPSMedia(kinds []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kinds == nil {
+		c.vals.Scraper.VPS.Media = nil
+		return
+	}
+	v := slices.Clone(kinds)
+	c.vals.Scraper.VPS.Media = &v
 }
 
 // SetScraperKodiMedia sets [scraper.kodi] media; nil removes the override.

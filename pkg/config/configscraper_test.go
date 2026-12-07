@@ -704,3 +704,70 @@ func TestScraperSteamGridDBSettingsSurviveSave(t *testing.T) {
 	assert.Equal(t, DefaultScraperMediaSteamGridDB, reloaded.ScraperMedia("steamgriddb"))
 	assert.Equal(t, DefaultScraperMediaSteamGridDB, (*Instance)(nil).ScraperMedia("steamgriddb"))
 }
+
+func TestScraperVPSURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{name: "unset", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080/vps-db", wantImages: "http://127.0.0.1:8081/img",
+			toml: "[scraper.vps]\nbase_url = \"http://127.0.0.1:8080/vps-db/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/img/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL,
+			toml: "[scraper.vps]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL,
+			toml: "[scraper.vps]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperVPSBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperVPSImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultVPSBaseURL, (*Instance)(nil).ScraperVPSBaseURL())
+	assert.Equal(t, DefaultVPSImagesURL, (*Instance)(nil).ScraperVPSImagesURL())
+}
+
+func TestScraperVPSSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultScraperMediaVPS, cfg.ScraperMedia("vps"))
+	cfg.SetScraperVPSBaseURL("http://127.0.0.1:9007")
+	cfg.SetScraperVPSImagesURL("http://127.0.0.1:9008")
+	cfg.SetScraperVPSMedia([]string{"marquee"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9007", reloaded.ScraperVPSBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9008", reloaded.ScraperVPSImagesURL())
+	assert.Equal(t, []string{"marquee"}, reloaded.ScraperMedia("vps"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperVPSBaseURL("")
+	reloaded.SetScraperVPSImagesURL("")
+	reloaded.SetScraperVPSMedia(nil)
+	assert.Equal(t, DefaultVPSBaseURL, reloaded.ScraperVPSBaseURL())
+	assert.Equal(t, DefaultVPSImagesURL, reloaded.ScraperVPSImagesURL())
+	assert.Equal(t, DefaultScraperMediaVPS, reloaded.ScraperMedia("vps"))
+	assert.Equal(t, DefaultScraperMediaVPS, (*Instance)(nil).ScraperMedia("vps"))
+}

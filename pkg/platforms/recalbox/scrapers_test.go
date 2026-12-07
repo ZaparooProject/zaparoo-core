@@ -25,6 +25,7 @@ func TestScrapers_RegisterGamelistAndMediaFolder(t *testing.T) {
 	require.Contains(t, scrapers, "launchbox")
 	require.Contains(t, scrapers, "retroachievements")
 	require.Contains(t, scrapers, "steamgriddb")
+	require.Contains(t, scrapers, "vps")
 	assert.NotNil(t, scrapers["gamelist.xml"].Scrape)
 	assert.NotNil(t, scrapers["media-folder"].Scrape)
 	assert.NotNil(t, scrapers["libretro-thumbnails"].Scrape)
