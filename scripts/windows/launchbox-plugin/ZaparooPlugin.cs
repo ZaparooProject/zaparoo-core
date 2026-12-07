@@ -668,35 +668,35 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
                 }
             }
 
+            bool connected = false;
             try
             {
+                NamedPipeClientStream client;
                 // Clean up and create new pipe client
                 lock (_pipeLock)
                 {
                     CleanupPipeResources();
-                    _pipeClient = new NamedPipeClientStream(
+                    client = new NamedPipeClientStream(
                         ".",
                         PipeName,
                         PipeDirection.InOut,
                         PipeOptions.Asynchronous
                     );
+                    _pipeClient = client;
                 }
 
                 // Connect with timeout (blocking call, but inside Task.Run)
-                _pipeClient.Connect(5000);
+                client.Connect(5000);
 
                 lock (_pipeLock)
                 {
-                    if (!_pipeClient.IsConnected)
-                    {
-                        continue;
-                    }
-
                     // Use UTF8Encoding(false) to disable BOM - Go's JSON parser doesn't expect it
                     var utf8NoBom = new UTF8Encoding(false);
-                    _pipeWriter = new StreamWriter(_pipeClient, utf8NoBom) { AutoFlush = true };
-                    _pipeReader = new StreamReader(_pipeClient, utf8NoBom);
+                    _pipeWriter = new StreamWriter(client, utf8NoBom) { AutoFlush = true };
+                    _pipeReader = new StreamReader(client, utf8NoBom);
                 }
+
+                connected = true;
 
                 // Reset backoff after successful connection
                 attempt = 0;
@@ -711,15 +711,28 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
                 });
 
                 // Read commands until pipe breaks or cancelled
-                await ReadCommandsAsync(cancellationToken);
+                string reason = await ReadCommandsAsync(cancellationToken);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    Log($"Disconnected from Zaparoo: {reason}");
+                }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Connection failed, will retry
+                if (connected)
+                {
+                    Log($"Disconnected from Zaparoo: {ex.Message}");
+                }
+                else if (attempt == 0)
+                {
+                    // Only the first failure in a row: Core may simply not be
+                    // running, and the backoff keeps retrying quietly.
+                    Log($"Could not connect to Zaparoo, retrying: {ex.Message}");
+                }
             }
 
             // Clean up after connection loss
@@ -762,15 +775,31 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
 
     private void CleanupPipeResources()
     {
-        // Must be called with _pipeLock held
-        _pipeWriter?.Dispose();
+        // Must be called with _pipeLock held. Disposing must never throw:
+        // once a read has seen the pipe broken, StreamWriter.Dispose flushes
+        // into it and throws "Pipe is broken", and an exception escaping
+        // here used to end the reconnect loop for good.
+        DisposeQuietly(_pipeWriter);
         _pipeWriter = null;
 
-        _pipeReader?.Dispose();
+        DisposeQuietly(_pipeReader);
         _pipeReader = null;
 
-        _pipeClient?.Dispose();
+        DisposeQuietly(_pipeClient);
         _pipeClient = null;
+    }
+
+    private static void DisposeQuietly(IDisposable? resource)
+    {
+        try
+        {
+            resource?.Dispose();
+        }
+        catch (Exception)
+        {
+            // The pipe is already gone; there is nothing left to release,
+            // and the reconnect loop must not die over it.
+        }
     }
 
     private void SendEvent<T>(T eventData) where T : class
@@ -791,7 +820,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Zaparoo plugin: Failed to send event: {ex.Message}");
+                Log($"Failed to send event to Zaparoo: {ex.Message}");
                 // Pipe broken, mark for reconnection
                 needsReconnect = true;
                 CleanupPipeResources();
@@ -805,7 +834,8 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
         }
     }
 
-    private async Task ReadCommandsAsync(CancellationToken cancellationToken)
+    // Returns why reading stopped, for the disconnect log line.
+    private async Task<string> ReadCommandsAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -819,7 +849,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
 
                 if (reader == null)
                 {
-                    break;
+                    return "connection reset after a failed write";
                 }
 
                 // ReadLineAsync doesn't support CancellationToken on .NET Framework
@@ -832,23 +862,24 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
                     var completedTask = await Task.WhenAny(readTask, tcs.Task);
                     if (completedTask != readTask)
                     {
-                        // Cancellation occurred
-                        break;
+                        return "cancelled";
                     }
                 }
 
                 string? line = await readTask;
                 if (line == null)
                 {
-                    break; // Pipe closed
+                    return "pipe closed by Zaparoo";
                 }
 
                 HandleCommand(line);
             }
+
+            return "cancelled";
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Ignore errors, connection will be retried
+            return ex.Message;
         }
     }
 
