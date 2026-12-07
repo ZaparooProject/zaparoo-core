@@ -27,6 +27,8 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -454,21 +456,27 @@ func TestScrapeMatchLadder(t *testing.T) {
 		gameJSON(16, "DOOM", unixYear(2016)) + `]`
 	// 9: nothing found.
 	db.add(9, "/roms/pc/Unknown Thing.zip", "Unknown Thing")
-	for _, id := range []int{10, 11, 12, 13, 14, 16} {
+	// 10: a BIOS dump is not searched for, though a game has its name.
+	db.add(10, "/roms/pc/[BIOS] Atari Lynx (USA, Europe).lnx", "Atari Lynx")
+	db.tags[10] = []database.TagInfo{{Type: string(tags.TagTypeDump), Tag: string(tags.TagDumpBIOS)}}
+	h.srv.searches["Atari Lynx"] = `[` + gameJSON(17, "Atari Lynx", unixYear(1989)) + `]`
+	for _, id := range []int{10, 11, 12, 13, 14, 16, 17} {
 		fullArt(h, id)
 	}
 
 	last := h.scrape(t, db, scraper.ScrapeOptions{})
 	require.NoError(t, last.FatalErr)
-	assert.Equal(t, 9, last.Processed)
+	assert.Equal(t, 10, last.Processed)
 	assert.Equal(t, 7, last.Matched)
-	assert.Equal(t, 2, last.Skipped)
+	assert.Equal(t, 3, last.Skipped)
 
 	writes := db.byMedia()
 	requireNoKey(t, h, writes)
 	wheels := map[int64]string{}
 	for id, w := range writes {
 		assert.Equal(t, scraper.SentinelTagInfo(ScraperID), w.Sentinel, "row %d is marked done", id)
+		assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt,
+			"row %d withdraws its earlier art, matched or not", id)
 		assert.Empty(t, w.TitleProps, "only images are written")
 		wheels[id] = propMap(w.MediaProps)[pt(tags.TagPropertyImageWheel)]
 	}
@@ -478,6 +486,8 @@ func TestScrapeMatchLadder(t *testing.T) {
 	}
 	assert.Empty(t, wheels[8], "a shared title without a year is skipped")
 	assert.Empty(t, wheels[9])
+	assert.Empty(t, wheels[10], "a BIOS dump gets no game's images")
+	assert.Empty(t, h.srv.calls(apiPath+"/search/autocomplete/Atari"), "a BIOS dump sends no search")
 
 	assert.Len(t, h.srv.calls(apiPath+"/games/steam/620"), 1, "a game is looked up once per run")
 	assert.Len(t, h.srv.calls(apiPath+"/search/autocomplete/Doom"), 1, "a search is sent once per run")
@@ -677,6 +687,27 @@ func TestScrapeBrokenImageKeepsOthers(t *testing.T) {
 	assert.Contains(t, props, pt(tags.TagPropertyImageBanner))
 	assert.Contains(t, props, pt(tags.TagPropertyImageWheel))
 	assert.Empty(t, w.Sentinel, "a row missing a download is fetched again next run")
+	assert.Empty(t, w.DropOwnArt, "a row missing a download keeps its earlier art")
+}
+
+func TestScrapeMissRemovesEarlierArtFiles(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	db := &fakeDB{props: map[int64][]database.MediaProperty{}}
+	db.add(1, "/roms/pc/Unknown Thing.zip", "Unknown Thing")
+	old := filepath.Join(mediaDir, systemdefs.SystemPC, "5", "wheel-1-1280.png")
+	require.NoError(t, afero.WriteFile(h.fs, old, []byte("old wheel"), 0o600))
+	db.props[1] = []database.MediaProperty{
+		prop(tags.TagPropertyImageWheel, config.ImagePath(ImageDir+"/"+systemdefs.SystemPC+"/5/wheel-1-1280.png")),
+	}
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{Force: true})
+	require.NoError(t, last.FatalErr)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt)
+	_, err := h.fs.Stat(old)
+	require.ErrorIs(t, err, os.ErrNotExist, "the dropped art's file is cleaned up")
 }
 
 func TestScrapeNeedsKey(t *testing.T) {
@@ -783,4 +814,22 @@ func TestSteamAppID(t *testing.T) {
 	assert.Zero(t, steamAppID("kodi-movie://620/Name"))
 	assert.Zero(t, parseID("123456789012345678901"))
 	assert.Equal(t, int64(42), parseID(" 42 "))
+}
+
+func TestReadTags(t *testing.T) {
+	t.Parallel()
+	year := func(y string) database.TagInfo { return database.TagInfo{Type: string(tags.TagTypeYear), Tag: y} }
+	bios := database.TagInfo{Type: string(tags.TagTypeDump), Tag: string(tags.TagDumpBIOS)}
+
+	y, b := readTags([]database.TagInfo{year("1991"), year("1991"), year("junk"), year("-4")})
+	assert.Equal(t, 1991, y)
+	assert.False(t, b)
+
+	y, b = readTags([]database.TagInfo{year("1991"), year("1992"), year("1991"), bios})
+	assert.Zero(t, y, "two years pick neither")
+	assert.True(t, b)
+
+	y, b = readTags([]database.TagInfo{{Type: string(tags.TagTypeDump), Tag: "verified"}})
+	assert.Zero(t, y)
+	assert.False(t, b)
 }

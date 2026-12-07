@@ -1241,9 +1241,17 @@ type ScrapeWrite struct {
 	// DropMediaProps names property type tags this write withdraws from the
 	// media row when it does not carry them in MediaProps, so a source that
 	// stops reporting a value removes the one it wrote before. A FillMissing
-	// write keeps them. Art properties cannot be dropped this way.
+	// write keeps them. Art properties cannot be dropped this way; see
+	// DropOwnArt.
 	DropMediaProps []string
-	VersionKeys    []VersionKey
+	// DropOwnArt is the images:// folder of the writing source, such as
+	// "images://steamgriddb/". The media row's art properties stored under
+	// it, of types the write does not carry in MediaProps, are dropped, so a
+	// source withdraws art it no longer finds while art from other sources
+	// and the user stays. Set it only on a write that carries all the art
+	// the source has for the row. FillMissing and SkipImages writes keep it.
+	DropOwnArt  string
+	VersionKeys []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,

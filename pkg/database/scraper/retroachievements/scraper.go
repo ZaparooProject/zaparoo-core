@@ -578,12 +578,13 @@ func (r *run) scrapeRow(
 	h := r.hashRow(ctx, row.Path, props, con)
 	entry, supported := r.match(row, &h)
 	if entry == nil {
-		// A row that matched before withdraws what that match stored. A
-		// FillMissing write withdraws nothing.
+		// A row that matched before withdraws what that match stored, art
+		// included. A FillMissing write withdraws nothing.
 		write := &database.ScrapeWrite{
 			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages,
 			TagSource: ScraperID, DropMediaProps: matchProps,
 		}
+		r.dropOwnArt(write, props)
 		h.addTo(write)
 		r.markDone(write)
 		return result{write: write}
@@ -616,6 +617,12 @@ func (r *run) scrapeRow(
 		media := r.downloadMedia(ctx, systemID, int64(entry.ID), game)
 		write.MediaProps = append(write.MediaProps, media.props...)
 		out.err = media.err
+		if out.err == nil {
+			// The write carries all the game's art, so art of kinds the
+			// game no longer has, or of the game the row matched before,
+			// goes.
+			r.dropOwnArt(write, props)
+		}
 	}
 	// A row that lost some media keeps what it got but is not marked done,
 	// so the next run fetches the rest.
@@ -624,6 +631,17 @@ func (r *run) scrapeRow(
 	}
 	out.write = write
 	return out
+}
+
+// dropOwnArt has write withdraw the row's earlier RetroAchievements art it
+// does not carry, and the files of that art cleaned up after the run saves
+// it.
+func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty) {
+	if write.FillMissing || write.SkipImages {
+		return
+	}
+	write.DropOwnArt = r.store.Folder()
+	r.store.Dropping(stored)
 }
 
 func (r *run) markDone(write *database.ScrapeWrite) {

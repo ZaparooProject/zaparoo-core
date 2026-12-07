@@ -198,6 +198,8 @@ Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags writte
 
 A forced run (`force: true`) re-scrapes every row, so it clears a source's stale tags from every row that still gets a complete match. A row the forced run misses or fails on gets no write, so it keeps its tags. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
 
+Art has no writer rows; its stored path says who wrote it. A scraper that keeps its files under its own `images://<folder>/` can set `ScrapeWrite.DropOwnArt` to that folder (`mediastore.Store.Folder`). The write then deletes the media row's image, video and manual properties under that folder whose type it does not carry (`dropScrapeOwnArt` in `mediadb/sql_scraper.go`), so art from other sources and art the user set stays. MediaDB refuses anything but a single top-level `images://` folder. Fill-missing and skip-images writes drop nothing. `steamgriddb` and `retroachievements` set it on a miss and on a match whose wanted files all arrived; a row with a failed download keeps its earlier art. They pass the row's stored properties to `mediastore.Store.Dropping`, so the run's `CleanDirs` also sweeps the folders the dropped files were in and removes the ones no property names any more.
+
 ### Tag rules
 
 Tags are meant to be as stable as practical: a filter written today must mean the same thing next year, on every device, whichever source the metadata came from. So a scraper does not decide what tags exist. Every tag type has a rule in `pkg/database/tags/rules.go` (`TagRules`), and every type is exactly one of three kinds:
@@ -1060,7 +1062,7 @@ A file matched by title has the game's achievement set only when Core has no has
 
 Some files have no hash here and match by title only: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii, 3DS, PlayStation 3, DOS, Zeebo, FM Towns CDs, `.arduboy` archives, NDS, GameCube and disc images inside zips, CHD images on a filesystem that is not the host's own, cue sheets whose first track is audio, and `.m3u` playlists.
 
-A row with no match is marked done and keeps its hash; a forced run tries again. A row whose game details could not be read keeps its hash and stays pending.
+A row with no match is marked done and keeps its hash; a forced run tries again, and a row that matched before loses the RetroAchievements art that match stored. A row whose game details could not be read keeps its hash and stays pending.
 
 ### Field Mapping
 
@@ -1106,9 +1108,9 @@ Requests go one at a time, half a second apart. A rate-limited reply is retried 
 
 1. A Steam launcher row's app ID (`steam://<app ID>/<name>`), else a `property:steam-id` another source stored on the file or its title, looked up with `/games/steam/<app ID>`.
 2. A `property:steamgriddb-id` stored on the file or its title, looked up with `/games/id/<ID>`.
-3. The exact title, searched with `/search/autocomplete/<title>` and compared slugged the way the indexer slugs filenames. When several results share the title, the row's `year` tag must pick exactly one; otherwise the row is a miss.
+3. The exact title, searched with `/search/autocomplete/<title>` and compared slugged the way the indexer slugs filenames. When several results share the title, the row's `year` tag must pick exactly one; otherwise the row is a miss. A BIOS dump (`dump:bios`) is never searched for, since SteamGridDB lists consoles under their own names.
 
-A file's own ID wins over its title's. An ID the server does not know falls through to the next step. A row with no match is marked done; a forced run tries again. A row whose lookups or image lists failed stays pending, and the run goes on with the next row.
+A file's own ID wins over its title's. An ID the server does not know falls through to the next step. A row with no match is marked done; a forced run tries again, and a row that matched before loses the SteamGridDB art that match stored. A complete match also drops SteamGridDB art of kinds the game no longer has. A row whose lookups or image lists failed stays pending, and the run goes on with the next row.
 
 ### Media
 

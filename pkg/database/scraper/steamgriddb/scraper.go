@@ -477,20 +477,31 @@ rows:
 	return c, stopErr
 }
 
-// knownIDs are the IDs other sources stored for a row.
+// knownIDs are what other sources stored for a row: the IDs it can be
+// looked up by, and the tags its title search needs.
 type knownIDs struct {
+	// stored is the file's properties, so a write that drops its art can
+	// have the dropped files cleaned up.
+	stored      []database.MediaProperty
 	steam       int64
 	steamGridDB int64
+	// year is the row's year tag, 0 when there is none or more than one.
+	year int
+	// bios marks a BIOS dump, which is never matched by title.
+	bios bool
 }
 
 // chunkIDs reads the Steam app IDs and SteamGridDB IDs stored for a chunk of
-// rows, on the file or on its title. A file's own ID wins over its title's.
+// rows, on the file or on its title, and the rows' tags. A file's own ID
+// wins over its title's.
 func (r *run) chunkIDs(ctx context.Context, chunk []pendingRow) (map[int64]knownIDs, error) {
 	mediaIDs := make([]int64, len(chunk))
 	titleIDs := make([]int64, 0, len(chunk))
+	refs := make([]database.MediaRef, len(chunk))
 	for i := range chunk {
 		mediaIDs[i] = chunk[i].DBID
 		titleIDs = append(titleIDs, chunk[i].MediaTitleDBID)
+		refs[i] = database.MediaRef{MediaDBID: chunk[i].DBID, MediaTitleDBID: chunk[i].MediaTitleDBID}
 	}
 	mediaProps, err := r.db.GetMediaPropertiesByMediaDBIDs(ctx, mediaIDs)
 	if err != nil {
@@ -499,6 +510,10 @@ func (r *run) chunkIDs(ctx context.Context, chunk []pendingRow) (map[int64]known
 	titleProps, err := r.db.GetMediaTitlePropertiesByMediaTitleDBIDs(ctx, titleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load title properties: %w", err)
+	}
+	rowTags, err := r.db.GetMediaTagsByMediaRefs(ctx, refs)
+	if err != nil {
+		return nil, fmt.Errorf("load tags: %w", err)
 	}
 	out := make(map[int64]knownIDs, len(chunk))
 	for i := range chunk {
@@ -512,6 +527,8 @@ func (r *run) chunkIDs(ctx context.Context, chunk []pendingRow) (map[int64]known
 				ids.steamGridDB = propertyID(props, steamGridDBIDProperty)
 			}
 		}
+		ids.year, ids.bios = readTags(rowTags[row.DBID])
+		ids.stored = mediaProps[row.DBID]
 		out[row.DBID] = ids
 	}
 	return out, nil
@@ -575,7 +592,10 @@ func (r *run) match(ctx context.Context, row *pendingRow, ids knownIDs) (*game, 
 			return g, err
 		}
 	}
-	return r.matchTitle(ctx, row)
+	if ids.bios {
+		return nil, nil //nolint:nilnil // a BIOS is not a game, whatever it is named
+	}
+	return r.matchTitle(ctx, row, ids.year)
 }
 
 // lookup returns a cached game lookup, asking the server once per run. A
@@ -600,7 +620,7 @@ func lookup(
 
 // matchTitle finds the only game whose name is exactly the row's title.
 // When several share it, the row's year must pick one.
-func (r *run) matchTitle(ctx context.Context, row *pendingRow) (*game, error) {
+func (r *run) matchTitle(ctx context.Context, row *pendingRow, year int) (*game, error) {
 	slug := row.TitleSlug
 	name := strings.TrimSpace(row.name)
 	if slug == "" || name == "" {
@@ -637,9 +657,8 @@ func (r *run) matchTitle(ctx context.Context, row *pendingRow) (*game, error) {
 	case 1:
 		return exact[0], nil
 	}
-	year, err := r.rowYear(ctx, &row.MediaWithFullPath)
-	if err != nil || year == 0 {
-		return nil, err
+	if year == 0 {
+		return nil, nil //nolint:nilnil // no year to pick one by
 	}
 	var pick *game
 	for _, g := range exact {
@@ -654,30 +673,27 @@ func (r *run) matchTitle(ctx context.Context, row *pendingRow) (*game, error) {
 	return pick, nil
 }
 
-// rowYear is the year tagged on a row or its title, or 0 when there is
-// none or more than one.
-func (r *run) rowYear(ctx context.Context, row *database.MediaWithFullPath) (int, error) {
-	found, err := r.db.GetMediaTagsByMediaRefs(ctx, []database.MediaRef{
-		{MediaDBID: row.DBID, MediaTitleDBID: row.MediaTitleDBID},
-	})
-	if err != nil {
-		return 0, fmt.Errorf("steamgriddb: load tags: %w", err)
+// readTags reads, from a row's file and title tags, its year (0 when there
+// is none or more than one) and whether it is a BIOS dump.
+func readTags(found []database.TagInfo) (year int, bios bool) {
+	conflict := false
+	for _, t := range found {
+		switch {
+		case t.Type == string(tags.TagTypeDump) && t.Tag == string(tags.TagDumpBIOS):
+			bios = true
+		case t.Type == string(tags.TagTypeYear) && !conflict:
+			y, err := strconv.Atoi(t.Tag)
+			if err != nil || y <= 0 {
+				continue
+			}
+			if year != 0 && year != y {
+				year, conflict = 0, true
+				continue
+			}
+			year = y
+		}
 	}
-	year := 0
-	for _, t := range found[row.DBID] {
-		if t.Type != string(tags.TagTypeYear) {
-			continue
-		}
-		y, convErr := strconv.Atoi(t.Tag)
-		if convErr != nil || y <= 0 {
-			continue
-		}
-		if year != 0 && year != y {
-			return 0, nil
-		}
-		year = y
-	}
-	return year, nil
+	return year, bios
 }
 
 // scrapeRow matches one row and builds its write. A miss is marked done so
@@ -689,6 +705,8 @@ func (r *run) scrapeRow(ctx context.Context, systemID string, row *pendingRow, i
 	}
 	write := &database.ScrapeWrite{FillMissing: r.opts.FillMissing}
 	if g == nil {
+		// A row that matched before withdraws the art that match stored.
+		r.dropOwnArt(write, ids.stored)
 		r.markDone(write)
 		return result{write: write}
 	}
@@ -701,11 +719,23 @@ func (r *run) scrapeRow(ctx context.Context, systemID string, row *pendingRow, i
 	write.MediaProps = media.props
 	out.err = media.err
 	// A row that lost some media keeps what it got but is not marked done,
-	// so the next run fetches the rest.
+	// so the next run fetches the rest. A complete write also withdraws art
+	// of kinds the game no longer has.
 	if out.err == nil {
+		r.dropOwnArt(write, ids.stored)
 		r.markDone(write)
 	}
 	return out
+}
+
+// dropOwnArt has write withdraw the row's earlier SteamGridDB art it does not
+// carry, and the files of that art cleaned up after the run saves it.
+func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty) {
+	if write.FillMissing {
+		return
+	}
+	write.DropOwnArt = r.store.Folder()
+	r.store.Dropping(stored)
 }
 
 func (r *run) markDone(write *database.ScrapeWrite) {
