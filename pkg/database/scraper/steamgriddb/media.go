@@ -22,7 +22,9 @@ package steamgriddb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -163,17 +165,44 @@ func (r *run) art(ctx context.Context, gameID int64) (*art, error) {
 type mediaResult struct {
 	err   error
 	props []database.MediaProperty
+	// checked are the art property type tags the downloads speak for: the
+	// kinds stored and the wanted kinds the game does not have.
+	checked []string
+}
+
+// allArtTypes is the property type tag of every kind the scraper stores.
+func allArtTypes() []string {
+	out := make([]string, 0, len(kinds))
+	for i := range kinds {
+		out = append(out, tags.PropertyTypeTag(kinds[i].property))
+	}
+	return out
 }
 
 // downloadMedia fetches a game's chosen images. A failed download leaves the
-// row for a later run with whatever did arrive.
+// row for a later run with whatever did arrive. An unusable file is skipped
+// but leaves its kind unchecked, so the earlier art of that kind stays.
 func (r *run) downloadMedia(ctx context.Context, systemID string, gameID int64, a *art) mediaResult {
 	var out mediaResult
+	listed := make(map[string]bool, len(a.images))
+	for i := range a.images {
+		listed[a.images[i].kind] = true
+	}
+	for i := range kinds {
+		if r.mediaWanted[kinds[i].kind] && !listed[kinds[i].kind] {
+			out.checked = append(out.checked, tags.PropertyTypeTag(kinds[i].property))
+		}
+	}
 	relDir := systemID + "/" + strconv.FormatInt(gameID, 10)
 	for i := range a.images {
 		img := &a.images[i]
 		rel, err := r.storeImage(ctx, relDir, img)
-		if errors.Is(err, ErrNotFound) || errors.Is(err, mediastore.ErrBadMedia) {
+		if errors.Is(err, ErrNotFound) {
+			log.Debug().Int64("game", gameID).Str("kind", img.kind).Msg("steamgriddb: image gone from the server")
+			out.checked = append(out.checked, tags.PropertyTypeTag(img.property))
+			continue
+		}
+		if errors.Is(err, mediastore.ErrBadMedia) {
 			log.Debug().Err(err).Int64("game", gameID).Str("kind", img.kind).Msg("steamgriddb: media skipped")
 			continue
 		}
@@ -189,9 +218,9 @@ func (r *run) downloadMedia(ctx context.Context, systemID string, gameID int64, 
 			}
 			continue
 		}
-		out.props = append(out.props, database.MediaProperty{
-			TypeTag: tags.PropertyTypeTag(img.property), Text: r.store.PropertyText(rel),
-		})
+		typeTag := tags.PropertyTypeTag(img.property)
+		out.props = append(out.props, database.MediaProperty{TypeTag: typeTag, Text: r.store.PropertyText(rel)})
+		out.checked = append(out.checked, typeTag)
 	}
 	return out
 }
@@ -212,6 +241,12 @@ func (r *run) storeImage(ctx context.Context, relDir string, img *image) (string
 	}
 	//nolint:wrapcheck // the store's and client's errors are already labelled
 	return r.store.SaveImage(relDir, stem, r.maxImageSize, func(w io.Writer) ([]byte, int64, error) {
-		return r.client.download(ctx, img.url, imageMaxBytes, w)
+		head, n, err := r.client.download(ctx, img.url, imageMaxBytes, w)
+		// The list's mime is the server's word; the file itself must be a
+		// static format too, not, say, an animated GIF.
+		if err == nil && !staticMimes[http.DetectContentType(head)] {
+			err = fmt.Errorf("%w: not a static image", mediastore.ErrBadMedia)
+		}
+		return head, n, err
 	})
 }

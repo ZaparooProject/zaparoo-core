@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -139,10 +140,41 @@ func TestVerifyLogin(t *testing.T) {
 	require.ErrorIs(t, VerifyLogin(t.Context(), nil, ts.URL+apiPath, " "), ErrBadLogin)
 	require.ErrorIs(t, VerifyLogin(t.Context(), nil, "http://steamgriddb.example", testKey), ErrInsecureServer)
 
-	srv.set(func() { srv.status[apiPath+"/search/autocomplete/zaparoo"] = http.StatusServiceUnavailable })
+	srv.set(func() { srv.status[apiPath+"/search/autocomplete/tetris"] = http.StatusServiceUnavailable })
 	err = VerifyLogin(t.Context(), nil, ts.URL+apiPath, testKey)
 	require.ErrorIs(t, err, ErrBusy)
 	assert.NotContains(t, err.Error(), testKey)
+
+	// A wrong base path answers 404, which is not a working login.
+	require.Error(t, VerifyLogin(t.Context(), nil, ts.URL+"/wrong/api", testKey))
+}
+
+func TestSavedKey(t *testing.T) {
+	t.Parallel()
+	const base = "https://www.steamgriddb.com/api/v2"
+	creds := map[string]config.CredentialEntry{
+		"https://www.steamgriddb.com":        {Bearer: "online-token"},
+		"https://www.steamgriddb.com/api":    {Username: "someone", Password: "site-password"},
+		"https://www.steamgriddb.com/api/v2": {Password: "specific-key"},
+		"www.steamgriddb.com":                {Password: "general-key"},
+		"https://other.example":              {Password: "other-key"},
+	}
+	assert.Equal(t, []string{"https://www.steamgriddb.com/api/v2", "www.steamgriddb.com"},
+		SavedKeyDomains(creds, base), "only key entries, the most specific first")
+	assert.Equal(t, "specific-key", SavedKey(creds, base))
+	assert.Len(t, creds, 5, "the caller's map is left alone")
+
+	// A bearer token for the same host does not hide the key behind it.
+	behind := map[string]config.CredentialEntry{
+		"https://www.steamgriddb.com/api/v2": {Bearer: "online-token"},
+		"www.steamgriddb.com":                {Password: "the-key"},
+	}
+	assert.Equal(t, "the-key", SavedKey(behind, base))
+
+	assert.Empty(t, SavedKey(nil, base))
+	assert.Empty(t, SavedKeyDomains(map[string]config.CredentialEntry{
+		"https://www.steamgriddb.com": {Password: "x", LinkedVia: "online.example"},
+	}, base))
 }
 
 func FuzzDecodeEnvelope(f *testing.F) {

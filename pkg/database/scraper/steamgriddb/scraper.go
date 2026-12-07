@@ -80,8 +80,9 @@ func Dir(cfg *config.Instance, pl platforms.Platform) string {
 // any platform, found by Steam app ID, SteamGridDB ID or exact title.
 func SupportedSystems() []string {
 	var ids []string
-	for i := range systemdefs.AllSystems() {
-		s := systemdefs.AllSystems()[i]
+	all := systemdefs.AllSystems()
+	for i := range all {
+		s := all[i]
 		if s.GetMediaType() == slugs.MediaTypeGame {
 			ids = append(ids, s.ID)
 		}
@@ -138,14 +139,15 @@ func newScraper(d *deps) platforms.Scraper {
 			if images == "" {
 				images = cfg.ScraperSteamGridDBImagesURL()
 			}
+			// The generation is read first: a key saved after it makes the
+			// run's status stale rather than recorded against the new key.
+			gen := statusGeneration()
 			key := ""
 			if d.key != nil {
 				key = *d.key
-			} else if entry := config.LookupAuth(config.GetAuthCfg(), base); entry != nil &&
-				entry.Bearer == "" && entry.LinkedVia == "" {
-				key = entry.Password
+			} else {
+				key = SavedKey(config.GetAuthCfg(), base)
 			}
-			gen := statusGeneration()
 			if key == "" {
 				return ErrNoLogin
 			}
@@ -576,11 +578,12 @@ func steamAppID(p string) int64 {
 // match finds a row's game: by Steam app ID, by a stored SteamGridDB ID,
 // then by exact title. nil is no match.
 func (r *run) match(ctx context.Context, row *pendingRow, ids knownIDs) (*game, error) {
-	steam := steamAppID(row.Path)
-	if steam == 0 {
-		steam = ids.steam
-	}
-	if steam > 0 {
+	// The launcher's app ID goes first, then a stored one. A repeated or
+	// unknown ID is answered from the run's cache.
+	for _, steam := range []int64{steamAppID(row.Path), ids.steam} {
+		if steam <= 0 {
+			continue
+		}
 		g, err := lookup(ctx, r.bySteam, steam, r.client.gameBySteamID)
 		if err != nil || g != nil {
 			return g, err
@@ -705,8 +708,8 @@ func (r *run) scrapeRow(ctx context.Context, systemID string, row *pendingRow, i
 	}
 	write := &database.ScrapeWrite{FillMissing: r.opts.FillMissing}
 	if g == nil {
-		// A row that matched before withdraws the art that match stored.
-		r.dropOwnArt(write, ids.stored)
+		// A row that matched before withdraws all the art that match stored.
+		r.dropOwnArt(write, ids.stored, allArtTypes())
 		r.markDone(write)
 		return result{write: write}
 	}
@@ -718,23 +721,25 @@ func (r *run) scrapeRow(ctx context.Context, systemID string, row *pendingRow, i
 	media := r.downloadMedia(ctx, systemID, int64(g.ID), a)
 	write.MediaProps = media.props
 	out.err = media.err
-	// A row that lost some media keeps what it got but is not marked done,
-	// so the next run fetches the rest. A complete write also withdraws art
-	// of kinds the game no longer has.
+	// Art of the kinds checked that the game no longer has goes. A row that
+	// lost some media keeps what it got but is not marked done, so the next
+	// run fetches the rest.
+	r.dropOwnArt(write, ids.stored, media.checked)
 	if out.err == nil {
-		r.dropOwnArt(write, ids.stored)
 		r.markDone(write)
 	}
 	return out
 }
 
-// dropOwnArt has write withdraw the row's earlier SteamGridDB art it does not
-// carry, and the files of that art cleaned up after the run saves it.
-func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty) {
-	if write.FillMissing {
+// dropOwnArt has write withdraw the row's earlier SteamGridDB art of the
+// types given that it does not carry, and the files of that art cleaned up
+// after the run saves it.
+func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty, types []string) {
+	if write.FillMissing || len(types) == 0 {
 		return
 	}
 	write.DropOwnArt = r.store.Folder()
+	write.DropOwnArtTypes = types
 	r.store.Dropping(stored)
 }
 

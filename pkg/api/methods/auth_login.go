@@ -151,13 +151,11 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 	var baseURL string
 	switch params.Provider {
 	case models.AuthLinkProviderRetroAchievements:
-		if env.Config.ScraperRetroAchievementsBaseURLInvalid() {
-			// The key is meant for the configured server, not the public
-			// one an invalid address falls back to.
+		var ok bool
+		if baseURL, ok = env.Config.ScraperRetroAchievementsLoginURL(); !ok {
 			return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
 				"[scraper.retroachievements] base_url is not a valid server address, so the web API key was not sent")
 		}
-		baseURL = env.Config.ScraperRetroAchievementsBaseURL()
 		err := verifyRetroAchievementsLogin(ctx, baseURL, retroachievements.Login{
 			Username: username, Key: params.Password,
 		})
@@ -165,13 +163,11 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 			return nil, retroAchievementsLoginError(err)
 		}
 	case models.AuthLinkProviderSteamGridDB:
-		if env.Config.ScraperSteamGridDBBaseURLInvalid() {
-			// The key is meant for the configured server, not the public
-			// one an invalid address falls back to.
+		var ok bool
+		if baseURL, ok = env.Config.ScraperSteamGridDBLoginURL(); !ok {
 			return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
 				"[scraper.steamgriddb] base_url is not a valid server address, so the API key was not sent")
 		}
-		baseURL = env.Config.ScraperSteamGridDBBaseURL()
 		if err := verifySteamGridDBLogin(ctx, baseURL, params.Password); err != nil {
 			return nil, steamGridDBLoginError(err)
 		}
@@ -358,10 +354,7 @@ func steamGridDBAuthStatus(env *requests.RequestEnv) (any, error) {
 	}
 	st := &models.SteamGridDBAuthStatus{}
 	baseURL := env.Config.ScraperSteamGridDBBaseURL()
-	entry := config.LookupAuth(config.GetAuthCfg(), baseURL)
-	if entry != nil && entry.Bearer == "" && entry.LinkedVia == "" && entry.Password != "" {
-		st.Set = true
-	}
+	st.Set = steamgriddb.SavedKey(config.GetAuthCfg(), baseURL) != ""
 	// A check made against another server says nothing about this key.
 	if last, ok := steamgriddb.LastStatus(); ok && last.BaseURL == baseURL {
 		checked := last.CheckedAt.UTC().Format(time.RFC3339)
@@ -376,9 +369,16 @@ func unlinkSteamGridDB(env *requests.RequestEnv) (any, error) {
 	if !canManageLogins(env) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
 	}
-	removed, err := removeLogins(env, env.Config.ScraperSteamGridDBBaseURL())
-	if err != nil {
-		return nil, err
+	// Every key that applies goes, including one a bearer token or another
+	// login for the same host sits in front of; those logins stay.
+	removed := steamgriddb.SavedKeyDomains(config.GetAuthCfg(), env.Config.ScraperSteamGridDBBaseURL())
+	if removed == nil {
+		removed = []string{}
+	}
+	if len(removed) > 0 {
+		if err := env.Config.DeleteAuthEntries(removed); err != nil {
+			return nil, fmt.Errorf("failed to remove login: %w", err)
+		}
 	}
 	steamgriddb.ClearStatus()
 	log.Info().Int("removed", len(removed)).Msg("settings.auth.unlink: steamgriddb key removed")

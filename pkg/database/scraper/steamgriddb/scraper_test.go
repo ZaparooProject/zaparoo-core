@@ -24,6 +24,7 @@ import (
 	"context"
 	"fmt"
 	goimage "image"
+	"image/gif"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -687,7 +688,13 @@ func TestScrapeBrokenImageKeepsOthers(t *testing.T) {
 	assert.Contains(t, props, pt(tags.TagPropertyImageBanner))
 	assert.Contains(t, props, pt(tags.TagPropertyImageWheel))
 	assert.Empty(t, w.Sentinel, "a row missing a download is fetched again next run")
-	assert.Empty(t, w.DropOwnArt, "a row missing a download keeps its earlier art")
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt)
+	assert.ElementsMatch(t, []string{
+		tags.PropertyTypeTag(tags.TagPropertyImagePoster),
+		tags.PropertyTypeTag(tags.TagPropertyImageBanner),
+		tags.PropertyTypeTag(tags.TagPropertyImageWheel),
+	}, w.DropOwnArtTypes,
+		"the fanart that failed to download keeps its earlier file; the poster gone from the server does not")
 }
 
 func TestScrapeMissRemovesEarlierArtFiles(t *testing.T) {
@@ -781,9 +788,14 @@ func TestScrapeScopeSkipsUnsupportedSystem(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	db := &fakeDB{systems: []string{"NotASystem"}}
-	last := h.scrape(t, db, scraper.ScrapeOptions{})
-	require.NoError(t, last.FatalErr)
-	assert.Equal(t, 0, last.TotalSteps)
+	for _, opts := range []scraper.ScrapeOptions{
+		{},
+		{Scope: &database.ScrapeScope{SystemID: "NotASystem"}},
+	} {
+		last := h.scrape(t, db, opts)
+		require.NoError(t, last.FatalErr)
+		assert.Equal(t, 0, last.TotalSteps)
+	}
 	assert.Empty(t, h.srv.calls(apiPath+"/"))
 }
 
@@ -832,4 +844,65 @@ func TestReadTags(t *testing.T) {
 	y, b = readTags([]database.TagInfo{{Type: string(tags.TagTypeDump), Tag: "verified"}})
 	assert.Zero(t, y)
 	assert.False(t, b)
+}
+
+func TestScrapeStoredSteamIDAfterLauncherMiss(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.SetScraperSteamGridDBMedia([]string{config.ScraperMediaWheel})
+	db := &fakeDB{props: map[int64][]database.MediaProperty{}}
+	// The launcher's app ID is unknown to the server; the stored one is not.
+	db.add(1, "steam://999999/Half-Life", "Half-Life")
+	db.props[1] = []database.MediaProperty{prop(tags.TagPropertySteamID, "70")}
+	h.srv.games["/games/steam/70"] = gameJSON(11, "Half-Life", unixYear(1998))
+	fullArt(h, 11)
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 1, last.Matched)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Contains(t, propMap(w.MediaProps)[pt(tags.TagPropertyImageWheel)], "/11/wheel-1104-")
+	assert.Len(t, h.srv.calls(apiPath+"/games/steam/999999"), 1)
+	assert.Empty(t, h.srv.calls(apiPath+"/search/autocomplete/"), "an ID match sends no search")
+}
+
+func TestScrapeMatchDropsOnlyCheckedKinds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// The media list no longer asks for posters, banners or fanart.
+	h.cfg.SetScraperSteamGridDBMedia([]string{config.ScraperMediaWheel})
+	db := &fakeDB{}
+	db.add(1, "steam://620/Portal 2", "Portal 2")
+	h.srv.games["/games/steam/620"] = gameJSON(10, "Portal 2", 0)
+	fullArt(h, 10)
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Equal(t, config.ImagePath(ImageDir)+"/", w.DropOwnArt)
+	assert.Equal(t, []string{tags.PropertyTypeTag(tags.TagPropertyImageWheel)}, w.DropOwnArtTypes,
+		"art of kinds no longer asked for is kept")
+}
+
+func TestScrapeAnimatedFileKeepsEarlierArt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.SetScraperSteamGridDBMedia([]string{config.ScraperMediaWheel})
+	// The list says PNG; the file is a GIF.
+	var buf bytes.Buffer
+	require.NoError(t, gif.Encode(&buf, goimage.NewRGBA(goimage.Rect(0, 0, 4, 3)), nil))
+	h.srv.image = buf.Bytes()
+	db := &fakeDB{}
+	db.add(1, "steam://620/Portal 2", "Portal 2")
+	h.srv.games["/games/steam/620"] = gameJSON(10, "Portal 2", 0)
+	fullArt(h, 10)
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	assert.Empty(t, propMap(w.MediaProps)[pt(tags.TagPropertyImageWheel)], "a GIF is not stored")
+	assert.Empty(t, w.DropOwnArtTypes, "the earlier wheel stays")
 }

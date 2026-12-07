@@ -584,7 +584,7 @@ func (r *run) scrapeRow(
 			FillMissing: r.opts.FillMissing, SkipImages: r.opts.SkipImages,
 			TagSource: ScraperID, DropMediaProps: matchProps,
 		}
-		r.dropOwnArt(write, props)
+		r.dropOwnArt(write, props, allArtTypes())
 		h.addTo(write)
 		r.markDone(write)
 		return result{write: write}
@@ -617,12 +617,9 @@ func (r *run) scrapeRow(
 		media := r.downloadMedia(ctx, systemID, int64(entry.ID), game)
 		write.MediaProps = append(write.MediaProps, media.props...)
 		out.err = media.err
-		if out.err == nil {
-			// The write carries all the game's art, so art of kinds the
-			// game no longer has, or of the game the row matched before,
-			// goes.
-			r.dropOwnArt(write, props)
-		}
+		// Art of the kinds checked that the game no longer has, or of the
+		// game the row matched before, goes.
+		r.dropOwnArt(write, props, media.checked)
 	}
 	// A row that lost some media keeps what it got but is not marked done,
 	// so the next run fetches the rest.
@@ -633,14 +630,15 @@ func (r *run) scrapeRow(
 	return out
 }
 
-// dropOwnArt has write withdraw the row's earlier RetroAchievements art it
-// does not carry, and the files of that art cleaned up after the run saves
-// it.
-func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty) {
-	if write.FillMissing || write.SkipImages {
+// dropOwnArt has write withdraw the row's earlier RetroAchievements art of
+// the types given that it does not carry, and the files of that art cleaned
+// up after the run saves it.
+func (r *run) dropOwnArt(write *database.ScrapeWrite, stored []database.MediaProperty, types []string) {
+	if write.FillMissing || write.SkipImages || len(types) == 0 {
 		return
 	}
 	write.DropOwnArt = r.store.Folder()
+	write.DropOwnArtTypes = types
 	r.store.Dropping(stored)
 }
 

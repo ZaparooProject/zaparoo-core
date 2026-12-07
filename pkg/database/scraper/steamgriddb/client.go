@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -141,8 +142,17 @@ func newClient(hc *http.Client, clock clockwork.Clock, base, images, key string,
 		}
 		// The key is in a header, so a redirect that would carry it to another
 		// host or down to plain http is refused rather than followed.
-		if via[0].Header.Get("Authorization") != "" && (req.URL.Host != host || !keyURLSafe(req.URL)) {
-			return errors.New("redirect off the configured server refused")
+		if via[0].Header.Get("Authorization") != "" {
+			downgrade := req.URL.Scheme == "http" && slices.ContainsFunc(via,
+				func(r *http.Request) bool { return r.URL.Scheme == "https" })
+			if req.URL.Host != host || !keyURLSafe(req.URL) || downgrade {
+				return errors.New("redirect off the configured server refused")
+			}
+			return nil
+		}
+		// An image download may only be sent on within the image server.
+		if imagesURL == nil || req.URL.Scheme != imagesURL.Scheme || !strings.EqualFold(req.URL.Host, imagesURL.Host) {
+			return errors.New("redirect off the image server refused")
 		}
 		return nil
 	}
@@ -162,22 +172,24 @@ func keyTransportSafe(base string) bool {
 	return err == nil && u.Host != "" && keyURLSafe(u)
 }
 
-// pace waits until the gap since the last request has passed.
+// pace waits until the gap since the last request was sent has passed. The
+// caller holds sending, so the gap is measured from when the wait ended, not
+// from when it was due, and a late wake cannot shorten the next gap.
 func (c *client) pace(ctx context.Context) error {
 	if c.gap <= 0 {
 		return nil
 	}
 	c.mu.Lock()
-	now := c.clock.Now()
-	next := c.last.Add(c.gap)
-	if next.Before(now) {
-		next = now
-	}
-	c.last = next
+	wait := c.last.Add(c.gap).Sub(c.clock.Now())
 	c.mu.Unlock()
-	if wait := next.Sub(now); wait > 0 {
-		return c.sleep(ctx, wait)
+	if wait > 0 {
+		if err := c.sleep(ctx, wait); err != nil {
+			return err
+		}
 	}
+	c.mu.Lock()
+	c.last = c.clock.Now()
+	c.mu.Unlock()
 	return nil
 }
 
@@ -226,16 +238,18 @@ func (c *client) do(ctx context.Context, reqURL, label string, withKey bool, acc
 			}
 			return resp, nil
 		}
-		excerpt, readErr := io.ReadAll(io.LimitReader(resp.Body, errorBodyMax))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("steamgriddb: %s: read reply: %w", label, c.stripURL(readErr))
-		}
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRetries {
+			// The status and header are all a retry needs.
+			_ = resp.Body.Close()
 			if err := c.sleep(ctx, retryAfter(resp.Header.Get("Retry-After"), c.clock.Now())); err != nil {
 				return nil, err
 			}
 			continue
+		}
+		excerpt, readErr := io.ReadAll(io.LimitReader(resp.Body, errorBodyMax))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("steamgriddb: %s: read reply: %w", label, c.stripURL(readErr))
 		}
 		return nil, fmt.Errorf("%w (%s)", c.statusError(resp.StatusCode, excerpt, withKey), label)
 	}
@@ -278,7 +292,7 @@ func (c *client) imageURL(raw string) (string, bool) {
 	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return "", false
 	}
-	if u.Scheme != c.images.Scheme || u.Host != c.images.Host || len(u.Path) > maxImagePathLen {
+	if u.Scheme != c.images.Scheme || !strings.EqualFold(u.Host, c.images.Host) || len(u.Path) > maxImagePathLen {
 		return "", false
 	}
 	if !strings.HasPrefix(u.Path, c.images.Path+"/") || path.Clean(u.Path) != u.Path {
@@ -378,6 +392,11 @@ func (c *client) errorText(body []byte) string {
 	s := envelopeErrors(body)
 	if s == "" {
 		s = string(body)
+	}
+	// The decoded messages are checked too, since JSON escapes can hide the
+	// key in the raw body.
+	if c.key != "" && strings.Contains(s, c.key) {
+		return "error reply"
 	}
 	s = strings.TrimSpace(s[:min(len(s), 160)])
 	if strings.Contains(strings.ToLower(s), "://") {

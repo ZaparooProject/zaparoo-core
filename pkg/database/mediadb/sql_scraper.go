@@ -2404,6 +2404,11 @@ func validateScrapeWriteTarget(method string, target database.ScrapeWriteTarget)
 	if p := target.Write.DropOwnArt; p != "" && !validOwnArtFolder(p) {
 		return fmt.Errorf("%s: art folder %q is not images://<name>/", method, p)
 	}
+	for _, typeTag := range target.Write.DropOwnArtTypes {
+		if !tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: %q is not an art property", method, typeTag)
+		}
+	}
 	return nil
 }
 
@@ -2428,8 +2433,8 @@ func validOwnArtFolder(p string) bool {
 
 // dropScrapeOwnArt deletes the art each target's write withdraws with
 // DropOwnArt: art properties of the media row stored under the write's own
-// folder, of types the write does not carry. FillMissing and SkipImages
-// writes withdraw nothing.
+// folder, of a type in DropOwnArtTypes the write does not carry.
+// FillMissing and SkipImages writes withdraw nothing.
 func dropScrapeOwnArt(
 	ctx context.Context, writeCtx *scrapeWriteTxContext, targets []database.ScrapeWriteTarget,
 ) error {
@@ -2438,7 +2443,8 @@ func dropScrapeOwnArt(
 	carried := make(map[int64]database.ScrapeWrite, len(targets))
 	for i := range targets {
 		mediaID, write := targets[i].MediaDBID, targets[i].Write
-		if write == nil || write.DropOwnArt == "" || write.FillMissing || write.SkipImages {
+		if write == nil || write.DropOwnArt == "" || len(write.DropOwnArtTypes) == 0 ||
+			write.FillMissing || write.SkipImages {
 			continue
 		}
 		if _, seen := byFolder[write.DropOwnArt]; !seen {
@@ -2475,8 +2481,11 @@ func dropScrapeOwnArt(
 					continue
 				}
 				write := carried[o.mediaID]
-				if write.DropOwnArt != folder || slices.ContainsFunc(write.MediaProps,
-					func(p database.MediaProperty) bool { return p.TypeTag == typeTag }) {
+				if write.DropOwnArt != folder || !slices.Contains(write.DropOwnArtTypes, typeTag) {
+					continue
+				}
+				carries := func(p database.MediaProperty) bool { return p.TypeTag == typeTag }
+				if slices.ContainsFunc(write.MediaProps, carries) {
 					continue
 				}
 				drop = append(drop, o)

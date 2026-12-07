@@ -327,17 +327,17 @@ func (c *Instance) ScraperRetroAchievementsBaseURL() string {
 	return scraperBaseURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
 }
 
-// ScraperRetroAchievementsBaseURLInvalid reports whether
-// [scraper.retroachievements] base_url is set but not a valid address, so
-// ScraperRetroAchievementsBaseURL has fallen back to the public server.
-func (c *Instance) ScraperRetroAchievementsBaseURLInvalid() bool {
+// ScraperRetroAchievementsLoginURL is ScraperRetroAchievementsBaseURL for
+// sending a key, read once; ok is false when base_url is set but invalid.
+// See ScraperSteamGridDBLoginURL.
+func (c *Instance) ScraperRetroAchievementsLoginURL() (baseURL string, ok bool) {
 	if c == nil {
-		return false
+		return DefaultRetroAchievementsBaseURL, true
 	}
 	c.mu.RLock()
-	raw := strings.TrimSpace(c.vals.Scraper.RetroAchievements.BaseURL)
+	raw := c.vals.Scraper.RetroAchievements.BaseURL
 	c.mu.RUnlock()
-	return raw != "" && !ValidScraperBaseURL(raw)
+	return loginURL(raw, DefaultRetroAchievementsBaseURL, "scraper.retroachievements")
 }
 
 // SetScraperRetroAchievementsBaseURL sets base_url; "" restores the default.
@@ -386,17 +386,26 @@ func (c *Instance) ScraperSteamGridDBBaseURL() string {
 	return scraperBaseURL(raw, DefaultSteamGridDBBaseURL, "scraper.steamgriddb")
 }
 
-// ScraperSteamGridDBBaseURLInvalid reports whether [scraper.steamgriddb]
-// base_url is set but not a valid address, so ScraperSteamGridDBBaseURL has
-// fallen back to the public API.
-func (c *Instance) ScraperSteamGridDBBaseURLInvalid() bool {
+// ScraperSteamGridDBLoginURL is ScraperSteamGridDBBaseURL for sending a key,
+// read once so a reload cannot change it between the check and the use. ok is
+// false when base_url is set but invalid: the key is meant for that server,
+// not the public API an invalid address falls back to.
+func (c *Instance) ScraperSteamGridDBLoginURL() (baseURL string, ok bool) {
 	if c == nil {
-		return false
+		return DefaultSteamGridDBBaseURL, true
 	}
 	c.mu.RLock()
-	raw := strings.TrimSpace(c.vals.Scraper.SteamGridDB.BaseURL)
+	raw := c.vals.Scraper.SteamGridDB.BaseURL
 	c.mu.RUnlock()
-	return raw != "" && !ValidScraperBaseURL(raw)
+	return loginURL(raw, DefaultSteamGridDBBaseURL, "scraper.steamgriddb")
+}
+
+// loginURL resolves a base_url read once for sending a credential.
+func loginURL(raw, def, section string) (string, bool) {
+	if s := strings.TrimSpace(raw); s != "" && !ValidScraperBaseURL(s) {
+		return "", false
+	}
+	return scraperBaseURL(raw, def, section), true
 }
 
 // SetScraperSteamGridDBBaseURL sets base_url; "" restores the default.

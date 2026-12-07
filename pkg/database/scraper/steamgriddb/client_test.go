@@ -22,6 +22,7 @@ package steamgriddb
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,6 +133,8 @@ func TestImageURL(t *testing.T) {
 		assert.True(t, valid, raw)
 		assert.Equal(t, strings.TrimSpace(raw), got)
 	}
+	_, anyCase := c.imageURL("https://CDN.Example/img/logo/2.png")
+	assert.True(t, anyCase, "the host matches in any case")
 	bad := []string{
 		"",
 		"http://cdn.example/img/grid/a.png",
@@ -243,4 +246,128 @@ func TestErrorTextRedacts(t *testing.T) {
 
 	err := c.stripURL(errors.New("dial " + testKey))
 	assert.NotContains(t, err.Error(), testKey)
+}
+
+func redirectReq(t *testing.T, raw string, auth bool) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, raw, http.NoBody)
+	require.NoError(t, err)
+	if auth {
+		req.Header.Set("Authorization", "Bearer "+testKey)
+	}
+	return req
+}
+
+func TestRedirectPolicy(t *testing.T) {
+	t.Parallel()
+	c := newClient(nil, clockwork.NewFakeClock(),
+		"https://127.0.0.1:8443/api/v2", "https://cdn.example/img", testKey, 0)
+	check := c.hc.CheckRedirect
+
+	keyed := []*http.Request{redirectReq(t, "https://127.0.0.1:8443/api/v2/x", true)}
+	require.NoError(t, check(redirectReq(t, "https://127.0.0.1:8443/api/v2/y", false), keyed))
+	require.Error(t, check(redirectReq(t, "http://127.0.0.1:8443/api/v2/y", false), keyed),
+		"a keyed request is not sent on down to plain http, even to a loopback address")
+	require.Error(t, check(redirectReq(t, "https://other.example/api/v2/y", false), keyed))
+
+	image := []*http.Request{redirectReq(t, "https://cdn.example/img/grid/a.png", false)}
+	require.NoError(t, check(redirectReq(t, "https://CDN.example/img/grid/b.png", false), image))
+	require.Error(t, check(redirectReq(t, "https://other.example/img/grid/a.png", false), image),
+		"an image download is not sent on to another host")
+	require.Error(t, check(redirectReq(t, "http://cdn.example/img/grid/a.png", false), image))
+}
+
+func TestImageRedirectOffServerRefused(t *testing.T) {
+	t.Parallel()
+	var mu syncutil.Mutex
+	hits := 0
+	body := pngBytes(t)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(other.Close)
+	img := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound) //nolint:gosec // G710: the test's own redirect
+	}))
+	t.Cleanup(img.Close)
+
+	c := newClient(nil, clockwork.NewFakeClock(), "", img.URL+imgPath, testKey, 0)
+	_, _, err := c.download(t.Context(), img.URL+imgPath+"/a.png", 4096, &bytes.Buffer{})
+	require.Error(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Zero(t, hits)
+}
+
+func TestPaceAfterLateWake(t *testing.T) {
+	t.Parallel()
+	srv := newFakeServer(t)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	clock := clockwork.NewFakeClock()
+	c := newClient(nil, clock, ts.URL+apiPath, "", testKey, time.Second)
+
+	_, err := c.search(t.Context(), "A")
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.search(t.Context(), "B")
+		done <- err
+	}()
+	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+	// The wait ends well past when it was due.
+	clock.Advance(5 * time.Second)
+	require.NoError(t, <-done)
+
+	go func() {
+		_, err := c.search(t.Context(), "C")
+		done <- err
+	}()
+	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+	assert.Empty(t, srv.calls(apiPath+"/search/autocomplete/C"), "the gap runs from when B was sent")
+	clock.Advance(time.Second)
+	require.NoError(t, <-done)
+	assert.Len(t, srv.calls(apiPath+"/search/autocomplete/C"), 1)
+}
+
+func TestRateLimitRetriesWithoutReadingBody(t *testing.T) {
+	t.Parallel()
+	var mu syncutil.Mutex
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			// The reply ends before its declared length, so its body cannot
+			// be read.
+			w.Header().Set("Retry-After", "0")
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("slow"))
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"success":true,"data":[]}`)
+	}))
+	t.Cleanup(ts.Close)
+
+	c := newClient(nil, clockwork.NewRealClock(), ts.URL+apiPath, "", testKey, 0)
+	_, err := c.search(t.Context(), "Portal")
+	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, calls)
+}
+
+func TestErrorTextRedactsEscapedKey(t *testing.T) {
+	t.Parallel()
+	c := newClient(nil, clockwork.NewFakeClock(), "", "", testKey, 0)
+	// The key's first letter as a JSON escape, so the raw body never holds it.
+	escaped := fmt.Sprintf(`\u%04x`, testKey[0]) + testKey[1:]
+	got := c.errorText([]byte(`{"success":false,"errors":["` + escaped + `"]}`))
+	assert.NotContains(t, got, testKey)
 }

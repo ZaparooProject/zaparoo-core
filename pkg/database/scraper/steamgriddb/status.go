@@ -21,10 +21,13 @@ package steamgriddb
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/jonboulle/clockwork"
 )
@@ -97,13 +100,49 @@ func recordStatus(now time.Time, gen uint64, baseURL string, err error) {
 }
 
 // VerifyLogin checks an API key with one search request and returns nil
-// when the server accepts it. It records nothing; the caller calls
+// when the server accepts it. Any refusal is an error, a 404 included, so a
+// wrong base path does not pass. It records nothing; the caller calls
 // RecordLogin once the key is saved.
 func VerifyLogin(ctx context.Context, hc *http.Client, baseURL, key string) error {
 	if strings.TrimSpace(key) == "" {
 		return ErrBadLogin
 	}
 	c := newClient(hc, clockwork.NewRealClock(), baseURL, "", key, 0)
-	_, err := c.search(ctx, "zaparoo")
+	_, err := c.api(ctx, "/search/autocomplete/tetris", "search", nil)
 	return err
+}
+
+// keyEntry reports whether a saved login has the shape of a SteamGridDB
+// key: a password with no username, bearer token or Online link.
+func keyEntry(e *config.CredentialEntry) bool {
+	return e != nil && e.Password != "" && e.Username == "" && e.Bearer == "" && e.LinkedVia == ""
+}
+
+// SavedKeyDomains returns the auth.toml entries holding a SteamGridDB key
+// that applies to baseURL, the most specific first. Other logins for the same
+// host, such as a bearer token or a username and password, are passed over.
+func SavedKeyDomains(creds map[string]config.CredentialEntry, baseURL string) []string {
+	creds = maps.Clone(creds)
+	var out []string
+	for {
+		domain, entry := config.LookupAuthKey(creds, baseURL)
+		if entry == nil {
+			break
+		}
+		if keyEntry(entry) {
+			out = append(out, domain)
+		}
+		delete(creds, domain)
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
+}
+
+// SavedKey returns the SteamGridDB key saved for baseURL, or "".
+func SavedKey(creds map[string]config.CredentialEntry, baseURL string) string {
+	domains := SavedKeyDomains(creds, baseURL)
+	if len(domains) == 0 {
+		return ""
+	}
+	return creds[domains[0]].Password
 }

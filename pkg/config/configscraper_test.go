@@ -663,12 +663,18 @@ func TestScraperSteamGridDBURLs(t *testing.T) {
 			require.NoError(t, cfg.LoadTOML(tt.toml))
 			assert.Equal(t, tt.wantBase, cfg.ScraperSteamGridDBBaseURL())
 			assert.Equal(t, tt.wantImages, cfg.ScraperSteamGridDBImagesURL())
-			assert.Equal(t, tt.wantInvalid, cfg.ScraperSteamGridDBBaseURLInvalid())
+			login, ok := cfg.ScraperSteamGridDBLoginURL()
+			assert.Equal(t, !tt.wantInvalid, ok)
+			if ok {
+				assert.Equal(t, tt.wantBase, login)
+			}
 		})
 	}
 	assert.Equal(t, DefaultSteamGridDBBaseURL, (*Instance)(nil).ScraperSteamGridDBBaseURL())
 	assert.Equal(t, DefaultSteamGridDBImagesURL, (*Instance)(nil).ScraperSteamGridDBImagesURL())
-	assert.False(t, (*Instance)(nil).ScraperSteamGridDBBaseURLInvalid())
+	login, ok := (*Instance)(nil).ScraperSteamGridDBLoginURL()
+	assert.True(t, ok)
+	assert.Equal(t, DefaultSteamGridDBBaseURL, login)
 }
 
 func TestScraperSteamGridDBSettingsSurviveSave(t *testing.T) {

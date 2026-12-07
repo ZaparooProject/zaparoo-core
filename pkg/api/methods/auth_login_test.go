@@ -773,3 +773,33 @@ func TestSettingsAuthUnlink_SteamGridDB(t *testing.T) {
 	_, ok = steamgriddb.LastStatus()
 	assert.False(t, ok)
 }
+
+func TestSettingsAuthUnlink_SteamGridDBKeyBehindBearer(t *testing.T) {
+	stubSteamGridDBLogin(t, nil)
+	env := newAuthUnlinkTestEnv(t)
+
+	// A bearer token sits on the API address; the key is saved for the host.
+	require.NoError(t, env.Config.SaveAuthEntry(config.DefaultSteamGridDBBaseURL, config.CredentialEntry{
+		Bearer: "b1",
+	}))
+	require.NoError(t, env.Config.SaveAuthEntry("https://www.steamgriddb.com", config.CredentialEntry{
+		Password: testSGDBKey,
+	}))
+
+	status, err := HandleSettingsAuthStatus(withLoginParams(t, env, map[string]string{"provider": "steamgriddb"}))
+	require.NoError(t, err)
+	statusResp, ok := status.(models.SettingsAuthStatusResponse)
+	require.True(t, ok)
+	require.NotNil(t, statusResp.SteamGridDB)
+	assert.True(t, statusResp.SteamGridDB.Set, "the key behind the bearer token is found")
+
+	result, err := HandleSettingsAuthUnlink(withLoginParams(t, env, map[string]string{"provider": "steamgriddb"}))
+	require.NoError(t, err)
+	resp, ok := result.(models.SettingsAuthUnlinkResponse)
+	require.True(t, ok)
+	assert.Equal(t, []string{"https://www.steamgriddb.com"}, resp.Domains)
+
+	creds := config.GetAuthCfg()
+	require.Len(t, creds, 1, "the bearer token stays")
+	assert.Equal(t, "b1", creds[config.DefaultSteamGridDBBaseURL].Bearer)
+}

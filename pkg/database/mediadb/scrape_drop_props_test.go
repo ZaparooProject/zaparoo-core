@@ -153,6 +153,7 @@ var (
 	boxartProp = tags.PropertyTypeTag(tags.TagPropertyImageBoxart)
 	wheelProp  = tags.PropertyTypeTag(tags.TagPropertyImageWheel)
 	fanartProp = tags.PropertyTypeTag(tags.TagPropertyImageFanart)
+	posterProp = tags.PropertyTypeTag(tags.TagPropertyImagePoster)
 )
 
 func TestScrapeDropOwnArt_LeavesOtherSourcesAndCarriedArt(t *testing.T) {
@@ -169,18 +170,22 @@ func TestScrapeDropOwnArt_LeavesOtherSourcesAndCarriedArt(t *testing.T) {
 				database.MediaProperty{TypeTag: wheelProp, Text: "images://steamgriddb/A/1/logo.png"},
 				database.MediaProperty{TypeTag: fanartProp, Text: "images://launchbox/A/fanart.png"},
 				database.MediaProperty{TypeTag: descProp, Text: "images://steamgriddb/not-art"},
+				database.MediaProperty{TypeTag: posterProp, Text: "images://steamgriddb/A/1/poster.png"},
 			)))
 
 			again := propsTarget(1,
 				database.MediaProperty{TypeTag: boxartProp, Text: "images://steamgriddb/A/2/grid.png"})
 			again.Write.DropOwnArt = "images://steamgriddb/"
+			again.Write.DropOwnArtTypes = []string{boxartProp, wheelProp, fanartProp}
 			require.NoError(t, apply(ctx, db, again))
 
 			assert.Equal(t, []string{
 				"property:description=images://steamgriddb/not-art",
 				"property:image-boxart=images://steamgriddb/A/2/grid.png",
 				"property:image-fanart=images://launchbox/A/fanart.png",
-			}, mediaPropTexts(t, db, 1), "own art not carried is dropped; other art and non-art stay")
+				"property:image-poster=images://steamgriddb/A/1/poster.png",
+			}, mediaPropTexts(t, db, 1),
+				"own art of a checked type not carried is dropped; other art, unchecked types and non-art stay")
 		})
 	}
 }
@@ -197,6 +202,7 @@ func TestScrapeDropOwnArt_PrefixIsAWholeFolder(t *testing.T) {
 	)))
 	drop := propsTarget(1)
 	drop.Write.DropOwnArt = "images://steamgriddb/"
+	drop.Write.DropOwnArtTypes = []string{boxartProp, wheelProp}
 	require.NoError(t, scrapeApplyPaths["single"](ctx, db, drop))
 
 	assert.Len(t, mediaPropTexts(t, db, 1), 2, "a folder sharing the name's start and user art stay")
@@ -217,10 +223,12 @@ func TestScrapeDropOwnArt_FillMissingAndSkipImagesDropNothing(t *testing.T) {
 			fill := propsTarget(1)
 			fill.Write.FillMissing = true
 			fill.Write.DropOwnArt = "images://steamgriddb/"
+			fill.Write.DropOwnArtTypes = []string{boxartProp}
 			require.NoError(t, apply(ctx, db, fill))
 			skip := propsTarget(1)
 			skip.Write.SkipImages = true
 			skip.Write.DropOwnArt = "images://steamgriddb/"
+			skip.Write.DropOwnArtTypes = []string{boxartProp}
 			require.NoError(t, apply(ctx, db, skip))
 
 			assert.Equal(t, []string{"property:image-boxart=images://steamgriddb/A/grid.png"},
@@ -245,6 +253,7 @@ func TestScrapeDropOwnArt_OnlyTouchesItsOwnRowAndClearsItsCover(t *testing.T) {
 
 	drop := propsTarget(2)
 	drop.Write.DropOwnArt = "images://steamgriddb/"
+	drop.Write.DropOwnArtTypes = []string{boxartProp}
 	require.NoError(t, db.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{drop}))
 
 	assert.Empty(t, mediaPropTexts(t, db, 2))
@@ -274,4 +283,16 @@ func TestScrapeDropOwnArt_RejectsAnythingButOneFolder(t *testing.T) {
 			require.ErrorContains(t, err, "is not images://<name>/")
 		})
 	}
+}
+
+func TestScrapeDropOwnArt_RejectsNonArtTypes(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+
+	drop := propsTarget(1)
+	drop.Write.DropOwnArt = "images://steamgriddb/"
+	drop.Write.DropOwnArtTypes = []string{descProp}
+	err := scrapeApplyPaths["single"](context.Background(), db, drop)
+	require.ErrorContains(t, err, "is not an art property")
 }
