@@ -99,6 +99,9 @@ type Platform struct {
 	activeMedia            func() *models.ActiveMedia
 	setActiveMedia         func(*models.ActiveMedia)
 	customPlatformToSystem map[string]string
+	// launchBoxUnmappedStart is a LaunchBox start on a platform that was not
+	// mapped yet, published again when the plugin sends its platform list.
+	launchBoxUnmappedStart *launchBoxStart
 	// standaloneInstalls are the emulator installs the last launcher build
 	// found, reused to find their card folders for backups.
 	standaloneInstalls      map[string]standalone.WindowsInstall
