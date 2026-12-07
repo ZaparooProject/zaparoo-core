@@ -23,10 +23,14 @@ package mister
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -381,4 +385,63 @@ func TestWaitForMainWaitsForARequestSentDuringTheWait(t *testing.T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	assert.True(t, c.menuAt.IsZero(), "the covered request is still recorded")
+}
+
+// A launch returns without waiting for its core to settle; the settle time is
+// left for the next launch to wait out.
+func TestSettleAfterLaunchLeavesTheRemainderToTheNextLaunch(t *testing.T) {
+	t.Parallel()
+	var c coreLoadStops
+	now := time.Now()
+
+	assert.Zero(t, c.settleRemaining(now), "nothing to wait for before any launch")
+
+	c.settleAfterLaunch(now)
+	assert.Equal(t, launchSettle, c.settleRemaining(now))
+	assert.Equal(t, launchSettle-500*time.Millisecond, c.settleRemaining(now.Add(500*time.Millisecond)))
+	assert.Zero(t, c.settleRemaining(now.Add(launchSettle)))
+	assert.Zero(t, c.settleRemaining(now.Add(launchSettle+time.Second)))
+}
+
+// The next launch waits out what is left of the last launch's settle time
+// before it is sent, and one after that time does not wait at all.
+func TestWaitForMainWaitsForTheLastLaunchToSettle(t *testing.T) {
+	f := &fakeCoreName{core: "SNES"}
+	withFakeCoreName(t, f, 5*time.Second)
+	settle := launchSettle
+	launchSettle = 150 * time.Millisecond
+	t.Cleanup(func() { launchSettle = settle })
+
+	var c coreLoadStops
+	c.settleAfterLaunch(time.Now())
+	start := time.Now()
+	c.waitForMain()
+	assert.GreaterOrEqual(t, time.Since(start), 140*time.Millisecond, "launched before the last core settled")
+
+	start = time.Now()
+	c.waitForMain()
+	assert.Less(t, time.Since(start), 100*time.Millisecond, "waited again once the core had settled")
+}
+
+// A launch returns as soon as its load is sent rather than holding the
+// caller while the core settles; the next launch is the one that waits.
+func TestLaunchMediaReturnsWithoutWaitingForTheCoreToSettle(t *testing.T) {
+	withFakeCoreName(t, &fakeCoreName{core: "SNES"}, 5*time.Second)
+	game := filepath.Join(t.TempDir(), "Game.sfc")
+	require.NoError(t, os.WriteFile(game, nil, 0o600))
+	launched := 0
+	launcher := &platforms.Launcher{
+		ID: "TestLauncher",
+		Launch: func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+			launched++
+			return nil, nil //nolint:nilnil // a launch with no process to track
+		},
+	}
+	p := &Platform{}
+
+	start := time.Now()
+	require.NoError(t, p.LaunchMedia(&config.Instance{}, game, launcher, nil, nil))
+	assert.Less(t, time.Since(start), launchSettle/2, "the launch waited for its own core to settle")
+	assert.Equal(t, 1, launched)
+	assert.Positive(t, p.coreLoads.settleRemaining(time.Now()), "the next launch has the settle time to wait out")
 }

@@ -48,8 +48,30 @@ type coreLoadStops struct {
 	launchedAt    time.Time
 	coreChangedAt time.Time
 	stopUntil     time.Time
+	settleUntil   time.Time // the next launch waits for the last one's core to settle
 	launches      uint64
 	mu            syncutil.Mutex
+}
+
+// launchSettle is how long a launched core is left to settle before another
+// launch is sent. The launch that started it returns at once; only the next
+// one waits out what is left.
+var launchSettle = 2 * time.Second
+
+// settleAfterLaunch records that a launch finished at now, so the next one
+// waits until its core has had launchSettle to settle.
+func (c *coreLoadStops) settleAfterLaunch(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.settleUntil = now.Add(launchSettle)
+}
+
+// settleRemaining is how much of the last launch's settle time is left at
+// now.
+func (c *coreLoadStops) settleRemaining(now time.Time) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(c.settleUntil.Sub(now), 0)
 }
 
 // launched records that a launch has begun. It supersedes a stop still
@@ -147,11 +169,15 @@ var (
 	lastLoadSent     = mgls.LastLoadSent
 )
 
-// waitForMain holds a launch until Main has come up after the last menu
-// request or core load Core sent it, then settled. It gives up
-// mainUpTimeout after that request. A request sent while it waits, such as
+// waitForMain holds a launch until the last launched core has settled and
+// Main has come up after the last menu request or core load Core sent it,
+// then settled. It gives up mainUpTimeout after that request. A request sent while it waits, such as
 // a retried stop, is waited for too, until mainUpTimeout after the first.
 func (c *coreLoadStops) waitForMain() {
+	if wait := c.settleRemaining(time.Now()); wait > 0 {
+		log.Debug().Dur("wait", wait).Msg("waiting for the last launched core to settle")
+		time.Sleep(wait)
+	}
 	var covered, coveredMenu, bound time.Time
 	for {
 		c.mu.Lock()
