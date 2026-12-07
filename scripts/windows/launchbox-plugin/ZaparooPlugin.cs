@@ -74,6 +74,10 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
     private static IGame? _currentGame;
     private static IAdditionalApplication? _currentAdditionalApp;
     private static int _currentGamePid;
+    // The MediaStarted sent for the running game, kept so a reconnect can
+    // send it again: one sent while the pipe was down is lost, and Core would
+    // otherwise never learn the game is running.
+    private static GameStartedEvent? _announcedGame;
     private static int _launchGeneration;
     private static string? _pendingLaunchGameId;
     private static string? _pendingLaunchAdditionalAppId;
@@ -187,6 +191,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
         {
             _currentGame = game;
             _currentAdditionalApp = app;
+            _announcedGame = null;
             _shouldNavigateBackAfterLaunch = MatchesPendingLaunch(game, app) && _pendingLaunchShouldNavigate;
             _shouldShowGameAfterFocusLoss = _shouldNavigateBackAfterLaunch;
             _pendingLaunchGameId = null;
@@ -208,19 +213,20 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
             target = app?.ApplicationPath ?? game.ApplicationPath;
         }
 
-        int generation = BeginLaunch();
-
-        // Announce the launch straight away. Core publishes active media from
-        // this event, so gating it on process discovery would leave the user
-        // staring at nothing for as long as the search takes.
-        SendEvent(new GameStartedEvent
+        var started = new GameStartedEvent
         {
             Event = "MediaStarted",
             Id = id,
             Title = app?.Name ?? game.Title,
             Platform = game.Platform,
             ApplicationPath = app?.ApplicationPath ?? game.ApplicationPath
-        });
+        };
+        int generation = BeginLaunch(started);
+
+        // Announce the launch straight away. Core publishes active media from
+        // this event, so gating it on process discovery would leave the user
+        // staring at nothing for as long as the search takes.
+        SendEvent(started);
 
         // The process can take a couple of seconds to appear, so it is
         // resolved on a worker and reported separately. The generation check
@@ -249,14 +255,16 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
     }
 
     /// <summary>
-    /// Opens a new launch generation and forgets the previous game's process.
-    /// Returns the generation so the process resolver can tell whether it is
-    /// still reporting for the launch it was started for.
+    /// Opens a new launch generation, records its announcement and forgets
+    /// the previous game's process. Returns the generation so the process
+    /// resolver can tell whether it is still reporting for the launch it was
+    /// started for.
     /// </summary>
-    private static int BeginLaunch()
+    private static int BeginLaunch(GameStartedEvent started)
     {
         lock (_stateLock)
         {
+            _announcedGame = started;
             _currentGamePid = 0;
             return ++_launchGeneration;
         }
@@ -286,6 +294,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
             var app = _currentAdditionalApp;
             _currentGame = null;
             _currentAdditionalApp = null;
+            _announcedGame = null;
             _currentGamePid = 0;
             _shouldShowGameAfterFocusLoss = false;
             return (game, app);
@@ -709,6 +718,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
                     PluginVersion = PluginVersion,
                     ProtocolVersion = ProtocolVersion
                 });
+                ReannounceRunningGame();
 
                 // Read commands until pipe breaks or cancelled
                 string reason = await ReadCommandsAsync(cancellationToken);
@@ -804,33 +814,85 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
 
     private void SendEvent<T>(T eventData) where T : class
     {
-        bool needsReconnect = false;
-
+        bool needsReconnect;
         lock (_pipeLock)
         {
-            if (_pipeWriter == null || _pipeClient?.IsConnected != true)
-            {
-                return; // Pipe not connected, ignore
-            }
-
-            try
-            {
-                string json = JsonSerializer.Serialize(eventData);
-                _pipeWriter.WriteLine(json);
-            }
-            catch (Exception ex)
-            {
-                Log($"Failed to send event to Zaparoo: {ex.Message}");
-                // Pipe broken, mark for reconnection
-                needsReconnect = true;
-                CleanupPipeResources();
-            }
+            needsReconnect = !WriteEventLocked(eventData);
         }
 
         // Trigger reconnect after releasing lock
         if (needsReconnect && !_isShuttingDown)
         {
             StartConnectionTask();
+        }
+    }
+
+    /// <summary>
+    /// Sends MediaStarted again for the game LaunchBox is running, if any, so
+    /// a (re)connected Core learns about a game whose original announcement
+    /// was sent while the pipe was down. Core ignores a repeat of the media it
+    /// already has active.
+    /// </summary>
+    private void ReannounceRunningGame()
+    {
+        bool needsReconnect;
+        lock (_pipeLock)
+        {
+            // Read the state under the pipe lock so the game's MediaStopped,
+            // which also needs the pipe lock, cannot be written before this
+            // and leave Core showing a game that has already exited.
+            GameStartedEvent? started;
+            lock (_stateLock)
+            {
+                started = _announcedGame == null ? null : new GameStartedEvent
+                {
+                    Event = _announcedGame.Event,
+                    Id = _announcedGame.Id,
+                    Title = _announcedGame.Title,
+                    Platform = _announcedGame.Platform,
+                    ApplicationPath = _announcedGame.ApplicationPath,
+                    Pid = _currentGamePid
+                };
+            }
+
+            if (started == null)
+            {
+                return;
+            }
+
+            Log($"Re-announcing running game: {started.Title} ({started.Id}, pid {started.Pid})");
+            needsReconnect = !WriteEventLocked(started);
+        }
+
+        if (needsReconnect && !_isShuttingDown)
+        {
+            StartConnectionTask();
+        }
+    }
+
+    /// <summary>
+    /// Writes one event to the pipe. Must be called with _pipeLock held.
+    /// Returns false when the write failed and the pipe was torn down, so the
+    /// caller can start a reconnect once it has released the lock.
+    /// </summary>
+    private bool WriteEventLocked<T>(T eventData) where T : class
+    {
+        if (_pipeWriter == null || _pipeClient?.IsConnected != true)
+        {
+            return true; // Pipe not connected, ignore
+        }
+
+        try
+        {
+            string json = JsonSerializer.Serialize(eventData);
+            _pipeWriter.WriteLine(json);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"Failed to send event to Zaparoo: {ex.Message}");
+            CleanupPipeResources();
+            return false;
         }
     }
 
@@ -1132,6 +1194,7 @@ public class ZaparooPlugin : ISystemEventsPlugin, IGameLaunchingPlugin, IGameMen
             _shouldShowGameAfterFocusLoss = false;
             _currentGame = null;
             _currentAdditionalApp = null;
+            _announcedGame = null;
         }
     }
 
