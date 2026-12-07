@@ -31,7 +31,7 @@ class SimulatorTests(unittest.TestCase):
         self.game = sim.ROOT / 'games/SNES/VM Test & Game.sfc'
         self.game.write_text('fixture')
         self.mgl = sim.ROOT / 'test.mgl'
-        self.mgl.write_text('<mistergamedescription><rbf>_Console/SNES</rbf><file delay="2" type="f" index="0" path="' + escape(str(self.game)) + '"/></mistergamedescription>')
+        self.mgl.write_text('<mistergamedescription><rbf>_Console/SNES_20260905</rbf><file delay="2" type="f" index="1" path="' + escape(str(self.game)) + '"/></mistergamedescription>')
         self.command = 'load_core ' + str(self.mgl)
 
     def test_menu(self):
@@ -50,8 +50,17 @@ class SimulatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RBF'):
             sim.resolve(self.command)
 
+    def test_bare_rbf_name(self):
+        self.mgl.write_text(self.mgl.read_text().replace('SNES_20260905', 'SNES'))
+        self.assertEqual(sim.resolve(self.command), ('SNES', str(self.game)))
+
+    def test_other_rbf(self):
+        self.mgl.write_text(self.mgl.read_text().replace('SNES_20260905', 'SNES_20250101'))
+        with self.assertRaisesRegex(ValueError, 'core'):
+            sim.resolve(self.command)
+
     def test_wrong_slot(self):
-        self.mgl.write_text(self.mgl.read_text().replace('index="0"', 'index="1"'))
+        self.mgl.write_text(self.mgl.read_text().replace('index="1"', 'index="0"'))
         with self.assertRaisesRegex(ValueError, 'slot'):
             sim.resolve(self.command)
 
