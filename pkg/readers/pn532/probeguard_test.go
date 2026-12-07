@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/go-pn532/detection"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/serialport"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 )
@@ -214,4 +215,61 @@ func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
 
 	assert.Empty(t, (&Reader{}).Detect(nil))
 	assert.False(t, called, "nothing is probed while the non-USB ports are unknown")
+}
+
+func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
+	// Every probe opens the port, which resets an Arduino-style board, and
+	// writes PN532 frames at it. A USB serial device that is not a reader
+	// gets a few probes with a growing wait, and is then left alone until it
+	// is plugged in again.
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	nodes := map[string]string{"/dev/ttyUSB0": "a"}
+	stubProbeNodeID(t, nodes)
+	stubGuard(t, []serialport.USBPort{{Path: "/dev/ttyUSB0", VIDPID: "1A86:7523"}})
+	clock := clockwork.NewFakeClock()
+	origClock := probeClock
+	t.Cleanup(func() { probeClock = origClock })
+	probeClock = clock
+	origUSB := listUSBSerial
+	t.Cleanup(func() { listUSBSerial = origUSB })
+	listUSBSerial = func() ([]usbserial.PortInfo, error) { return nil, nil }
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	var probedAt []time.Duration
+	start := clock.Now()
+	detectAll = func(_ context.Context, opts *detection.Options) ([]detection.DeviceInfo, error) {
+		if !slices.Contains(opts.IgnorePaths, "/dev/ttyUSB0") {
+			probedAt = append(probedAt, clock.Since(start))
+			opts.ReportProbe(detection.ProbeResult{Transport: detection.TransportUART, Path: "/dev/ttyUSB0"})
+		}
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	reader := &Reader{}
+	for range 20 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	assert.Equal(t, []time.Duration{0, 30 * time.Second, 90 * time.Second, 210 * time.Second}, probedAt,
+		"probed four times, each wait twice the one before, then never again")
+
+	// Plugged in again: a new device node, so it is probed straight away.
+	nodes["/dev/ttyUSB0"] = "b"
+	probedAt = nil
+	start = clock.Now()
+	assert.Empty(t, reader.Detect(nil))
+	assert.Equal(t, []time.Duration{0}, probedAt, "a replugged device starts again")
+
+	// A reader that closes at the path clears the count too.
+	for range 10 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	ClearFailedProbe("/dev/ttyUSB0")
+	probedAt = nil
+	start = clock.Now()
+	assert.Empty(t, reader.Detect(nil))
+	assert.Equal(t, []time.Duration{0}, probedAt, "clearing the path makes it probe-able again")
 }

@@ -75,6 +75,16 @@ type failedProbeEntry struct {
 // busy with a command from before Core started, and is found on a later one.
 const failedProbeRetry = 30 * time.Second
 
+// maxFailedProbes is how many unanswered probes one device node gets before
+// detection stops probing it, until it is unplugged and plugged back in or
+// Core restarts. Each retry waits twice as long as the one before, so the
+// probes come 30 s, 1 min and 2 min apart. Every probe opens the port, which
+// raises DTR and resets an Arduino-style board, and writes PN532 frames at
+// whatever is there, so a USB serial device that is not a reader is only
+// disturbed a few times instead of every 30 seconds for as long as it stays
+// plugged in.
+const maxFailedProbes = 4
+
 // Package-level state for tracking serial ports that failed PN532 probing.
 // Entries last until failedProbeRetry passes or the device file changes
 // (identity differs) or disappears, indicating a physical device change at
@@ -84,6 +94,10 @@ const failedProbeRetry = 30 * time.Second
 var (
 	probeStateMu     syncutil.RWMutex
 	failedProbePaths = make(map[string]failedProbeEntry)
+	// failedProbeCounts counts unanswered probes per path for as long as
+	// the device node stays the same one, outliving the retry windows in
+	// failedProbePaths.
+	failedProbeCounts = make(map[string]failedProbeCount)
 	// unprobedPaths holds guarded ports detection passed over, by path.
 	unprobedPaths = make(map[string]unprobedEntry)
 )
@@ -110,6 +124,39 @@ var (
 	listNonUSBPorts = serialport.NonUSBPorts
 	guardProbes     = serialport.GuardProbes
 )
+
+// failedProbeCount is how many probes a device node has left unanswered.
+type failedProbeCount struct {
+	nodeID   string
+	attempts int
+}
+
+// exhaustedProbes drops counts whose device node changed or went away and
+// returns the paths that have used up maxFailedProbes.
+// Must be called with probeStateMu held for writing.
+func exhaustedProbes() []string {
+	var exhausted []string
+	for path, count := range failedProbeCounts {
+		nodeID, err := probeNodeID(probeStatPath(path))
+		if err != nil || nodeID != count.nodeID {
+			delete(failedProbeCounts, path)
+			continue
+		}
+		if count.attempts >= maxFailedProbes {
+			exhausted = append(exhausted, path)
+		}
+	}
+	return exhausted
+}
+
+// failedProbeWait is how long to wait before probing a port again after its
+// attempts-th unanswered probe.
+func failedProbeWait(attempts int) time.Duration {
+	if attempts < 1 {
+		attempts = 1
+	}
+	return failedProbeRetry << min(attempts-1, maxFailedProbes)
+}
 
 // refreshFailedProbes removes entries that are due a retry or where the
 // device file has changed (identity differs) or disappeared. This detects
@@ -154,11 +201,23 @@ func recordFailedProbes(
 		if err != nil {
 			continue
 		}
+		count := failedProbeCounts[probe.Path]
+		if count.nodeID != nodeID {
+			count = failedProbeCount{nodeID: nodeID}
+		}
+		count.attempts++
+		failedProbeCounts[probe.Path] = count
 		failedProbePaths[probe.Path] = failedProbeEntry{
 			nodeID:  nodeID,
-			retryAt: probeClock.Now().Add(failedProbeRetry),
+			retryAt: probeClock.Now().Add(failedProbeWait(count.attempts)),
 		}
-		log.Debug().Str("path", probe.Path).Msg("PN532: marking port as failed probe")
+		if count.attempts >= maxFailedProbes {
+			log.Info().Str("path", probe.Path).Int("attempts", count.attempts).
+				Msg("PN532: port never answered, no longer probing it until it is plugged in again")
+			continue
+		}
+		log.Debug().Str("path", probe.Path).Int("attempts", count.attempts).
+			Msg("PN532: marking port as failed probe")
 	}
 }
 
@@ -178,6 +237,7 @@ func ClearFailedProbe(path string) {
 	probeStateMu.Lock()
 	defer probeStateMu.Unlock()
 	delete(failedProbePaths, path)
+	delete(failedProbeCounts, path)
 }
 
 // Package-level state for device paths whose polling session has failed.
@@ -430,6 +490,9 @@ func createVIDPIDBlocklist() []string {
 		"16D0:109C", // Sinden Lightgun
 		"16D0:109D", // Sinden Lightgun
 		"1209:4D69", // Greaseweazle floppy controller
+		"16D0:123D", // Epilogue GB Operator
+		"16D0:123E", // Epilogue SN Operator
+		"16D0:134D", // Epilogue 64 Operator
 	}
 }
 
@@ -909,6 +972,7 @@ func (*Reader) Detect(connected []string) string {
 	for path := range failedProbePaths {
 		ignorePaths = append(ignorePaths, path)
 	}
+	ignorePaths = append(ignorePaths, exhaustedProbes()...)
 	probeStateMu.Unlock()
 	nonUSB, err := listNonUSBPorts()
 	if err != nil {
