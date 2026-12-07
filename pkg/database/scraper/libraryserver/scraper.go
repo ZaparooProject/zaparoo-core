@@ -466,7 +466,7 @@ func (r *run[C]) apply(
 			}
 		}
 		if err != nil {
-			progress(&scraper.SourceError{Path: row.Path, Err: err})
+			progress(&scraper.RowError{Path: row.Path, Err: err})
 			continue
 		}
 		progress(nil)
@@ -550,7 +550,7 @@ func (r *run[C]) scrapeScope(ctx context.Context, ch chan<- scraper.ScrapeUpdate
 			// resets the progress the caller is already showing.
 			ch <- scraper.ScrapeUpdate{
 				SystemID: r.opts.Scope.SystemID, Total: len(selection.Media), TotalSteps: 1, CurrentStep: 1,
-				Err: &scraper.SourceError{Path: media[i].Path, Err: buildErr},
+				Err: &scraper.RowError{Path: media[i].Path, Err: buildErr},
 			}
 		}
 		if write == nil {

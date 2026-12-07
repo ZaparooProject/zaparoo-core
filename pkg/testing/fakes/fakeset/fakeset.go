@@ -138,8 +138,8 @@ func Start(names []string, opts Options) (*Set, error) {
 // config.toml, so a settings.update or settings.reload that reads the file
 // back keeps them. Online, the libretro thumbnail server and log upload point
 // at Unreachable when their fake is not running, and ScreenScraper,
-// Hasheous, ArcadeDB, SteamGridDB and VPS always do, so the instance
-// stays offline. To override a URL after this call, set it and save the config
+// Hasheous, ArcadeDB, SteamGridDB, VPS, LaunchBox and RetroAchievements
+// always do, so the instance stays offline. To override a URL after this call, set it and save the config
 // again. The returned function undoes the process-wide log upload URL; call
 // it when the instance stops.
 func (s *Set) Configure(cfg *config.Instance) (restore func(), err error) {
@@ -156,9 +156,9 @@ func (s *Set) Configure(cfg *config.Instance) (restore func(), err error) {
 		libretroURL = Unreachable
 	}
 	cfg.SetScraperLibretroThumbnailsBaseURL(libretroURL)
-	// ScreenScraper, Hasheous, ArcadeDB, SteamGridDB and VPS have no fake; a
-	// sim must never reach their public servers, even from a build carrying
-	// their keys or with a saved SteamGridDB key.
+	// ScreenScraper, Hasheous, ArcadeDB, SteamGridDB, VPS, LaunchBox and
+	// RetroAchievements have no fake; a sim must never reach their public
+	// servers, even from a build carrying their keys or with a saved key.
 	cfg.SetScraperScreenScraperBaseURL(Unreachable)
 	cfg.SetScraperHasheousBaseURL(Unreachable)
 	cfg.SetScraperArcadeDBBaseURL(Unreachable)
@@ -166,6 +166,10 @@ func (s *Set) Configure(cfg *config.Instance) (restore func(), err error) {
 	cfg.SetScraperSteamGridDBImagesURL(Unreachable)
 	cfg.SetScraperVPSBaseURL(Unreachable)
 	cfg.SetScraperVPSImagesURL(Unreachable)
+	cfg.SetScraperLaunchBoxBaseURL(Unreachable)
+	cfg.SetScraperLaunchBoxImagesURL(Unreachable)
+	cfg.SetScraperRetroAchievementsBaseURL(Unreachable)
+	cfg.SetScraperRetroAchievementsImagesURL(Unreachable)
 	if u, found := s.URLs[RomM]; found {
 		cfg.SetLauncherServerURL(romm.LauncherID, u)
 	}

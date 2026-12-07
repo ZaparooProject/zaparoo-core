@@ -25,9 +25,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,6 +52,8 @@ import (
 	assertmock "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+var errScrapeTestUnreachable = errors.New("scraper: server unreachable")
 
 // emptyPlatformScraper returns a platforms.Scraper that immediately closes the
 // update channel without emitting any updates.
@@ -2211,13 +2215,15 @@ func TestHandleMediaScrape_EmitsFatalStatus(t *testing.T) {
 func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 	// Not parallel — manipulates shared scrapingStatusInstance.
 	for _, tc := range []struct {
-		name     string
-		updates  []scraper.ScrapeUpdate
-		wantBody []string
-		wantAdds int
+		name         string
+		wantCategory string
+		updates      []scraper.ScrapeUpdate
+		wantBody     []string
+		notBody      []string
+		wantAdds     int
 	}{
 		{
-			name: "source errors",
+			name: "source errors", wantCategory: inboxservice.CategoryScrapeSourceUnreadable,
 			updates: []scraper.ScrapeUpdate{
 				{SystemID: "C64", Err: &scraper.SourceError{
 					Path: "/games/C64/gamelist.xml",
@@ -2237,6 +2243,60 @@ func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 				"/games/C64/gamelist.xml: file is larger than the 16 MB limit",
 				"/games/NES/gamelist.xml: denied",
 			},
+		},
+		{
+			// An unreachable service fails each row's lookup. Those rows are the
+			// user's games, so they must not be reported as unreadable metadata
+			// files, and the message names the service and the cause.
+			name: "lookup failures", wantCategory: inboxservice.CategoryScrapeLookupFailed,
+			updates: []scraper.ScrapeUpdate{
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/dinorex.zip",
+					Err:  fmt.Errorf("query: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/sf2.zip",
+					Err:  fmt.Errorf("query: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/1942.zip", Err: errors.New("server busy"),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/pacman.zip", Err: context.Canceled,
+				}},
+			},
+			wantAdds: 1,
+			wantBody: []string{
+				"Source Scraper could not finish 3 items because a lookup or download failed:",
+				"connection refused (2 items)",
+				"server busy (1 item)",
+				"/roms/arcade/dinorex.zip",
+			},
+			notBody: []string{"metadata files", "pacman.zip"},
+		},
+		{
+			// A scraper can wrap its own sentinel and the request label around
+			// the cause with two %w verbs. The same refused connection from two
+			// different requests is still one reason.
+			name: "lookup failures wrapped with a sentinel", wantCategory: inboxservice.CategoryScrapeLookupFailed,
+			updates: []scraper.ScrapeUpdate{
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/dinorex.zip",
+					Err: fmt.Errorf("%w (%s): %w", errScrapeTestUnreachable, "query",
+						&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/sf2.zip",
+					Err: fmt.Errorf("%w (%s): %w", errScrapeTestUnreachable, "media",
+						&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+			},
+			wantAdds: 1,
+			wantBody: []string{
+				"Source Scraper could not finish 2 items because a lookup or download failed:",
+				"connection refused (2 items)",
+			},
+			notBody: []string{"query", "media"},
 		},
 		{
 			name:    "ordinary errors only",
@@ -2329,13 +2389,18 @@ func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 
 			require.Len(t, added, tc.wantAdds)
 			if tc.wantAdds > 0 {
-				assert.Equal(t, inboxservice.CategoryScrapeSourceUnreadable, added[0].Category)
+				assert.Equal(t, tc.wantCategory, added[0].Category)
 				assert.Equal(t, inboxservice.SeverityWarning, added[0].Severity)
 				for _, want := range tc.wantBody {
 					assert.Contains(t, added[0].Body, want)
 				}
+				for _, unwanted := range tc.notBody {
+					assert.NotContains(t, added[0].Body, unwanted)
+				}
 				assert.NotContains(t, added[0].Body, "one write failed")
-				assert.Equal(t, 1, strings.Count(added[0].Body, "/games/C64/gamelist.xml"))
+				if tc.wantCategory == inboxservice.CategoryScrapeSourceUnreadable {
+					assert.Equal(t, 1, strings.Count(added[0].Body, "/games/C64/gamelist.xml"))
+				}
 			}
 		})
 	}
@@ -3032,4 +3097,106 @@ func TestScrapeStartFailureLevel(t *testing.T) {
 	assert.Equal(t, zerolog.WarnLevel, scrapeStartFailureLevel(
 		fmt.Errorf("romm: %w: %w", platforms.ErrScannerSourceUnreachable, errors.New("not configured"))))
 	assert.Equal(t, zerolog.ErrorLevel, scrapeStartFailureLevel(errors.New("romm: media database is required")))
+}
+
+// RC 2.25.0: after an earlier scrape finished, indexing queued more scrape
+// jobs, but media.scrape.status kept reporting the finished run with
+// scraping:false. A client waiting for scraping:false then had its own
+// media.scrape refused because jobs were pending.
+func TestHandleMediaScrapeStatus_ReportsQueuedJobsAfterEarlierRun(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	scrapingStatusInstance.setLatest(&models.ScrapingStatusResponse{
+		ScraperID: "earlier-scraper", State: scrapeStateCompleted, Done: true,
+	})
+	t.Cleanup(ClearScrapingStatus)
+
+	operation := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "queued-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingStatus").Return(mediadb.IndexingStatusPending, nil).Maybe()
+	mockDB.On("GetScrapingOperation").Return(operation, true, nil).Maybe()
+	mockDB.On("GetScrapedMediaCount", assertmock.Anything, assertmock.Anything).Return(3, nil).Maybe()
+	env := makeScrapeEnv(t, map[string]platforms.Scraper{}, mockDB, nil)
+
+	result, err := HandleMediaScrapeStatus(env)
+	require.NoError(t, err)
+	status, ok := result.(models.ScrapingStatusResponse)
+	require.True(t, ok)
+	assert.Equal(t, "queued-scraper", status.ScraperID)
+	assert.Equal(t, scrapeStateRunning, status.State)
+	assert.True(t, status.Scraping)
+	assert.False(t, status.Done)
+}
+
+// The versioned operation status is authoritative: a job whose operation write
+// recorded the failure must not be reported as running just because the legacy
+// status write after it did not land.
+func TestHandleMediaScrapeStatus_FailedOperationNotReportedRunning(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	scrapingStatusInstance.setLatest(&models.ScrapingStatusResponse{
+		ScraperID: "failed-scraper", State: scrapeStateFailed, Done: true,
+	})
+	t.Cleanup(ClearScrapingStatus)
+
+	operation := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusFailed, ScraperID: "failed-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingStatus").Return(mediadb.IndexingStatusRunning, nil).Maybe()
+	mockDB.On("GetScrapingOperation").Return(operation, true, nil).Maybe()
+	mockDB.On("GetScrapedMediaCount", assertmock.Anything, assertmock.Anything).Return(3, nil).Maybe()
+	env := makeScrapeEnv(t, map[string]platforms.Scraper{}, mockDB, nil)
+
+	result, err := HandleMediaScrapeStatus(env)
+	require.NoError(t, err)
+	status, ok := result.(models.ScrapingStatusResponse)
+	require.True(t, ok)
+	assert.Equal(t, scrapeStateFailed, status.State)
+	assert.False(t, status.Scraping)
+	assert.True(t, status.Done)
+}
+
+// RC 2.25.0: a media.scrape refused because indexing had queued jobs still
+// announced itself as running and then failed, so status showed a failed run
+// for a scraper that never started.
+func TestHandleMediaScrape_RefusedForQueuedJobsLeavesStatusAlone(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	previous := models.ScrapingStatusResponse{
+		ScraperID: "earlier-scraper", State: scrapeStateCompleted, Done: true,
+	}
+	scrapingStatusInstance.setLatest(&previous)
+	t.Cleanup(ClearScrapingStatus)
+
+	queued := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "queued-scraper",
+	}
+	mockDB := testhelpers.NewMockMediaDBI()
+	mockDB.On("GetScrapingOperation").Return(queued, true, nil)
+	env, ns := makeScrapeEnvWithNotifications(t,
+		map[string]platforms.Scraper{"test-scraper": emptyPlatformScraper("test-scraper", "Test Scraper")},
+		mockDB,
+		models.MediaScrapeParams{ScraperID: "test-scraper"},
+	)
+
+	_, err := HandleMediaScrape(env)
+	require.Error(t, err)
+	assert.Equal(t, models.ErrorCategoryBusy, models.ErrorCategoryOf(err))
+	assert.Contains(t, err.Error(), "scraping jobs are pending")
+	assert.False(t, IsScrapingRunning())
+	assert.Equal(t, database.MediaWriteOperationNone, mockDB.ActiveMediaWriteOperation())
+	assert.Equal(t, previous.State, scrapingStatusInstance.getLatest().State)
+	assert.Equal(t, previous.ScraperID, scrapingStatusInstance.getLatest().ScraperID)
+	for len(ns) > 0 {
+		n := <-ns
+		assert.NotEqual(t, models.NotificationMediaScraping, n.Method,
+			"a refused scrape must not publish a scraping status")
+	}
+	mockDB.AssertNotCalled(t, "SetScrapingOperation", assertmock.Anything)
 }

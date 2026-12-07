@@ -434,7 +434,7 @@ loop:
 			log.Debug().Err(res.err).Str("path", res.row.Path).Msg("libretro thumbnail download failed")
 			if len(res.props) == 0 {
 				c.skipped++
-				progress(&scraper.SourceError{Path: res.row.Path, Err: res.err})
+				progress(&scraper.RowError{Path: res.row.Path, Err: res.err})
 				continue
 			}
 		}
@@ -459,7 +459,7 @@ loop:
 		}
 		c.matched++
 		if res.err != nil {
-			progress(&scraper.SourceError{Path: res.row.Path, Err: res.err})
+			progress(&scraper.RowError{Path: res.row.Path, Err: res.err})
 			continue
 		}
 		progress(nil)

@@ -688,7 +688,7 @@ func TestScrapeScopedReportsArtworkFailure(t *testing.T) {
 	require.NoError(t, updates[len(updates)-1].FatalErr)
 	require.Len(t, db.Writes, 1)
 	assert.Empty(t, db.Writes[0].Write.Sentinel.Type)
-	var srcErr *scraper.SourceError
+	var srcErr *scraper.RowError
 	hasRowErr := slices.ContainsFunc(updates, func(u scraper.ScrapeUpdate) bool { return errors.As(u.Err, &srcErr) })
 	assert.True(t, hasRowErr)
 }

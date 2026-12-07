@@ -121,6 +121,23 @@ func (e *SourceError) Unwrap() error {
 	return e.Err
 }
 
+// RowError reports a media row a scraper could not finish because a lookup or
+// download for it failed, such as a server that was unreachable or answered
+// with an error. Path is the media itself, not a metadata file. Like
+// SourceError it travels in ScrapeUpdate.Err and does not stop the run.
+type RowError struct {
+	Err  error
+	Path string
+}
+
+func (e *RowError) Error() string {
+	return fmt.Sprintf("%s: %v", e.Path, e.Err)
+}
+
+func (e *RowError) Unwrap() error {
+	return e.Err
+}
+
 // MatchResult is the output of a successful Match call. Both IDs must be
 // positive database IDs; invalid IDs are treated as an implementation error and
 // skipped by the generic run loop before any writes are attempted.

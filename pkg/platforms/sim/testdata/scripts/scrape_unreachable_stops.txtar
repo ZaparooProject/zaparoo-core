@@ -1,0 +1,15 @@
+# When ArcadeDB's server gives no reply to several games in a row, the run
+# stops as failed instead of trying every game in the library in turn.
+
+sim-start
+rom 'arcade/dinorex.zip' 'arcade/sf2.zip' 'arcade/1942.zip' 'arcade/mslug.zip' 'arcade/pacman.zip'
+index Arcade
+notification -timeout 60s media.scraping scraperId=mame done=true
+idle
+
+# ArcadeDB has no fake, so its server is unreachable.
+api media.scrape {"scraperId":"arcadedb","systems":["Arcade"]}
+notification -timeout 60s media.scraping scraperId=arcadedb state=failed done=true
+api media.scrape.status
+stdout 'server unreachable'
+stdout '"processed": 3,'

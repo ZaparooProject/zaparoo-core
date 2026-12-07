@@ -165,6 +165,23 @@ type run struct {
 	replies      map[string]*game
 	opts         scraper.ScrapeOptions
 	maxImageSize int
+	// unreachable counts rows in a row whose requests got no reply.
+	unreachable int
+}
+
+// maxUnreachableRows is how many rows in a row may get no reply before the
+// run stops: a server that is down would otherwise fail every row in turn.
+const maxUnreachableRows = 3
+
+// serverDown records one row's error and reports whether the server has
+// stopped answering.
+func (r *run) serverDown(err error) bool {
+	if !errors.Is(err, ErrUnreachable) {
+		r.unreachable = 0
+		return false
+	}
+	r.unreachable++
+	return r.unreachable >= maxUnreachableRows
 }
 
 func (r *run) wait(ctx context.Context) error {
@@ -327,8 +344,15 @@ func (r *run) scrapeSystem(
 			break
 		}
 		c.processed++
-		if fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace) {
+		// A row that got no reply is still one of the failed rows, even when
+		// it is the one that shows the server is down.
+		reportRow := res.err != nil
+		switch {
+		case fatal(res.err) || errors.Is(res.err, mediastore.ErrLowSpace):
 			// Store this row with what it got, then stop the run.
+			stopErr = res.err
+			reportRow = false
+		case r.serverDown(res.err):
 			stopErr = res.err
 		}
 		if res.write != nil {
@@ -347,15 +371,16 @@ func (r *run) scrapeSystem(
 		} else {
 			c.skipped++
 		}
-		if res.err != nil && stopErr == nil {
+		if reportRow {
 			log.Debug().Err(res.err).Str("path", row.Path).Msg("arcadedb: row not finished")
-			progress(&scraper.SourceError{Path: row.Path, Err: res.err})
-			continue
+			progress(&scraper.RowError{Path: row.Path, Err: res.err})
 		}
 		if stopErr != nil {
 			break
 		}
-		progress(nil)
+		if !reportRow {
+			progress(nil)
+		}
 	}
 	// Work that finished is kept even when the run was cancelled.
 	if err := batch.Flush(context.WithoutCancel(ctx)); err != nil {

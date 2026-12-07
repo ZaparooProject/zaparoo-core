@@ -194,6 +194,109 @@ mode = "unrestricted"
 	assert.NoError(t, checkInputKey(cfg, platformids.Mister, "{super}"))
 }
 
+func TestCheckInputKey_AliasesCannotBypassBlockList(t *testing.T) {
+	t.Parallel()
+
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+`)
+
+	// The block list names keys, but a key can be spelled several ways. Every
+	// spelling that presses a blocked key or combo stays blocked.
+	for _, key := range []string{
+		"{win}", "{lwin}", "{rwin}", "{WIN}",
+		"{lmeta}", "{leftmeta}", "{rmeta}", "{rightmeta}",
+		"{win+r}", "{ctrl+rwin}", "{press:lwin}", "{hold:rmeta}",
+		"{lalt+f4}", "{ralt+f4}", "{f4+alt}",
+		"{rctrl+alt+delete}", "{alt+ctrl+del}", "{lctrl+ralt+t}",
+	} {
+		err := checkInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+		err = CheckAPIInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+	}
+
+	// A refused key is the setting working, so it stays out of error logs.
+	assert.True(t, IsExpectedRunError(checkInputKey(cfg, platformids.Windows, "{win}")))
+	assert.True(t, IsExpectedRunError(checkInputKey(newCfgFromTOML(t, `
+[zapscript.input]
+allow = ["{f1}"]
+`), platformids.Windows, "{f2}")))
+
+	// Keys that share part of a blocked combo are not blocked by it.
+	for _, key := range []string{"{alt}", "{f4}", "{ctrl+t}", "{ctrl+alt+f8}", "a"} {
+		assert.NoError(t, checkInputKey(cfg, platformids.Windows, key), key)
+	}
+}
+
+func TestCheckInputKey_ShiftedCharactersKeepTheirCase(t *testing.T) {
+	t.Parallel()
+
+	// An upper-case letter in a combo presses Shift, so {ctrl+M} is the same
+	// keys as {ctrl+shift+m} and a different combo from {ctrl+m}.
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{ctrl+shift+m}"]
+`)
+	for _, key := range []string{"{ctrl+shift+m}", "{ctrl+M}", "{CTRL+M}", "{M+ctrl}"} {
+		require.ErrorIs(t, checkInputKey(cfg, platformids.Linux, key), ErrInputBlocked, key)
+	}
+	require.NoError(t, checkInputKey(cfg, platformids.Linux, "{ctrl+m}"))
+
+	cfg = newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{ctrl+M}"]
+`)
+	for _, key := range []string{"{ctrl+M}", "{ctrl+shift+m}", "{shift+m+ctrl}"} {
+		require.ErrorIs(t, checkInputKey(cfg, platformids.Linux, key), ErrInputBlocked, key)
+	}
+	for _, key := range []string{"{ctrl+m}", "{m+ctrl}", "{CTRL+m}"} {
+		assert.NoError(t, checkInputKey(cfg, platformids.Linux, key), key)
+	}
+}
+
+func TestCmdGamepad_KeyboardBlockListDoesNotReadButtonsAsKeys(t *testing.T) {
+	t.Parallel()
+
+	// Gamepad button A is not the keyboard's Shift+A, so blocking {shift}
+	// leaves it alone. The block list still matches a button by its name.
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{shift}", "{select}"]
+`)
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return(platformids.Linux)
+	mockPlatform.On("GamepadPress", "A").Return(nil).Once()
+	_, err := cmdGamepad(mockPlatform, platforms.CmdEnv{
+		Cmd: gozapscript.Command{
+			Name:    gozapscript.ZapScriptCmdInputGamepad,
+			Args:    []string{"A"},
+			AdvArgs: gozapscript.NewAdvArgs(map[string]string{"speed": "1ns"}),
+		},
+		Cfg: cfg,
+	})
+	require.NoError(t, err)
+	mockPlatform.AssertExpectations(t)
+
+	_, err = cmdGamepad(mockPlatform, platforms.CmdEnv{
+		Cmd: gozapscript.Command{
+			Name: gozapscript.ZapScriptCmdInputGamepad,
+			Args: []string{"{SELECT}"},
+		},
+		Cfg: cfg,
+	})
+	require.ErrorIs(t, err, ErrInputBlocked)
+
+	require.NoError(t, CheckAPIGamepadButton(cfg, platformids.Linux, "A"))
+	require.ErrorIs(t, CheckAPIGamepadButton(cfg, platformids.Linux, "{select}"), ErrInputBlocked)
+	require.ErrorIs(t, CheckAPIInputKey(cfg, platformids.Linux, "A"), ErrInputBlocked)
+}
+
 func TestCheckInputKey_ControlTokensCannotBypassBlockList(t *testing.T) {
 	t.Parallel()
 

@@ -515,7 +515,7 @@ func TestScrapeImageServerErrorLeavesRowOpen(t *testing.T) {
 	db.add(1, "/pinball/Attack from Mars (Bally 1995).vpx", "Attack from Mars")
 	last, all := drain(t, h.start(t, db, scraper.ScrapeOptions{}))
 	require.NoError(t, last.FatalErr)
-	var rowErr *scraper.SourceError
+	var rowErr *scraper.RowError
 	for _, u := range all {
 		if u.Err != nil {
 			require.ErrorAs(t, u.Err, &rowErr)

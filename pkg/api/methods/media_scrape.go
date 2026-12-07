@@ -24,6 +24,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -144,12 +145,17 @@ func (s *scrapingStatus) setLatest(status *models.ScrapingStatusResponse) {
 }
 
 func (s *scrapingStatus) getLatest() models.ScrapingStatusResponse {
+	status, _ := s.getLatestAndRunning()
+	return status
+}
+
+func (s *scrapingStatus) getLatestAndRunning() (models.ScrapingStatusResponse, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	status := s.latest
 	status.Force = s.force
 	status.SkipImages = s.running && s.skipImages
-	return status
+	return status, s.running
 }
 
 func (s *scrapingStatus) setCancelFunc(cancelFunc context.CancelFunc) {
@@ -569,6 +575,92 @@ func (c *scrapeSourceErrors) report(inbox *inboxservice.Service) {
 	}
 }
 
+// maxReportedScrapeRowReasons and maxReportedScrapeRowExamples bound the
+// lookup failure message: one line per distinct cause, and a few of the
+// affected items so the user can tell which part of the library it hit.
+const (
+	maxReportedScrapeRowReasons  = 5
+	maxReportedScrapeRowExamples = 3
+)
+
+// scrapeRowErrors gathers the items a scrape job could not finish because a
+// lookup or download failed. These are media, not metadata files, so they get
+// their own message: the cause is the service, not the user's files.
+type scrapeRowErrors struct {
+	seen     map[string]struct{}
+	counts   map[string]int
+	reasons  []string
+	examples []string
+}
+
+func (c *scrapeRowErrors) add(err error) {
+	var rowErr *scraper.RowError
+	// A cancelled run stops its in-flight lookups; that is not a failure.
+	if !errors.As(err, &rowErr) || errors.Is(err, context.Canceled) {
+		return
+	}
+	if _, dup := c.seen[rowErr.Path]; dup {
+		return
+	}
+	if c.seen == nil {
+		c.seen = make(map[string]struct{})
+		c.counts = make(map[string]int)
+	}
+	c.seen[rowErr.Path] = struct{}{}
+	reason := innermostError(rowErr.Err).Error()
+	if _, known := c.counts[reason]; !known {
+		c.reasons = append(c.reasons, reason)
+	}
+	c.counts[reason]++
+	if len(c.examples) < maxReportedScrapeRowExamples {
+		c.examples = append(c.examples, rowErr.Path)
+	}
+}
+
+func (c *scrapeRowErrors) report(inbox *inboxservice.Service, scraperName string) {
+	if len(c.seen) == 0 || inbox == nil {
+		return
+	}
+	lines := make([]string, 0, len(c.reasons)+3)
+	lines = append(lines, fmt.Sprintf(
+		"%s could not finish %s because a lookup or download failed:",
+		scraperName, scrapeItemCount(len(c.seen))))
+	other := 0
+	for i, reason := range c.reasons {
+		if i >= maxReportedScrapeRowReasons {
+			other += c.counts[reason]
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("%s (%s)", reason, scrapeItemCount(c.counts[reason])))
+	}
+	if other > 0 {
+		lines = append(lines, fmt.Sprintf("other errors (%s)", scrapeItemCount(other)))
+	}
+	lines = append(lines, "Affected items include: "+strings.Join(c.examples, ", "))
+	if err := inbox.Add(scraperName+" could not scrape some items",
+		inboxservice.WithBody(strings.Join(lines, "\n")),
+		inboxservice.WithSeverity(inboxservice.SeverityWarning),
+		inboxservice.WithCategory(inboxservice.CategoryScrapeLookupFailed),
+	); err != nil {
+		log.Warn().Err(err).Msg("failed to add inbox message about failed scrape lookups")
+	}
+}
+
+func scrapeItemCount(n int) string {
+	if n == 1 {
+		return "1 item"
+	}
+	return fmt.Sprintf("%d items", n)
+}
+
+// scraperDisplayName is the name a scraper shows users, falling back to its ID.
+func scraperDisplayName(env *requests.RequestEnv, scraperID string) string {
+	if s, ok := env.Platform.Scrapers(env.Config)[scraperID]; ok && s.Name != "" {
+		return s.Name
+	}
+	return scraperID
+}
+
 // scrapeSourceErrorReason gives the limits a user can act on a plain wording.
 // Anything else falls back to the innermost cause, because the wrappers a
 // loader adds on the way out already name the file this message is about.
@@ -593,12 +685,22 @@ func scrapeSourceErrorReason(err error) string {
 }
 
 // innermostError unwraps to the cause an operating system or library reported,
-// dropping the path-carrying context each layer added.
+// dropping the path-carrying context each layer added. A wrapper made with
+// several %w verbs ("%w (label): %w") is followed through its last operand,
+// which by convention is the cause; the earlier ones are sentinels or context.
 func innermostError(err error) error {
 	for {
 		unwrapped := errors.Unwrap(err)
 		if unwrapped == nil {
-			return err
+			multi, ok := err.(interface{ Unwrap() []error })
+			if !ok {
+				return err
+			}
+			errs := multi.Unwrap()
+			if len(errs) == 0 || errs[len(errs)-1] == nil {
+				return err
+			}
+			unwrapped = errs[len(errs)-1]
 		}
 		err = unwrapped
 	}
@@ -689,6 +791,18 @@ func startMediaScrapeOperation(
 	}
 	if startErr != nil && len(operation.Pending) == 0 && !resume {
 		return nil, startErr
+	}
+	if !resume {
+		// Refuse before announcing a run, so a request that cannot start does
+		// not replace the reported status. persistStart checks again under the
+		// write lease.
+		job, err := readStoredScrapeJob(env.Database.MediaDB)
+		if err != nil {
+			return nil, err
+		}
+		if job.resumable {
+			return nil, errScrapeJobsPending()
+		}
 	}
 
 	lease, err := startScraping(env.Database.MediaDB, params.ScraperID, params.Force, params.SkipImages)
@@ -848,12 +962,14 @@ func startMediaScrapeOperation(
 			finalStatus := mediadb.IndexingStatusCompleted
 			var receivedDone bool
 			var sourceErrs scrapeSourceErrors
+			var rowErrs scrapeRowErrors
 			notifState := scrapingNotificationState{}
 			for update := range ch {
 				if update.Done {
 					receivedDone = true
 				}
 				sourceErrs.add(update.Err)
+				rowErrs.add(update.Err)
 				paused := env.ScrapePauser != nil && env.ScrapePauser.IsPaused()
 				throttled := env.ScrapePauser != nil && env.ScrapePauser.IsThrottled()
 				status := scrapingStatusFromUpdate(scrapeCtx, scraperID, params.Force, &update, paused, throttled)
@@ -886,6 +1002,7 @@ func startMediaScrapeOperation(
 				}
 			}
 			sourceErrs.report(env.State.Inbox())
+			rowErrs.report(env.State.Inbox(), scraperDisplayName(env, scraperID))
 			// Scrapers write only to a linked row's target. Copying onto the
 			// links runs before the counts and caches below are refreshed, so
 			// they include it.
@@ -1037,13 +1154,18 @@ func checkpointScrapingWAL(mediaDB database.MediaDBI, scraperID string) (corrupt
 //
 //nolint:gocritic // API handler signature; large env param cannot be passed by pointer
 func HandleMediaScrapeStatus(env requests.RequestEnv) (any, error) {
-	status := scrapingStatusInstance.getLatest()
+	status, running := scrapingStatusInstance.getLatestAndRunning()
+	if !running && !status.Scraping {
+		// Jobs queued by indexing, or left for resume, are reported ahead of
+		// the last finished run: a new scrape is refused until they run.
+		if persisted, ok := persistedScrapingStatus(env); ok {
+			status = persisted
+		}
+	}
 	if status.State == "" {
 		status.State = scrapeStateIdle
 		if status.Scraping {
 			status.State = scrapeStateRunning
-		} else if persisted, ok := persistedScrapingStatus(env); ok {
-			status = persisted
 		}
 	}
 	if status.Scraping && env.ScrapePauser != nil {
@@ -1077,7 +1199,9 @@ func persistedScrapingStatus(env requests.RequestEnv) (models.ScrapingStatusResp
 		return models.ScrapingStatusResponse{}, false
 	}
 	operation, found, err := env.Database.MediaDB.GetScrapingOperation()
-	if err != nil || !found || operation.ScraperID == "" {
+	// The operation's own status wins over the legacy one, which can be left
+	// running when its write fails after the operation recorded the outcome.
+	if err != nil || !found || operation.ScraperID == "" || !operation.IsResumable(status) {
 		return models.ScrapingStatusResponse{}, false
 	}
 	return models.ScrapingStatusResponse{
@@ -1143,6 +1267,14 @@ func HandleScrapers(env requests.RequestEnv) (any, error) {
 			SupportsSkipImages: s.SupportsSkipImages,
 		})
 	}
+	// The platform returns a map; sorting by name keeps the list stable
+	// between calls and in the order a client shows it.
+	slices.SortFunc(infos, func(a, b models.ScraperInfo) int {
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return models.ScrapersResponse{Scrapers: infos}, nil
 }
 

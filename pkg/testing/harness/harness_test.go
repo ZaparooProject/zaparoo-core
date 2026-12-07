@@ -45,6 +45,12 @@ func TestOfflineByDefault(t *testing.T) {
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperArcadeDBBaseURL())
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperVPSBaseURL())
 	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperVPSImagesURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperSteamGridDBBaseURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperSteamGridDBImagesURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperLaunchBoxBaseURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperLaunchBoxImagesURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, fakeset.Unreachable, in.Config.ScraperRetroAchievementsImagesURL())
 
 	_, err := helpers.UploadLog(in.Platform)
 	require.Error(t, err)

@@ -79,6 +79,9 @@ var (
 	ErrMaintenance = errors.New("arcadedb: server under maintenance")
 	// ErrBusy means the server failed one request.
 	ErrBusy = errors.New("arcadedb: server unavailable")
+	// ErrUnreachable is a request that got no reply: the connection failed
+	// or timed out.
+	ErrUnreachable = errors.New("arcadedb: server unreachable")
 	// errForeignURL means a reply linked a file somewhere other than the
 	// configured server, or over a weaker scheme.
 	errForeignURL = errors.New("arcadedb: media link is not on the server")
@@ -178,7 +181,10 @@ func (c *client) do(ctx context.Context, reqURL, label, accept string) (*http.Re
 		req.Header.Set("Accept", accept)
 		resp, err := c.hc.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("arcadedb: %s: %w", label, stripURL(err))
+			if ctx.Err() != nil || errors.Is(err, errForeignURL) || errors.Is(err, errTooManyRedirects) {
+				return nil, fmt.Errorf("arcadedb: %s: %w", label, stripURL(err))
+			}
+			return nil, fmt.Errorf("%w (%s): %w", ErrUnreachable, label, stripURL(err))
 		}
 		if resp.StatusCode == http.StatusOK {
 			return resp, nil

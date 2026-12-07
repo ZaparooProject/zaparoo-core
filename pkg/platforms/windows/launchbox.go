@@ -557,6 +557,10 @@ func (s *LaunchBoxPipeServer) deliverStopResult(result launchBoxStopResultEvent)
 	}
 }
 
+// errLaunchBoxNotConnected is the device's state, not a bug: LaunchBox is
+// closed or its plugin has not connected yet.
+var errLaunchBoxNotConnected = fmt.Errorf("LaunchBox plugin not connected: %w", platforms.ErrLauncherUnavailable)
+
 // sendCommand writes a command to the plugin.
 //
 // Each write has a deadline. A plugin that stops reading, such as LaunchBox
@@ -572,7 +576,7 @@ func (s *LaunchBoxPipeServer) sendCommand(cmd pluginCommand) error {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
 	if s.writer == nil || s.conn == nil {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 	if err := s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
 		log.Debug().Err(err).Msg("failed to set LaunchBox pipe write deadline")
@@ -864,10 +868,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	log.Debug().Msgf("LaunchBox detected at: %s", lbDir)
 
 	// Build reverse lookup map (LaunchBox platform name -> Zaparoo system ID)
-	lbSysMapReverse := make(map[string]string, len(lbSysMap))
-	for sysID, lbName := range lbSysMap {
-		lbSysMapReverse[lbName] = sysID
-	}
+	lbSysMapReverse := launchBoxSystemReverseMap()
 
 	// Start LaunchBox named pipe server
 	pipe := NewLaunchBoxPipeServer()
@@ -880,45 +881,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 		// MediaProcess event once they have resolved it.
 		p.trackLaunchBoxProcess(id, pid)
 
-		// Try custom platform mapping first (from plugin's ScrapeAs data)
-		p.platformMappingsMu.RLock()
-		systemID, ok := p.customPlatformToSystem[platform]
-		p.platformMappingsMu.RUnlock()
-
-		if !ok {
-			// Fall back to hardcoded reverse map
-			systemID, ok = lbSysMapReverse[platform]
-			if !ok {
-				log.Debug().Msgf("unknown LaunchBox platform: %s, skipping ActiveMedia", platform)
-				return
-			}
-		}
-
-		// Get system name from metadata
-		systemName := platform // Fallback to LaunchBox platform name
-		systemMeta, err := assets.GetSystemMetadata(systemID)
-		if err != nil {
-			log.Debug().Err(err).Msgf("no system metadata for: %s", systemID)
-		} else {
-			systemName = systemMeta.Name
-		}
-
-		// Build virtual path for the game
-		virtualPath := virtualpath.CreateVirtualPath(shared.SchemeLaunchBox, id, title)
-
-		// Create and set ActiveMedia
-		activeMedia := models.NewActiveMedia(
-			systemID,
-			systemName,
-			virtualPath,
-			title,
-			"LaunchBox",
-		)
-
-		log.Info().Msgf("LaunchBox game started: SystemID='%s', SystemName='%s', Path='%s', Name='%s', LauncherID='%s'",
-			activeMedia.SystemID, activeMedia.SystemName, activeMedia.Path, activeMedia.Name, activeMedia.LauncherID)
-
-		p.setActiveMedia(activeMedia)
+		p.publishLaunchBoxGame(lbSysMapReverse, launchBoxStart{id: id, title: title, platform: platform})
 	})
 
 	pipe.SetGameExitedHandler(func(id, title string) {
@@ -975,35 +938,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	})
 
 	pipe.SetPlatformsReceivedHandler(func(platforms []launchBoxPlatformInfo) {
-		p.platformMappingsMu.Lock()
-		defer p.platformMappingsMu.Unlock()
-
-		p.customPlatformToSystem = make(map[string]string)
-		p.systemToCustomPlatforms = make(map[string][]string)
-
-		for _, plat := range platforms {
-			// Use ScrapeAs to find the Zaparoo system ID via lbSysMap
-			canonicalName := plat.ScrapeAs
-			if canonicalName == "" {
-				canonicalName = plat.Name
-			}
-
-			// Look up in lbSysMap (which maps Zaparoo system ID -> LaunchBox canonical name)
-			for sysID, lbName := range lbSysMap {
-				if strings.EqualFold(lbName, canonicalName) {
-					p.customPlatformToSystem[plat.Name] = sysID
-					// Only set reverse mapping if it's a custom name
-					if !strings.EqualFold(plat.Name, lbName) {
-						p.systemToCustomPlatforms[sysID] = append(p.systemToCustomPlatforms[sysID], plat.Name)
-					}
-					log.Debug().Msgf("mapped LaunchBox platform %q (ScrapeAs: %q) -> %s",
-						plat.Name, plat.ScrapeAs, sysID)
-					break
-				}
-			}
-		}
-
-		log.Info().Msgf("built %d custom platform mappings from LaunchBox", len(p.customPlatformToSystem))
+		p.setLaunchBoxPlatforms(lbSysMapReverse, platforms)
 	})
 
 	if err := pipe.Start(); err != nil {
@@ -1017,6 +952,120 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	p.launchBoxPipeLock.Unlock()
 
 	log.Info().Msg("LaunchBox named pipe server initialized")
+}
+
+// launchBoxStart is a game the plugin reported as started.
+type launchBoxStart struct {
+	id       string
+	title    string
+	platform string
+}
+
+// launchBoxSystemReverseMap maps LaunchBox's canonical platform names to
+// Zaparoo system IDs.
+func launchBoxSystemReverseMap() map[string]string {
+	reverse := make(map[string]string, len(lbSysMap))
+	for sysID, lbName := range lbSysMap {
+		reverse[lbName] = sysID
+	}
+	return reverse
+}
+
+// publishLaunchBoxGame sets active media for a started LaunchBox game. A
+// custom platform is only known once the plugin has sent its platform list,
+// and a plugin replays a running game as soon as it connects, before it
+// answers the request for that list. A start on a platform Core cannot map yet
+// is kept and published again when the list arrives.
+func (p *Platform) publishLaunchBoxGame(lbSysMapReverse map[string]string, start launchBoxStart) {
+	p.platformMappingsMu.Lock()
+	// Try custom platform mapping first (from plugin's ScrapeAs data)
+	systemID, ok := p.customPlatformToSystem[start.platform]
+	if !ok {
+		// Fall back to hardcoded reverse map
+		systemID, ok = lbSysMapReverse[start.platform]
+	}
+	if ok {
+		p.launchBoxUnmappedStart = nil
+	} else {
+		p.launchBoxUnmappedStart = &start
+	}
+	p.platformMappingsMu.Unlock()
+
+	if !ok {
+		log.Debug().Msgf("unknown LaunchBox platform: %s, skipping ActiveMedia", start.platform)
+		return
+	}
+
+	// Get system name from metadata
+	systemName := start.platform // Fallback to LaunchBox platform name
+	systemMeta, err := assets.GetSystemMetadata(systemID)
+	if err != nil {
+		log.Debug().Err(err).Msgf("no system metadata for: %s", systemID)
+	} else {
+		systemName = systemMeta.Name
+	}
+
+	// Build virtual path for the game
+	virtualPath := virtualpath.CreateVirtualPath(shared.SchemeLaunchBox, start.id, start.title)
+
+	// Create and set ActiveMedia
+	activeMedia := models.NewActiveMedia(
+		systemID,
+		systemName,
+		virtualPath,
+		start.title,
+		"LaunchBox",
+	)
+
+	log.Info().Msgf("LaunchBox game started: SystemID='%s', SystemName='%s', Path='%s', Name='%s', LauncherID='%s'",
+		activeMedia.SystemID, activeMedia.SystemName, activeMedia.Path, activeMedia.Name, activeMedia.LauncherID)
+
+	p.setActiveMedia(activeMedia)
+}
+
+// setLaunchBoxPlatforms rebuilds the custom platform mappings from the
+// plugin's platform list, then publishes a start that arrived before the list
+// if that game is still the one running.
+func (p *Platform) setLaunchBoxPlatforms(lbSysMapReverse map[string]string, list []launchBoxPlatformInfo) {
+	p.platformMappingsMu.Lock()
+	p.customPlatformToSystem = make(map[string]string)
+	p.systemToCustomPlatforms = make(map[string][]string)
+
+	for _, plat := range list {
+		// Use ScrapeAs to find the Zaparoo system ID via lbSysMap
+		canonicalName := plat.ScrapeAs
+		if canonicalName == "" {
+			canonicalName = plat.Name
+		}
+
+		// Look up in lbSysMap (which maps Zaparoo system ID -> LaunchBox canonical name)
+		for sysID, lbName := range lbSysMap {
+			if strings.EqualFold(lbName, canonicalName) {
+				p.customPlatformToSystem[plat.Name] = sysID
+				// Only set reverse mapping if it's a custom name
+				if !strings.EqualFold(plat.Name, lbName) {
+					p.systemToCustomPlatforms[sysID] = append(p.systemToCustomPlatforms[sysID], plat.Name)
+				}
+				log.Debug().Msgf("mapped LaunchBox platform %q (ScrapeAs: %q) -> %s",
+					plat.Name, plat.ScrapeAs, sysID)
+				break
+			}
+		}
+	}
+
+	log.Info().Msgf("built %d custom platform mappings from LaunchBox", len(p.customPlatformToSystem))
+	held := p.launchBoxUnmappedStart
+	p.launchBoxUnmappedStart = nil
+	p.platformMappingsMu.Unlock()
+
+	if held == nil {
+		return
+	}
+	if p.launchBoxActiveGameID() != held.id {
+		log.Debug().Str("id", held.id).Msg("dropping held LaunchBox start for a game that is no longer running")
+		return
+	}
+	p.publishLaunchBoxGame(lbSysMapReverse, *held)
 }
 
 // trackLaunchBoxProcess adopts the process the plugin reported for a launch.
@@ -1117,7 +1166,7 @@ func (p *Platform) stopLaunchBoxGame(_ *config.Instance) error {
 	p.launchBoxPipeLock.Unlock()
 
 	if pipe == nil || !pipe.IsConnected() {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), launchBoxStopTimeout)
@@ -1266,7 +1315,7 @@ func (p *Platform) NewLaunchBoxLauncher() platforms.Launcher {
 			p.launchBoxPipeLock.Unlock()
 
 			if pipe == nil || !pipe.IsConnected() {
-				return nil, errors.New("LaunchBox plugin not connected")
+				return nil, errLaunchBoxNotConnected
 			}
 
 			if err := pipe.LaunchGame(id); err != nil {

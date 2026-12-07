@@ -498,6 +498,55 @@ func TestScrapeMatchLadder(t *testing.T) {
 	assert.Empty(t, h.srv.calls(apiPath+"/search/autocomplete/Portal"), "an ID match sends no search")
 }
 
+// The only game with a row's title is still not the row's game when both
+// carry a year and the years differ: SteamGridDB has one entry per title
+// across every platform, so a 1991 Gamate cartridge would otherwise take the
+// art of a 2001 PC game that shares its name.
+func TestScrapeTitleMatchRefusesOtherYear(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.SetScraperSteamGridDBMedia([]string{config.ScraperMediaWheel})
+	db := &fakeDB{
+		props:      map[int64][]database.MediaProperty{},
+		titleProps: map[int64][]database.MediaProperty{},
+		tags:       map[int64][]database.TagInfo{},
+	}
+	year := func(y string) []database.TagInfo { return []database.TagInfo{{Type: string(tags.TagTypeYear), Tag: y}} }
+	// 1: the years differ, so the one game with the title is not this row's.
+	db.add(1, "/roms/pc/Marauder (1991).zip", "Marauder")
+	db.tags[1] = year("1991")
+	h.srv.searches["Marauder"] = `[` + gameJSON(20, "Marauder", unixYear(2001)) + `]`
+	// 2: the years agree.
+	db.add(2, "/roms/pc/Robin Hood (1994).zip", "Robin Hood")
+	db.tags[2] = year("1994")
+	h.srv.searches["Robin Hood"] = `[` + gameJSON(21, "Robin Hood", unixYear(1994)) + `]`
+	// 3: the row has no year, so the title alone decides.
+	db.add(3, "/roms/pc/Vindicators.zip", "Vindicators")
+	h.srv.searches["Vindicators"] = `[` + gameJSON(22, "Vindicators", unixYear(1990)) + `]`
+	// 4: the server has no year, so the title alone decides.
+	db.add(4, "/roms/pc/Gauntlet (1985).zip", "Gauntlet")
+	db.tags[4] = year("1985")
+	h.srv.searches["Gauntlet"] = `[` + gameJSON(23, "Gauntlet", 0) + `]`
+	for _, id := range []int{20, 21, 22, 23} {
+		fullArt(h, id)
+	}
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 4, last.Processed)
+	assert.Equal(t, 3, last.Matched)
+	assert.Equal(t, 1, last.Skipped)
+
+	wheels := map[int64]string{}
+	for id, w := range db.byMedia() {
+		wheels[id] = propMap(w.MediaProps)[pt(tags.TagPropertyImageWheel)]
+	}
+	assert.Empty(t, wheels[1], "a game from another year is not the row's game")
+	for row, game := range map[int64]int{2: 21, 3: 22, 4: 23} {
+		assert.Contains(t, wheels[row], fmt.Sprintf("/%s/%d/wheel-%d04-", systemdefs.SystemPC, game, game), row)
+	}
+}
+
 func TestScrapePicksBestStaticSafeImage(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
