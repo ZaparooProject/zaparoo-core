@@ -1551,6 +1551,10 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		path = installPath
 	}
 
+	// The lookups below try the same paths more than once, so they share
+	// what they find for the rest of this command.
+	fs = newLaunchLookupFs(fs)
+
 	requestedSystemID := ""
 	if args.System != "" {
 		system, lookupErr := systemdefs.LookupSystem(args.System)
