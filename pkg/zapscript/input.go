@@ -107,13 +107,26 @@ var sameSideModifier = map[int]int{
 	126: 125, // rmeta -> meta
 }
 
+// foldKeyNameCase lowercases the named keys in a braced key or combo, so
+// {CTRL+Q} reads as {ctrl+q}. Single characters keep their case: an upper-case
+// letter presses Shift, so {ctrl+M} is a different combo from {ctrl+m}.
+func foldKeyNameCase(key string) string {
+	if len(key) < 2 || key[0] != '{' || key[len(key)-1] != '}' {
+		return key
+	}
+	parts := strings.Split(key[1:len(key)-1], "+")
+	for i, part := range parts {
+		if len(part) > 1 {
+			parts[i] = strings.ToLower(part)
+		}
+	}
+	return "{" + strings.Join(parts, "+") + "}"
+}
+
 // physicalKeys resolves a key or combo to the set of physical keys it presses,
 // so aliases ({win}, {lwin}, {super}) and either-side modifiers compare equal.
 func physicalKeys(key string) (map[int]struct{}, bool) {
-	if strings.HasPrefix(key, "{") {
-		key = strings.ToLower(key)
-	}
-	codes, _, err := keyboardmap.ParseKeyCombo(key)
+	codes, _, err := keyboardmap.ParseKeyCombo(foldKeyNameCase(key))
 	if err != nil {
 		return nil, false
 	}
@@ -127,21 +140,19 @@ func physicalKeys(key string) (map[int]struct{}, bool) {
 	return set, true
 }
 
-// isKeyBlocked matches a key against the block list by the keys it presses,
-// not by how it is spelled. An entry for a combo blocks that exact combo under
-// any alias; an entry for a single key also blocks every combo that includes
-// it, so blocking {super} blocks {win+r}.
+// isKeyBlocked matches a keyboard key against the block list by the keys it
+// presses, not by how it is spelled. An entry for a combo blocks that exact
+// combo under any alias; an entry for a single key also blocks every combo that
+// includes it, so blocking {super} blocks {win+r}. A key or entry that names no
+// keyboard key falls back to comparing names.
 func isKeyBlocked(key string, list []string) bool {
-	if isKeyInList(key, list) {
-		return true
-	}
-	pressed, ok := physicalKeys(key)
-	if !ok {
-		return false
-	}
+	pressed, keyParsed := physicalKeys(key)
 	for _, item := range list {
-		blocked, ok := physicalKeys(item)
-		if !ok {
+		blocked, itemParsed := physicalKeys(item)
+		if !keyParsed || !itemParsed {
+			if strings.EqualFold(key, item) {
+				return true
+			}
 			continue
 		}
 		if len(blocked) == 1 {
@@ -166,13 +177,23 @@ func isKeyBlocked(key string, list []string) bool {
 // wrapping a key in a press, release, or hold macro cannot slip it past the
 // lists or the mode.
 func checkInputKey(cfg *config.Instance, platformID, key string) error {
+	return checkInput(cfg, platformID, key, isKeyBlocked)
+}
+
+// checkGamepadButton is checkInputKey for a gamepad button. A button name such
+// as A is not the keyboard's Shift+A, so the block list matches it by name.
+func checkGamepadButton(cfg *config.Instance, platformID, button string) error {
+	return checkInput(cfg, platformID, button, isKeyInList)
+}
+
+func checkInput(cfg *config.Instance, platformID, key string, blocked func(string, []string) bool) error {
 	key, named := inputmacro.KeyForToken(key)
 	if !named {
 		// Delay tokens carry a duration rather than a key.
 		return nil
 	}
 
-	settled, err := checkInputKeyLists(cfg, platformID, key)
+	settled, err := checkInputKeyLists(cfg, platformID, key, blocked)
 	if err != nil {
 		return err
 	}
@@ -191,17 +212,32 @@ func checkInputKey(cfg *config.Instance, platformID, key string) error {
 // Both lists are the same [zapscript.input] allow and block config the
 // ZapScript path uses, so clearing one clears it everywhere.
 func CheckAPIInputKey(cfg *config.Instance, platformID, key string) error {
+	return checkAPIInput(cfg, platformID, key, isKeyBlocked)
+}
+
+// CheckAPIGamepadButton is CheckAPIInputKey for a gamepad button, matched
+// against the block list by name rather than as a keyboard key.
+func CheckAPIGamepadButton(cfg *config.Instance, platformID, button string) error {
+	return checkAPIInput(cfg, platformID, button, isKeyInList)
+}
+
+func checkAPIInput(cfg *config.Instance, platformID, key string, blocked func(string, []string) bool) error {
 	key, named := inputmacro.KeyForToken(key)
 	if !named {
 		return nil
 	}
-	_, err := checkInputKeyLists(cfg, platformID, key)
+	_, err := checkInputKeyLists(cfg, platformID, key, blocked)
 	return err
 }
 
-// checkInputKeyLists applies the allow list then the block list. A matched
-// allow list entry settles the question and no further check should run.
-func checkInputKeyLists(cfg *config.Instance, platformID, key string) (settled bool, err error) {
+// checkInputKeyLists applies the allow list then the block list, using blocked
+// to match the block list. A matched allow list entry settles the question and
+// no further check should run.
+func checkInputKeyLists(
+	cfg *config.Instance,
+	platformID, key string,
+	blocked func(string, []string) bool,
+) (settled bool, err error) {
 	// 1. Strict allow mode — overrides everything
 	allowList := cfg.InputAllowList()
 	if len(allowList) > 0 {
@@ -217,7 +253,7 @@ func checkInputKeyLists(cfg *config.Instance, platformID, key string) (settled b
 	if blockList == nil && isDesktopPlatform(platformID) {
 		blockList = defaultDesktopBlockList
 	}
-	if isKeyBlocked(key, blockList) {
+	if blocked(key, blockList) {
 		return false, fmt.Errorf("%w: %s", ErrInputBlocked, key)
 	}
 
@@ -386,7 +422,7 @@ func cmdGamepad(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResul
 	}
 
 	for _, btn := range env.Cmd.Args {
-		if err := checkInputKey(env.Cfg, pl.ID(), btn); err != nil {
+		if err := checkGamepadButton(env.Cfg, pl.ID(), btn); err != nil {
 			return platforms.CmdResult{}, err
 		}
 	}

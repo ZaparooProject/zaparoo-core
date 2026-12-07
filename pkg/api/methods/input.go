@@ -28,6 +28,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/inputmacro"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -58,13 +59,19 @@ func keyboardPressError(err error) error {
 // tokens. Admins and localhost are exempt: they can already change the config
 // that defines the lists, so enforcing them there would only be theatre. A
 // member holds CapInput so the app's remote keyboard works, and this is what
-// stops that reaching {alt+f4} or {ctrl+alt+delete}.
-func checkInputTokens(env *requests.RequestEnv, args []string) error {
+// stops that reaching {alt+f4} or {ctrl+alt+delete}. check is
+// zapscript.CheckAPIInputKey for keys or zapscript.CheckAPIGamepadButton for
+// buttons.
+func checkInputTokens(
+	env *requests.RequestEnv,
+	args []string,
+	check func(cfg *config.Instance, platformID, key string) error,
+) error {
 	if isLocalOrAdmin(env) {
 		return nil
 	}
 	for _, arg := range args {
-		if err := zapscript.CheckAPIInputKey(env.Config, env.PlatformID, arg); err != nil {
+		if err := check(env.Config, env.PlatformID, arg); err != nil {
 			return models.ClientErrf(models.ErrorCategoryForbidden, "%w", err)
 		}
 	}
@@ -97,7 +104,7 @@ func HandleInputKeyboard(env requests.RequestEnv) (any, error) {
 		return nil, err
 	}
 
-	if err := checkInputTokens(&env, args); err != nil {
+	if err := checkInputTokens(&env, args, zapscript.CheckAPIInputKey); err != nil {
 		return nil, err
 	}
 
@@ -135,7 +142,7 @@ func HandleInputGamepad(env requests.RequestEnv) (any, error) {
 		return nil, err
 	}
 
-	if err = checkInputTokens(&env, args); err != nil {
+	if err = checkInputTokens(&env, args, zapscript.CheckAPIGamepadButton); err != nil {
 		return nil, err
 	}
 
