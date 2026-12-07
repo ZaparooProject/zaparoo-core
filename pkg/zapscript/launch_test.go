@@ -342,6 +342,10 @@ func TestCmdLaunch_AbsolutePathAppliesMediaLauncherOverride(t *testing.T) {
 	assert.True(t, result.MediaChanged)
 	mockMediaDB.AssertExpectations(t)
 	mockPlatform.AssertExpectations(t)
+	// The row found while checking the path's spelling is the one the
+	// override is read from; the launch does not look it up again.
+	mockMediaDB.AssertNumberOfCalls(t, "FindSystemBySystemID", 1)
+	mockMediaDB.AssertNumberOfCalls(t, "FindMediaBySystemAndPath", 1)
 }
 
 // A per-media override naming a launcher that cannot run right now must still
