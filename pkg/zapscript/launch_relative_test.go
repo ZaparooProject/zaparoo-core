@@ -154,9 +154,9 @@ func TestCmdLaunch_SystemFolderNamedLikeTitleStaysTitle(t *testing.T) {
 	).Return(nil).Once()
 
 	mockMediaDB := helpers.NewMockMediaDBI()
-	mockMediaDB.On("GetCachedSlugResolution",
+	mockMediaDB.On("GetCachedSlugResolutionMedia",
 		mock.Anything, "SNES", "supermarioworld", mock.Anything).
-		Return(database.SlugResolution{}, false)
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug",
 		mock.Anything, "SNES", "supermarioworld", mock.Anything).
 		Return([]database.SearchResultWithCursor{

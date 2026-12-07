@@ -142,8 +142,8 @@ func TestCmdLaunch_TitleLookupReadsEachDirectoryOnce(t *testing.T) {
 	mockPlatform.On("LaunchMedia", cfg, game, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 
 	mockMediaDB := helpers.NewMockMediaDBI()
-	mockMediaDB.On("GetCachedSlugResolution", mock.Anything, "NES", "supermariobrothers", mock.Anything).
-		Return(database.SlugResolution{}, false)
+	mockMediaDB.On("GetCachedSlugResolutionMedia", mock.Anything, "NES", "supermariobrothers", mock.Anything).
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug", mock.Anything, "NES", "supermariobrothers", mock.Anything).
 		Return([]database.SearchResultWithCursor{{Path: game, SystemID: "NES", Name: "Super Mario Bros"}}, nil)
 	mockMediaDB.On("SetCachedSlugResolution",

@@ -62,6 +62,9 @@ type ResolveParams struct {
 	// resolution cache holds an answer, for a caller that wants the match
 	// selected afresh rather than the one an earlier resolution settled on.
 	SkipCachedResult bool
+	// ForLaunch marks a caller that only launches the result. A cached
+	// answer is then read in one query and without the media's tags.
+	ForLaunch bool
 }
 
 // cacheSlugResolution writes the resolution result to the cache in the
@@ -242,7 +245,15 @@ func ResolveTitle(ctx context.Context, params *ResolveParams) (*ResolveResult, e
 	log.Info().Msgf("resolving title slug '%s' in system '%s'", slug, systemID)
 
 	// Check slug resolution cache first
-	if !params.SkipCachedResult {
+	if !params.SkipCachedResult && params.ForLaunch {
+		if cached, media, cacheHit := mediadb.GetCachedSlugResolutionMedia(ctx, systemID, slug, tagFilters); cacheHit {
+			return &ResolveResult{
+				Result:     media,
+				Strategy:   cached.Strategy,
+				Confidence: cached.Confidence,
+			}, nil
+		}
+	} else if !params.SkipCachedResult {
 		cached, cacheHit := mediadb.GetCachedSlugResolution(ctx, systemID, slug, tagFilters)
 		if cacheHit {
 			result, cacheErr := mediadb.GetMediaByDBID(ctx, cached.MediaDBID)

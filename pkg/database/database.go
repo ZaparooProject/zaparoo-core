@@ -1785,6 +1785,13 @@ type MediaDBI interface {
 	GetCachedSlugResolution(
 		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
 	) (SlugResolution, bool)
+	// GetCachedSlugResolutionMedia reads a cached slug resolution together
+	// with the media it names, in one query and without the media's tags,
+	// for a caller that only launches the answer. It reports false when
+	// nothing is cached or the media is gone.
+	GetCachedSlugResolutionMedia(
+		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+	) (SlugResolution, SearchResultWithCursor, bool)
 	SetCachedSlugResolution(
 		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter, resolution SlugResolution,
 	) error

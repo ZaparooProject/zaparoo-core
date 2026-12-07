@@ -78,8 +78,8 @@ func TestCmdTitlePassesSlotToLaunchOptions(t *testing.T) {
 			string(zapscript.KeySlot): mediaslot.Background,
 		}),
 	}
-	mockMediaDB.On("GetCachedSlugResolution", mock.Anything, "Audio", mock.Anything, []zapscript.TagFilter(nil)).
-		Return(database.SlugResolution{}, false)
+	mockMediaDB.On("GetCachedSlugResolutionMedia", mock.Anything, "Audio", mock.Anything, []zapscript.TagFilter(nil)).
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug", mock.Anything, "Audio", mock.Anything, []zapscript.TagFilter(nil)).
 		Return([]database.SearchResultWithCursor{{SystemID: "Audio", Name: "F-Zero - Big Blue", Path: mediaPath}}, nil)
 	mockMediaDB.On("SetCachedSlugResolution", mock.Anything, "Audio", mock.Anything, []zapscript.TagFilter(nil),
@@ -119,8 +119,8 @@ func TestCmdTitleLaunchableIgnoresSystemLauncherPreference(t *testing.T) {
 	mockPlatform.On("Launchers", mock.Anything).Return([]platforms.Launcher{{
 		ID: "RAMegaDrive", SystemID: "Genesis", Groups: []string{"RetroAchievements"},
 	}}).Maybe()
-	mockMediaDB.On("GetCachedSlugResolution", mock.Anything, "Genesis", mock.Anything, []zapscript.TagFilter(nil)).
-		Return(database.SlugResolution{}, false)
+	mockMediaDB.On("GetCachedSlugResolutionMedia", mock.Anything, "Genesis", mock.Anything, []zapscript.TagFilter(nil)).
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug", mock.Anything, "Genesis", mock.Anything, []zapscript.TagFilter(nil)).
 		Return([]database.SearchResultWithCursor{{SystemID: "Genesis", Name: "Paprium", Path: papriumPath}}, nil)
 	mockMediaDB.On("SetCachedSlugResolution", mock.Anything, "Genesis", mock.Anything, []zapscript.TagFilter(nil),
@@ -227,9 +227,9 @@ func TestCmdTitle(t *testing.T) {
 
 			if !tt.shouldError {
 				// Mock cache miss
-				mockMediaDB.On("GetCachedSlugResolution",
+				mockMediaDB.On("GetCachedSlugResolutionMedia",
 					mock.Anything, tt.expectedSystem, tt.expectedSlug, []zapscript.TagFilter(nil)).
-					Return(database.SlugResolution{}, false)
+					Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 				expectedResults := []database.SearchResultWithCursor{
 					{
@@ -250,9 +250,9 @@ func TestCmdTitle(t *testing.T) {
 				).Return(nil)
 			} else if tt.expectedSystem != "" && tt.expectedSlug != "" {
 				// shouldError but validation passes - set up mocks to return no results
-				mockMediaDB.On("GetCachedSlugResolution",
+				mockMediaDB.On("GetCachedSlugResolutionMedia",
 					mock.Anything, tt.expectedSystem, tt.expectedSlug, []zapscript.TagFilter(nil)).
-					Return(database.SlugResolution{}, false)
+					Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 				mockMediaDB.On("SearchMediaBySlug",
 					mock.Anything, tt.expectedSystem, mock.AnythingOfType("string"), mock.Anything).
 					Return([]database.SearchResultWithCursor{}, nil).Maybe()
@@ -408,9 +408,9 @@ func TestCmdTitleWithTags(t *testing.T) {
 	}
 
 	// Mock cache miss
-	mockMediaDB.On("GetCachedSlugResolution",
+	mockMediaDB.On("GetCachedSlugResolutionMedia",
 		mock.Anything, expectedSystem, expectedSlug, expectedTags).
-		Return(database.SlugResolution{}, false)
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 	expectedResults := []database.SearchResultWithCursor{
 		{
@@ -565,9 +565,9 @@ func TestCmdTitleWithSubtitleFallback(t *testing.T) {
 			}
 
 			// Mock cache miss
-			mockMediaDB.On("GetCachedSlugResolution",
+			mockMediaDB.On("GetCachedSlugResolutionMedia",
 				mock.Anything, tt.systemID, tt.initialSearchSlug, []zapscript.TagFilter(nil)).
-				Return(database.SlugResolution{}, false)
+				Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 			mockMediaDB.On("SearchMediaBySlug",
 				mock.Anything, tt.systemID, tt.initialSearchSlug, []zapscript.TagFilter(nil)).
@@ -706,9 +706,9 @@ func TestCmdTitleJaroWinklerFuzzy(t *testing.T) {
 			}
 
 			// Mock cache miss
-			mockMediaDB.On("GetCachedSlugResolution",
+			mockMediaDB.On("GetCachedSlugResolutionMedia",
 				mock.Anything, tt.systemID, tt.slug, []zapscript.TagFilter(nil)).
-				Return(database.SlugResolution{}, false)
+				Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 			// Strategy 1 (exact match) fails
 			mockMediaDB.On("SearchMediaBySlug",
@@ -1581,20 +1581,21 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 			Cmd:      cmd,
 		}
 
-		// Mock cache hit - should return cached values
-		mockMediaDB.On("GetCachedSlugResolution",
+		// Mock cache hit - the cached resolution and the media it names come
+		// back from one read, which is all a launch needs.
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, systemID, slug, []zapscript.TagFilter(nil)).
 			Return(database.SlugResolution{
 				MediaDBID: 123, Strategy: "strategy_exact_match", Confidence: 0.65,
+			}, database.SearchResultWithCursor{
+				MediaID: 123, SystemID: systemID, Name: "Super Mario World", Path: "/cached/path.smc",
 			}, true)
-
-		// When cache hits, GetMediaByDBID is called to fetch full media details
-		mockMediaDB.On("GetMediaByDBID", mock.Anything, int64(123)).
-			Return(database.Media{Path: "/cached/path.smc"}, nil)
+		mockMediaDB.On("GetMediaPropertyMetadata", mock.Anything, int64(123)).
+			Return([]database.MediaProperty{}, nil).Maybe()
 
 		// Platform launch should be called with cached path
 		mockPlatform.On(
-			"LaunchMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			"LaunchMedia", mock.Anything, "/cached/path.smc", mock.Anything, mock.Anything, mock.Anything,
 		).Return(nil)
 
 		// SearchMediaBySlug should NOT be called when cache hits
@@ -1610,6 +1611,7 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 
 		// Verify SearchMediaBySlug was NOT called
 		mockMediaDB.AssertNotCalled(t, "SearchMediaBySlug")
+		mockMediaDB.AssertNotCalled(t, "GetMediaByDBID")
 	})
 
 	t.Run("Cache miss - should search and update cache", func(t *testing.T) {
@@ -1639,9 +1641,9 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 		}
 
 		// Mock cache miss
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, systemID, slug, []zapscript.TagFilter(nil)).
-			Return(database.SlugResolution{}, false)
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 		expectedResults := []database.SearchResultWithCursor{
 			{
@@ -1709,9 +1711,9 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 		}
 
 		// Cache miss for USA version
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, systemID, slug, tags1).
-			Return(database.SlugResolution{}, false).Once()
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false).Once()
 
 		mockMediaDB.On("SearchMediaBySlug",
 			mock.Anything, systemID, slug, tags1).
@@ -1748,9 +1750,9 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 			Cmd:      cmd2,
 		}
 
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, systemID, slug, tags2).
-			Return(database.SlugResolution{}, false).Once()
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false).Once()
 
 		mockMediaDB.On("SearchMediaBySlug",
 			mock.Anything, systemID, slug, tags2).
@@ -1803,9 +1805,9 @@ func TestCmdTitleErrorHandling(t *testing.T) {
 			Cmd:      cmd,
 		}
 
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, "SNES", "supermarioworld", []zapscript.TagFilter(nil)).
-			Return(database.SlugResolution{}, false)
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 		mockMediaDB.On("SearchMediaBySlug",
 			mock.Anything, "SNES", "supermarioworld", []zapscript.TagFilter(nil)).
@@ -1840,9 +1842,9 @@ func TestCmdTitleErrorHandling(t *testing.T) {
 			Cmd:      cmd,
 		}
 
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, "SNES", "supermarioworld", []zapscript.TagFilter(nil)).
-			Return(database.SlugResolution{}, false)
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 		expectedResults := []database.SearchResultWithCursor{
 			{MediaID: 123, SystemID: "SNES", Name: "Super Mario World", Path: "/test/smw.smc"},
@@ -1919,9 +1921,9 @@ func TestCmdTitleErrorHandling(t *testing.T) {
 			Cmd:      cmd,
 		}
 
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, "SNES", "nonexistentgame12345", []zapscript.TagFilter(nil)).
-			Return(database.SlugResolution{}, false)
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 		// All search strategies return empty
 		mockMediaDB.On("SearchMediaBySlug",
@@ -1992,9 +1994,9 @@ func TestCmdTitlePerformance(t *testing.T) {
 			}
 		}
 
-		mockMediaDB.On("GetCachedSlugResolution",
+		mockMediaDB.On("GetCachedSlugResolutionMedia",
 			mock.Anything, "SNES", "mario", []zapscript.TagFilter(nil)).
-			Return(database.SlugResolution{}, false)
+			Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 
 		mockMediaDB.On("SearchMediaBySlug",
 			mock.Anything, "SNES", "mario", []zapscript.TagFilter(nil)).
@@ -2035,8 +2037,8 @@ func TestCmdTitleLaunchesContainerCueForTruncatedDiscFolder(t *testing.T) {
 	trackPath := discDir + "B_064 (Track 001).bin"
 	cuePath := discDir + "B_064.cue"
 
-	mockMediaDB.On("GetCachedSlugResolution", mock.Anything, "PSX", mock.Anything, []zapscript.TagFilter(nil)).
-		Return(database.SlugResolution{}, false)
+	mockMediaDB.On("GetCachedSlugResolutionMedia", mock.Anything, "PSX", mock.Anything, []zapscript.TagFilter(nil)).
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug", mock.Anything, "PSX", mock.Anything, []zapscript.TagFilter(nil)).
 		Return([]database.SearchResultWithCursor{{
 			SystemID: "PSX", Name: "B_064", Path: trackPath, MediaID: 7,
@@ -2072,8 +2074,8 @@ func TestCmdTitleLaunchesContainerCueForTruncatedDiscFolder(t *testing.T) {
 // any other.
 func fallbackTitleDB(system, path string) *helpers.MockMediaDBI {
 	db := helpers.NewMockMediaDBI()
-	db.On("GetCachedSlugResolution", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(database.SlugResolution{}, false).Maybe()
+	db.On("GetCachedSlugResolutionMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false).Maybe()
 	db.On("SetCachedSlugResolution", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(nil).Maybe()
 	db.On("SearchMediaBySlug", mock.Anything, system, mock.Anything, mock.Anything).
