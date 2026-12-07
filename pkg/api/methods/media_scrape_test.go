@@ -53,6 +53,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var errScrapeTestUnreachable = errors.New("scraper: server unreachable")
+
 // emptyPlatformScraper returns a platforms.Scraper that immediately closes the
 // update channel without emitting any updates.
 func emptyPlatformScraper(id, name string) platforms.Scraper {
@@ -2271,6 +2273,30 @@ func TestHandleMediaScrape_ReportsUnreadableSources(t *testing.T) {
 				"/roms/arcade/dinorex.zip",
 			},
 			notBody: []string{"metadata files", "pacman.zip"},
+		},
+		{
+			// A scraper can wrap its own sentinel and the request label around
+			// the cause with two %w verbs. The same refused connection from two
+			// different requests is still one reason.
+			name: "lookup failures wrapped with a sentinel", wantCategory: inboxservice.CategoryScrapeLookupFailed,
+			updates: []scraper.ScrapeUpdate{
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/dinorex.zip",
+					Err: fmt.Errorf("%w (%s): %w", errScrapeTestUnreachable, "query",
+						&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+				{SystemID: "Arcade", Err: &scraper.RowError{
+					Path: "/roms/arcade/sf2.zip",
+					Err: fmt.Errorf("%w (%s): %w", errScrapeTestUnreachable, "media",
+						&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+				}},
+			},
+			wantAdds: 1,
+			wantBody: []string{
+				"Source Scraper could not finish 2 items because a lookup or download failed:",
+				"connection refused (2 items)",
+			},
+			notBody: []string{"query", "media"},
 		},
 		{
 			name:    "ordinary errors only",

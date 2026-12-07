@@ -685,12 +685,22 @@ func scrapeSourceErrorReason(err error) string {
 }
 
 // innermostError unwraps to the cause an operating system or library reported,
-// dropping the path-carrying context each layer added.
+// dropping the path-carrying context each layer added. A wrapper made with
+// several %w verbs ("%w (label): %w") is followed through its last operand,
+// which by convention is the cause; the earlier ones are sentinels or context.
 func innermostError(err error) error {
 	for {
 		unwrapped := errors.Unwrap(err)
 		if unwrapped == nil {
-			return err
+			multi, ok := err.(interface{ Unwrap() []error })
+			if !ok {
+				return err
+			}
+			errs := multi.Unwrap()
+			if len(errs) == 0 || errs[len(errs)-1] == nil {
+				return err
+			}
+			unwrapped = errs[len(errs)-1]
 		}
 		err = unwrapped
 	}
