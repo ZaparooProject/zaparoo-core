@@ -982,6 +982,7 @@ func executeCommand(
 		UI:                 opts.UI,
 		Playlist:           plsc,
 		Source:             token.Source,
+		ScanTime:           token.ScanTime,
 		PathRoot:           token.PathRoot,
 		// A ZapLink resolves one card command into a whole script, so the
 		// count on the card understates what this token runs. Commands that

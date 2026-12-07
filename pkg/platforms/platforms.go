@@ -475,7 +475,10 @@ type CmdEnv struct {
 	// command that expands into cmds commands read from size bytes of
 	// script. It returns an error once the run would exceed the budget.
 	SpendExpansion func(cmds, size int) error
-	Source         string
+	// ScanTime is when the token running this command was scanned or
+	// submitted. Zero when the command has no token time.
+	ScanTime time.Time
+	Source   string
 	// PathRoot is an optional per-token root for resolving relative filesystem paths.
 	PathRoot      string
 	Cmd           zapscript.Command

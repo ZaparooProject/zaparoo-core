@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -1461,6 +1462,12 @@ func getLaunchClosure(
 				opts = &platforms.LaunchOptions{}
 			}
 			opts.PrepareStart = env.PrepareArcadeCard
+		}
+		if !env.ScanTime.IsZero() {
+			log.Debug().
+				Dur("sinceScan", time.Since(env.ScanTime)).
+				Str("source", env.Source).
+				Msg("scan to launch")
 		}
 		return pl.LaunchMedia(env.Cfg, target.path, launcher, env.Database, opts)
 	}
