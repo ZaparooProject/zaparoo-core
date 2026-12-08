@@ -203,6 +203,24 @@ type HistoryEntry struct {
 	IsDeleted      bool       `json:"isDeleted,omitempty"`
 }
 
+// LiveMediaSession is the session running now, as reported to history
+// queries. Its row's stored PlayTime is only brought up to date when play
+// sync uploads it or the session stops.
+type LiveMediaSession struct {
+	SystemID  string
+	MediaPath string
+	PlayTime  int
+}
+
+// MediaHistoryHeartbeat is the last play time recorded for a running
+// session, read back at boot to close it after an unclean shutdown.
+type MediaHistoryHeartbeat struct {
+	// SessionID is the row's ID. DBIDs can be reused after a row is deleted.
+	SessionID string
+	DBID      int64
+	PlayTime  int
+}
+
 type MediaHistoryEntry struct {
 	StartTime     time.Time      `json:"startTime"`
 	UpdatedAt     time.Time      `json:"updatedAt,omitempty"`
@@ -1558,10 +1576,6 @@ type UserDBI interface {
 	CleanupHistory(retentionDays int) (int64, error)
 	AddMediaHistory(entry *MediaHistoryEntry) (int64, error)
 	UpdateMediaHistoryTime(dbid int64, playTime int) error
-	// ApplyMediaHistoryHeartbeat raises the PlayTime of a session left open
-	// by an unclean shutdown to the time its play heartbeat last recorded.
-	// It matches both DBID and ID, and reports whether a row changed.
-	ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error)
 	UpdateMediaHistoryIdentity(dbid int64, identity *MediaIdentity) (bool, error)
 	// UpdateMediaHistoryIdentityAndPath is UpdateMediaHistoryIdentity plus a
 	// MediaPath correction, for backfilling legacy rows recorded under a
@@ -1573,7 +1587,12 @@ type UserDBI interface {
 		ctx context.Context, systemIDs []string, lastID int64, limit int,
 	) ([]MediaHistoryEntry, error)
 	GetLatestMediaHistory() (MediaHistoryEntry, bool, error)
-	GetMediaHistoryTop(systemIDs []string, since *time.Time, limit int) ([]MediaHistoryTopEntry, error)
+	// GetMediaHistoryTop ranks media by total play time. live, when set, is
+	// the running session's play time so far, counted in place of its row's
+	// stored PlayTime, which lags until the session stops.
+	GetMediaHistoryTop(
+		systemIDs []string, since *time.Time, limit int, live *LiveMediaSession,
+	) ([]MediaHistoryTopEntry, error)
 	// GetMediaPlayTotals adds up the play of each media path for one profile
 	// since the given time, most recently played first. An empty profileID
 	// selects play made with no profile active. Sessions shorter than
@@ -1585,6 +1604,11 @@ type UserDBI interface {
 	// not change as a running session's play time ticks.
 	MediaHistoryVersion(ctx context.Context) (string, error)
 	CloseHangingMediaHistory() error
+	// CloseHangingMediaHistoryWithHeartbeat closes hanging sessions after
+	// raising the heartbeat's session (matched by DBID and ID) to the play
+	// time it recorded, in one transaction. It reports whether the heartbeat
+	// changed that session.
+	CloseHangingMediaHistoryWithHeartbeat(hb MediaHistoryHeartbeat) (bool, error)
 	CleanupMediaHistory(retentionDays int, requireSynced bool) (int64, error)
 	BackfillMediaHistoryUUIDs() (int64, error)
 	GetMediaHistoryIdentityBackfillBatch(

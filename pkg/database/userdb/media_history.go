@@ -48,14 +48,15 @@ func (db *UserDB) UpdateMediaHistoryTime(dbid int64, playTime int) error {
 	return sqlUpdateMediaHistoryTime(db.ctx, db.sql.Load(), dbid, playTime)
 }
 
-// ApplyMediaHistoryHeartbeat raises an open session's PlayTime to the time
-// its play heartbeat last recorded. Run before CloseHangingMediaHistory, which
-// then closes the row at StartTime + PlayTime.
-func (db *UserDB) ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error) {
+// CloseHangingMediaHistoryWithHeartbeat is CloseHangingMediaHistory after
+// raising the heartbeat's session to the play time it recorded, in one
+// transaction: a session is never closed with its heartbeat unapplied. It
+// reports whether the heartbeat changed the session.
+func (db *UserDB) CloseHangingMediaHistoryWithHeartbeat(hb database.MediaHistoryHeartbeat) (bool, error) {
 	if db.sql.Load() == nil {
 		return false, ErrNullSQL
 	}
-	return sqlApplyMediaHistoryHeartbeat(db.ctx, db.sql.Load(), dbid, id, playTime)
+	return sqlCloseHangingMediaHistoryWithHeartbeat(db.ctx, db.sql.Load(), hb)
 }
 
 // UpdateMediaHistoryIdentity stores a complete scanner identity snapshot and
@@ -125,12 +126,12 @@ func (db *UserDB) GetLatestMediaHistory() (database.MediaHistoryEntry, bool, err
 // GetMediaHistoryTop returns aggregated media history grouped by SystemID+MediaName,
 // sorted by total play time descending.
 func (db *UserDB) GetMediaHistoryTop(
-	systemIDs []string, since *time.Time, limit int,
+	systemIDs []string, since *time.Time, limit int, live *database.LiveMediaSession,
 ) ([]database.MediaHistoryTopEntry, error) {
 	if db.sql.Load() == nil {
 		return nil, ErrNullSQL
 	}
-	return sqlGetMediaHistoryTop(db.ctx, db.sql.Load(), systemIDs, since, limit)
+	return sqlGetMediaHistoryTop(db.ctx, db.sql.Load(), systemIDs, since, limit, live)
 }
 
 // mediaPlayTotalsSQL adds up each path's sessions. The path's identity is the
@@ -374,24 +375,40 @@ func sqlUpdateMediaHistoryTime(ctx context.Context, db *sql.DB, dbid int64, play
 	return nil
 }
 
-func sqlApplyMediaHistoryHeartbeat(
-	ctx context.Context, db *sql.DB, dbid int64, id string, playTime int,
+func sqlCloseHangingMediaHistoryWithHeartbeat(
+	ctx context.Context, db *sql.DB, hb database.MediaHistoryHeartbeat,
 ) (bool, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin hanging media history close: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	// DBIDs can be reused after a row is deleted, so the row's ID must match
-	// too. Only a forward move is applied; UpdatedAt and SyncedAt are left to
-	// the hanging-session close that follows.
-	result, err := db.ExecContext(ctx, `
+	// too. Only a forward move is applied; UpdatedAt and SyncedAt are set by
+	// the close that follows.
+	result, err := tx.ExecContext(ctx, `
 		UPDATE MediaHistory
 		SET PlayTime = ?, DurationSec = ?
 		WHERE DBID = ? AND ID = ? AND EndTime IS NULL
 		  AND SessionSource = 'active_media' AND PlayTime < ?;
-	`, playTime, playTime, dbid, id, playTime)
+	`, hb.PlayTime, hb.PlayTime, hb.DBID, hb.SessionID, hb.PlayTime)
 	if err != nil {
 		return false, fmt.Errorf("failed to apply media history heartbeat: %w", err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("failed to read media history heartbeat result: %w", err)
+	}
+	closed, err := tx.ExecContext(ctx, closeHangingMediaHistorySQL)
+	if err != nil {
+		return false, fmt.Errorf("failed to close hanging media entries: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit hanging media history close: %w", err)
+	}
+	if closedRows, _ := closed.RowsAffected(); closedRows > 0 {
+		log.Info().Msgf("closed %d hanging media history entries", closedRows)
 	}
 	return rows > 0, nil
 }
@@ -830,20 +847,23 @@ func sqlGetLatestMediaHistory(ctx context.Context, db *sql.DB) (database.MediaHi
 	return entry, true, nil
 }
 
+// closeHangingMediaHistorySQL closes entries where EndTime is NULL, with
+// EndTime = StartTime + PlayTime seconds. Only Core's own tracker
+// (active_media) ever left a row hanging like this; an externally-timed row's
+// own platform reconciles or stales it, with its ExternalSessions state kept
+// consistent, which this blind sweep cannot do.
+const closeHangingMediaHistorySQL = `
+	UPDATE MediaHistory
+	SET EndTime = StartTime + PlayTime,
+	    DurationSec = PlayTime,
+	    WallDuration = PlayTime,
+	    UpdatedAt = MAX(unixepoch(), UpdatedAt + 1),
+	    SyncedAt = NULL
+	WHERE EndTime IS NULL AND SessionSource = 'active_media';
+`
+
 func sqlCloseHangingMediaHistory(ctx context.Context, db *sql.DB) error {
-	// For entries where EndTime is NULL, calculate EndTime as StartTime + PlayTime seconds.
-	// Only Core's own tracker (active_media) ever left a row hanging like this;
-	// an externally-timed row's own platform reconciles or stales it, with its
-	// ExternalSessions state kept consistent, which this blind sweep cannot do.
-	stmt, err := db.PrepareContext(ctx, `
-		UPDATE MediaHistory
-		SET EndTime = StartTime + PlayTime,
-		    DurationSec = PlayTime,
-		    WallDuration = PlayTime,
-		    UpdatedAt = MAX(unixepoch(), UpdatedAt + 1),
-		    SyncedAt = NULL
-		WHERE EndTime IS NULL AND SessionSource = 'active_media';
-	`)
+	stmt, err := db.PrepareContext(ctx, closeHangingMediaHistorySQL)
 	if err != nil {
 		return fmt.Errorf("failed to prepare close hanging media statement: %w", err)
 	}
@@ -1064,6 +1084,7 @@ func sqlHealTimestamps(ctx context.Context, db *sql.DB, bootUUID string, trueBoo
 
 func sqlGetMediaHistoryTop(
 	ctx context.Context, db *sql.DB, systemIDs []string, since *time.Time, limit int,
+	live *database.LiveMediaSession,
 ) ([]database.MediaHistoryTopEntry, error) {
 	if limit <= 0 {
 		limit = 25
@@ -1072,7 +1093,14 @@ func sqlGetMediaHistoryTop(
 		limit = 100
 	}
 
-	args := make([]any, 0, len(systemIDs)+2)
+	args := make([]any, 0, len(systemIDs)+5)
+	// The live session's values bind first: the CTE holding them comes
+	// first in the query. Without one they are NULL and match nothing.
+	if live != nil {
+		args = append(args, live.SystemID, live.MediaPath, live.PlayTime)
+	} else {
+		args = append(args, nil, nil, nil)
+	}
 
 	conditions := []string{notDeleted}
 	if len(systemIDs) == 1 {
@@ -1094,21 +1122,35 @@ func sqlGetMediaHistoryTop(
 	where := "WHERE " + strings.Join(conditions, " AND ")
 
 	//nolint:gosec // where clause uses only hardcoded column names, not user input
+	//
+	// The running session is the newest open active_media row; its stored
+	// PlayTime lags until it stops, so the live value is counted instead.
 	query := fmt.Sprintf(`
+		WITH live(LiveSystemID, LiveMediaPath, LivePlayTime) AS (SELECT ?, ?, ?),
+		running(RunningDBID) AS (
+			SELECT MAX(DBID) FROM MediaHistory
+			WHERE EndTime IS NULL AND SessionSource = 'active_media'
+		)
 		SELECT
 			sub.SystemID, sub.MediaName, sub.TotalPlayTime,
 			sub.SessionCount, sub.LastPlayedAt,
 			mh2.SystemName, mh2.MediaPath, mh2.MediaIdentity
 		FROM (
 			SELECT SystemID, MediaName,
-				SUM(PlayTime) as TotalPlayTime,
+				SUM(CASE
+					WHEN DBID = (SELECT RunningDBID FROM running)
+						AND SystemID = (SELECT LiveSystemID FROM live)
+						AND MediaPath = (SELECT LiveMediaPath FROM live)
+					THEN MAX(PlayTime, (SELECT LivePlayTime FROM live))
+					ELSE PlayTime
+				END) as TotalPlayTime,
 				COUNT(*) as SessionCount,
 				MAX(StartTime) as LastPlayedAt,
 				MAX(DBID) as LatestDBID
 			FROM MediaHistory
 			%s
 			GROUP BY SystemID, MediaName
-			HAVING SUM(PlayTime) > 0
+			HAVING TotalPlayTime > 0
 		) sub
 		INNER JOIN MediaHistory mh2 ON mh2.DBID = sub.LatestDBID
 		ORDER BY sub.TotalPlayTime DESC

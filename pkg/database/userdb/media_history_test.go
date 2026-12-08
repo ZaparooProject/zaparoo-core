@@ -1070,10 +1070,10 @@ func TestSqlGetMediaHistoryTop_MultipleSessionsAggregated(t *testing.T) {
 
 	mock.ExpectPrepare(`SELECT.*sub\.SystemID.*FROM.*GROUP BY SystemID, MediaName.*ORDER BY sub\.TotalPlayTime DESC`).
 		ExpectQuery().
-		WithArgs(25).
+		WithArgs(nil, nil, nil, 25).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 25)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 25, nil)
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
 	assert.Nil(t, entries[0].MediaIdentity)
@@ -1113,10 +1113,10 @@ func TestSqlGetMediaHistoryTop_SystemFilter(t *testing.T) {
 
 	mock.ExpectPrepare(`SELECT.*WHERE COALESCE\(IsDeleted, 0\) = 0 AND SystemID = \?.*GROUP BY`).
 		ExpectQuery().
-		WithArgs("SNES", 25).
+		WithArgs(nil, nil, nil, "SNES", 25).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"SNES"}, nil, 25)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"SNES"}, nil, 25, nil)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
 	assert.Equal(t, "SNES", entries[0].SystemID)
@@ -1140,10 +1140,10 @@ func TestSqlGetMediaHistoryTop_SinceFilter(t *testing.T) {
 
 	mock.ExpectPrepare(`SELECT.*WHERE COALESCE\(IsDeleted, 0\) = 0 AND StartTime >= \?.*GROUP BY`).
 		ExpectQuery().
-		WithArgs(since.Unix(), 25).
+		WithArgs(nil, nil, nil, since.Unix(), 25).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, &since, 25)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, &since, 25, nil)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -1164,10 +1164,10 @@ func TestSqlGetMediaHistoryTop_LimitCap(t *testing.T) {
 	// Limit of 200 should be capped to 100
 	mock.ExpectPrepare(`SELECT.*GROUP BY`).
 		ExpectQuery().
-		WithArgs(100).
+		WithArgs(nil, nil, nil, 100).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 200)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 200, nil)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -1188,10 +1188,10 @@ func TestSqlGetMediaHistoryTop_DefaultLimit(t *testing.T) {
 	// Limit of 0 should default to 25
 	mock.ExpectPrepare(`SELECT.*GROUP BY`).
 		ExpectQuery().
-		WithArgs(25).
+		WithArgs(nil, nil, nil, 25).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 0)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 0, nil)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -1206,7 +1206,7 @@ func TestSqlGetMediaHistoryTop_DatabaseError(t *testing.T) {
 	mock.ExpectPrepare(`SELECT.*GROUP BY`).
 		WillReturnError(sqlmock.ErrCancelled)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 25)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, nil, nil, 25, nil)
 	require.Error(t, err)
 	assert.NotNil(t, entries)
 	assert.Empty(t, entries)
@@ -1233,10 +1233,10 @@ func TestSqlGetMediaHistoryTop_BothFilters(t *testing.T) {
 
 	mock.ExpectPrepare(`SELECT.*WHERE COALESCE\(IsDeleted, 0\) = 0 AND SystemID = \? AND StartTime >= \?.*GROUP BY`).
 		ExpectQuery().
-		WithArgs("Genesis", since.Unix(), 10).
+		WithArgs(nil, nil, nil, "Genesis", since.Unix(), 10).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"Genesis"}, &since, 10)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"Genesis"}, &since, 10, nil)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
 	assert.Equal(t, "Genesis", entries[0].SystemID)
@@ -1266,10 +1266,10 @@ func TestSqlGetMediaHistoryTop_MultipleSystemIDs(t *testing.T) {
 
 	mock.ExpectPrepare(`SELECT.*WHERE COALESCE\(IsDeleted, 0\) = 0 AND SystemID IN \(\?, \?\).*GROUP BY`).
 		ExpectQuery().
-		WithArgs("SNES", "NES", 25).
+		WithArgs(nil, nil, nil, "SNES", "NES", 25).
 		WillReturnRows(rows)
 
-	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"SNES", "NES"}, nil, 25)
+	entries, err := sqlGetMediaHistoryTop(context.Background(), db, []string{"SNES", "NES"}, nil, 25, nil)
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
 	assert.Equal(t, "SNES", entries[0].SystemID)

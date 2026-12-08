@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/rs/zerolog/log"
 )
 
@@ -155,10 +156,8 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	enrichElapsed := time.Since(enrichStarted)
 
 	buildStarted := time.Now()
-	var activeMedia *models.ActiveMedia
-	if env.State != nil {
-		activeMedia = env.State.ActiveMedia()
-	}
+	live := liveMediaSession(env.State)
+	liveApplied := false
 	responseEntries := make([]models.MediaHistoryResponseEntry, 0, len(entries))
 	for i := range entries {
 		entry := &entries[i]
@@ -189,7 +188,7 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 			LauncherID:        entry.LauncherID,
 			StartedAt:         startedAt,
 			EndedAt:           endedAt,
-			PlayTime:          historyPlayTime(entry, activeMedia),
+			PlayTime:          historyPlayTime(entry, live, &liveApplied),
 			SessionSource:     entry.SessionSource,
 			SessionConfidence: entry.SessionConfidence,
 			Tags:              mediaEntryTags(tagsKnown, mediaID, tagsByID),
@@ -235,19 +234,38 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 // tracker records.
 const activeMediaSessionSource = "active_media"
 
-// historyPlayTime is an entry's play time, counting up to now for the session
-// running at this moment. A running session's row only gets its play time
-// committed when play sync uploads it (the play heartbeat file covers power
-// loss), so the row alone can lag the session by its whole length.
-func historyPlayTime(entry *database.MediaHistoryEntry, active *models.ActiveMedia) int {
-	if active == nil || entry.EndTime != nil ||
-		(entry.SessionSource != "" && entry.SessionSource != activeMediaSessionSource) ||
-		entry.SystemID != active.SystemID || entry.MediaPath != active.Path ||
-		entry.StartTime.Unix() != active.Started.Unix() {
-		return entry.PlayTime
+// liveMediaSession is the media running now with its play time so far, or
+// nil. A running session's row only gets its play time committed when play
+// sync uploads it (the play heartbeat file covers power loss), so the row
+// alone can lag the session by its whole length.
+func liveMediaSession(st *state.State) *database.LiveMediaSession {
+	if st == nil {
+		return nil
+	}
+	active := st.ActiveMedia()
+	if active == nil || active.Started.IsZero() {
+		return nil
 	}
 	// Started carries a monotonic reading, so a wall-clock jump such as a
 	// MiSTer's first NTP sync cannot inflate this.
-	elapsed := int(time.Since(active.Started).Seconds())
-	return max(entry.PlayTime, elapsed)
+	return &database.LiveMediaSession{
+		SystemID:  active.SystemID,
+		MediaPath: active.Path,
+		PlayTime:  max(0, int(time.Since(active.Started).Seconds())),
+	}
+}
+
+// historyPlayTime is an entry's play time, counting up to now for the running
+// session. Entries come newest first and only one tracked session is open at
+// a time, so the first open row for the live media is the running one;
+// applied marks it taken. The row's StartTime is not compared: timestamp
+// healing rewrites it after a MiSTer's first NTP sync.
+func historyPlayTime(entry *database.MediaHistoryEntry, live *database.LiveMediaSession, applied *bool) int {
+	if live == nil || *applied || entry.EndTime != nil ||
+		(entry.SessionSource != "" && entry.SessionSource != activeMediaSessionSource) ||
+		entry.SystemID != live.SystemID || entry.MediaPath != live.MediaPath {
+		return entry.PlayTime
+	}
+	*applied = true
+	return max(entry.PlayTime, live.PlayTime)
 }

@@ -556,10 +556,10 @@ func (m *MockUserDBI) AddMediaHistory(entry *database.MediaHistoryEntry) (int64,
 	return dbid, nil
 }
 
-func (m *MockUserDBI) ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error) {
-	args := m.Called(dbid, id, playTime)
+func (m *MockUserDBI) CloseHangingMediaHistoryWithHeartbeat(hb database.MediaHistoryHeartbeat) (bool, error) {
+	args := m.Called(hb)
 	if err := args.Error(1); err != nil {
-		return false, fmt.Errorf("mock UserDBI apply media history heartbeat failed: %w", err)
+		return false, fmt.Errorf("mock UserDBI close hanging media history with heartbeat failed: %w", err)
 	}
 	return args.Bool(0), nil
 }
@@ -642,9 +642,9 @@ func (m *MockUserDBI) GetLatestMediaHistory() (database.MediaHistoryEntry, bool,
 }
 
 func (m *MockUserDBI) GetMediaHistoryTop(
-	systemIDs []string, since *time.Time, limit int,
+	systemIDs []string, since *time.Time, limit int, live *database.LiveMediaSession,
 ) ([]database.MediaHistoryTopEntry, error) {
-	args := m.Called(systemIDs, since, limit)
+	args := m.Called(systemIDs, since, limit, live)
 	entries, ok := args.Get(0).([]database.MediaHistoryTopEntry)
 	if !ok {
 		entries = []database.MediaHistoryTopEntry{}

@@ -689,23 +689,30 @@ func cleanupHistoryRetention(
 // loss closes with the play time it had reached rather than the time last
 // committed to its row.
 func closeHangingMediaHistoryOnStartup(db *database.Database, fs afero.Fs, heartbeatPath string) {
-	record, ok, hbErr := playheartbeat.Read(fs, heartbeatPath)
-	switch {
-	case hbErr != nil:
-		log.Warn().Err(hbErr).Msg("could not read play heartbeat")
-	case ok:
-		applied, applyErr := db.UserDB.ApplyMediaHistoryHeartbeat(record.DBID, record.SessionID, record.PlayTime)
-		if applyErr != nil {
-			log.Error().Err(applyErr).Msg("error applying play heartbeat to media history")
-		} else if applied {
-			log.Info().Int64("dbid", record.DBID).Int("playTime", record.PlayTime).
-				Msg("recovered play time for an interrupted session")
-		}
-	}
-
 	log.Info().Msg("closing hanging media history entries")
-	if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
-		log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+	record, ok, hbErr := playheartbeat.Read(fs, heartbeatPath)
+	if hbErr != nil {
+		log.Warn().Err(hbErr).Msg("could not read play heartbeat")
+	}
+	if !ok {
+		if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
+			log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+		}
+		return
+	}
+	// One transaction: if it fails, the session stays open with the
+	// heartbeat still unapplied rather than closing short.
+	applied, err := db.UserDB.CloseHangingMediaHistoryWithHeartbeat(database.MediaHistoryHeartbeat{
+		SessionID: record.SessionID,
+		DBID:      record.DBID,
+		PlayTime:  record.PlayTime,
+	})
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("error closing hanging media history entries")
+	case applied:
+		log.Info().Int64("dbid", record.DBID).Int("playTime", record.PlayTime).
+			Msg("recovered play time for an interrupted session")
 	}
 }
 

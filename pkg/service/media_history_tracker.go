@@ -449,6 +449,9 @@ func (t *mediaHistoryTracker) updatePlayTime(ctx context.Context) {
 				continue
 			}
 
+			// Sampled with the play time, so a slow heartbeat write cannot
+			// push the sync-due check onto a later tick's time.
+			now := t.clock.Now()
 			if t.heartbeat != nil && id != "" {
 				hbErr := t.heartbeat.Write(playheartbeat.Record{SessionID: id, DBID: dbid, PlayTime: playTime})
 				if hbErr != nil {
@@ -456,7 +459,6 @@ func (t *mediaHistoryTracker) updatePlayTime(ctx context.Context) {
 				}
 			}
 
-			now := t.clock.Now()
 			if !t.activePlaySyncDue(dbid, now) {
 				continue
 			}

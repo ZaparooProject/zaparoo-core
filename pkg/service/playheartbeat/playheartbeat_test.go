@@ -23,6 +23,7 @@ package playheartbeat
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,9 +190,20 @@ func TestWriteClampsPlayTime(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 0, got.PlayTime)
 
-	require.NoError(t, w.Write(Record{SessionID: "s", DBID: 1, PlayTime: int(int64(math.MaxInt32) + 5)}))
+	require.NoError(t, w.Write(Record{SessionID: "s", DBID: 1, PlayTime: math.MaxInt32}))
 	got, ok, err = Read(fs, testPath)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, math.MaxInt32, got.PlayTime)
+
+	// Above the int32 range only exists where int is 64 bits; the MiSTer's
+	// 32-bit int cannot hold it.
+	if strconv.IntSize == 64 {
+		over := int64(math.MaxInt32) + 5
+		require.NoError(t, w.Write(Record{SessionID: "s", DBID: 1, PlayTime: int(over)}))
+		got, ok, err = Read(fs, testPath)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, math.MaxInt32, got.PlayTime)
+	}
 }

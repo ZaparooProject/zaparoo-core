@@ -20,6 +20,7 @@
 package userdb
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func historyRow(t *testing.T, db *UserDB, dbid int64) database.MediaHistoryEntry
 
 // A session cut off by a power loss is closed at boot with the play time its
 // heartbeat recorded, not the zero the row was created with.
-func TestApplyMediaHistoryHeartbeat_RecoversPowerLossSession(t *testing.T) {
+func TestCloseHangingMediaHistoryWithHeartbeat_RecoversPowerLossSession(t *testing.T) {
 	t.Parallel()
 	db, cleanup := setupTempUserDB(t)
 	defer cleanup()
@@ -63,10 +64,11 @@ func TestApplyMediaHistoryHeartbeat_RecoversPowerLossSession(t *testing.T) {
 	const id = "0b6f6c1e-6c39-4c39-9d65-8f3c0c9d1a2b"
 	dbid := addOpenHeartbeatSession(t, db, id, start)
 
-	applied, err := db.ApplyMediaHistoryHeartbeat(dbid, id, 1800)
+	applied, err := db.CloseHangingMediaHistoryWithHeartbeat(
+		database.MediaHistoryHeartbeat{SessionID: id, DBID: dbid, PlayTime: 1800},
+	)
 	require.NoError(t, err)
 	assert.True(t, applied)
-	require.NoError(t, db.CloseHangingMediaHistory())
 
 	row := historyRow(t, db, dbid)
 	assert.Equal(t, 1800, row.PlayTime)
@@ -74,27 +76,120 @@ func TestApplyMediaHistoryHeartbeat_RecoversPowerLossSession(t *testing.T) {
 	assert.Equal(t, start.Add(1800*time.Second).Unix(), row.EndTime.Unix())
 }
 
-func TestApplyMediaHistoryHeartbeat_OnlyMatchingOpenRowMovesForward(t *testing.T) {
+func TestCloseHangingMediaHistoryWithHeartbeat_OnlyRaisesMatchingSession(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	const id = "0b6f6c1e-6c39-4c39-9d65-8f3c0c9d1a2b"
+	tests := []struct {
+		hb   func(dbid int64) database.MediaHistoryHeartbeat
+		name string
+	}{
+		{
+			name: "reused DBID from another session",
+			hb: func(dbid int64) database.MediaHistoryHeartbeat {
+				return database.MediaHistoryHeartbeat{SessionID: "another-session", DBID: dbid, PlayTime: 1800}
+			},
+		},
+		{
+			name: "older heartbeat than the row",
+			hb: func(dbid int64) database.MediaHistoryHeartbeat {
+				return database.MediaHistoryHeartbeat{SessionID: id, DBID: dbid, PlayTime: 300}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db, cleanup := setupTempUserDB(t)
+			defer cleanup()
+			dbid := addOpenHeartbeatSession(t, db, id, start)
+			require.NoError(t, db.UpdateMediaHistoryTime(dbid, 600))
+
+			applied, err := db.CloseHangingMediaHistoryWithHeartbeat(tt.hb(dbid))
+			require.NoError(t, err)
+			assert.False(t, applied)
+			row := historyRow(t, db, dbid)
+			assert.Equal(t, 600, row.PlayTime)
+			require.NotNil(t, row.EndTime, "the hanging session still closes")
+		})
+	}
+}
+
+func TestCloseHangingMediaHistoryWithHeartbeat_LeavesClosedSessionAlone(t *testing.T) {
 	t.Parallel()
 	db, cleanup := setupTempUserDB(t)
 	defer cleanup()
 	start := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	const id = "0b6f6c1e-6c39-4c39-9d65-8f3c0c9d1a2b"
 	dbid := addOpenHeartbeatSession(t, db, id, start)
-	require.NoError(t, db.UpdateMediaHistoryTime(dbid, 600))
-
-	applied, err := db.ApplyMediaHistoryHeartbeat(dbid, "another-session", 1800)
-	require.NoError(t, err)
-	assert.False(t, applied, "a reused DBID from another session must not match")
-
-	applied, err = db.ApplyMediaHistoryHeartbeat(dbid, id, 300)
-	require.NoError(t, err)
-	assert.False(t, applied, "an older heartbeat must not lower play time")
-	assert.Equal(t, 600, historyRow(t, db, dbid).PlayTime)
-
 	require.NoError(t, db.CloseMediaHistory(dbid, start.Add(time.Hour), 3600))
-	applied, err = db.ApplyMediaHistoryHeartbeat(dbid, id, 7200)
+
+	applied, err := db.CloseHangingMediaHistoryWithHeartbeat(
+		database.MediaHistoryHeartbeat{SessionID: id, DBID: dbid, PlayTime: 7200},
+	)
 	require.NoError(t, err)
-	assert.False(t, applied, "a closed session must not change")
+	assert.False(t, applied)
 	assert.Equal(t, 3600, historyRow(t, db, dbid).PlayTime)
+}
+
+// A failed close must leave the heartbeat unapplied and the session open, so
+// nothing is closed short.
+func TestCloseHangingMediaHistoryWithHeartbeat_FailureLeavesSessionOpen(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+	start := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	const id = "0b6f6c1e-6c39-4c39-9d65-8f3c0c9d1a2b"
+	dbid := addOpenHeartbeatSession(t, db, id, start)
+
+	// Make the close step fail after the heartbeat step has run.
+	_, err := db.sql.Load().ExecContext(context.Background(), `
+		CREATE TRIGGER fail_hanging_close BEFORE UPDATE OF EndTime ON MediaHistory
+		BEGIN SELECT RAISE(ABORT, 'close failed'); END;
+	`)
+	require.NoError(t, err)
+
+	_, err = db.CloseHangingMediaHistoryWithHeartbeat(
+		database.MediaHistoryHeartbeat{SessionID: id, DBID: dbid, PlayTime: 1800},
+	)
+	require.Error(t, err)
+	row := historyRow(t, db, dbid)
+	assert.Nil(t, row.EndTime)
+	assert.Equal(t, 0, row.PlayTime, "the heartbeat step must roll back with the failed close")
+}
+
+// A game that is running right now must rank by its play time so far: its
+// row stays at 0 until it stops when play sync is off.
+func TestGetMediaHistoryTop_CountsLiveSession(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+	start := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	other, err := db.AddMediaHistory(&database.MediaHistoryEntry{
+		ID: "11111111-1111-4111-8111-111111111111", StartTime: start.Add(-time.Hour),
+		SystemID: "SNES", SystemName: "Super Nintendo", MediaPath: "roms/snes/smw.sfc",
+		MediaName: "Super Mario World", LauncherID: "test", CreatedAt: start, UpdatedAt: start,
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.CloseMediaHistory(other, start.Add(-50*time.Minute), 300))
+	addOpenHeartbeatSession(t, db, "22222222-2222-4222-8222-222222222222", start)
+
+	entries, err := db.GetMediaHistoryTop(nil, nil, 10, nil)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "without a live session the running game has no play time yet")
+
+	live := &database.LiveMediaSession{SystemID: "NES", MediaPath: "nes/contra.nes", PlayTime: 600}
+	entries, err = db.GetMediaHistoryTop(nil, nil, 10, live)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Equal(t, "Contra", entries[0].MediaName)
+	assert.Equal(t, 600, entries[0].TotalPlayTime)
+	assert.Equal(t, 300, entries[1].TotalPlayTime)
+
+	// A live session for other media does not boost the open row.
+	entries, err = db.GetMediaHistoryTop(nil, nil, 10,
+		&database.LiveMediaSession{SystemID: "NES", MediaPath: "nes/other.nes", PlayTime: 600})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
 }
