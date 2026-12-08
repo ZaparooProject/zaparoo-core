@@ -1417,3 +1417,15 @@ func TestGetByMglPath_GlobPrefersNewestReleaseBuild(t *testing.T) {
 		assert.Equal(t, newer.Path, got.Path)
 	}
 }
+
+func TestRBFCacheGenerationChangesOnRebuild(t *testing.T) {
+	t.Parallel()
+	cache := &RBFCache{}
+	before := cache.Generation()
+	cache.BuildFromRBFs(nil)
+	first := cache.Generation()
+	assert.NotEqual(t, before, first)
+	assert.Equal(t, first, cache.Generation(), "reading it does not change it")
+	cache.BuildFromRBFs(nil)
+	assert.NotEqual(t, first, cache.Generation())
+}
