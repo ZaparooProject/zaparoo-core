@@ -2163,6 +2163,9 @@ func (db *MediaDB) ApplyScrapeResult(
 	if err := dropScrapeOwnArt(ctx, writeCtx, []database.ScrapeWriteTarget{target}); err != nil {
 		return fmt.Errorf("ApplyScrapeResult: %w", err)
 	}
+	if err := dropScrapeStaleArt(ctx, writeCtx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
 	if err := deleteChangedCoverThumbRecords(ctx, writeCtx); err != nil {
 		return err
 	}
@@ -2237,6 +2240,9 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	if err := dropScrapeOwnArt(ctx, writeCtx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeStaleArt(ctx, writeCtx, targets); err != nil {
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	stats.Begin = beginDuration
@@ -2409,6 +2415,11 @@ func validateScrapeWriteTarget(method string, target database.ScrapeWriteTarget)
 			return fmt.Errorf("%s: %q is not an art property", method, typeTag)
 		}
 	}
+	for i := range target.Write.DropStaleArt {
+		if typeTag := target.Write.DropStaleArt[i].TypeTag; !tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: stale %q is not an art property", method, typeTag)
+		}
+	}
 	return nil
 }
 
@@ -2507,6 +2518,65 @@ func dropScrapeOwnArt(
 			return fmt.Errorf("drop own art: %w", err)
 		}
 		writeCtx.changedImageMediaIDs[o.mediaID] = struct{}{}
+	}
+	return nil
+}
+
+// dropScrapeStaleArt deletes the art each target's write names in
+// DropStaleArt, while the media row still stores that exact text, and marks
+// the row's images changed so its cover caches follow.
+func dropScrapeStaleArt(
+	ctx context.Context, writeCtx *scrapeWriteTxContext, targets []database.ScrapeWriteTarget,
+) error {
+	var stmt *sql.Stmt
+	defer func() {
+		if stmt != nil {
+			_ = stmt.Close()
+		}
+	}()
+	typeIDs := make(map[string]int64)
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.FillMissing || write.SkipImages {
+			continue
+		}
+		for _, stale := range write.DropStaleArt {
+			carries := func(p database.MediaProperty) bool { return p.TypeTag == stale.TypeTag }
+			if slices.ContainsFunc(write.MediaProps, carries) {
+				continue
+			}
+			typeID, known := typeIDs[stale.TypeTag]
+			if !known {
+				var err error
+				typeID, err = resolvePropertyTypeTag(ctx, writeCtx.tx, stale.TypeTag)
+				if errors.Is(err, errPropertyTypeTagNotFound) {
+					typeIDs[stale.TypeTag] = 0
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("resolve stale art %q: %w", stale.TypeTag, err)
+				}
+				typeIDs[stale.TypeTag] = typeID
+			}
+			if typeID == 0 {
+				continue
+			}
+			if stmt == nil {
+				var err error
+				stmt, err = writeCtx.tx.PrepareContext(ctx,
+					`DELETE FROM MediaProperties WHERE MediaDBID = ? AND TypeTagDBID = ? AND Text = ?`)
+				if err != nil {
+					return fmt.Errorf("prepare stale art drop: %w", err)
+				}
+			}
+			res, err := stmt.ExecContext(ctx, mediaID, typeID, stale.Text)
+			if err != nil {
+				return fmt.Errorf("drop stale art %q: %w", stale.TypeTag, err)
+			}
+			if n, err := res.RowsAffected(); err == nil && n > 0 {
+				writeCtx.changedImageMediaIDs[mediaID] = struct{}{}
+			}
+		}
 	}
 	return nil
 }

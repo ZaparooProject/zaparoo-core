@@ -251,7 +251,7 @@ func TestOrderedScrapeSystemIDs(t *testing.T) {
 	)
 }
 
-func TestDeleteStaleLocalMediaProps_DeletesOnlyMissingLocalConventionProps(t *testing.T) {
+func TestStaleLocalMediaProps_OnlyMissingLocalConventionProps(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
@@ -259,8 +259,7 @@ func TestDeleteStaleLocalMediaProps_DeletesOnlyMissingLocalConventionProps(t *te
 	staleLocalPath := filepath.Join(root, "media", "boxart", "Game.png")
 	keptLocalPath := filepath.Join(root, "media", "screenshots", "Game.jpg")
 	foreignPath := filepath.Join(root, "custom-art", "Game.png")
-	mockDB := testhelpers.NewMockMediaDBI()
-	mockDB.On("GetMediaPropertyMetadata", mock.Anything, int64(11)).Return([]database.MediaProperty{
+	existing := []database.MediaProperty{
 		{
 			TypeTag:     tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
 			TypeTagDBID: 101,
@@ -276,24 +275,23 @@ func TestDeleteStaleLocalMediaProps_DeletesOnlyMissingLocalConventionProps(t *te
 			TypeTagDBID: 103,
 			Text:        filepath.ToSlash(foreignPath),
 		},
-	}, nil)
-	mockDB.On("DeleteMediaProperty", mock.Anything, int64(11), int64(101)).Return(nil).Once()
+	}
 
-	s := &scraperImpl{db: mockDB, fs: afero.NewMemMapFs()}
 	media := &database.MediaWithFullPath{
 		DBID:           11,
 		MediaTitleDBID: 101,
 		Path:           mediaPath,
 		SystemID:       "NES",
 	}
-	deleted, err := s.deleteStaleLocalMediaProps(context.Background(), media, []string{root}, []database.MediaProperty{{
+	stale := staleLocalMediaProps(media, []string{root}, existing, []database.MediaProperty{{
 		TypeTag: tags.PropertyTypeTag(tags.TagPropertyImageScreenshot),
 		Text:    filepath.ToSlash(keptLocalPath),
 	}})
 
-	require.NoError(t, err)
-	assert.Equal(t, 1, deleted)
-	mockDB.AssertExpectations(t)
+	assert.Equal(t, []database.MediaProperty{{
+		TypeTag: tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
+		Text:    filepath.ToSlash(staleLocalPath),
+	}}, stale)
 }
 
 func TestScrape_WriteErrorIncrementsProcessed(t *testing.T) {
@@ -370,7 +368,7 @@ func TestScrape_CleanupErrorIncrementsProcessed(t *testing.T) {
 	mockDB.On("GetMediaBySystemID", "NES").Return([]database.MediaWithFullPath{
 		{DBID: 11, MediaTitleDBID: 101, Path: romPath, SystemID: "NES"},
 	}, nil)
-	mockDB.On("GetMediaPropertyMetadata", mock.Anything, int64(11)).Return(nil, assert.AnError).Once()
+	mockDB.On("GetMediaPropertyMetadataByMediaDBIDs", mock.Anything, []int64{11}).Return(nil, assert.AnError).Once()
 
 	ch := make(chan scraper.ScrapeUpdate, 32)
 	err = NewPlatformScraper().Scrape(
@@ -478,7 +476,7 @@ func TestMediaPropsForPath_MirroredSubfolderCrossRoot(t *testing.T) {
 	assert.Equal(t, filepath.ToSlash(mirroredPath), props[0].Text)
 }
 
-func TestDeleteStaleLocalMediaProps_DeletesStaleCrossRootProp(t *testing.T) {
+func TestStaleLocalMediaProps_StaleCrossRootProp(t *testing.T) {
 	t.Parallel()
 
 	base := t.TempDir()
@@ -487,53 +485,45 @@ func TestDeleteStaleLocalMediaProps_DeletesStaleCrossRootProp(t *testing.T) {
 	mediaPath := filepath.Join(romRoot, "Game.nes")
 	staleCrossRootPath := filepath.Join(artRoot, "media", "boxart", "Game.png")
 
-	mockDB := testhelpers.NewMockMediaDBI()
-	mockDB.On("GetMediaPropertyMetadata", mock.Anything, int64(11)).Return([]database.MediaProperty{
+	existing := []database.MediaProperty{
 		{
 			TypeTag:     tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
 			TypeTagDBID: 101,
 			Text:        filepath.ToSlash(staleCrossRootPath),
 		},
-	}, nil)
-	mockDB.On("DeleteMediaProperty", mock.Anything, int64(11), int64(101)).Return(nil).Once()
+	}
 
-	s := &scraperImpl{db: mockDB, fs: afero.NewMemMapFs()}
 	media := &database.MediaWithFullPath{DBID: 11, MediaTitleDBID: 101, Path: mediaPath, SystemID: "NES"}
-	deleted, err := s.deleteStaleLocalMediaProps(
-		context.Background(), media, []string{romRoot, artRoot}, nil,
-	)
+	stale := staleLocalMediaProps(media, []string{romRoot, artRoot}, existing, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, 1, deleted)
-	mockDB.AssertExpectations(t)
+	assert.Equal(t, []database.MediaProperty{{
+		TypeTag: tags.PropertyTypeTag(tags.TagPropertyImageBoxart), Text: filepath.ToSlash(staleCrossRootPath),
+	}}, stale)
 }
 
 // A directory that has since gained nested media no longer collapses to one
 // game, but the folder artwork written while it did still has to be cleared.
-func TestDeleteStaleLocalMediaProps_DeletesFormerContainerArtwork(t *testing.T) {
+func TestStaleLocalMediaProps_FormerContainerArtwork(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	mediaPath := filepath.Join(root, "Cool Game", "Disc 1.cue")
 	staleFolderArt := filepath.Join(root, "media", "boxart", "Cool Game.png")
 
-	mockDB := testhelpers.NewMockMediaDBI()
-	mockDB.On("GetMediaPropertyMetadata", mock.Anything, int64(12)).Return([]database.MediaProperty{
+	existing := []database.MediaProperty{
 		{
 			TypeTag:     tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
 			TypeTagDBID: 102,
 			Text:        filepath.ToSlash(staleFolderArt),
 		},
-	}, nil)
-	mockDB.On("DeleteMediaProperty", mock.Anything, int64(12), int64(102)).Return(nil).Once()
+	}
 
-	s := &scraperImpl{db: mockDB, fs: afero.NewMemMapFs()}
 	media := &database.MediaWithFullPath{DBID: 12, MediaTitleDBID: 102, Path: mediaPath, SystemID: "psx"}
-	deleted, err := s.deleteStaleLocalMediaProps(context.Background(), media, []string{root}, nil)
+	stale := staleLocalMediaProps(media, []string{root}, existing, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, 1, deleted)
-	mockDB.AssertExpectations(t)
+	assert.Equal(t, []database.MediaProperty{{
+		TypeTag: tags.PropertyTypeTag(tags.TagPropertyImageBoxart), Text: filepath.ToSlash(staleFolderArt),
+	}}, stale)
 }
 
 // A disc folder's artwork is stored under the folder's name, not the inner
@@ -912,27 +902,24 @@ func TestScrape_ReadsArtworkFromDifferentlyCasedAndAliasedFolders(t *testing.T) 
 // A forced rescrape cleans up art that has gone, which has to recognise the
 // stored path of art found in a folder spelled differently from the lookup
 // name.
-func TestDeleteStaleLocalMediaProps_RecognisesDifferentlyCasedFolder(t *testing.T) {
+func TestStaleLocalMediaProps_RecognisesDifferentlyCasedFolder(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	stalePath := filepath.Join(root, "media", "Boxart", "Game.png")
-	mockDB := testhelpers.NewMockMediaDBI()
-	mockDB.On("GetMediaPropertyMetadata", mock.Anything, int64(11)).Return([]database.MediaProperty{{
+	existing := []database.MediaProperty{{
 		TypeTag:     tags.PropertyTypeTag(tags.TagPropertyImageBoxart),
 		TypeTagDBID: 101,
 		Text:        filepath.ToSlash(stalePath),
-	}}, nil)
-	mockDB.On("DeleteMediaProperty", mock.Anything, int64(11), int64(101)).Return(nil).Once()
+	}}
 
-	s := &scraperImpl{db: mockDB, fs: afero.NewMemMapFs()}
-	deleted, err := s.deleteStaleLocalMediaProps(context.Background(), &database.MediaWithFullPath{
+	stale := staleLocalMediaProps(&database.MediaWithFullPath{
 		DBID: 11, MediaTitleDBID: 101, Path: filepath.Join(root, "Game.nes"), SystemID: "NES",
-	}, []string{root}, nil)
+	}, []string{root}, existing, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, 1, deleted)
-	mockDB.AssertExpectations(t)
+	assert.Equal(t, []database.MediaProperty{{
+		TypeTag: tags.PropertyTypeTag(tags.TagPropertyImageBoxart), Text: filepath.ToSlash(stalePath),
+	}}, stale)
 }
 
 // An index-triggered run leaves a system alone when neither its artwork
