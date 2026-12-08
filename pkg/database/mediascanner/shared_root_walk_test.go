@@ -40,7 +40,9 @@ import (
 // takes .nes and excludes the "Hacks" directory, SNES takes .nes and .sfc and
 // excludes nothing. It installs the launchers in the global cache until the
 // test ends.
-func sharedRootFixture(tb testing.TB, filesPerDir int) (cfg *config.Instance, platform *mocks.MockPlatform, root string) {
+func sharedRootFixture(
+	tb testing.TB, filesPerDir int,
+) (cfg *config.Instance, platform *mocks.MockPlatform, root string) {
 	tb.Helper()
 	root = tb.TempDir()
 	for _, dir := range []string{"", "A", "A/Deep", "Hacks", "Hacks/More", ".hidden", "Ignored"} {

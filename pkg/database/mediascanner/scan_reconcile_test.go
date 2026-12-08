@@ -584,7 +584,7 @@ func TestReconcile_ScopedDisambiguationMatchesSystemRecompute(t *testing.T) {
 	ctx := context.Background()
 
 	root := filepath.Join(string(filepath.Separator), "roms", "SNES")
-	var paths []string
+	paths := make([]string, 0, 40)
 	for i := range 20 {
 		paths = append(paths,
 			filepath.Join(root, fmt.Sprintf("Game %d (USA).sfc", i)),

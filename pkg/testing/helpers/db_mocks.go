@@ -1872,7 +1872,7 @@ func (m *MockMediaDBI) MediaPathsWithProperty(
 	if paths, ok := args.Get(0).(map[string]struct{}); ok {
 		return paths, nil
 	}
-	return nil, nil
+	return map[string]struct{}{}, nil
 }
 
 func (m *MockMediaDBI) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
