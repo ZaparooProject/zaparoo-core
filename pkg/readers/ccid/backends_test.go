@@ -548,3 +548,21 @@ func TestDetect_SharedBackendsKeepThePCSCContextBetweenPasses(t *testing.T) {
 	assert.Equal(t, DriverID+":"+pcscACR122, newPass().Detect(nil))
 	assert.Equal(t, 2, establishes, "and established again on the next pass")
 }
+
+// Linux exposes up to 18 + 65535 descriptor bytes; none may be cut off, as a
+// CCID interface's endpoints can come last.
+func TestUSBBackendReadsFullSizedDescriptors(t *testing.T) {
+	t.Parallel()
+
+	fs := afero.NewMemMapFs()
+	dir := path.Join(sysfsUSBDevices, "1-1")
+	raw := make([]byte, usbDeviceDescLen+65535)
+	for i := range raw {
+		raw[i] = byte(i)
+	}
+	require.NoError(t, afero.WriteFile(fs, path.Join(dir, "descriptors"), raw, 0o600))
+
+	got, err := (&usbBackend{fs: fs}).readDescriptors(dir)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+}

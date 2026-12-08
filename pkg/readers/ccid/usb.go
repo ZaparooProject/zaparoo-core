@@ -45,8 +45,9 @@ const (
 	// driverUSBFS is the kernel's name for an interface a program has claimed.
 	driverUSBFS = "usbfs"
 	// maxDescriptorsSize bounds a read of a device's descriptors file, which
-	// holds the device descriptor and every configuration descriptor.
-	maxDescriptorsSize = 64 * 1024
+	// holds the device descriptor and a configuration's descriptors, whose
+	// total length is a 16-bit field: the most Linux exposes.
+	maxDescriptorsSize = usbDeviceDescLen + 65535
 	// maxAttributeSize bounds a read of a sysfs attribute file.
 	maxAttributeSize = 4096
 )
