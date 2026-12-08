@@ -3400,9 +3400,9 @@ func (m *MockMediaDBI) LibraryMediaPage(
 }
 
 func (m *MockMediaDBI) LibraryMediaIdentityTags(
-	ctx context.Context, afterMediaDBID, lastMediaDBID int64,
+	ctx context.Context, mediaDBIDs []int64,
 ) (map[int64][]database.TagInfo, error) {
-	args := m.Called(ctx, afterMediaDBID, lastMediaDBID)
+	args := m.Called(ctx, mediaDBIDs)
 	if tags, ok := args.Get(0).(map[int64][]database.TagInfo); ok {
 		return tags, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 	}

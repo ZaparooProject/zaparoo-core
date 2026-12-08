@@ -104,54 +104,114 @@ func (db *MediaDB) LibraryMediaPage(
 	return page, nil
 }
 
-const libraryMediaIdentityTagsQuery = `
+const libraryMediaIdentityTagsSelect = `
 	SELECT MediaTags.MediaDBID, TagTypes.Type, Tags.Tag
 	FROM MediaTags
 	INNER JOIN Tags ON Tags.DBID = MediaTags.TagDBID
-	INNER JOIN TagTypes ON TagTypes.DBID = Tags.TypeDBID
-	WHERE MediaTags.MediaDBID > ? AND MediaTags.MediaDBID <= ?`
+	INNER JOIN TagTypes ON TagTypes.DBID = Tags.TypeDBID`
 
-// LibraryMediaIdentityTags returns the scanner-owned file tags of the media
-// rows with a DBID in (afterMediaDBID, lastMediaDBID], keyed by media DBID,
-// for building the identity of each row of a LibraryMediaPage. Tags of
-// other types, which an identity leaves out, are not returned, and neither
-// are labels. A row's tags come in no particular order and a value can
-// repeat; identity building sorts and deduplicates them.
+const libraryMediaIdentityTagsQuery = libraryMediaIdentityTagsSelect + `
+	WHERE MediaTags.MediaDBID >= ? AND MediaTags.MediaDBID <= ?`
+
+// libraryTagsDenseSpan is how many DBIDs a page's range may span per media
+// row before its tags are looked up by ID instead. Within it, one range scan
+// of the MediaTags key beats probing the key once per row; past it, the range
+// is mostly rows the page does not hold, such as missing media, whose tags
+// the scan would read for nothing.
+const libraryTagsDenseSpan = 4
+
+// libraryTagsCancelCheck is how many tag rows are read between checks for
+// cancellation. The read itself runs without the context, as the page read
+// does, so the driver steps rows without a goroutine each.
+const libraryTagsCancelCheck = 4096
+
+// LibraryMediaIdentityTags returns the scanner-owned file tags of the given
+// media rows, keyed by media DBID, for building the identity of each row of
+// a LibraryMediaPage. mediaDBIDs must be in ascending order. Tags of other
+// types, which an identity leaves out, are not returned, and neither are
+// labels. A row's tags come in no particular order and a value can repeat;
+// identity building sorts and deduplicates them.
 //
-// The page's DBID range is one primary-key range scan of MediaTags, where
-// looking the rows up by ID would probe the index once per row and sort
-// the result.
+// When the rows are dense in DBID order, their tags are one primary-key
+// range scan of MediaTags, where looking the rows up by ID would probe the
+// index once per row and sort the result. A sparse page, such as one past
+// many missing media, is looked up by ID, so the read stays proportional to
+// the page. Either way only the given rows' tags are kept.
 func (db *MediaDB) LibraryMediaIdentityTags(
-	ctx context.Context, afterMediaDBID, lastMediaDBID int64,
+	ctx context.Context, mediaDBIDs []int64,
 ) (map[int64][]database.TagInfo, error) {
 	result := make(map[int64][]database.TagInfo)
-	if lastMediaDBID <= afterMediaDBID {
+	if len(mediaDBIDs) == 0 {
 		return result, nil
 	}
 	sqlDB, err := db.readConn()
 	if err != nil {
 		return nil, err
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("library media identity tags: %w", ctxErr)
+	wanted := make(map[int64]struct{}, len(mediaDBIDs))
+	for _, id := range mediaDBIDs {
+		wanted[id] = struct{}{}
 	}
-	rows, err := sqlDB.QueryContext(context.WithoutCancel(ctx), libraryMediaIdentityTagsQuery,
-		afterMediaDBID, lastMediaDBID)
+	first, last := mediaDBIDs[0], mediaDBIDs[len(mediaDBIDs)-1]
+	owned := make(map[string]bool)
+	if last-first < int64(libraryTagsDenseSpan*len(mediaDBIDs)) {
+		err = readLibraryIdentityTags(ctx, sqlDB, libraryMediaIdentityTagsQuery,
+			[]any{first, last}, wanted, owned, result)
+		return result, err
+	}
+	for chunk := range slices.Chunk(mediaDBIDs, batchLookupIDsPerQuery) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		query := libraryMediaIdentityTagsSelect + `
+	WHERE MediaTags.MediaDBID IN (` + prepareVariadic("?", ",", len(chunk)) + `)`
+		if err := readLibraryIdentityTags(ctx, sqlDB, query, args, wanted, owned, result); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// readLibraryIdentityTags runs one identity tag query and adds the
+// scanner-owned tags of the wanted rows to result. owned caches which tag
+// types are scanner-owned, since a page holds only a handful of types.
+func readLibraryIdentityTags(
+	ctx context.Context,
+	sqlDB *sql.DB,
+	query string,
+	args []any,
+	wanted map[int64]struct{},
+	owned map[string]bool,
+	result map[int64][]database.TagInfo,
+) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("library media identity tags: %w", ctxErr)
+	}
+	rows, err := sqlDB.QueryContext(context.WithoutCancel(ctx), query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query library media identity tags: %w", err)
+		return fmt.Errorf("query library media identity tags: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	// A page holds a handful of tag types, so each is classified once.
-	owned := make(map[string]bool)
 	var (
 		mediaDBID int64
 		tagType   string
 		tag       string
+		read      int
 	)
 	for rows.Next() {
+		read++
+		if read%libraryTagsCancelCheck == 0 {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("library media identity tags: %w", ctxErr)
+			}
+		}
 		if scanErr := rows.Scan(&mediaDBID, &tagType, &tag); scanErr != nil {
-			return nil, fmt.Errorf("scan library media identity tag: %w", scanErr)
+			return fmt.Errorf("scan library media identity tag: %w", scanErr)
+		}
+		if _, ok := wanted[mediaDBID]; !ok {
+			continue
 		}
 		keep, known := owned[tagType]
 		if !known {
@@ -167,9 +227,9 @@ func (db *MediaDB) LibraryMediaIdentityTags(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate library media identity tags: %w", err)
+		return fmt.Errorf("iterate library media identity tags: %w", err)
 	}
-	return result, nil
+	return nil
 }
 
 // GetLibraryOrdinals returns the cached resolve answers for the fingerprints

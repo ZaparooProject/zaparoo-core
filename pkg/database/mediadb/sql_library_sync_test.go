@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -251,7 +252,7 @@ func TestLibraryMediaPageWithoutLimitReturnsNothing(t *testing.T) {
 
 // TestLibraryMediaIdentityTagsMatchesTagLookup pins the page tag read to the
 // general tag lookup, narrowed to the types an identity is built from, for
-// every row in the range and none outside it.
+// every row asked for and none other.
 func TestLibraryMediaIdentityTagsMatchesTagLookup(t *testing.T) {
 	t.Parallel()
 	mediaDB, cleanup := setupTempMediaDB(t)
@@ -275,10 +276,10 @@ func TestLibraryMediaIdentityTagsMatchesTagLookup(t *testing.T) {
 		{path: "roms/snes/Super Metroid (USA).sfc", tags: map[string]string{"region": "us"}},
 	})
 
-	got, err := mediaDB.LibraryMediaIdentityTags(ctx, before[0], nes[len(nes)-1])
+	got, err := mediaDB.LibraryMediaIdentityTags(ctx, nes)
 	require.NoError(t, err)
-	require.NotContains(t, got, before[0], "the range starts after its first DBID")
-	require.NotContains(t, got, after[0], "the range ends at its last DBID")
+	require.NotContains(t, got, before[0], "a row before the ones asked for is left out")
+	require.NotContains(t, got, after[0], "a row after the ones asked for is left out")
 
 	all, err := mediaDB.GetMediaTagsByMediaDBIDs(ctx, nes)
 	require.NoError(t, err)
@@ -295,12 +296,63 @@ func TestLibraryMediaIdentityTagsMatchesTagLookup(t *testing.T) {
 	assert.NotContains(t, got[nes[0]], database.TagInfo{Type: "genre", Tag: "action"})
 	assert.Empty(t, got[nes[2]])
 
-	empty, err := mediaDB.LibraryMediaIdentityTags(ctx, nes[0], nes[0])
+	// A row inside the span that was not asked for, such as a missing one,
+	// is left out of a dense read too.
+	gap, err := mediaDB.LibraryMediaIdentityTags(ctx, []int64{before[0], nes[1]})
+	require.NoError(t, err)
+	assert.NotContains(t, gap, nes[0])
+	assert.Contains(t, gap, nes[1])
+
+	empty, err := mediaDB.LibraryMediaIdentityTags(ctx, nil)
 	require.NoError(t, err)
 	assert.Empty(t, empty)
 
 	plan := randomQueryPlan(t, mediaDB.sql.Load(), libraryMediaIdentityTagsQuery, before[0], nes[len(nes)-1])
 	assert.Contains(t, plan, "SEARCH MediaTags USING PRIMARY KEY (MediaDBID>? AND MediaDBID<?)",
-		"a page's tags are one range of the MediaTags key")
+		"a dense page's tags are one range of the MediaTags key")
 	assert.NotContains(t, plan, "TEMP B-TREE")
+}
+
+// A page past a long run of missing media spans far more DBIDs than it
+// holds rows. Its tags are looked up by ID, so the read returns only the
+// page's rows rather than every row in the span.
+func TestLibraryMediaIdentityTagsSparsePageReadsOnlyItsRows(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	var filler []int64
+	for i := range 3 * libraryTagsDenseSpan {
+		_, _, ids := setupDisambTitle(t, mediaDB, "NES", fmt.Sprintf("Filler %d", i), []disambTitleMedia{
+			{path: fmt.Sprintf("roms/nes/Filler %d (USA).nes", i), tags: map[string]string{"region": "us"}},
+		})
+		filler = append(filler, ids...)
+	}
+	_, _, page := setupDisambTitle(t, mediaDB, "NES", "Metroid", []disambTitleMedia{
+		{path: "roms/nes/Metroid (USA).nes", tags: map[string]string{"region": "us"}},
+	})
+	first := filler[0]
+	ids := []int64{first, page[0]}
+	require.GreaterOrEqual(t, page[0]-first, int64(libraryTagsDenseSpan*len(ids)), "the page is sparse")
+
+	got, err := mediaDB.LibraryMediaIdentityTags(ctx, ids)
+	require.NoError(t, err)
+	assert.Len(t, got, 2, "only the two rows asked for")
+	assert.Contains(t, got, first)
+	assert.Contains(t, got, page[0])
+}
+
+func TestLibraryMediaIdentityTagsStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	t.Cleanup(cleanup)
+
+	_, _, nes := setupDisambTitle(t, mediaDB, "NES", "Metroid", []disambTitleMedia{
+		{path: "roms/nes/Metroid (USA).nes", tags: map[string]string{"region": "us"}},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := mediaDB.LibraryMediaIdentityTags(ctx, nes)
+	require.ErrorIs(t, err, context.Canceled)
 }
