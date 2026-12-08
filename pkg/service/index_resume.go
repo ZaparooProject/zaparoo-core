@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
@@ -909,6 +910,7 @@ func checkAndHealBrowseCache(
 			return
 		}
 		log.Info().Msg("browse cache self-heal completed")
+		memrelease.Release("browse cache self-heal")
 	}()
 }
 
@@ -1114,6 +1116,7 @@ func checkAndResumeOptimization(db *database.Database, ns chan<- models.Notifica
 				log.WithLevel(optimizationFailureLevel(runErr)).Err(runErr).Msg("optimization auto-resume failed")
 			}
 		}
+		memrelease.Release("optimization auto-resume")
 	} else {
 		log.Debug().Msgf("optimization status is '%s', no auto-resume needed", status)
 	}

@@ -45,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/groovyproxy"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -1126,6 +1127,9 @@ func startServiceWithOptions(
 			// starves foreground browse (observed as 30 s browse timeouts on wake).
 			// Serializing them keeps a connection free for browsing throughout.
 			rebuildStartupSlugSearchCache(db.MediaDB, slugCacheLoaded)
+			// Loading and rebuilding the caches leaves their build
+			// garbage and SQLite's read buffers behind.
+			memrelease.Release("startup media caches")
 
 			// Recover a stale/absent browse cache so large libraries stay browsable
 			// without waiting for a full reindex to finish. Runs after the resume
