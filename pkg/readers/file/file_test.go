@@ -676,3 +676,83 @@ foundReaderError:
 	// Verify reader is now disconnected
 	assert.False(t, reader.Connected(), "reader should be disconnected after consecutive errors")
 }
+
+func newWatchedReader() *Reader {
+	return NewReaderWithOptions(&config.Instance{}, &ReaderOptions{
+		Metadata: defaultMetadata(),
+		IDs:      []string{"file"},
+		Watch:    true,
+	})
+}
+
+// A watched file is read when it changes, well inside the rescan interval,
+// and is not read in between.
+func TestOpen_Watched_ChangesAreSeen(t *testing.T) {
+	t.Parallel()
+
+	reader := newWatchedReader()
+	scanQueue := testutils.CreateTestScanChannel(t)
+	tokenFile := filepath.Join(t.TempDir(), "token.txt")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("token1"), 0o600))
+	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	defer func() { _ = reader.Close() }()
+
+	scan := testutils.AssertScanReceived(t, scanQueue, time.Second)
+	require.NotNil(t, scan.Token)
+	assert.Equal(t, "token1", scan.Token.Text, "what the file holds at open is read")
+
+	for _, text := range []string{"token2", "token3"} {
+		require.NoError(t, os.WriteFile(tokenFile, []byte(text), 0o600))
+		scan = testutils.AssertScanReceived(t, scanQueue, time.Second)
+		require.NotNil(t, scan.Token)
+		assert.Equal(t, text, scan.Token.Text)
+	}
+
+	require.NoError(t, os.WriteFile(tokenFile, nil, 0o600))
+	scan = testutils.AssertScanReceived(t, scanQueue, time.Second)
+	assert.Nil(t, scan.Token, "emptying the file removes the token")
+
+	// Replaced by rename, as an atomic writer does.
+	tmp := tokenFile + ".new"
+	require.NoError(t, os.WriteFile(tmp, []byte("token4"), 0o600))
+	require.NoError(t, os.Rename(tmp, tokenFile))
+	scan = testutils.AssertScanReceived(t, scanQueue, time.Second)
+	require.NotNil(t, scan.Token)
+	assert.Equal(t, "token4", scan.Token.Text)
+}
+
+// A writer that truncates and then writes the same token must not make the
+// token look removed and placed again.
+func TestOpen_Watched_TruncateThenWriteIsOneRead(t *testing.T) {
+	t.Parallel()
+
+	reader := newWatchedReader()
+	scanQueue := testutils.CreateTestScanChannel(t)
+	tokenFile := filepath.Join(t.TempDir(), "token.txt")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("same"), 0o600))
+	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	defer func() { _ = reader.Close() }()
+	testutils.AssertScanReceived(t, scanQueue, time.Second)
+
+	f, err := os.OpenFile(tokenFile, os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // test file
+	require.NoError(t, err)
+	_, err = f.WriteString("same")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	testutils.AssertNoScan(t, scanQueue, 300*time.Millisecond)
+}
+
+func TestClose_Watched_ReturnsPromptly(t *testing.T) {
+	t.Parallel()
+
+	reader := newWatchedReader()
+	scanQueue := testutils.CreateTestScanChannel(t)
+	tokenFile := filepath.Join(t.TempDir(), "token.txt")
+	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	time.Sleep(3 * pollInterval) // let the first read pass, so it waits on the watch
+
+	start := time.Now()
+	require.NoError(t, reader.Close())
+	assert.Less(t, time.Since(start), time.Second, "Close does not wait out the rescan interval")
+}
