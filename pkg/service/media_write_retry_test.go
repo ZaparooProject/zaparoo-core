@@ -22,12 +22,15 @@ package service
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	testmocks "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -316,4 +319,76 @@ func TestRetryDurableMediaWriteOperationsResumesBrowseCacheHealAfterConflict(t *
 
 	require.Zero(t, pendingMediaWriteRetries.Load()&mediaWriteRetryBrowseCacheHeal)
 	mockDB.AssertExpectations(t)
+}
+
+// The recovery watcher polls every few seconds, but reads the stored scrape
+// job only when one can have been queued: on its first pass, after it has
+// seen a write operation running, after a media indexing notification, and
+// otherwise once per discovery interval. An idle device ran that query on
+// every poll.
+func TestWatchMediaDBRecoveryReadsStoredJobOnlyWhenOneCanBeQueued(t *testing.T) {
+	pendingMediaWriteRetries.Store(0)
+	t.Cleanup(func() { pendingMediaWriteRetries.Store(0) })
+
+	mockDB := helpers.NewMockMediaDBI()
+	ticks := make(chan struct{}, 100)
+	mockDB.On("IsMarkedCorrupt").Return(false).Run(func(mock.Arguments) {
+		select {
+		case ticks <- struct{}{}:
+		default:
+		}
+	})
+	mockDB.On("GetIndexingStatus").Return(mediadb.IndexingStatusCompleted, nil)
+	var reads atomic.Int32
+	mockDB.On("GetScrapingOperation").Return(database.ScrapingOperation{}, false, nil).Run(func(mock.Arguments) {
+		reads.Add(1)
+	})
+
+	pl := testmocks.NewMockPlatform()
+	st, _ := state.NewState(pl, "test-boot-uuid")
+	t.Cleanup(st.StopService)
+	db := &database.Database{MediaDB: mockDB}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	source := make(chan models.Notification, 10)
+	b := broker.NewBroker(ctx, source)
+	b.Start()
+	t.Cleanup(b.Stop)
+
+	done := make(chan struct{})
+	go func() {
+		watchMediaDBRecovery(ctx, b, pl, nil, db, st, nil, nil, 5*time.Millisecond, time.Hour)
+		close(done)
+	}()
+	waitTicks := func(n int) {
+		t.Helper()
+		for range n {
+			select {
+			case <-ticks:
+			case <-time.After(2 * time.Second):
+				t.Fatal("watcher stopped polling")
+			}
+		}
+	}
+
+	waitTicks(10)
+	require.Equal(t, int32(1), reads.Load(), "read once on the first pass, then not while idle")
+
+	lease, err := mockDB.AcquireMediaWrite(database.MediaWriteOperationIndexing)
+	require.NoError(t, err)
+	waitTicks(3)
+	require.Equal(t, int32(1), reads.Load(), "not read while a write operation holds the database")
+	lease.Release()
+	waitTicks(3)
+	require.Equal(t, int32(2), reads.Load(), "read once after the write operation that could queue a job")
+
+	source <- models.Notification{Method: models.NotificationMediaIndexing}
+	require.Eventually(t, func() bool { return reads.Load() == 3 }, 2*time.Second, time.Millisecond,
+		"read after a media indexing notification")
+	waitTicks(5)
+	require.Equal(t, int32(3), reads.Load())
+
+	cancel()
+	<-done
 }
