@@ -108,6 +108,16 @@ x86 baseline at 129k titles (`BenchmarkSimilar`, `BenchmarkRecommendPlan` in `pk
 
 The work is bounded by design, not by library size: a tag carried by more than 2% of titles (minimum 50) finds no candidates, and the tags that do are capped by a postings budget (6,000 index entries for `media.similar`, 3,000 per seed for a plan). Raising either bound trades latency for reach.
 
+## Scraping
+
+Every scraper writes in batches of 100 records (or each second), so a record no longer costs its own commit and flushes on the SD card. gamelist.xml, the media folder scraper and Android app icons were the last to write one record per transaction.
+
+Measured December 2026 on the test device (252,625 media):
+
+| Run | Before | After |
+|-----|--------|-------|
+| Forced media-folder scrape of the whole library (260,930 records) | 85.7 min | 20.5 min |
+
 ## x86-to-MiSTer Multiplier Bands
 
 Derived from the 212 benchmarks present in both baselines (`testdata/benchmarks/baseline.txt` and `baseline-mister.txt`, both regenerated November 2026 from the same commit, the MiSTer run on the SD card). These enable CI prediction of MiSTer performance from x86 benchmark runs.

@@ -1257,7 +1257,14 @@ type ScrapeWrite struct {
 	// types stays, such as a kind the run did not ask for or whose download
 	// failed.
 	DropOwnArtTypes []string
-	VersionKeys     []VersionKey
+	// DropStaleArt names art properties of the media row whose files the
+	// source found gone, by type and stored text. Each is deleted only while
+	// the row still stores that exact text, so art written since by another
+	// source or the user stays, and in the same transaction as the rest of
+	// the write. A type the write carries in MediaProps is kept. FillMissing
+	// and SkipImages writes keep all of them.
+	DropStaleArt []MediaProperty
+	VersionKeys  []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,
