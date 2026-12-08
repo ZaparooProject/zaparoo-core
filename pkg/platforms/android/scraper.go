@@ -32,6 +32,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -210,13 +211,29 @@ func scrapeAppsForSystem(
 		case <-ctx.Done():
 		}
 	}
+	// Icons are written WriteBatchSize rows at a time, or once the oldest has
+	// waited scraper.BatchInterval, rather than in one transaction per app.
+	batch := scraper.NewWriteBatchOf(db, clockwork.NewRealClock(), scraper.WriteBatchSize)
+	// stop ends the system early, keeping the icons already fetched.
+	stop := func(err error) (appScrapeCounts, error) {
+		if flushErr := batch.Flush(context.WithoutCancel(ctx)); flushErr != nil {
+			return c, fmt.Errorf("android-apps: %w", flushErr)
+		}
+		return c, err
+	}
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
-			return c, fmt.Errorf("android-apps: %w", err)
+			return stop(fmt.Errorf("android-apps: %w", err))
 		}
 		if opts.Pauser != nil {
+			if opts.Pauser.IsPaused() {
+				// Commit what is queued before the run stops for a while.
+				if err := batch.Flush(ctx); err != nil {
+					return c, fmt.Errorf("android-apps: %w", err)
+				}
+			}
 			if err := opts.Pauser.Wait(ctx); err != nil {
-				return c, fmt.Errorf("android-apps: wait while paused: %w", err)
+				return stop(fmt.Errorf("android-apps: wait while paused: %w", err))
 			}
 		}
 		if row.IsMissing {
@@ -252,10 +269,16 @@ func scrapeAppsForSystem(
 		if opts.RunID != "" {
 			write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(appScraperID, opts.RunID))
 		}
-		if err := db.ApplyScrapeResult(ctx, row.DBID, row.MediaTitleDBID, write); err != nil {
-			return c, fmt.Errorf("android-apps: write media %d: %w", row.DBID, err)
-		}
+		batch.Queue(database.ScrapeWriteTarget{MediaDBID: row.DBID, MediaTitleDBID: row.MediaTitleDBID, Write: write})
 		c.matched++
+		if batch.Due() {
+			if err := batch.Flush(ctx); err != nil {
+				return c, fmt.Errorf("android-apps: %w", err)
+			}
+		}
+	}
+	if err := batch.Flush(ctx); err != nil {
+		return c, fmt.Errorf("android-apps: %w", err)
 	}
 	// An app whose icon the host could not supply is asked for again by the
 	// next run, so a system with one is not recorded as complete.
