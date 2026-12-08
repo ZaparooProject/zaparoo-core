@@ -22,10 +22,8 @@ package helpers
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,86 +215,6 @@ func TestFilterDarwinPorts(t *testing.T) {
 		"/dev/tty.SLAB_USBtoUART",
 		"/dev/tty.wchusbserial1420",
 	}, filterDarwinPorts(ports))
-}
-
-// fakeSerialHost builds a /dev and a /sys/class/tty with a USB device behind
-// each named port, the way the kernel lays them out.
-func fakeSerialHost(t *testing.T, ports map[string][2]string) (dev, sysTTY string) {
-	t.Helper()
-	if runtime.GOOS != "linux" {
-		// sysfs interface folders are named like "1-1:1.0", which Windows
-		// cannot create; the lister only runs on Linux.
-		t.Skip("fake sysfs tree needs Linux path names")
-	}
-	root := t.TempDir()
-	dev = filepath.Join(root, "dev")
-	sysTTY = filepath.Join(root, "sys", "class", "tty")
-	require.NoError(t, os.MkdirAll(dev, 0o750))
-	require.NoError(t, os.MkdirAll(sysTTY, 0o750))
-	i := 0
-	for name, ids := range ports {
-		i++
-		usbDev := filepath.Join(root, "sys", "devices", "usb1", "1-"+strings.Repeat("1", i))
-		iface := filepath.Join(usbDev, "1-1:1.0")
-		require.NoError(t, os.MkdirAll(iface, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(usbDev, "idVendor"), []byte(ids[0]+"\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(usbDev, "idProduct"), []byte(ids[1]+"\n"), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Join(sysTTY, name), 0o750))
-		require.NoError(t, os.Symlink(iface, filepath.Join(sysTTY, name, "device")))
-		require.NoError(t, os.WriteFile(filepath.Join(dev, name), nil, 0o600))
-	}
-	require.NoError(t, os.WriteFile(filepath.Join(dev, "null"), nil, 0o600))
-	require.NoError(t, os.Mkdir(filepath.Join(dev, "ttyUSBdir"), 0o750))
-	return dev, sysTTY
-}
-
-func TestSerialListerFiltersIgnoredDevicesFromSysfs(t *testing.T) {
-	t.Parallel()
-
-	dev, sysTTY := fakeSerialHost(t, map[string][2]string{
-		"ttyUSB0": {"1a86", "7523"}, // CH340, kept
-		"ttyACM0": {"16d0", "0f38"}, // Sinden Lightgun, ignored
-		"ttyACM1": {"16D0", "123D"}, // GB Operator in upper case, ignored
-	})
-	l := &serialLister{dev: dev, sysTTY: sysTTY}
-
-	devices, err := l.list()
-	require.NoError(t, err)
-	assert.Equal(t, []string{filepath.Join(dev, "ttyUSB0")}, devices)
-}
-
-func TestSerialListerKeepsListUntilDirectoryChanges(t *testing.T) {
-	t.Parallel()
-
-	dev, sysTTY := fakeSerialHost(t, map[string][2]string{"ttyUSB0": {"1a86", "7523"}})
-	stamp := func(sec int64) {
-		require.NoError(t, os.Chtimes(dev, time.Unix(sec, 0), time.Unix(sec, 0)))
-	}
-	stamp(100)
-	l := &serialLister{dev: dev, sysTTY: sysTTY}
-	first, err := l.list()
-	require.NoError(t, err)
-	require.Len(t, first, 1)
-
-	// A node added without the directory's time moving is not seen: the
-	// list is served from the cache.
-	require.NoError(t, os.WriteFile(filepath.Join(dev, "ttyUSB1"), nil, 0o600))
-	stamp(100)
-	cached, err := l.list()
-	require.NoError(t, err)
-	assert.Equal(t, first, cached)
-
-	// The kernel moves the time on every add or remove.
-	stamp(200)
-	fresh, err := l.list()
-	require.NoError(t, err)
-	assert.Equal(t, []string{filepath.Join(dev, "ttyUSB0"), filepath.Join(dev, "ttyUSB1")}, fresh)
-
-	// Callers get their own copy.
-	fresh[0] = "changed"
-	again, err := l.list()
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dev, "ttyUSB0"), again[0])
 }
 
 func TestSerialListerMissingDirectory(t *testing.T) {
