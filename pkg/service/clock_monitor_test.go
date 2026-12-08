@@ -53,12 +53,28 @@ func TestMonitorClockAndHealTimestamps_TransitionState(t *testing.T) {
 		expectedCalls       []monitorHealCall
 	}{
 		{
-			// Nothing to heal: the monitor stops without waiting for a tick.
-			name:                "reliable startup stops at once",
+			name:                "reliable startup keeps reliable state",
 			ticks:               []time.Time{baseTime.Add(time.Minute)},
-			reliabilitySequence: []bool{true},
-			healReturns:         []bool{},
-			expectedCalls:       []monitorHealCall{},
+			reliabilitySequence: []bool{true, true},
+			healReturns:         []bool{false},
+			expectedCalls: []monitorHealCall{
+				{now: baseTime.Add(time.Minute), wasReliable: true, healed: false},
+			},
+		},
+		{
+			// The clock is set back after a good start, then corrected:
+			// the rows written in between are healed.
+			name: "reliable startup heals after a later reset and correction",
+			ticks: []time.Time{
+				baseTime.Add(time.Minute),
+				baseTime.Add(2 * time.Minute),
+			},
+			reliabilitySequence: []bool{true, false, true},
+			healReturns:         []bool{false, true},
+			expectedCalls: []monitorHealCall{
+				{now: baseTime.Add(time.Minute), wasReliable: true, healed: false},
+				{now: baseTime.Add(2 * time.Minute), wasReliable: false, healed: false},
+			},
 		},
 		{
 			name:                "unreliable to reliable transition marks healed on success",

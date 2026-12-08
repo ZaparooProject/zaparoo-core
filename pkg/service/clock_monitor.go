@@ -75,12 +75,10 @@ func monitorClockAndHealTimestampsWithDeps(
 	healFunc timestampHealFunc,
 ) {
 	healed := false
+	// A clock that is right at startup is still watched: if it is later set
+	// back before 1970-style dates and corrected again, the rows written in
+	// between are healed on that correction.
 	wasReliable := isClockReliable(nowFunc())
-	// A clock that is right at startup gave this boot's rows good times
-	// already, so there is never anything to heal.
-	if wasReliable {
-		return
-	}
 
 	for {
 		select {
