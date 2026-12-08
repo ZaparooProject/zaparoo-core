@@ -751,9 +751,12 @@ func TestClose_Watched_ReturnsPromptly(t *testing.T) {
 	reader := newWatchedReader()
 	scanQueue := testutils.CreateTestScanChannel(t)
 	tokenFile := filepath.Join(t.TempDir(), "token.txt")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("token"), 0o600))
 	device := config.ReadersConnect{Driver: "file", Path: tokenFile}
 	require.NoError(t, reader.Open(device, scanQueue, readers.OpenOpts{}))
-	time.Sleep(3 * pollInterval) // let the first read pass, so it waits on the watch
+	// The first read has been sent; the reader's next step is to wait on
+	// the watch for up to the rescan interval.
+	testutils.AssertScanReceived(t, scanQueue, time.Second)
 
 	start := time.Now()
 	require.NoError(t, reader.Close())
