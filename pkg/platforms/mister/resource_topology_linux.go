@@ -186,10 +186,16 @@ type taskAffinityOps struct {
 	set func(tid int, set *unix.CPUSet) error
 }
 
+// errAffinityUnsettled is returned when applyTaskAffinity runs out of passes
+// before a pass found nothing to change. The manager retries it next tick.
+var errAffinityUnsettled = errors.New("thread affinity did not settle")
+
 // applyTaskAffinity gives every thread of the process the CPU set, passing
 // over the thread list until a pass changes nothing. A thread created during
 // a pass by a thread not yet changed inherits the old set and may be missed
-// by the listing that pass took; the next pass finds it.
+// by the listing that pass took; the next pass finds it. A thread that exits
+// before it is changed may have started such a thread, so it also counts as
+// a change. Running out of passes is an error, so the caller tries again.
 func applyTaskAffinity(tasksDir string, cpus *unix.CPUSet, ops taskAffinityOps) error {
 	for range maxAffinityPasses {
 		tasks, err := os.ReadDir(tasksDir)
@@ -207,10 +213,11 @@ func applyTaskAffinity(tasksDir string, cpus *unix.CPUSet, ops taskAffinityOps) 
 				continue
 			}
 			if affinityErr := ops.set(tid, cpus); affinityErr != nil {
-				if errors.Is(affinityErr, unix.ESRCH) {
-					continue
+				if !errors.Is(affinityErr, unix.ESRCH) {
+					return fmt.Errorf("setting task %d affinity: %w", tid, affinityErr)
 				}
-				return fmt.Errorf("setting task %d affinity: %w", tid, affinityErr)
+				// Gone before it was changed: rescan for any thread it
+				// created with the old set.
 			}
 			changed++
 		}
@@ -218,7 +225,7 @@ func applyTaskAffinity(tasksDir string, cpus *unix.CPUSet, ops taskAffinityOps) 
 			return nil
 		}
 	}
-	return nil
+	return errAffinityUnsettled
 }
 
 func setMMCAffinity(frontendActive bool) error {

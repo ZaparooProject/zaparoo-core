@@ -292,3 +292,72 @@ func TestApplyTaskAffinityCatchesThreadsCreatedMidPass(t *testing.T) {
 	require.NoError(t, applyTaskAffinity(dir, &newSet, ops))
 	assert.Zero(t, sets)
 }
+
+// A thread that exits before it is changed may have started a thread with
+// the old set that the listing missed, so a pass in which one vanished is
+// not taken as settled.
+func TestApplyTaskAffinityRescansAfterAThreadVanishes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var oldSet, newSet unix.CPUSet
+	oldSet.Set(0)
+	oldSet.Set(1)
+	newSet.Set(1)
+	masks := map[int]unix.CPUSet{}
+	addTask := func(tid int) {
+		masks[tid] = oldSet
+		require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(tid)), 0o750))
+	}
+	addTask(100)
+	addTask(101)
+	masks[100] = newSet
+
+	ops := taskAffinityOps{
+		get: func(tid int, set *unix.CPUSet) error {
+			mask, ok := masks[tid]
+			if !ok {
+				return unix.ESRCH
+			}
+			*set = mask
+			return nil
+		},
+		set: func(tid int, set *unix.CPUSet) error {
+			if tid == 101 {
+				// 101 starts 102 with its old set, then exits.
+				addTask(102)
+				delete(masks, 101)
+				require.NoError(t, os.Remove(filepath.Join(dir, "101")))
+				return unix.ESRCH
+			}
+			masks[tid] = *set
+			return nil
+		},
+	}
+
+	require.NoError(t, applyTaskAffinity(dir, &newSet, ops))
+	assert.Equal(t, newSet, masks[102], "the thread started by the vanished one is found and changed")
+}
+
+// Running out of passes is reported, so the manager tries again next tick
+// rather than taking the affinity as applied.
+func TestApplyTaskAffinityReportsAnUnsettledBudget(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var newSet unix.CPUSet
+	newSet.Set(1)
+	next := 100
+	require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(next)), 0o750))
+	ops := taskAffinityOps{
+		get: func(int, *unix.CPUSet) error { return nil }, // never matches
+		set: func(int, *unix.CPUSet) error {
+			// Every change starts another thread with the old set.
+			next++
+			return os.Mkdir(filepath.Join(dir, strconv.Itoa(next)), 0o750)
+		},
+	}
+
+	err := applyTaskAffinity(dir, &newSet, ops)
+	require.ErrorIs(t, err, errAffinityUnsettled)
+}
