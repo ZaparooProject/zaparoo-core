@@ -220,8 +220,8 @@ func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
 func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 	// Every probe opens the port, which resets an Arduino-style board, and
 	// writes PN532 frames at it. A USB serial device that is not a reader
-	// gets a few probes with a growing wait, and is then left alone until it
-	// is plugged in again.
+	// gets two probes per plug, then is left alone until it is plugged in
+	// again (seen on a MiSTer: a PL2303 that was probed every 30 s forever).
 	resetFailedProbes(t)
 	resetDetectSummary(t)
 	nodes := map[string]string{"/dev/ttyUSB0": "a"}
@@ -252,8 +252,8 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 		assert.Empty(t, reader.Detect(nil))
 		clock.Advance(time.Second)
 	}
-	assert.Equal(t, []time.Duration{0, 30 * time.Second, 90 * time.Second, 210 * time.Second}, probedAt,
-		"probed four times, each wait twice the one before, then never again")
+	assert.Equal(t, []time.Duration{0, 30 * time.Second}, probedAt,
+		"probed once, retried once for a PN532 that was busy, then never again")
 
 	// Plugged in again: a new device node, so it is probed straight away.
 	nodes["/dev/ttyUSB0"] = "b"

@@ -76,14 +76,14 @@ type failedProbeEntry struct {
 const failedProbeRetry = 30 * time.Second
 
 // maxFailedProbes is how many unanswered probes one device node gets before
-// detection stops probing it, until it is unplugged and plugged back in or
-// Core restarts. Each retry waits twice as long as the one before, so the
-// probes come 30 s, 1 min and 2 min apart. Every probe opens the port, which
+// detection stops probing it, until it is unplugged and plugged back in (a
+// new device node) or Core restarts. Every probe opens the port, which
 // raises DTR and resets an Arduino-style board, and writes PN532 frames at
-// whatever is there, so a USB serial device that is not a reader is only
-// disturbed a few times instead of every 30 seconds for as long as it stays
-// plugged in.
-const maxFailedProbes = 4
+// whatever is there, so a USB serial device that is not a reader must not be
+// probed on a timer for as long as it stays plugged in. The second probe,
+// failedProbeRetry after the first, is kept for a PN532 that missed the
+// first because it was still busy with a command from before Core started.
+const maxFailedProbes = 2
 
 // Package-level state for tracking serial ports that failed PN532 probing.
 // Entries last until failedProbeRetry passes or the device file changes
