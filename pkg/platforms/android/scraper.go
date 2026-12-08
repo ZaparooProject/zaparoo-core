@@ -78,7 +78,7 @@ func (p *Platform) appScraper() platforms.Scraper {
 			if p.host == nil || db == nil || db.MediaDB == nil {
 				return errors.New("android-apps: host and media database are required")
 			}
-			go scrapeApps(ctx, p.host, db.MediaDB, opts, ch)
+			go scrapeApps(ctx, p.host, db.MediaDB, opts, clockwork.NewRealClock(), ch)
 			return nil
 		},
 	}
@@ -114,7 +114,7 @@ type appScrapeCounts struct {
 // one run silently covering two.
 func scrapeApps(
 	ctx context.Context, host Host, db database.MediaDBI, opts scraper.ScrapeOptions,
-	ch chan<- scraper.ScrapeUpdate,
+	clock clockwork.Clock, ch chan<- scraper.ScrapeUpdate,
 ) {
 	defer close(ch)
 	systems := scrapeAppSystems(opts)
@@ -125,7 +125,7 @@ func scrapeApps(
 	icons := make(map[string]string)
 	var all appScrapeCounts
 	for step, systemID := range systems {
-		got, fatal := scrapeAppsForSystem(ctx, host, db, opts, systemID, icons, step+1, len(systems), ch)
+		got, fatal := scrapeAppsForSystem(ctx, host, db, opts, clock, systemID, icons, step+1, len(systems), ch)
 		all.processed += got.processed
 		all.matched += got.matched
 		all.skipped += got.skipped
@@ -150,7 +150,7 @@ func scrapeApps(
 // under. It answers its counts and a fatal error, exactly as
 // libretrothumbs.scrapeSystem does for its own multi-system run.
 func scrapeAppsForSystem(
-	ctx context.Context, host Host, db database.MediaDBI, opts scraper.ScrapeOptions,
+	ctx context.Context, host Host, db database.MediaDBI, opts scraper.ScrapeOptions, clock clockwork.Clock,
 	systemID string, icons map[string]string, step, steps int, ch chan<- scraper.ScrapeUpdate,
 ) (appScrapeCounts, error) {
 	var c appScrapeCounts
@@ -213,27 +213,40 @@ func scrapeAppsForSystem(
 	}
 	// Icons are written WriteBatchSize rows at a time, or once the oldest has
 	// waited scraper.BatchInterval, rather than in one transaction per app.
-	batch := scraper.NewWriteBatchOf(db, clockwork.NewRealClock(), scraper.WriteBatchSize)
-	// stop ends the system early, keeping the icons already fetched.
-	stop := func(err error) (appScrapeCounts, error) {
-		if flushErr := batch.Flush(context.WithoutCancel(ctx)); flushErr != nil {
-			return c, fmt.Errorf("android-apps: %w", flushErr)
-		}
-		return c, err
+	// An icon counts as matched once its batch commits; one that cannot be
+	// written is skipped and reported on its own, and the rest still go in.
+	batch := scraper.NewWriteBatchOf(db, clock, scraper.WriteBatchSize)
+	pathByID := make(map[int64]string, scraper.WriteBatchSize)
+	flush := func() {
+		written := batch.FlushEach(ctx, func(target database.ScrapeWriteTarget, err error) {
+			c.skipped++
+			ch <- scraper.ScrapeUpdate{
+				Err:      &scraper.RowError{Path: pathByID[target.MediaDBID], Err: err},
+				SystemID: systemID, Processed: c.processed, Total: len(rows),
+				Matched: c.matched, Skipped: c.skipped, TotalSteps: steps, CurrentStep: step,
+			}
+		})
+		c.matched += written
+		clear(pathByID)
 	}
 	for _, row := range rows {
+		// Checked before anything can skip the row, so a queued icon is not
+		// held back while later apps have none to give.
+		if batch.Due() {
+			flush()
+		}
 		if err := ctx.Err(); err != nil {
-			return stop(fmt.Errorf("android-apps: %w", err))
+			flush()
+			return c, fmt.Errorf("android-apps: %w", err)
 		}
 		if opts.Pauser != nil {
 			if opts.Pauser.IsPaused() {
 				// Commit what is queued before the run stops for a while.
-				if err := batch.Flush(ctx); err != nil {
-					return c, fmt.Errorf("android-apps: %w", err)
-				}
+				flush()
 			}
 			if err := opts.Pauser.Wait(ctx); err != nil {
-				return stop(fmt.Errorf("android-apps: wait while paused: %w", err))
+				flush()
+				return c, fmt.Errorf("android-apps: wait while paused: %w", err)
 			}
 		}
 		if row.IsMissing {
@@ -269,17 +282,13 @@ func scrapeAppsForSystem(
 		if opts.RunID != "" {
 			write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(appScraperID, opts.RunID))
 		}
+		pathByID[row.DBID] = row.Path
 		batch.Queue(database.ScrapeWriteTarget{MediaDBID: row.DBID, MediaTitleDBID: row.MediaTitleDBID, Write: write})
-		c.matched++
 		if batch.Due() {
-			if err := batch.Flush(ctx); err != nil {
-				return c, fmt.Errorf("android-apps: %w", err)
-			}
+			flush()
 		}
 	}
-	if err := batch.Flush(ctx); err != nil {
-		return c, fmt.Errorf("android-apps: %w", err)
-	}
+	flush()
 	// An app whose icon the host could not supply is asked for again by the
 	// next run, so a system with one is not recorded as complete.
 	if opts.Scope == nil && c.skipped == 0 && scraper.ReadsEveryRow(opts) {
