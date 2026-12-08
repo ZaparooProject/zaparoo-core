@@ -95,19 +95,38 @@ preference = ["RetroAchievements"]
 	scantest.IndexMediaPaths(b, mediaDB, "NES", gamePath)
 	db := &database.Database{MediaDB: mediaDB}
 	lm := state.NewLauncherManager()
+	// The launch stops where the platform would be asked to start the game.
+	// Each run must get there, or a failure early on would time as a fast
+	// launch.
+	reached := 0
 	opts := &zapscript.RunCommandOptions{
 		LauncherManager: lm,
-		SkipMediaLaunch: func(platforms.ResolvedLaunch) bool { return true },
+		SkipMediaLaunch: func(launch platforms.ResolvedLaunch) bool {
+			if launch.Path != "" {
+				reached++
+			}
+			return true
+		},
 	}
 	token := tokens.Token{Text: gamePath, Source: tokens.SourceReader}
-
-	b.ReportAllocs()
-	for b.Loop() {
+	run := func() {
 		cmd := gozapscript.Command{
 			Name: gozapscript.ZapScriptCmdLaunch, Args: []string{gamePath},
 			AdvArgs: gozapscript.NewAdvArgs(map[string]string{}),
 		}
-		_, _ = zapscript.RunCommand(context.Background(), p, cfg, playlists.PlaylistController{}, token, cmd,
-			1, 0, db, opts, &gozapscript.ArgExprEnv{})
+		before := reached
+		if _, runErr := zapscript.RunCommand(context.Background(), p, cfg, playlists.PlaylistController{}, token,
+			cmd, 1, 0, db, opts, &gozapscript.ArgExprEnv{}); runErr != nil {
+			b.Fatalf("launch failed: %v", runErr)
+		}
+		if reached == before {
+			b.Fatal("launch never reached the platform")
+		}
+	}
+	run()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		run()
 	}
 }
