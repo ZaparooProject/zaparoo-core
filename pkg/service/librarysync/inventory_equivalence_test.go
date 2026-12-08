@@ -128,12 +128,15 @@ func TestSyncInventory_MatchesReferenceAcrossPasses(t *testing.T) {
 		}
 	}
 
+	assert.Len(t, batches, (len(reference)+499)/500, "requests are filled before they are sent")
+
 	f.online.resetCalls()
 	forgetEveryNthOrdinal(t, f.db.MediaDB, 97, f.now)
 	f.bumpGeneration(t)
 	result = f.sync(t)
 	assert.Equal(t, len(reference), result.ItemCount)
 	assert.Positive(t, result.Resolved)
+	assert.Equal(t, 1, f.online.count(postResolve), "new games across the library are asked about together")
 	generation++
 	assertInventoryMatchesReference(t, f, reference, generation)
 
