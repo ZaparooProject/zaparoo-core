@@ -31,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
@@ -168,12 +169,25 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	for _, root := range misterBenchRoots {
 		roots = append(roots, filepath.Join(base, filepath.FromSlash(root)))
 	}
+	// A launcher per system, as MiSTer has, so choosing one for a path
+	// costs what it does there.
 	launchers := []platforms.Launcher{{
 		ID:         "NES",
 		SystemID:   "NES",
 		Folders:    []string{"NES"},
 		Extensions: []string{".nes"},
 	}}
+	for i, system := range systemdefs.AllSystems() {
+		if system.ID == "NES" {
+			continue
+		}
+		launchers = append(launchers, platforms.Launcher{
+			ID:         system.ID,
+			SystemID:   system.ID,
+			Folders:    []string{system.ID},
+			Extensions: []string{fmt.Sprintf(".x%03d", i)},
+		})
+	}
 	helpers.GlobalLauncherCache.InitializeFromSlice(launchers)
 
 	mockPlatform := mocks.NewMockPlatform()
