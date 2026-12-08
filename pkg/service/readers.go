@@ -373,7 +373,7 @@ func connectReaders(
 	}
 
 	// auto-detect readers
-	if cfg.AutoDetect() && autoDetector != nil {
+	if cfg.AutoDetect() && autoDetector != nil && autoDetector.Due() {
 		if err := autoDetector.DetectReaders(pl, cfg, st, iq); err != nil {
 			return fmt.Errorf("auto-detect failed: %w", err)
 		}
@@ -837,14 +837,26 @@ func readerManager(
 					}
 				}
 				lastReaderCount = 0
+				if autoDetector != nil {
+					autoDetector.Wake()
+				}
 			}
 
-			autoDetector = resolveAutoDetector(svc.Config, autoDetector, clock)
+			if next := resolveAutoDetector(svc.Config, autoDetector, clock); next != autoDetector {
+				if next != nil {
+					next.hotplug = readerHotplugSource(svc.Platform)
+				}
+				autoDetector = next
+			}
 
 			readerConnectAttempts++
 			rs := svc.State.ListReaders()
 
 			if len(rs) != lastReaderCount {
+				// A reader that went away may be plugged straight back in.
+				if len(rs) < lastReaderCount && autoDetector != nil {
+					autoDetector.Wake()
+				}
 				if len(rs) == 0 {
 					log.Info().Msg("all readers disconnected")
 				} else {
@@ -871,6 +883,7 @@ func readerManager(
 					if autoDetector != nil {
 						autoDetector.ClearPath(r.Path())
 						autoDetector.ClearFailedPath(r.Path())
+						autoDetector.Wake()
 					}
 				}
 			}

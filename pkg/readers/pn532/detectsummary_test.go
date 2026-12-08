@@ -145,12 +145,13 @@ func TestLogDetectionSummary_ReportsUnexpectedDetectionError(t *testing.T) {
 func resetFailedProbes(t *testing.T) {
 	t.Helper()
 	probeStateMu.Lock()
-	saved := failedProbePaths
+	saved, savedCounts := failedProbePaths, failedProbeCounts
 	failedProbePaths = make(map[string]failedProbeEntry)
+	failedProbeCounts = make(map[string]failedProbeCount)
 	probeStateMu.Unlock()
 	t.Cleanup(func() {
 		probeStateMu.Lock()
-		failedProbePaths = saved
+		failedProbePaths, failedProbeCounts = saved, savedCounts
 		probeStateMu.Unlock()
 	})
 }

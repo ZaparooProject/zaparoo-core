@@ -49,8 +49,11 @@ const (
 
 	// fallbackRescanInterval is the maximum time between mount rescans.
 	// This ensures mounts are detected even when poll() doesn't fire events
-	// on some minimal Linux systems (like Batocera).
-	fallbackRescanInterval = 1 * time.Second
+	// on some minimal Linux systems (like Batocera). A poll event rescans at
+	// once, so this only bounds how late a drive is found where poll() is
+	// silent; it was 1 second, which reread and parsed the mount table every
+	// second on every MiSTer and Batocera at rest.
+	fallbackRescanInterval = 5 * time.Second
 
 	dbusCallTimeout = 3 * time.Second
 )
@@ -732,8 +735,11 @@ func (*linuxMountDetector) getDeviceType(props map[string]dbus.Variant) string {
 // /proc/self/mountinfo. This is used when D-Bus/UDisks2 is not available
 // (minimal Linux systems like MiSTer).
 type linuxMountDetectorFallback struct {
-	lastScan    time.Time
-	mountsFile  *os.File
+	lastScan   time.Time
+	mountsFile *os.File
+	// beforePoll, when set, is called each time the loop is about to
+	// wait in poll(). Tests use it to know the loop is waiting.
+	beforePoll  func()
 	events      chan MountEvent
 	unmounts    chan string
 	stopChan    chan struct{}
@@ -745,6 +751,9 @@ type linuxMountDetectorFallback struct {
 	wg        sync.WaitGroup
 	mu        syncutil.RWMutex
 	stopOnce  sync.Once
+	// stopFd is an eventfd Stop signals, so poll() can wait for a mount
+	// change or the next safety rescan without waking up to check stopChan.
+	stopFd int
 }
 
 // newLinuxMountDetectorFallback creates a new poll()-based mount detector for Linux.
@@ -755,6 +764,7 @@ func newLinuxMountDetectorFallback() (MountDetector, error) {
 		stopChan:    make(chan struct{}),
 		mountedDevs: make(map[string]MountEvent),
 		staleDevs:   make(map[string]MountEvent),
+		stopFd:      -1,
 	}, nil
 }
 
@@ -773,7 +783,13 @@ func (d *linuxMountDetectorFallback) Start() error {
 	if err != nil {
 		return fmt.Errorf("failed to open mountinfo: %w", err)
 	}
+	stopFd, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("failed to create stop eventfd: %w", err)
+	}
 	d.mountsFile = file
+	d.stopFd = stopFd
 
 	log.Debug().Msg("watching mountinfo for mount events via poll()")
 
@@ -787,9 +803,16 @@ func (d *linuxMountDetectorFallback) Start() error {
 func (d *linuxMountDetectorFallback) Stop() {
 	d.stopOnce.Do(func() {
 		close(d.stopChan)
+		if d.stopFd >= 0 {
+			// Wake a poll() that is waiting for the next rescan.
+			_, _ = unix.Write(d.stopFd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
+		}
 		d.wg.Wait() // Wait for polling goroutine to finish BEFORE closing file
 		if d.mountsFile != nil {
 			_ = d.mountsFile.Close()
+		}
+		if d.stopFd >= 0 {
+			_ = unix.Close(d.stopFd)
 		}
 		close(d.events)
 		close(d.unmounts)
@@ -819,11 +842,16 @@ func (d *linuxMountDetectorFallback) pollMountChanges() {
 		Dur("rescan_interval", fallbackRescanInterval).
 		Msg("fallback mount detector started with periodic rescan")
 
-	// Set up poll for mountinfo with POLLPRI (priority event) and POLLERR
+	// Set up poll for mountinfo with POLLPRI (priority event) and POLLERR,
+	// and for the stop eventfd.
 	pollFds := []unix.PollFd{
 		{
 			Fd:     int32(d.mountsFile.Fd()), //nolint:gosec // G115: uintptr->int32 for Fd(), safe on Linux
 			Events: unix.POLLPRI | unix.POLLERR,
+		},
+		{
+			Fd:     int32(d.stopFd), //nolint:gosec // G115: file descriptor fits in int32 on Linux
+			Events: unix.POLLIN,
 		},
 	}
 
@@ -834,8 +862,15 @@ func (d *linuxMountDetectorFallback) pollMountChanges() {
 		default:
 		}
 
-		// Poll with 1 second timeout to check stopChan periodically
-		n, err := unix.Poll(pollFds, 1000)
+		// Sleep until a mount change, Stop, or the next safety rescan.
+		d.mu.RLock()
+		wait := fallbackRescanInterval - time.Since(d.lastScan)
+		d.mu.RUnlock()
+		timeout := max(int(wait.Milliseconds()), 0)
+		if d.beforePoll != nil {
+			d.beforePoll()
+		}
+		n, err := unix.Poll(pollFds, timeout)
 		if err != nil {
 			if err == unix.EINTR {
 				// Interrupted by signal, retry
@@ -875,7 +910,9 @@ func (d *linuxMountDetectorFallback) pollMountChanges() {
 				continue
 			}
 
-			log.Debug().Str("reason", rescanReason).Msg("rescanning mounts")
+			if rescanReason != "periodic interval" {
+				log.Debug().Str("reason", rescanReason).Msg("rescanning mounts")
+			}
 			d.scanMounts()
 
 			d.mu.Lock()
@@ -950,10 +987,6 @@ func (d *linuxMountDetectorFallback) applyMounts(entries []helpers.MountEntry, u
 			DeviceType:  "removable",
 		}
 	}
-
-	log.Debug().
-		Int("matched_mounts", len(currentMounts)).
-		Msg("mount scan completed")
 
 	// Compare with previously tracked mounts
 	d.mu.Lock()

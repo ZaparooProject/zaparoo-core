@@ -88,9 +88,34 @@ The marker carries a parsing-rules version and the name catalog versions, not th
 ## Memory Budget (Total)
 
 Target idle RSS: < 50MB (MiSTer, 129k titles / 239k media)
-Current idle RSS: 101MB — 21% of MiSTer's 492MB RAM. Slug cache is only 5MB; the remaining ~96MB is Go runtime, SQLite page cache, and unreleased post-indexing memory (RSS = peak RSS).
 
-Optimization levers: GOGC/GOMEMLIMIT tuning, SQLite page cache sizing, Go memory scavenger behavior, heap profiling at idle.
+RSS counts the mapped binary: on the test device about 41 MB of RSS is the `zaparoo` executable itself (file-backed, shared, reclaimable). Compare anonymous memory (`RssAnon` in `/proc/<pid>/status`) against the target.
+
+Measured December 2026 on the test device (252,625 media):
+
+| State | Before | After |
+|-------|--------|-------|
+| After a first index | RSS 196 MB, 170 MB anonymous | RSS 75 MB |
+| After a first index, first scrape and library inventory | RSS 216 MB, 196 MB anonymous | RSS 99 MB, 74 MB anonymous |
+| Peak during a first index | 301-308 MB | 315 MB with the MiSTer memory limit |
+
+After an index, a scrape, the startup cache load and the browse-cache heal, Core returns freed memory to the OS (`pkg/helpers/memrelease`: `debug.FreeOSMemory`, plus `malloc_trim(0)` for SQLite's C heap on glibc). On MiSTer, `pkg/service/memtune` sets GOGC 50 at rest and 100 during media jobs, with a soft limit that follows the peak live heap (max(64 MiB, 2 × peak + 16 MiB)) so it never sits below the heap GOGC=100 aims for. A fixed 128 MB limit thrashed GC on a 24-thread desktop (#604) and was removed; memtune is MiSTer-only. Each media job logs its GC CPU share (`memtune: media job finished`); a first index of the test library spent 2.95% of its CPU in GC.
+
+## Idle CPU
+
+Target: no measurable CPU at rest, with or without readers.
+
+Measured December 2026, 10 minutes with no media playing:
+
+| Device | Before | After |
+|--------|--------|-------|
+| MiSTer (PN532, ACR1552, a non-reader PL2303) | 6.55% of a core | 1.93% |
+| Batocera aarch64, no readers | 0.21% | 0.11% |
+| Windows, 8 threads, no readers | 1.08% | 0.055% |
+
+Before, reader auto-detection and the garbage collection it caused were 63% of MiSTer idle CPU, and Windows spent most of its idle CPU opening a PC/SC context every second. Auto-detect now backs off to a pass every 5 s when nothing changes and rescans at once on hotplug. A serial port that never answers a PN532 probe is probed twice per plug, not every 30 s.
+
+After an index changes, library sync rebuilds its inventory in the background: on the test device 50 minutes at about 17% of a core before, 37.7 minutes after. A first inventory is paced by the account's resolve budget (one request every 6 s); later passes after small changes need a request or two.
 
 ## Title Resolution Cache
 

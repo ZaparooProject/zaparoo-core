@@ -74,10 +74,12 @@ type Platform struct {
 	stopTracker     func() error
 	cfg             *config.Instance
 	lastKnownGame   *models.ActiveMedia
-	launchLog       *gamehandoff.LaunchLog
-	watchGame       func(ctx context.Context, path string) (<-chan gamehandoff.Kind, error)
-	activeMedia     func() *models.ActiveMedia
-	opts            Options
+	// lastKodiProbe is when the idle tracker last probed Kodi.
+	lastKodiProbe time.Time
+	launchLog     *gamehandoff.LaunchLog
+	watchGame     func(ctx context.Context, path string) (<-chan gamehandoff.Kind, error)
+	activeMedia   func() *models.ActiveMedia
+	opts          Options
 	shared.InputManager
 	maxStartupRetries int
 	processMu         syncutil.RWMutex

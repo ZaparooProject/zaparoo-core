@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
@@ -64,6 +65,13 @@ const indexResumeSkipAfterAttempts = 2
 const indexResumeCheckpointPrefix = "last_indexed_system="
 
 const mediaDBRecoveryPollInterval = 5 * time.Second
+
+// durableJobDiscoveryInterval is the longest the recovery watcher goes
+// without reading the stored scrape job from the media database. It reads
+// it straight away after a media indexing notification or once it has seen
+// a write operation running, which is when a queued job can appear, and
+// otherwise only this often, rather than on every poll.
+const durableJobDiscoveryInterval = time.Minute
 
 // maxMediaDBRecoveryAttempts bounds rebuild loops within one process lifetime. A restart
 // permits another attempt, while repeated failures in one session strongly indicate bad
@@ -651,10 +659,43 @@ func watchForCorruptMediaDBRecoveryAtInterval(
 	scrapePauser *syncutil.Pauser,
 	pollInterval time.Duration,
 ) {
+	watchMediaDBRecovery(
+		ctx, b, pl, cfg, db, st, indexPauser, scrapePauser, pollInterval, durableJobDiscoveryInterval,
+	)
+}
+
+func watchMediaDBRecovery(
+	ctx context.Context,
+	b *broker.Broker,
+	pl platforms.Platform,
+	cfg *config.Instance,
+	db *database.Database,
+	st *state.State,
+	indexPauser *syncutil.Pauser,
+	scrapePauser *syncutil.Pauser,
+	pollInterval time.Duration,
+	discoveryInterval time.Duration,
+) {
 	notifChan, subID := b.Subscribe(32, models.NotificationMediaIndexing)
 	defer b.Unsubscribe(subID)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+
+	// discover stays set until a retry pass has actually read the stored
+	// job, which it cannot do while a write operation holds the database.
+	discover := true
+	var lastDiscovery time.Time
+	retry := func(notified bool) {
+		if notified || (db != nil && db.MediaDB != nil &&
+			activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone) {
+			discover = true
+		}
+		want := discover || time.Since(lastDiscovery) >= discoveryInterval
+		if retryDurableMediaWriteOperationsWith(ctx, pl, cfg, db, st, indexPauser, scrapePauser, want) && want {
+			discover = false
+			lastDiscovery = time.Now()
+		}
+	}
 
 	for {
 		select {
@@ -665,10 +706,10 @@ func watchForCorruptMediaDBRecoveryAtInterval(
 				return
 			}
 			checkAndRecoverCorruptMediaDB(pl, cfg, db, st, indexPauser)
-			retryDurableMediaWriteOperations(ctx, pl, cfg, db, st, indexPauser, scrapePauser)
+			retry(true)
 		case <-ticker.C:
 			checkAndRecoverMarkedCorruptMediaDB(pl, cfg, db, st, indexPauser)
-			retryDurableMediaWriteOperations(ctx, pl, cfg, db, st, indexPauser, scrapePauser)
+			retry(false)
 		}
 	}
 }
@@ -684,32 +725,65 @@ func retryDurableMediaWriteOperations(
 	indexPauser *syncutil.Pauser,
 	scrapePauser *syncutil.Pauser,
 ) {
+	retryDurableMediaWriteOperationsWith(ctx, pl, cfg, db, st, indexPauser, scrapePauser, true)
+}
+
+// retryDurableMediaWriteOperationsWith is retryDurableMediaWriteOperations,
+// reading the stored scrape job only when discover is set. It reports whether
+// discovery is done: the pass got past the checks that stop it while the
+// database is busy, the stored job could be read, and a resumable job it
+// found was started. Otherwise the caller asks for discovery again on the
+// next poll, as it did on every poll before discovery was rationed.
+func retryDurableMediaWriteOperationsWith(
+	ctx context.Context,
+	pl platforms.Platform,
+	cfg *config.Instance,
+	db *database.Database,
+	st *state.State,
+	indexPauser *syncutil.Pauser,
+	scrapePauser *syncutil.Pauser,
+	discover bool,
+) bool {
 	if db == nil || db.MediaDB == nil {
-		return
+		return false
 	}
 
 	if ctx.Err() != nil || pl == nil || st == nil ||
 		activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone {
-		return
+		return false
 	}
 	pending := claimMediaWriteRetries()
+	discovered := true
+	foundQueued := false
 	// Indexing can accept versioned jobs while optimization owns the next
 	// phase. Discover that ordinary work here without a separate auto worker.
-	if operation, found, err := db.MediaDB.GetScrapingOperation(); err == nil && found &&
-		operation.Version == 1 && operation.IsResumable("") {
-		pending |= mediaWriteRetryScraping
+	if discover {
+		operation, found, err := db.MediaDB.GetScrapingOperation()
+		switch {
+		case err != nil:
+			discovered = false
+		case found && operation.Version == 1 && operation.IsResumable(""):
+			pending |= mediaWriteRetryScraping
+			foundQueued = true
+		}
 	}
 	if pending&mediaWriteRetryIndexing != 0 {
 		if checkAndResumeIndexing(pl, cfg, db, st, indexPauser) {
 			deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
-			return
+			// The queued job is looked for again once indexing ends.
+			return discovered && !foundQueued
 		}
 	}
 	if pending&mediaWriteRetryScraping != 0 {
 		checkAndResumeScraping(pl, cfg, db, st, scrapePauser)
 		if activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone {
 			deferMediaWriteRetry(pending &^ (mediaWriteRetryIndexing | mediaWriteRetryScraping))
-			return
+			return discovered
+		}
+		// A queued job was found but did not start, for example because
+		// reading it again failed: look for it again on the next poll.
+		if foundQueued {
+			discovered = false
 		}
 	}
 	if pending&mediaWriteRetryOptimization != 0 {
@@ -732,6 +806,7 @@ func retryDurableMediaWriteOperations(
 	if pending&mediaWriteRetryBrowseCacheHeal != 0 {
 		checkAndHealBrowseCache(ctx, db, st.Notifications, indexPauser)
 	}
+	return discovered
 }
 
 // checkAndHealBrowseCache rebuilds the browse cache in the background when it is
@@ -849,6 +924,7 @@ func checkAndHealBrowseCache(
 			return
 		}
 		log.Info().Msg("browse cache self-heal completed")
+		memrelease.Release("browse cache self-heal")
 	}()
 }
 
@@ -1054,6 +1130,7 @@ func checkAndResumeOptimization(db *database.Database, ns chan<- models.Notifica
 				log.WithLevel(optimizationFailureLevel(runErr)).Err(runErr).Msg("optimization auto-resume failed")
 			}
 		}
+		memrelease.Release("optimization auto-resume")
 	} else {
 		log.Debug().Msgf("optimization status is '%s', no auto-resume needed", status)
 	}
