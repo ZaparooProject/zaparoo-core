@@ -53,12 +53,7 @@ type lookupNames struct {
 }
 
 func newLaunchLookupFs(fs afero.Fs) *launchLookupFs {
-	return &launchLookupFs{
-		Fs:     fs,
-		stats:  make(map[string]lookupInfo),
-		lstats: make(map[string]lookupInfo),
-		names:  make(map[string]lookupNames),
-	}
+	return &launchLookupFs{Fs: fs}
 }
 
 func (f *launchLookupFs) Stat(name string) (os.FileInfo, error) {
@@ -68,6 +63,9 @@ func (f *launchLookupFs) Stat(name string) (os.FileInfo, error) {
 		return got.info, got.err
 	}
 	info, err := f.Fs.Stat(name)
+	if f.stats == nil {
+		f.stats = make(map[string]lookupInfo)
+	}
 	f.stats[name] = lookupInfo{info: info, err: err}
 	return info, err //nolint:wrapcheck // a filesystem passes its errors through as afero does
 }
@@ -84,6 +82,9 @@ func (f *launchLookupFs) LstatIfPossible(name string) (info os.FileInfo, lstatCa
 		return got.info, true, got.err
 	}
 	info, _, err = lstater.LstatIfPossible(name)
+	if f.lstats == nil {
+		f.lstats = make(map[string]lookupInfo)
+	}
 	f.lstats[name] = lookupInfo{info: info, err: err}
 	return info, true, err //nolint:wrapcheck // a filesystem passes its errors through as afero does
 }
@@ -95,6 +96,9 @@ func (f *launchLookupFs) readDirNames(dir string) ([]string, error) {
 		return got.names, got.err
 	}
 	names, err := listDirNames(f.Fs, dir)
+	if f.names == nil {
+		f.names = make(map[string]lookupNames)
+	}
 	f.names[dir] = lookupNames{names: names, err: err}
 	return names, err
 }
