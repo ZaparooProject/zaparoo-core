@@ -51,7 +51,7 @@ func (f *listingCountFs) Open(name string) (afero.File, error) {
 	return f.Fs.Open(name) //nolint:wrapcheck // test double passes the error through
 }
 
-func (f *listingCountFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
+func (f *listingCountFs) LstatIfPossible(name string) (info os.FileInfo, lstatCalled bool, err error) {
 	return f.Fs.(afero.Lstater).LstatIfPossible(name) //nolint:wrapcheck,forcetypeassert // test double over MemMapFs
 }
 
@@ -106,10 +106,10 @@ func TestFindPathCaseInsensitive_AmbiguousMatchesNamedInOrder(t *testing.T) {
 func TestFindPathCaseInsensitive_DoesNotFollowLinks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	real := filepath.Join(root, "real")
-	require.NoError(t, os.MkdirAll(real, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(real, "Game.nes"), nil, 0o600))
-	if err := os.Symlink(real, filepath.Join(root, "Link")); err != nil {
+	target := filepath.Join(root, "real")
+	require.NoError(t, os.MkdirAll(target, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "Game.nes"), nil, 0o600))
+	if err := os.Symlink(target, filepath.Join(root, "Link")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	fs := afero.NewOsFs()

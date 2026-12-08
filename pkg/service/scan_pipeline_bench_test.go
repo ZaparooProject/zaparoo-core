@@ -74,7 +74,7 @@ type pipelinePlatform struct {
 	launchers []platforms.Launcher
 }
 
-func (p *pipelinePlatform) ID() string { return "bench-platform" }
+func (*pipelinePlatform) ID() string { return "bench-platform" }
 
 func (p *pipelinePlatform) RootDirs(*config.Instance) []string { return p.roots }
 
@@ -122,8 +122,10 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 			b.Fatal(err)
 		}
 	}
-	for _, dir := range []string{"_Arcade", "_Computer", "_Console", "_Other", "_Utility", "config", "linux",
-		"saves", "savestates", "screenshots", "Scripts", "zaparoo"} {
+	for _, dir := range []string{
+		"_Arcade", "_Computer", "_Console", "_Other", "_Utility", "config", "linux",
+		"saves", "savestates", "screenshots", "Scripts", "zaparoo",
+	} {
 		if err := os.MkdirAll(filepath.Join(fat, dir), 0o750); err != nil {
 			b.Fatal(err)
 		}

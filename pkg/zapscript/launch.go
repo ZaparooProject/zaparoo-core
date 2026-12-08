@@ -1648,11 +1648,11 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	var findErr error
 	var p string
 	if p, findErr = findFile(fs, pl, env.Cfg, env.Launchers, path, env.PathRoot); findErr == nil {
-		p, indexed := indexedPathMedia(pl, &env, requestedSystemID, p)
-		log.Debug().Msgf("launching found relative path: %s", p)
+		spelled, indexed := indexedPathMedia(pl, &env, requestedSystemID, p)
+		log.Debug().Msgf("launching found relative path: %s", spelled)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(requestedPathTarget(p, indexed))
+		}, launch(requestedPathTarget(spelled, indexed))
 	}
 	log.Debug().Err(findErr).Msgf("error finding file: %s", path)
 
@@ -1665,11 +1665,13 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		if system, lookupErr := systemdefs.LookupSystem(systemPart); lookupErr == nil {
 			fp, foundSystemID, found := findSystemFile(fs, pl, &env, system, lookupPath)
 			if found && !isDirectory(fs, fp) {
-				fp, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
-				log.Debug().Msgf("launching found system path: %s", fp)
+				spelled, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
+				log.Debug().Msgf("launching found system path: %s", spelled)
 				return platforms.CmdResult{
 					MediaChanged: true,
-				}, launch(launchTarget{path: fp, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed})
+				}, launch(launchTarget{
+					path: spelled, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed,
+				})
 			}
 		}
 	}
@@ -1695,11 +1697,11 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	log.Info().Msgf("launching system: %s, path: %s", systemID, lookupPath)
 
 	if fp, foundSystemID, found := findSystemFile(fs, pl, &env, system, lookupPath); found && !isDirectory(fs, fp) {
-		fp, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
-		log.Debug().Msgf("launching found system path: %s", fp)
+		spelled, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
+		log.Debug().Msgf("launching found system path: %s", spelled)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(launchTarget{path: fp, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed})
+		}, launch(launchTarget{path: spelled, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed})
 	}
 
 	gamesdb := env.Database.MediaDB

@@ -69,10 +69,10 @@ func (f *launchLookupFs) Stat(name string) (os.FileInfo, error) {
 	return info, err //nolint:wrapcheck // a filesystem passes its errors through as afero does
 }
 
-func (f *launchLookupFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
+func (f *launchLookupFs) LstatIfPossible(name string) (info os.FileInfo, lstatCalled bool, err error) {
 	lstater, ok := f.Fs.(afero.Lstater)
 	if !ok {
-		info, err := f.Stat(name)
+		info, err = f.Stat(name)
 		return info, false, err
 	}
 	f.mu.Lock()
@@ -80,7 +80,7 @@ func (f *launchLookupFs) LstatIfPossible(name string) (os.FileInfo, bool, error)
 	if got, ok := f.lstats[name]; ok {
 		return got.info, true, got.err
 	}
-	info, _, err := lstater.LstatIfPossible(name)
+	info, _, err = lstater.LstatIfPossible(name)
 	f.lstats[name] = lookupInfo{info: info, err: err}
 	return info, true, err //nolint:wrapcheck // a filesystem passes its errors through as afero does
 }
