@@ -310,7 +310,7 @@ func TestPlugIDIgnoresChangeTime(t *testing.T) {
 
 	// chmod moves the change time the way a usbfs transfer can.
 	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.Chmod(node, 0o640))
+	require.NoError(t, os.Chmod(node, 0o400))
 	after, err := PlugID(node)
 	require.NoError(t, err)
 	afterNode, err := NodeID(node)
