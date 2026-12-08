@@ -20,6 +20,7 @@
 package mediadb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -288,15 +289,18 @@ func (db *MediaDB) MarkLibraryOrdinalsSeen(ctx context.Context, fingerprints []s
 		}
 		keys = append(keys, key)
 	}
+	// In key order each update lands next to the last one in the cache's
+	// primary key, so the pages it touches are already in cache.
+	slices.SortFunc(keys, func(a, b any) int { return bytes.Compare(a.([]byte), b.([]byte)) })
 	return db.libraryCacheWrite(ctx, "mark library ordinals seen", func(tx *sql.Tx) error {
-		for chunk := range slices.Chunk(keys, batchLookupIDsPerQuery) {
-			args := make([]any, 0, len(chunk)+1)
-			args = append(args, generation)
-			args = append(args, chunk...)
-			//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?".
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE LibraryOrdinalCache SET SeenGeneration = ?
-				WHERE Fingerprint IN (`+prepareVariadic("?", ",", len(chunk))+`)`, args...); err != nil {
+		stmt, err := tx.PrepareContext(ctx,
+			"UPDATE LibraryOrdinalCache SET SeenGeneration = ? WHERE Fingerprint = ?")
+		if err != nil {
+			return fmt.Errorf("prepare library ordinal generation update: %w", err)
+		}
+		defer func() { _ = stmt.Close() }()
+		for _, key := range keys {
+			if _, err := stmt.ExecContext(ctx, generation, key); err != nil {
 				return fmt.Errorf("update library ordinal generation: %w", err)
 			}
 		}
