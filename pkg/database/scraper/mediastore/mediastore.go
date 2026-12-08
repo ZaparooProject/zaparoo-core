@@ -24,6 +24,7 @@
 package mediastore
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -49,6 +51,22 @@ var (
 	// ErrBadMedia is a reply that is not the file it claims to be.
 	ErrBadMedia = errors.New("scraper: unusable media")
 )
+
+// writeBufferSize is how much of a download is held before it is written. A
+// reply arrives in network-sized pieces, a TLS record being at most 16 KiB,
+// and writing each piece as it came made one write call per piece. On
+// MiSTer's sync-mounted card every write call is flushed before it returns
+// and costs about the same small or large, so a typical image now goes to
+// the card in one or two writes instead of dozens.
+const writeBufferSize = 256 << 10
+
+//nolint:gochecknoglobals // reused download buffers
+var writeBuffers = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, writeBufferSize) }}
+
+// writerOnly hides a file's ReadFrom from bufio.Writer, which hands a copy
+// straight to the file's own ReadFrom once its buffer is empty: for a reply
+// body that is a small-buffer copy again, one write per read.
+type writerOnly struct{ io.Writer }
 
 // FreeSpaceFloor is the free space a download must leave. A variable so
 // tests can lower it.
@@ -194,7 +212,17 @@ func (s *Store) store(relDir, stem string, accepts Accepts, maxSide int, fetch F
 		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
 	tmp := tmpFile.Name()
-	head, n, err := fetch(tmpFile)
+	buffered, ok := writeBuffers.Get().(*bufio.Writer)
+	if !ok {
+		buffered = bufio.NewWriterSize(nil, writeBufferSize)
+	}
+	buffered.Reset(writerOnly{tmpFile})
+	head, n, err := fetch(buffered)
+	if flushErr := buffered.Flush(); err == nil && flushErr != nil {
+		err = fmt.Errorf("write %s: %w", tmp, flushErr)
+	}
+	buffered.Reset(nil)
+	writeBuffers.Put(buffered)
 	if closeErr := tmpFile.Close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("write %s: %w", tmp, closeErr)
 	}

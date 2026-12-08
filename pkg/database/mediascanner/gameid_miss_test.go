@@ -68,7 +68,7 @@ func TestGameIDMisses_UnreadableDiscIsReadOnceUntilItChanges(t *testing.T) {
 	mockDB := newGameIDMissMockDB()
 
 	first := &gameIDMisses{next: map[string]gameIDFileState{}}
-	props, unresolved := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, first)
+	props, unresolved := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, first, nil)
 	require.Empty(t, props)
 	require.False(t, unresolved, "a disc that was read and has no ID is settled")
 
@@ -77,14 +77,14 @@ func TestGameIDMisses_UnreadableDiscIsReadOnceUntilItChanges(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, valid, 0o600))
 	require.NoError(t, os.Chtimes(path, stamp, stamp))
 	second := reloadGameIDMisses(t, first)
-	props, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, second)
+	props, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, second, nil)
 	require.Empty(t, props)
 	require.False(t, unresolved)
 
 	later := stamp.Add(time.Hour)
 	require.NoError(t, os.Chtimes(path, later, later))
 	third := reloadGameIDMisses(t, second)
-	props, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, third)
+	props, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, third, nil)
 	require.Len(t, props, 1, "a changed file must be read again")
 	assert.Equal(t, "SCES-01420", props[0].Text)
 	assert.False(t, unresolved)
@@ -98,7 +98,7 @@ func TestGameIDMisses_UnopenableDiscStaysUnresolved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.iso")
 	misses := &gameIDMisses{next: map[string]gameIDFileState{}}
 
-	props, unresolved := stagedPropertiesFromPath(newGameIDMissMockDB(), systemdefs.SystemPSX, path, misses)
+	props, unresolved := stagedPropertiesFromPath(newGameIDMissMockDB(), systemdefs.SystemPSX, path, misses, nil)
 
 	assert.Empty(t, props)
 	assert.True(t, unresolved)
@@ -116,7 +116,7 @@ func TestGameIDMisses_MissingTrackIsSettledUntilTheFilesChange(t *testing.T) {
 	mockDB := newGameIDMissMockDB()
 
 	first := &gameIDMisses{next: map[string]gameIDFileState{}, listing: "walk-1"}
-	props, unresolved := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, first)
+	props, unresolved := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, first, nil)
 	require.Empty(t, props)
 	require.False(t, unresolved, "a disc naming a missing file is settled while the files stay as they are")
 	require.Equal(t, "walk-1", first.next[path].Listing)
@@ -129,7 +129,7 @@ func TestGameIDMisses_MissingTrackIsSettledUntilTheFilesChange(t *testing.T) {
 	assert.False(t, changed.isKnown(path), "a change to the system's files must have the disc read again")
 
 	untrusted := &gameIDMisses{next: map[string]gameIDFileState{}}
-	_, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, untrusted)
+	_, unresolved = stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, untrusted, nil)
 	assert.True(t, unresolved, "without a trustworthy walk the missing file settles nothing")
 }
 

@@ -261,8 +261,13 @@ type MediaDB struct {
 	needsIndexRebuild       atomic.Bool
 	isOptimizing            atomic.Bool
 	indexingCacheBoost      atomic.Bool
-	walAutoCheckpointSet    atomic.Bool
-	inTransaction           bool
+	// scanStagingEnsured records that the scanner staging tables have been
+	// created for the current scratch database (or the main schema when there
+	// is none), so batch transactions skip re-running their DDL. Cleared
+	// whenever the scratch file is removed.
+	scanStagingEnsured   atomic.Bool
+	walAutoCheckpointSet atomic.Bool
+	inTransaction        bool
 	// scanScratch is set while the open transaction's connection has the
 	// scanner's scratch database attached.
 	scanScratch bool
@@ -314,6 +319,7 @@ func (db *MediaDB) scanScratchPath() string {
 // system's reconcile, and it runs without a durable journal, so a file left by
 // a crash is not trusted.
 func (db *MediaDB) removeScanScratch() {
+	db.scanStagingEnsured.Store(false)
 	path := db.scanScratchPath()
 	if path == "" {
 		return
@@ -1291,7 +1297,10 @@ var secondaryIndexes = []secondaryIndex{
 		ddl:  "CREATE INDEX IF NOT EXISTS media_title_present_idx ON Media(MediaTitleDBID, DBID) WHERE IsMissing = 0",
 	},
 	{name: "tags_tag_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_tag_idx ON Tags(Tag)"},
-	{name: "tags_tagtype_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_tagtype_idx ON Tags(TypeDBID)"},
+	// No single-column entries for Tags(TypeDBID), MediaProperties(MediaDBID)
+	// or MediaTitleProperties(MediaTitleDBID): each is the leading column of
+	// another index on its table (tags_type_tag_idx and the two UNIQUE
+	// autoindexes), so a second index only doubled the writes.
 	{name: "tags_type_tag_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_type_tag_idx ON Tags(TypeDBID, Tag)"},
 	{
 		name: "mediatags_tag_media_idx",
@@ -1302,16 +1311,8 @@ var secondaryIndexes = []secondaryIndex{
 		ddl:  "CREATE INDEX IF NOT EXISTS mediatitletags_tag_idx ON MediaTitleTags(TagDBID)",
 	},
 	{
-		name: "mediatitleproperties_title_idx",
-		ddl:  "CREATE INDEX IF NOT EXISTS mediatitleproperties_title_idx ON MediaTitleProperties(MediaTitleDBID)",
-	},
-	{
 		name: "mediatitleproperties_typetag_idx",
 		ddl:  "CREATE INDEX IF NOT EXISTS mediatitleproperties_typetag_idx ON MediaTitleProperties(TypeTagDBID)",
-	},
-	{
-		name: "mediaproperties_media_idx",
-		ddl:  "CREATE INDEX IF NOT EXISTS mediaproperties_media_idx ON MediaProperties(MediaDBID)",
 	},
 	{
 		name: "mediaproperties_typetag_idx",
@@ -2997,6 +2998,10 @@ func (db *MediaDB) rollbackTransactionLocked() error {
 	if db.tx == nil {
 		return db.releaseWriterConn()
 	}
+	// The staging DDL may have run inside this transaction, and a rollback
+	// takes the tables with it, so the next batch transaction ensures them
+	// again.
+	db.scanStagingEnsured.Store(false)
 
 	db.closeAllPreparedStatements()
 	batchErr := db.closeAllBatchInserters(false)
@@ -3086,9 +3091,17 @@ func (db *MediaDB) BeginTransaction(batchEnabled bool) error {
 
 	// Use batch inserters if enabled, otherwise use prepared statements
 	if batchEnabled {
-		if ensureErr := sqlEnsureScanStagingTables(db.ctx, db.conn()); ensureErr != nil {
-			db.rollbackAndLogError()
-			return ensureErr
+		// The staging tables live in the scratch file, not on the connection,
+		// so they only need creating once per scratch file. Re-running the
+		// DDL on every batch transaction cost about twenty statements per
+		// commit. A table that goes missing anyway is recreated by the
+		// "no such table" recovery in sqlClearScanStage.
+		if !db.scanStagingEnsured.Load() {
+			if ensureErr := sqlEnsureScanStagingTables(db.ctx, db.conn()); ensureErr != nil {
+				db.rollbackAndLogError()
+				return ensureErr
+			}
+			db.scanStagingEnsured.Store(true)
 		}
 
 		// Initialize batch inserters for multi-row bulk inserts.

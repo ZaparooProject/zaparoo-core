@@ -20,7 +20,7 @@ Search is on the critical tap path via launch.search ZapScript, so the same 100m
 ## Slug Search Cache - Build
 
 Target at 500k titles: < 5s cache construction from DB
-MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
+MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The trigram build was cut by 22% on x86 in December 2026 (255 ms to 199 ms); not yet measured on MiSTer. The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
 
 ## Slug Search Cache - Memory
 
@@ -71,7 +71,17 @@ Measured November 2026 on the test device (252,261 files, 165 systems):
 | Four systems from empty (55,220 files) | 15.1 min, 1,457 MB written | 8 min, about 420 MB written |
 | One system from empty (GBA, 6,115 files) | 141 s, 177 MB written | 66 s, 54 MB written |
 
-An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. About 300 s of the 480 s is reading directory entries from the card. Systems that share a folder each walk it again (54 s on this library).
+An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. Most of it is reading directory entries from the card.
+
+Measured December 2026 on the same device, grown to 252,625 media in 168 systems, with debug logging on and the MiSTer frontend running:
+
+| Run | Before | After |
+|-----|--------|-------|
+| Update with nothing changed | 681 s, peak 188 MB | 536 s, peak 163 MB |
+| First index into a new database | 74.4-77.7 min | 72.1 min |
+| First index, including optimization | 76.1-79.4 min | 73.8 min |
+
+Systems that share a folder walk it once; results held for later systems are packed and capped at 2 MiB, and a system whose results would not fit walks the folder itself. Entries are not `lstat`ed on msdos, or when no system in the walk uses excludes, symlink or duplicate options.
 
 The marker carries a parsing-rules version and the name catalog versions, not the Core version, so an upgrade only reconciles everything again when what a file is stored as has changed. A first index still stages and reconciles every row.
 
@@ -122,6 +132,16 @@ Target at 129k titles: < 250ms for `media.similar` index work on one title; < 2s
 x86 baseline at 129k titles (`BenchmarkSimilar`, `BenchmarkRecommendPlan` in `pkg/database/mediadb`): 1.4-3.4ms per similar lookup, 5.6ms per plan. Both are dominated by DB reads. MiSTer baseline: not measured yet.
 
 The work is bounded by design, not by library size: a tag carried by more than 2% of titles (minimum 50) finds no candidates, and the tags that do are capped by a postings budget (6,000 index entries for `media.similar`, 3,000 per seed for a plan). Raising either bound trades latency for reach.
+
+## Scraping
+
+Every scraper writes in batches of 100 records (or each second), so a record no longer costs its own commit and flushes on the SD card. gamelist.xml, the media folder scraper and Android app icons were the last to write one record per transaction.
+
+Measured December 2026 on the test device (252,625 media):
+
+| Run | Before | After |
+|-----|--------|-------|
+| Forced media-folder scrape of the whole library (260,930 records) | 85.7 min | 20.5 min |
 
 ## x86-to-MiSTer Multiplier Bands
 
