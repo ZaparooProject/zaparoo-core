@@ -41,13 +41,7 @@ import (
 )
 
 const (
-	inventoryPageSize = 500
-	// seenFlushSize is how many met fingerprints the walk holds before it
-	// records them. Each write rewrites the cache pages the fingerprints
-	// land on, which is most of the table for a few thousand of them, so
-	// fewer, larger writes cost far less; this bounds what is held to a
-	// couple of megabytes.
-	seenFlushSize          = 20_000
+	inventoryPageSize      = 500
 	inventorySchemaVersion = 1
 	// defaultResolvePace spaces resolve requests to the budget the account
 	// allows one device on the resolve route, 600 an hour. A first sync of a
@@ -65,6 +59,13 @@ const (
 	// against what the account holds.
 	inventoryConfirmInterval = time.Hour
 )
+
+// seenFlushSize is how many met fingerprints the walk holds before it
+// records them. Each write rewrites the cache pages the fingerprints land
+// on, which is most of the table for a few thousand of them, so fewer,
+// larger writes cost far less on an SD card; this bounds what is held to
+// about 4 MB. A variable so tests can cross it with a small library.
+var seenFlushSize = 50_000
 
 // syncedMediaTypes are the media types whose files go into the inventory.
 var syncedMediaTypes = map[slugs.MediaType]bool{

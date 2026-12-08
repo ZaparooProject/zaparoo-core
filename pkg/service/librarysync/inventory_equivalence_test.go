@@ -28,6 +28,7 @@ import (
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/librarysync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -106,9 +107,10 @@ func assertInventoryMatchesReference(
 // update with nothing new. The library is large enough that the walk records
 // met fingerprints more than once.
 func TestSyncInventory_MatchesReferenceAcrossPasses(t *testing.T) {
-	f := newLibrarySyncBench(t, 2300)
+	t.Cleanup(librarysync.SetSeenFlushSizeForTest(3000))
+	f := newLibrarySyncBench(t, 1000)
 	reference := referenceFingerprints(t, f.db.MediaDB)
-	require.Greater(t, len(reference), 20_000)
+	require.Greater(t, len(reference), 3*3000)
 
 	result := f.sync(t)
 	assert.Equal(t, len(reference), result.ItemCount)
