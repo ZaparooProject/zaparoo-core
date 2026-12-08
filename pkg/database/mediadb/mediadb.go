@@ -261,8 +261,13 @@ type MediaDB struct {
 	needsIndexRebuild       atomic.Bool
 	isOptimizing            atomic.Bool
 	indexingCacheBoost      atomic.Bool
-	walAutoCheckpointSet    atomic.Bool
-	inTransaction           bool
+	// scanStagingEnsured records that the scanner staging tables have been
+	// created for the current scratch database (or the main schema when there
+	// is none), so batch transactions skip re-running their DDL. Cleared
+	// whenever the scratch file is removed.
+	scanStagingEnsured   atomic.Bool
+	walAutoCheckpointSet atomic.Bool
+	inTransaction        bool
 	// scanScratch is set while the open transaction's connection has the
 	// scanner's scratch database attached.
 	scanScratch bool
@@ -314,6 +319,7 @@ func (db *MediaDB) scanScratchPath() string {
 // system's reconcile, and it runs without a durable journal, so a file left by
 // a crash is not trusted.
 func (db *MediaDB) removeScanScratch() {
+	db.scanStagingEnsured.Store(false)
 	path := db.scanScratchPath()
 	if path == "" {
 		return
@@ -3086,9 +3092,17 @@ func (db *MediaDB) BeginTransaction(batchEnabled bool) error {
 
 	// Use batch inserters if enabled, otherwise use prepared statements
 	if batchEnabled {
-		if ensureErr := sqlEnsureScanStagingTables(db.ctx, db.conn()); ensureErr != nil {
-			db.rollbackAndLogError()
-			return ensureErr
+		// The staging tables live in the scratch file, not on the connection,
+		// so they only need creating once per scratch file. Re-running the
+		// DDL on every batch transaction cost about twenty statements per
+		// commit. A table that goes missing anyway is recreated by the
+		// "no such table" recovery in sqlClearScanStage.
+		if !db.scanStagingEnsured.Load() {
+			if ensureErr := sqlEnsureScanStagingTables(db.ctx, db.conn()); ensureErr != nil {
+				db.rollbackAndLogError()
+				return ensureErr
+			}
+			db.scanStagingEnsured.Store(true)
 		}
 
 		// Initialize batch inserters for multi-row bulk inserts.

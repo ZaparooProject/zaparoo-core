@@ -246,7 +246,7 @@ func sqlClearScanStage(ctx context.Context, db sqlQueryable) error {
 			log.Warn().Str("table", table).Dur("elapsed", elapsed).Msg("scan staging clear took longer than expected")
 		}
 	}
-	return sqlEnsureScanStagingTables(ctx, db)
+	return nil
 }
 
 func sqlScanStageCount(ctx context.Context, db sqlQueryable) (int64, error) {
