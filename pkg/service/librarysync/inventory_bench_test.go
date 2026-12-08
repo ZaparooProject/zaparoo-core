@@ -45,9 +45,16 @@ import (
 // benchLibrarySystems are the game systems of the synthetic library. Video
 // files are indexed too, so the walk also meets rows it must leave out.
 var benchLibrarySystems = []struct{ id, ext string }{
-	{"NES", ".nes"}, {"SNES", ".sfc"}, {"Genesis", ".md"}, {"GBA", ".gba"},
-	{"Gameboy", ".gb"}, {"PSX", ".chd"}, {"Nintendo64", ".z64"},
-	{"MasterSystem", ".sms"}, {"TurboGrafx16", ".pce"}, {"Atari2600", ".a26"},
+	{"NES", ".nes"},
+	{"SNES", ".sfc"},
+	{"Genesis", ".md"},
+	{"GBA", ".gba"},
+	{"Gameboy", ".gb"},
+	{"PSX", ".chd"},
+	{"Nintendo64", ".z64"},
+	{"MasterSystem", ".sms"},
+	{"TurboGrafx16", ".pce"},
+	{"Atari2600", ".a26"},
 }
 
 var benchLibraryVariants = []string{
@@ -71,7 +78,8 @@ func benchLibraryResults(perSystem int) []benchSystemResults {
 			name := fmt.Sprintf("Game %05d%s%s", i, benchLibraryVariants[i%len(benchLibraryVariants)], system.ext)
 			dir := filepath.Join("roms", system.id)
 			if i%10 == 9 {
-				name = fmt.Sprintf("Game %05d%s%s", i-1, benchLibraryVariants[(i-1)%len(benchLibraryVariants)], system.ext)
+				variant := benchLibraryVariants[(i-1)%len(benchLibraryVariants)]
+				name = fmt.Sprintf("Game %05d%s%s", i-1, variant, system.ext)
 				dir = filepath.Join(dir, "copies")
 			}
 			results = append(results, platforms.ScanResult{Path: filepath.ToSlash(filepath.Join(dir, name))})
@@ -330,7 +338,9 @@ func forgetEveryNthOrdinal(tb testing.TB, mediaDB database.MediaDBI, n int, now 
 			}
 			tags, err := mediaDB.GetMediaTagsByMediaDBID(ctx, page[i].MediaDBID)
 			require.NoError(tb, err)
-			identity, err := database.BuildMediaIdentity(slugs.MediaTypeGame, page[i].SystemID, page[i].Name, page[i].Slug, tags)
+			identity, err := database.BuildMediaIdentity(
+				slugs.MediaTypeGame, page[i].SystemID, page[i].Name, page[i].Slug, tags,
+			)
 			require.NoError(tb, err)
 			forget = append(forget, identity.ObservationFingerprint)
 		}
