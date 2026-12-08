@@ -27,6 +27,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -64,6 +65,11 @@ func BenchmarkPathIsLauncher_MiSTerShape(b *testing.B) {
 	}
 	cfg := &config.Instance{}
 	path := "/media/fat/games/NES/Super Mario Bros (USA).nes"
+	// Core logs at info unless debug logging is on, so trace lines cost
+	// nothing there.
+	level := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+	b.Cleanup(func() { zerolog.SetGlobalLevel(level) })
 
 	b.ReportAllocs()
 	for b.Loop() {

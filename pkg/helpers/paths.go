@@ -219,8 +219,8 @@ func PathIsLauncher(
 				if outsideRoot && !strings.Contains(folder, "..") {
 					continue
 				}
-				fullPath := filepath.Join(root, folder)
-				if PathHasPrefix(path, fullPath) {
+				fullPath := NormalizePathForComparison(filepath.Join(root, folder))
+				if pathHasPrefixNormalized(normPath, fullPath) {
 					inRoot = true
 					break
 				}

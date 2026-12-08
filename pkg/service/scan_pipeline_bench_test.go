@@ -46,6 +46,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/simfixtures"
 	uievents "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/events"
 	"github.com/jonboulle/clockwork"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -125,6 +126,10 @@ type scanPipelineEnv struct {
 // temporary directory's parents does not swamp the result.
 func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	b.Helper()
+	// Core logs at info unless debug logging is on.
+	level := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+	b.Cleanup(func() { zerolog.SetGlobalLevel(level) })
 
 	base := b.TempDir()
 	fat := filepath.Join(base, "media", "fat")
