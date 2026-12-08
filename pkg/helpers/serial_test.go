@@ -22,6 +22,7 @@ package helpers
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,11 @@ func TestFilterDarwinPorts(t *testing.T) {
 // each named port, the way the kernel lays them out.
 func fakeSerialHost(t *testing.T, ports map[string][2]string) (dev, sysTTY string) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		// sysfs interface folders are named like "1-1:1.0", which Windows
+		// cannot create; the lister only runs on Linux.
+		t.Skip("fake sysfs tree needs Linux path names")
+	}
 	root := t.TempDir()
 	dev = filepath.Join(root, "dev")
 	sysTTY = filepath.Join(root, "sys", "class", "tty")
