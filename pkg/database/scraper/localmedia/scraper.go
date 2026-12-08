@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esmedia"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -449,9 +450,53 @@ func (s *scraperImpl) scrapeSystemRows(
 		CurrentStep: systemIdx + 1,
 	}
 
+	// Rows are written WriteBatchSize at a time, one transaction each,
+	// instead of one per row: on a sync-mounted card every commit is several
+	// flushed writes. A row counts as matched once its batch commits, and a
+	// row that fails to write is still skipped on its own.
+	batch := scraper.NewWriteBatchOf(s.db, clockwork.NewRealClock(), scraper.WriteBatchSize)
+	// flush commits the queued rows. Finished rows are kept even when the run
+	// is being cancelled, as they were when each row committed on its own.
+	flush := func() {
+		written := batch.FlushEach(ctx, func(target database.ScrapeWriteTarget, err error) {
+			s.run.rowFailed = true
+			skipped++
+			ch <- scraper.ScrapeUpdate{
+				Err:         fmt.Errorf("localmedia: write media %d: %w", target.MediaDBID, err),
+				SystemID:    system.ID,
+				Processed:   processed,
+				Total:       total,
+				Matched:     matched,
+				Skipped:     skipped,
+				TotalSteps:  len(systems),
+				CurrentStep: systemIdx + 1,
+			}
+		})
+		matched += written
+	}
+	// A forced run reads the properties a page of rows already stores in one
+	// query, to find the art this scraper wrote whose file is gone.
+	var existing map[int64][]database.MediaProperty
+	var existingErr error
+	loadExisting := func(rows []database.MediaWithFullPath) {
+		if !opts.Force {
+			return
+		}
+		ids := make([]int64, len(rows))
+		for i := range rows {
+			ids[i] = rows[i].DBID
+		}
+		existing, existingErr = s.db.GetMediaPropertyMetadataByMediaDBIDs(ctx, ids)
+	}
+
 	// processRow scrapes one media row, returning false when the run ended.
 	processRow := func(media *database.MediaWithFullPath) bool {
+		if opts.Pauser.IsPaused() {
+			// Commit what is queued before the run stops for a while.
+			flush()
+		}
 		if err := waitForScrape(ctx, opts); err != nil {
+			flush()
 			ch <- scraper.ScrapeUpdate{FatalErr: err, Done: true}
 			return false
 		}
@@ -468,18 +513,14 @@ func (s *scraperImpl) scrapeSystemRows(
 		}
 		roots, names, cleanupNames := mediaArtworkNames(media, system.ROMPaths, containers, sources, opts.Force)
 		props := s.mediaPropsForNames(ctx, names, roots, availableDirs)
-		staleDeleted := 0
+		var stale []database.MediaProperty
 		if opts.Force {
-			var cleanupErr error
-			staleDeleted, cleanupErr = s.deleteStaleLocalMediaPropsNamed(
-				ctx, media, roots, props, cleanupNames,
-			)
-			if cleanupErr != nil {
+			if existingErr != nil {
 				s.run.rowFailed = true
 				skipped++
 				processed++
 				ch <- scraper.ScrapeUpdate{
-					Err:         cleanupErr,
+					Err:         fmt.Errorf("localmedia: load media properties for %d: %w", media.DBID, existingErr),
 					SystemID:    system.ID,
 					Processed:   processed,
 					Total:       total,
@@ -490,43 +531,32 @@ func (s *scraperImpl) scrapeSystemRows(
 				}
 				return true
 			}
+			stale = staleLocalMediaPropsNamed(existing[media.DBID], roots, props, cleanupNames)
 		}
 
-		if len(props) == 0 {
-			if staleDeleted > 0 {
-				matched++
-			} else {
-				skipped++
-			}
+		if len(props) == 0 && len(stale) == 0 {
+			skipped++
 		} else {
-			write := &database.ScrapeWrite{
-				Sentinel:    scraper.SentinelTagInfo(scraperID),
-				MediaProps:  props,
-				FillMissing: opts.FillMissing,
-			}
-			if opts.RunID != "" {
-				write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(scraperID, opts.RunID))
-			}
-			if err := s.db.ApplyScrapeResult(ctx, media.DBID, media.MediaTitleDBID, write); err != nil {
-				s.run.rowFailed = true
-				skipped++
-				processed++
-				ch <- scraper.ScrapeUpdate{
-					Err:         fmt.Errorf("localmedia: write media %d: %w", media.DBID, err),
-					SystemID:    system.ID,
-					Processed:   processed,
-					Total:       total,
-					Matched:     matched,
-					Skipped:     skipped,
-					TotalSteps:  len(systems),
-					CurrentStep: systemIdx + 1,
+			// A row with nothing found but stale art withdrawn gets no
+			// sentinel, so a later run still looks for its art.
+			write := &database.ScrapeWrite{DropStaleArt: stale}
+			if len(props) > 0 {
+				write.Sentinel = scraper.SentinelTagInfo(scraperID)
+				write.MediaProps = props
+				write.FillMissing = opts.FillMissing
+				if opts.RunID != "" {
+					write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(scraperID, opts.RunID))
 				}
-				return true
 			}
-			matched++
+			batch.Queue(database.ScrapeWriteTarget{
+				MediaDBID: media.DBID, MediaTitleDBID: media.MediaTitleDBID, Write: write,
+			})
 		}
 
 		processed++
+		if batch.Due() {
+			flush()
+		}
 		ch <- scraper.ScrapeUpdate{
 			SystemID:    system.ID,
 			Processed:   processed,
@@ -540,9 +570,12 @@ func (s *scraperImpl) scrapeSystemRows(
 	}
 
 	if opts.Scope != nil {
-		for i := range selection.Media {
-			if !processRow(&selection.Media[i]) {
-				return false
+		for page := range slices.Chunk(selection.Media, mediaPageSize) {
+			loadExisting(page)
+			for i := range page {
+				if !processRow(&page[i]) {
+					return false
+				}
 			}
 		}
 	} else {
@@ -552,6 +585,7 @@ func (s *scraperImpl) scrapeSystemRows(
 		for {
 			page, pageErr := s.db.GetMediaPageBySystemID(ctx, system.ID, afterPath, mediaPageSize)
 			if pageErr != nil {
+				flush()
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					pageErr = ctxErr
 				}
@@ -561,6 +595,7 @@ func (s *scraperImpl) scrapeSystemRows(
 				}
 				return false
 			}
+			loadExisting(page)
 			for i := range page {
 				if !processRow(&page[i]) {
 					return false
@@ -570,6 +605,18 @@ func (s *scraperImpl) scrapeSystemRows(
 				break
 			}
 			afterPath = page[len(page)-1].Path
+		}
+	}
+	if batch.Len() > 0 {
+		flush()
+		ch <- scraper.ScrapeUpdate{
+			SystemID:    system.ID,
+			Processed:   processed,
+			Total:       total,
+			Matched:     matched,
+			Skipped:     skipped,
+			TotalSteps:  len(systems),
+			CurrentStep: systemIdx + 1,
 		}
 	}
 	mediaCount := scan.rows
@@ -991,49 +1038,37 @@ func artworkFallbackNames(path string, roots []string, isContainerTarget bool) [
 	return nil
 }
 
-// deleteStaleLocalMediaProps drops properties this scraper wrote that a forced
-// rescrape no longer finds. Container-style names are always considered: a
-// directory that used to collapse to one game may since have gained nested
-// media, and its folder artwork still needs clearing.
-func (s *scraperImpl) deleteStaleLocalMediaProps(
-	ctx context.Context,
-	media *database.MediaWithFullPath,
-	roots []string,
-	foundProps []database.MediaProperty,
-) (int, error) {
+// staleLocalMediaProps returns the properties this scraper wrote that a
+// forced rescrape no longer finds, from the row's existing properties.
+// Container-style names are always considered: a directory that used to
+// collapse to one game may since have gained nested media, and its folder
+// artwork still needs clearing.
+func staleLocalMediaProps(
+	media *database.MediaWithFullPath, roots []string, existing, foundProps []database.MediaProperty,
+) []database.MediaProperty {
 	names := artworkFallbackNames(media.Path, roots, true)
-	return s.deleteStaleLocalMediaPropsNamed(ctx, media, roots, foundProps, names)
+	return staleLocalMediaPropsNamed(existing, roots, foundProps, names)
 }
 
-func (s *scraperImpl) deleteStaleLocalMediaPropsNamed(
-	ctx context.Context, media *database.MediaWithFullPath, roots []string,
-	foundProps []database.MediaProperty, fallbackNames []string,
-) (int, error) {
-	existingProps, err := s.db.GetMediaPropertyMetadata(ctx, media.DBID)
-	if err != nil {
-		return 0, fmt.Errorf("localmedia: load media properties for %d: %w", media.DBID, err)
-	}
-
+func staleLocalMediaPropsNamed(
+	existing []database.MediaProperty, roots []string, foundProps []database.MediaProperty, fallbackNames []string,
+) []database.MediaProperty {
 	foundTypes := make(map[string]struct{}, len(foundProps))
 	for _, prop := range foundProps {
 		foundTypes[prop.TypeTag] = struct{}{}
 	}
 
-	deleted := 0
-	for _, prop := range existingProps {
+	var stale []database.MediaProperty
+	for _, prop := range existing {
 		if _, found := foundTypes[prop.TypeTag]; found {
 			continue
 		}
 		if prop.TypeTagDBID == 0 || !isLocalMediaPropForNames(&prop, roots, fallbackNames) {
 			continue
 		}
-		if err := s.db.DeleteMediaProperty(ctx, media.DBID, prop.TypeTagDBID); err != nil {
-			return deleted, fmt.Errorf("localmedia: delete stale media property %d/%d: %w",
-				media.DBID, prop.TypeTagDBID, err)
-		}
-		deleted++
+		stale = append(stale, database.MediaProperty{TypeTag: prop.TypeTag, Text: prop.Text})
 	}
-	return deleted, nil
+	return stale
 }
 
 func isLocalMediaPropForNames(prop *database.MediaProperty, roots, fallbackNames []string) bool {
