@@ -2154,6 +2154,7 @@ func NewNamesIndexWithSources(
 			continue
 		}
 		gameIDUnresolved := 0
+		gameIDIndexed := NewGameIDIndexedPaths(db, systemID)
 
 		// Group files by directory and determine stripping policy per directory
 		filesByDir := make(map[string][]platforms.ScanResult)
@@ -2233,6 +2234,7 @@ func NewNamesIndexWithSources(
 
 				GameIDUnresolved: &gameIDUnresolved,
 				GameIDMisses:     discMisses,
+				GameIDIndexed:    gameIDIndexed,
 			})
 			insertDur += time.Since(insertStart)
 			if addErr != nil {
