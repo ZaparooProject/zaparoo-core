@@ -1297,7 +1297,10 @@ var secondaryIndexes = []secondaryIndex{
 		ddl:  "CREATE INDEX IF NOT EXISTS media_title_present_idx ON Media(MediaTitleDBID, DBID) WHERE IsMissing = 0",
 	},
 	{name: "tags_tag_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_tag_idx ON Tags(Tag)"},
-	{name: "tags_tagtype_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_tagtype_idx ON Tags(TypeDBID)"},
+	// No single-column entries for Tags(TypeDBID), MediaProperties(MediaDBID)
+	// or MediaTitleProperties(MediaTitleDBID): each is the leading column of
+	// another index on its table (tags_type_tag_idx and the two UNIQUE
+	// autoindexes), so a second index only doubled the writes.
 	{name: "tags_type_tag_idx", ddl: "CREATE INDEX IF NOT EXISTS tags_type_tag_idx ON Tags(TypeDBID, Tag)"},
 	{
 		name: "mediatags_tag_media_idx",
@@ -1308,16 +1311,8 @@ var secondaryIndexes = []secondaryIndex{
 		ddl:  "CREATE INDEX IF NOT EXISTS mediatitletags_tag_idx ON MediaTitleTags(TagDBID)",
 	},
 	{
-		name: "mediatitleproperties_title_idx",
-		ddl:  "CREATE INDEX IF NOT EXISTS mediatitleproperties_title_idx ON MediaTitleProperties(MediaTitleDBID)",
-	},
-	{
 		name: "mediatitleproperties_typetag_idx",
 		ddl:  "CREATE INDEX IF NOT EXISTS mediatitleproperties_typetag_idx ON MediaTitleProperties(TypeTagDBID)",
-	},
-	{
-		name: "mediaproperties_media_idx",
-		ddl:  "CREATE INDEX IF NOT EXISTS mediaproperties_media_idx ON MediaProperties(MediaDBID)",
 	},
 	{
 		name: "mediaproperties_typetag_idx",
