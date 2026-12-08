@@ -22,6 +22,7 @@ package zapscript
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -1666,9 +1667,16 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 		mockMediaDB.On("GetMediaPropertyMetadata", mock.Anything, int64(123)).
 			Return([]database.MediaProperty{}, nil).Once()
 
+		// The cache is written once the media has started, so the write does
+		// not compete with the launch.
+		cachedBeforeLaunch := true
 		mockPlatform.On(
 			"LaunchMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		).Return(nil)
+		).Return(nil).Run(func(mock.Arguments) {
+			cachedBeforeLaunch = slices.ContainsFunc(mockMediaDB.Calls, func(c mock.Call) bool {
+				return c.Method == "SetCachedSlugResolution"
+			})
+		})
 
 		result, err := cmdTitle(mockPlatform, env)
 
@@ -1676,6 +1684,7 @@ func TestCmdTitleCacheBehavior(t *testing.T) {
 		assert.True(t, result.MediaChanged)
 		assert.Equal(t, "strategy_exact_match", result.Strategy)
 		assert.InDelta(t, 1.0, result.Confidence, 0.001)
+		assert.False(t, cachedBeforeLaunch, "the resolution was cached before the launch")
 		waitCache()
 		mockMediaDB.AssertExpectations(t)
 		mockPlatform.AssertExpectations(t)

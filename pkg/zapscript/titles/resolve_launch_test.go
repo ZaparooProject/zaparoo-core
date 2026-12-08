@@ -22,6 +22,7 @@ package titles
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -95,4 +96,28 @@ func TestResolveTitle_ForLaunchIgnoresCachedMissingMedia(t *testing.T) {
 	again, err := ResolveTitle(ctx, &params)
 	require.NoError(t, err)
 	assert.Equal(t, "/games/NES/Moved/Super Mario Bros (USA).nes", again.Result.Path)
+}
+
+// A resolution made for a launch is cached only when the caller says the
+// launch is done, so the write does not compete with the launch.
+func TestResolveTitle_ForLaunchCachesOnlyOnWriteCache(t *testing.T) {
+	t.Parallel()
+	db, cleanup := testhelpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+	scantest.IndexMediaPaths(t, db, "NES", "/games/NES/Super Mario Bros (USA).nes")
+	ctx := context.Background()
+
+	result, err := ResolveTitle(ctx, &ResolveParams{
+		MediaDB: db, SystemID: "NES", GameName: "Super Mario Bros", MediaType: slugs.MediaTypeGame, ForLaunch: true,
+	})
+	require.NoError(t, err)
+	_, cached := db.GetCachedSlugResolution(ctx, "NES", "supermariobrothers", nil)
+	assert.False(t, cached, "cached before the launch was done")
+
+	result.WriteCache()
+	require.Eventually(t, func() bool {
+		_, cached := db.GetCachedSlugResolution(ctx, "NES", "supermariobrothers", nil)
+		return cached
+	}, 5*time.Second, 10*time.Millisecond)
+	result.WriteCache() // a second call has nothing left to write
 }

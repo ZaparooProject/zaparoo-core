@@ -64,7 +64,11 @@ func cmdTitle(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult,
 	target := launchTarget{
 		path: result.Result.Path, systemID: result.Result.SystemID, mediaID: result.Result.MediaID,
 	}
-	return cmdResult, launch(target)
+	launchErr := launch(target)
+	// Cached only now, so the write does not compete with the launch for
+	// the storage.
+	result.WriteCache()
+	return cmdResult, launchErr
 }
 
 // ResolveLaunchTitle finds the media a launch.title command, or a launch
@@ -185,7 +189,12 @@ func resolveTitleInFallbacks(
 			MediaType:      fallback.GetMediaType(),
 			ForLaunch:      forLaunch,
 		})
-		if err != nil || result.Confidence < titles.ConfidenceAcceptable {
+		if err != nil {
+			continue
+		}
+		if result.Confidence < titles.ConfidenceAcceptable {
+			// Not used, but cached all the same, as it is when not launching.
+			result.WriteCache()
 			continue
 		}
 		log.Info().Str("system", system.ID).Str("fallback", fallback.ID).Str("title", gameName).
