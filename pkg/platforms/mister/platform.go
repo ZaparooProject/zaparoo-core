@@ -1888,7 +1888,7 @@ func bindScanState(p *Platform, ls []platforms.Launcher, neoGeoBase launcherScan
 
 // buildBuiltInLaunchers builds MiSTer's own launchers from the core index,
 // and returns the NeoGeo folder scanner before NeoGeoMVS shares it.
-func (p *Platform) buildBuiltInLaunchers() ([]platforms.Launcher, launcherScanner) {
+func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoGeoScan launcherScanner) {
 	amiga := platforms.Launcher{
 		ID:         systemdefs.SystemAmiga,
 		SystemID:   systemdefs.SystemAmiga,

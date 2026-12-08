@@ -112,7 +112,8 @@ func TestLaunchersCacheKeepsNoScanResultsBetweenRuns(t *testing.T) {
 	const generation = 7
 
 	built, _ := p.buildBuiltInLaunchers()
-	games := []platforms.ScanResult{{Path: "/media/fat/games/NEOGEO/mslug.zip"}}
+	games := make([]platforms.ScanResult, 0, 2)
+	games = append(games, platforms.ScanResult{Path: "/media/fat/games/NEOGEO/mslug.zip"})
 	walks := 0
 	walk := func(context.Context, *config.Instance, string, []platforms.ScanResult) ([]platforms.ScanResult, error) {
 		walks++
