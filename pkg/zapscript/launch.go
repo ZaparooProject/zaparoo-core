@@ -455,29 +455,31 @@ func resolveLauncherRefInList(
 	systemID string,
 	requireAvailable bool,
 ) (string, bool) {
+	// Availability can look at the card, so it is asked only of launchers the
+	// ref and system already pick out, never of every launcher.
 	isEligible := func(launcher *platforms.Launcher) bool {
 		return !requireAvailable || launcher.Availability == nil || launcher.Availability(env.Cfg) == nil
 	}
 	for i := range launchers {
-		if isEligible(&launchers[i]) && strings.EqualFold(launchers[i].SystemID, systemID) &&
-			strings.EqualFold(launchers[i].ID, ref) {
+		if strings.EqualFold(launchers[i].SystemID, systemID) && strings.EqualFold(launchers[i].ID, ref) &&
+			isEligible(&launchers[i]) {
 			return launchers[i].ID, true
 		}
 	}
 
 	for i := range launchers {
-		if !isEligible(&launchers[i]) || !strings.EqualFold(launchers[i].SystemID, systemID) {
+		if !strings.EqualFold(launchers[i].SystemID, systemID) {
 			continue
 		}
 		for _, group := range launchers[i].Groups {
-			if strings.EqualFold(group, ref) {
+			if strings.EqualFold(group, ref) && isEligible(&launchers[i]) {
 				return launchers[i].ID, true
 			}
 		}
 	}
 
 	for i := range launchers {
-		if !isEligible(&launchers[i]) || !strings.EqualFold(launchers[i].ID, ref) {
+		if !strings.EqualFold(launchers[i].ID, ref) || !isEligible(&launchers[i]) {
 			continue
 		}
 		if launchers[i].SystemID == "" || strings.EqualFold(launchers[i].SystemID, systemID) {
