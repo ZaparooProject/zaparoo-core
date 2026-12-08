@@ -1245,6 +1245,8 @@ func TestPathIsLauncher_RootSkipKeepsEveryAnswer(t *testing.T) {
 	}
 	folderSets := [][]string{
 		{"NES"},
+		{"NES/", "nes"},
+		{""},
 		{"../fat/games/NES"},
 		{"./NES/", "SNES"},
 		{"/abs/NES"},
@@ -1279,6 +1281,34 @@ func TestPathIsLauncher_RootSkipKeepsEveryAnswer(t *testing.T) {
 				assert.Equal(t, want, PathIsLauncher(cfg, pl, &launcher, path),
 					"roots %v folders %v path %s", roots, folders, path)
 			}
+		}
+	}
+}
+
+// A system's folder in the data dir's media folder is matched as before,
+// whichever launcher asks.
+func TestPathIsLauncher_MediaDirSkipKeepsEveryAnswer(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Instance{}
+	dataDir := filepath.Join(string(filepath.Separator)+"data", "zaparoo")
+	pl := mocks.NewMockPlatform()
+	pl.On("Settings").Return(platforms.Settings{DataDir: dataDir, HostManagedPaths: true})
+	pl.On("RootDirs", mock.AnythingOfType("*config.Instance")).Return([]string{"/media/fat/games"})
+	paths := []string{
+		filepath.Join(dataDir, config.MediaDir, "NES", "Game.nes"),
+		filepath.Join(dataDir, config.MediaDir, "nes", "game.nes"),
+		filepath.Join(dataDir, config.MediaDir, "SNES", "Game.nes"),
+		filepath.Join(dataDir, "other", "NES", "Game.nes"),
+		"/media/fat/games/NES/Game.nes",
+	}
+	for _, systemID := range []string{"NES", "SNES"} {
+		launcher := platforms.Launcher{
+			ID: "L", SystemID: systemID, Folders: []string{systemID}, Extensions: []string{".nes"},
+		}
+		for _, path := range paths {
+			want := PathHasPrefix(path, filepath.Join(dataDir, config.MediaDir, systemID)) ||
+				PathHasPrefix(path, "/media/fat/games/"+systemID)
+			assert.Equal(t, want, PathIsLauncher(cfg, pl, &launcher, path), "system %s path %s", systemID, path)
 		}
 	}
 }

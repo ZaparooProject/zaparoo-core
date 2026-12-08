@@ -124,6 +124,49 @@ var rootDirNorms struct {
 	mu   syncutil.Mutex
 }
 
+// mediaDirNorm remembers the normalized media folder of the last data dir
+// PathIsLauncher saw.
+var mediaDirNorm struct {
+	dataDir string
+	norm    string
+	mu      syncutil.Mutex
+}
+
+// normalizedMediaDir returns dataDir's media folder normalized for
+// comparison.
+func normalizedMediaDir(dataDir string) string {
+	mediaDirNorm.mu.Lock()
+	defer mediaDirNorm.mu.Unlock()
+	if mediaDirNorm.norm == "" || mediaDirNorm.dataDir != dataDir {
+		mediaDirNorm.dataDir = dataDir
+		mediaDirNorm.norm = NormalizePathForComparison(filepath.Join(dataDir, config.MediaDir))
+	}
+	return mediaDirNorm.norm
+}
+
+// folderNorms remembers launcher folders normalized for comparison. Launcher
+// folders are a fixed set of short names, so it stays small.
+var folderNorms sync.Map
+
+// plainFolderNorm returns a relative launcher folder normalized for
+// comparison, and false for a folder that is absolute, empty, the current
+// directory or climbs with "..": joining one of those with a root does not
+// simply append it.
+func plainFolderNorm(folder string) (string, bool) {
+	if cached, ok := folderNorms.Load(folder); ok {
+		norm, ok := cached.(string)
+		return norm, ok && norm != ""
+	}
+	norm := ""
+	clean := filepath.Clean(folder)
+	if folder != "" && !filepath.IsAbs(folder) && filepath.VolumeName(folder) == "" &&
+		clean != "." && !strings.Contains(folder, "..") {
+		norm = NormalizePathForComparison(clean)
+	}
+	folderNorms.Store(folder, norm)
+	return norm, norm != ""
+}
+
 // normalizedRootDirs returns roots normalized for comparison, in order.
 func normalizedRootDirs(roots []string) []string {
 	rootDirNorms.mu.Lock()
@@ -186,14 +229,20 @@ func PathIsLauncher(
 		return false
 	}
 
+	normPath := NormalizePathForComparison(path)
+
 	// check for data dir media folder
 	inDataDir := false
 	if l.SystemID != "" && !isSource {
 		// Cache DataDir result
 		dataDir := DataDir(pl)
-		zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
-		if PathHasPrefix(path, zaparooMedia) {
-			inDataDir = true
+		// A path outside the media folder is outside every system's folder
+		// in it, so most launchers are answered without building theirs.
+		if pathHasPrefixNormalized(normPath, normalizedMediaDir(dataDir)) {
+			zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
+			if PathHasPrefix(path, zaparooMedia) {
+				inDataDir = true
+			}
 		}
 	}
 
@@ -204,7 +253,6 @@ func PathIsLauncher(
 
 		rootDirs := pl.RootDirs(cfg)
 		normRoots := normalizedRootDirs(rootDirs)
-		normPath := NormalizePathForComparison(path)
 
 		for i, root := range rootDirs {
 			if inRoot {
@@ -219,7 +267,15 @@ func PathIsLauncher(
 				if outsideRoot && !strings.Contains(folder, "..") {
 					continue
 				}
-				fullPath := NormalizePathForComparison(filepath.Join(root, folder))
+				var fullPath string
+				if normFolder, ok := plainFolderNorm(folder); ok && !outsideRoot && filepath.IsAbs(root) {
+					// Joining a root with a plain relative folder and
+					// normalizing gives the normalized root, a slash and
+					// the normalized folder.
+					fullPath = strings.TrimSuffix(normRoots[i], "/") + "/" + normFolder
+				} else {
+					fullPath = NormalizePathForComparison(filepath.Join(root, folder))
+				}
 				if pathHasPrefixNormalized(normPath, fullPath) {
 					inRoot = true
 					break
