@@ -115,9 +115,11 @@ type arcadeCardLaunchCache struct {
 }
 
 type Platform struct {
-	dbLoadTime          time.Time
-	lastUIHidden        time.Time
-	launcherRBFCache    launcherRBFCache
+	dbLoadTime       time.Time
+	lastUIHidden     time.Time
+	launcherRBFCache launcherRBFCache
+	// launcherCaches holds the launcher lists kept between Launchers calls.
+	launcherCaches      atomic.Pointer[launcherCaches]
 	ctx                 context.Context
 	fs                  afero.Fs
 	launcherManager     platforms.LauncherContextManager
@@ -1844,6 +1846,17 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	cores.GlobalRBFCache.SetPersistPath(filepath.Join(helpers.DataDir(p), config.CacheDir, cores.RBFCacheFileName))
 	cores.GlobalRBFCache.Refresh()
 
+	// The built-in launchers depend only on the core index, so they are
+	// built again only when it changes. The parts that read the config are
+	// applied on every call, so a reloaded config is always seen.
+	caches := p.caches()
+	built := caches.builtIn.get(cores.GlobalRBFCache.Generation(), p.buildBuiltInLaunchers)
+	custom := caches.custom.get(p, cfg.CustomLaunchers())
+	return helpers.CombineParsedLaunchers(custom, prioritizeNGPCCore(cfg, built))
+}
+
+// buildBuiltInLaunchers builds MiSTer's own launchers from the core index.
+func (p *Platform) buildBuiltInLaunchers() []platforms.Launcher {
 	amiga := platforms.Launcher{
 		ID:         systemdefs.SystemAmiga,
 		SystemID:   systemdefs.SystemAmiga,
@@ -2062,8 +2075,7 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	ls = append(ls, createDiscLaunchers(p)...)
 	ls = applyNoArchiveExtensions(ls)
 	setCoreAvailability(ls)
-
-	return helpers.CombineLaunchers(cfg, p, prioritizeNGPCCore(cfg, ls))
+	return ls
 }
 
 func (*Platform) MinimumUIDisplay(kind models.UIEventKind) time.Duration {
