@@ -41,7 +41,13 @@ import (
 )
 
 const (
-	inventoryPageSize      = 500
+	inventoryPageSize = 500
+	// seenFlushSize is how many met fingerprints the walk holds before it
+	// records them. The cache is keyed by a hash, so a page's fingerprints
+	// land all over the table, and recording them a page at a time rewrote
+	// most of it for every page. A few large writes cost far less; this
+	// bounds what is held to a couple of megabytes.
+	seenFlushSize          = 20_000
 	inventorySchemaVersion = 1
 	// defaultResolvePace spaces resolve requests to the budget the account
 	// allows one device on the resolve route, 600 an hour. A first sync of a
@@ -283,6 +289,10 @@ func (s *Service) buildInventory(
 	bitmap := roaring.New()
 	var result InventoryResult
 	var lastResolve time.Time
+	// seen holds cached fingerprints the walk met whose SeenGeneration is
+	// not yet recorded. Only a finished walk prunes the cache, so a walk
+	// that stops early loses nothing by leaving them unrecorded.
+	var seen []string
 	after := int64(0)
 	for {
 		// A first sync of a large library runs for a long time at the pace the
@@ -305,6 +315,9 @@ func (s *Service) buildInventory(
 			return nil, result, fmt.Errorf("read library media page: %w", err)
 		}
 		if len(page) == 0 {
+			if err := markSeen(ctx, mediaDB, seen, generation); err != nil {
+				return nil, result, err
+			}
 			return bitmap, result, nil
 		}
 		after = page[len(page)-1].MediaDBID
@@ -317,9 +330,16 @@ func (s *Service) buildInventory(
 		if len(identities) == 0 {
 			continue
 		}
-		pending, err := s.addCachedOrdinals(ctx, bitmap, identities, generation)
+		pending, err := s.addCachedOrdinals(ctx, bitmap, identities, generation, &seen)
 		if err != nil {
 			return nil, result, err
+		}
+		if len(seen) >= seenFlushSize {
+			if err := markSeen(ctx, mediaDB, seen, generation); err != nil {
+				return nil, result, err
+			}
+			clear(seen)
+			seen = seen[:0]
 		}
 		if len(pending) == 0 {
 			continue
@@ -462,14 +482,24 @@ func pageIdentities(
 	return identities, skipped, nil
 }
 
-// addCachedOrdinals adds every usable cached answer to the bitmap, records
-// the cached fingerprints as met by this generation, and returns the
-// identities still to resolve.
+// markSeen records that the walk of generation met the given cached
+// fingerprints.
+func markSeen(ctx context.Context, mediaDB database.MediaDBI, seen []string, generation int64) error {
+	if err := mediaDB.MarkLibraryOrdinalsSeen(ctx, seen, generation); err != nil {
+		return fmt.Errorf("mark library ordinals seen: %w", err)
+	}
+	return nil
+}
+
+// addCachedOrdinals adds every usable cached answer to the bitmap, appends
+// the cached fingerprints not yet recorded as met by this generation to
+// seen, and returns the identities still to resolve.
 func (s *Service) addCachedOrdinals(
 	ctx context.Context,
 	bitmap *roaring.Bitmap,
 	identities map[string]*database.MediaIdentity,
 	generation int64,
+	seen *[]string,
 ) ([]*database.MediaIdentity, error) {
 	mediaDB := s.db.MediaDB
 	fingerprints := make([]string, 0, len(identities))
@@ -481,7 +511,6 @@ func (s *Service) addCachedOrdinals(
 		return nil, fmt.Errorf("read library ordinal cache: %w", err)
 	}
 	now := s.now()
-	seen := make([]string, 0, len(cached))
 	pending := make([]*database.MediaIdentity, 0, len(identities)-len(cached))
 	for fingerprint, identity := range identities {
 		entry, ok := cached[fingerprint]
@@ -490,15 +519,14 @@ func (s *Service) addCachedOrdinals(
 			pending = append(pending, identity)
 		case entry.Ordinal > 0:
 			bitmap.Add(entry.Ordinal)
-			seen = append(seen, fingerprint)
+			if entry.SeenGeneration != generation {
+				*seen = append(*seen, fingerprint)
+			}
 		case now.Sub(entry.ResolvedAt) >= rejectedRetryAfter:
 			pending = append(pending, identity)
-		default:
-			seen = append(seen, fingerprint)
+		case entry.SeenGeneration != generation:
+			*seen = append(*seen, fingerprint)
 		}
-	}
-	if err := mediaDB.MarkLibraryOrdinalsSeen(ctx, seen, generation); err != nil {
-		return nil, fmt.Errorf("mark library ordinals seen: %w", err)
 	}
 	return pending, nil
 }

@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -117,6 +118,10 @@ func seededLibraryMediaDB(tb testing.TB, perSystem int) *mediadb.MediaDB {
 				return fmt.Errorf("index %s: %w", system.systemID, err)
 			}
 		}
+		if err = scrapeBenchLibrary(ctx, db); err != nil {
+			_ = db.Close()
+			return err
+		}
 		if _, err = db.BumpIndexGeneration(); err != nil {
 			_ = db.Close()
 			return fmt.Errorf("bump generation: %w", err)
@@ -130,6 +135,51 @@ func seededLibraryMediaDB(tb testing.TB, perSystem int) *mediadb.MediaDB {
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// scrapeBenchLibrary gives the games the kind of tags a scrape adds: genres,
+// which identities leave out, and developers, players and years, which
+// identities carry.
+func scrapeBenchLibrary(ctx context.Context, db *mediadb.MediaDB) error {
+	members := make(map[database.MediaTagRef][]int64)
+	after := int64(0)
+	n := 0
+	for {
+		page, err := db.LibraryMediaPage(ctx, after, 10_000)
+		if err != nil {
+			return fmt.Errorf("read bench library: %w", err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		after = page[len(page)-1].MediaDBID
+		for i := range page {
+			if page[i].SystemID == "Video" {
+				continue
+			}
+			id := page[i].MediaDBID
+			n++
+			genres := []string{"action", "action:platformer", "adventure", "arcade", "board", "board:cards"}
+			members[database.MediaTagRef{Type: "genre", Tag: genres[n%len(genres)]}] = append(
+				members[database.MediaTagRef{Type: "genre", Tag: genres[n%len(genres)]}], id)
+			if n%2 == 0 {
+				ref := database.MediaTagRef{Type: "players", Tag: strconv.Itoa(1 + n%4)}
+				members[ref] = append(members[ref], id)
+			}
+			if n%3 == 0 {
+				ref := database.MediaTagRef{Type: "developer", Tag: fmt.Sprintf("studio-%03d", n%200)}
+				members[ref] = append(members[ref], id)
+				ref = database.MediaTagRef{Type: "year", Tag: strconv.Itoa(1980 + n%25)}
+				members[ref] = append(members[ref], id)
+			}
+		}
+	}
+	for ref, ids := range members {
+		if _, err := db.SetMediaTagMembership(ctx, ref, ids); err != nil {
+			return fmt.Errorf("tag bench library %s:%s: %w", ref.Type, ref.Tag, err)
+		}
+	}
+	return nil
 }
 
 type librarySyncBench struct {
@@ -204,41 +254,53 @@ func BenchmarkSyncInventory(b *testing.B) {
 	b.Run("warm", func(b *testing.B) {
 		f := newLibrarySyncBench(b, benchLibraryPerSystem)
 		f.sync(b)
+		var cost benchCost
 		for b.Loop() {
 			b.StopTimer()
 			f.bumpGeneration(b)
+			start := readBenchCost(b)
 			b.StartTimer()
 			f.sync(b)
+			cost.add(b, start)
 		}
+		cost.report(b)
 	})
 	b.Run("cold", func(b *testing.B) {
 		f := newLibrarySyncBench(b, benchLibraryPerSystem)
+		var cost benchCost
 		for b.Loop() {
 			b.StopTimer()
 			require.NoError(b, f.db.MediaDB.ClearLibraryOrdinalCache(context.Background()))
 			f.bumpGeneration(b)
 			f.online.resetCalls()
+			start := readBenchCost(b)
 			b.StartTimer()
 			f.sync(b)
+			cost.add(b, start)
 		}
+		cost.report(b)
 		b.ReportMetric(float64(f.online.count(postResolve)), "resolve-requests/op")
 	})
 	b.Run("new-1pct", func(b *testing.B) {
 		f := newLibrarySyncBench(b, benchLibraryPerSystem)
 		f.sync(b)
 		requests := 0
+		var cost benchCost
 		for b.Loop() {
 			b.StopTimer()
 			forgetEveryNthOrdinal(b, f.db.MediaDB, 100, f.now)
 			f.bumpGeneration(b)
 			f.online.resetCalls()
+			start := readBenchCost(b)
 			b.StartTimer()
 			result := f.sync(b)
 			b.StopTimer()
+			cost.add(b, start)
 			require.Positive(b, result.Resolved)
 			requests += f.online.count(postResolve)
 			b.StartTimer()
 		}
+		cost.report(b)
 		b.ReportMetric(float64(requests)/float64(b.N), "resolve-requests/op")
 	})
 }
