@@ -51,6 +51,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esapi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esmedia"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -93,8 +94,11 @@ type slugMediaSelection struct {
 // GamelistXMLScraper loads and maps EmulationStation gamelist.xml records.
 // Use [NewPlatformScraper] to obtain a configured [platforms.Scraper].
 type GamelistXMLScraper struct {
-	db    database.MediaDBI
-	fs    afero.Fs
+	db database.MediaDBI
+	fs afero.Fs
+	// clock times how long queued records wait for their batch; nil is the
+	// real clock.
+	clock clockwork.Clock
 	cfg   *config.Instance
 	scope *database.ScrapeScope
 	// dataDir resolves a relative custom_path.
@@ -112,6 +116,14 @@ type GamelistXMLScraper struct {
 	// zero means scrapeProgressInterval. Tests shorten it to report every
 	// record.
 	progressInterval time.Duration
+}
+
+// now is the time on the scraper's clock, the real one unless a test set it.
+func (g *GamelistXMLScraper) now() time.Time {
+	if g.clock != nil {
+		return g.clock.Now()
+	}
+	return time.Now()
 }
 
 func (g *GamelistXMLScraper) recordProgressInterval() time.Duration {
@@ -1594,14 +1606,14 @@ func (g *GamelistXMLScraper) scrapeLoop(
 			}
 			applyRunOptions(id, opts, write)
 			if len(pending) == 0 {
-				pendingSince = time.Now()
+				pendingSince = g.now()
 			}
 			pending = append(pending, database.ScrapeWriteTarget{
 				MediaDBID:      record.MatchedMediaDBID,
 				MediaTitleDBID: record.MatchedTitleDBID,
 				Write:          write,
 			})
-			if len(pending) >= scraper.WriteBatchSize || time.Since(pendingSince) >= scraper.BatchInterval {
+			if len(pending) >= scraper.WriteBatchSize || g.now().Sub(pendingSince) >= scraper.BatchInterval {
 				if !flushAndReport() {
 					return
 				}

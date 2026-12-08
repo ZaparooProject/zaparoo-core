@@ -26,13 +26,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
+	"github.com/jonboulle/clockwork"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,7 +83,9 @@ func runLocalMediaScrape(
 ) []scraper.ScrapeUpdate {
 	t.Helper()
 	opts.Pauser = syncutil.NewPauser()
-	s := &scraperImpl{db: db, fs: afero.NewOsFs()}
+	// A clock that stands still keeps batches to their size however slowly
+	// a loaded machine runs the test.
+	s := &scraperImpl{db: db, fs: afero.NewOsFs(), clock: clockwork.NewFakeClock()}
 	ch := make(chan scraper.ScrapeUpdate, 64)
 	go s.scrapeLoop(context.Background(), opts, []scraper.ScrapeSystem{system}, ch)
 	var updates []scraper.ScrapeUpdate
@@ -185,4 +191,66 @@ func TestScrapeLoop_ForceWithdrawsStaleArtInBatch(t *testing.T) {
 	// Nothing was found for the third game, so it keeps no sentinel and a
 	// later run looks for its art again.
 	assert.Equal(t, 2, scrapedCount(t, mdb, system))
+}
+
+// A queued row is written once it has waited BatchInterval, even while the
+// rows after it are passed over as already done.
+func TestScrapeLoop_FlushesOverdueRowWhileLaterRowsAreSkipped(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	fs := afero.NewMemMapFs()
+	art := filepath.Join(root, "media", "boxart", "Game 1.png")
+	require.NoError(t, fs.MkdirAll(filepath.Dir(art), 0o750))
+	require.NoError(t, afero.WriteFile(fs, art, []byte("image"), 0o600))
+	scope := &database.ScrapeScope{SystemID: "NES", Path: filepath.ToSlash(root)}
+	rows := make([]database.MediaFullRow, 0, 3)
+	for i := 1; i <= 3; i++ {
+		rows = append(rows, database.MediaFullRow{
+			Media: database.Media{
+				DBID: int64(i), MediaTitleDBID: int64(10 + i),
+				Path: filepath.ToSlash(filepath.Join(root, fmt.Sprintf("Game %d.nes", i))),
+			},
+			Title:  database.MediaTitle{DBID: int64(10 + i), Name: fmt.Sprintf("Game %d", i)},
+			System: database.System{DBID: 100, SystemID: "NES"},
+		})
+	}
+	mdb := testhelpers.NewMockMediaDBI()
+	mdb.On("GetScrapeMedia", mock.Anything, *scope).Return(rows, nil).Once()
+	mdb.On("GetScopedScrapeMediaIDs", mock.Anything, *scope, scraperID, "").
+		Return(map[int64]struct{}{2: {}, 3: {}}, nil).Once()
+	mdb.On("FindSingleContainerLaunchMediaBySystemID", mock.Anything, "NES", mock.Anything).
+		Return(nil, nil).Maybe()
+	mdb.On("ApplyScrapeResult", mock.Anything, int64(1), int64(11), mock.Anything).Return(nil).Once()
+	// The row's own check right after it is queued finds it fresh; every
+	// later check finds it overdue.
+	s := &scraperImpl{db: mdb, fs: fs, clock: &agingClock{Clock: clockwork.NewFakeClock()}}
+	ch := make(chan scraper.ScrapeUpdate)
+	go s.scrapeLoop(context.Background(), scraper.ScrapeOptions{Scope: scope},
+		[]scraper.ScrapeSystem{{ID: "NES", ROMPaths: []string{root}}}, ch)
+	var final scraper.ScrapeUpdate
+	for u := range ch {
+		require.NoError(t, u.FatalErr)
+		if u.Processed == 2 {
+			mdb.AssertNumberOfCalls(t, "ApplyScrapeResult", 1)
+		}
+		final = u
+	}
+	require.True(t, final.Done)
+	assert.Equal(t, 1, final.Matched)
+	mdb.AssertExpectations(t)
+}
+
+// agingClock reports no time passed the first time it is asked and
+// BatchInterval every time after.
+type agingClock struct {
+	clockwork.Clock
+	asked bool
+}
+
+func (c *agingClock) Since(time.Time) time.Duration {
+	if !c.asked {
+		c.asked = true
+		return 0
+	}
+	return scraper.BatchInterval
 }

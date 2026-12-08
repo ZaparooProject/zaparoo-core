@@ -28,6 +28,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/jonboulle/clockwork"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,7 +82,7 @@ func TestScrapeLoop_RecordsWriteInBatches(t *testing.T) {
 	t.Parallel()
 	mdb, system := seedWriteBenchSystem(t, 250)
 	db := &recordingBatchDB{MediaDBI: mdb}
-	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs()}
+	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs(), clock: clockwork.NewFakeClock()}
 	ch := make(chan scraper.ScrapeUpdate, 64)
 	go g.scrapeLoop(context.Background(), scraper.ScrapeOptions{Pauser: syncutil.NewPauser()},
 		[]scraper.ScrapeSystem{system}, db, ch)
@@ -104,7 +105,7 @@ func TestScrapeLoop_FailedRecordSkippedAlone(t *testing.T) {
 	media, err := mdb.GetMediaBySystemID(system.ID)
 	require.NoError(t, err)
 	db := &recordingBatchDB{MediaDBI: mdb, failMedia: media[42].DBID}
-	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs()}
+	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs(), clock: clockwork.NewFakeClock()}
 	ch := make(chan scraper.ScrapeUpdate, 64)
 	go g.scrapeLoop(context.Background(), scraper.ScrapeOptions{Pauser: syncutil.NewPauser()},
 		[]scraper.ScrapeSystem{system}, db, ch)
@@ -133,7 +134,9 @@ func TestScrapeLoop_CancelKeepsQueuedRecords(t *testing.T) {
 	t.Parallel()
 	mdb, system := seedWriteBenchSystem(t, 250)
 	db := &recordingBatchDB{MediaDBI: mdb}
-	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs(), progressInterval: time.Nanosecond}
+	g := &GamelistXMLScraper{
+		db: db, fs: afero.NewOsFs(), progressInterval: time.Nanosecond, clock: clockwork.NewFakeClock(),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ch := make(chan scraper.ScrapeUpdate)
@@ -163,7 +166,9 @@ func TestScrapeLoop_PauseCommitsQueuedRecords(t *testing.T) {
 	t.Parallel()
 	mdb, system := seedWriteBenchSystem(t, 250)
 	db := &recordingBatchDB{MediaDBI: mdb, batched: make(chan int, 8)}
-	g := &GamelistXMLScraper{db: db, fs: afero.NewOsFs(), progressInterval: time.Nanosecond}
+	g := &GamelistXMLScraper{
+		db: db, fs: afero.NewOsFs(), progressInterval: time.Nanosecond, clock: clockwork.NewFakeClock(),
+	}
 	pauser := syncutil.NewPauser()
 	ch := make(chan scraper.ScrapeUpdate)
 	go g.scrapeLoop(context.Background(), scraper.ScrapeOptions{Pauser: pauser},

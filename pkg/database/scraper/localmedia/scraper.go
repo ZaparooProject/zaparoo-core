@@ -69,6 +69,9 @@ type scraperImpl struct {
 	// scraped, so a row's candidate filenames are ruled out in memory instead
 	// of with a stat apiece.
 	dirNames *esmedia.DirNames
+	// clock times how long a queued row waits for its batch; nil is the real
+	// clock.
+	clock clockwork.Clock
 	// run adds up the systems a run over whole systems has finished, for the
 	// update that ends it.
 	run runCounts
@@ -454,7 +457,11 @@ func (s *scraperImpl) scrapeSystemRows(
 	// instead of one per row: on a sync-mounted card every commit is several
 	// flushed writes. A row counts as matched once its batch commits, and a
 	// row that fails to write is still skipped on its own.
-	batch := scraper.NewWriteBatchOf(s.db, clockwork.NewRealClock(), scraper.WriteBatchSize)
+	clock := s.clock
+	if clock == nil {
+		clock = clockwork.NewRealClock()
+	}
+	batch := scraper.NewWriteBatchOf(s.db, clock, scraper.WriteBatchSize)
 	// flush commits the queued rows. Finished rows are kept even when the run
 	// is being cancelled, as they were when each row committed on its own.
 	flush := func() {
@@ -491,6 +498,11 @@ func (s *scraperImpl) scrapeSystemRows(
 
 	// processRow scrapes one media row, returning false when the run ended.
 	processRow := func(media *database.MediaWithFullPath) bool {
+		// Checked before anything can skip the row, so a queued row is not
+		// held back while later rows are passed over.
+		if batch.Due() {
+			flush()
+		}
 		if opts.Pauser.IsPaused() {
 			// Commit what is queued before the run stops for a while.
 			flush()
