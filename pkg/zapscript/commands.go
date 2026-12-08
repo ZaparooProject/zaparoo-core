@@ -462,6 +462,12 @@ func findPathCaseInsensitive(fs afero.Fs, path string) (string, error) {
 			}
 		}
 
+		// Where names are looked up without regard to case, the lstat
+		// above has already answered for every spelling.
+		if dirFoldsCase(fs, current) {
+			return "", os.ErrNotExist
+		}
+
 		names, err := readDirNames(fs, current)
 		if err != nil {
 			return "", fmt.Errorf("failed to read directory %s: %w", current, err)

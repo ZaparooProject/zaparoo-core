@@ -22,6 +22,8 @@ package zapscript
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -162,4 +164,116 @@ func TestCmdLaunch_TitleLookupReadsEachDirectoryOnce(t *testing.T) {
 	}
 	assert.Equal(t, 1, fs.opened[filepath.Join(root, "NES")], "the system folder is read to rule out a file")
 	mockPlatform.AssertExpectations(t)
+}
+
+// caseFoldFs looks names up without regard to case, as exFAT does, over a
+// case-sensitive filesystem holding them as written.
+type caseFoldFs struct {
+	*listingCountFs
+}
+
+func (f caseFoldFs) resolve(name string) string {
+	clean := filepath.Clean(name)
+	vol := filepath.VolumeName(clean)
+	parts := strings.Split(strings.TrimPrefix(clean, vol), string(filepath.Separator))
+	current := vol + string(filepath.Separator)
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		next := filepath.Join(current, part)
+		if names, err := listDirNames(f.Fs, current); err == nil {
+			for _, n := range names {
+				if strings.EqualFold(n, part) {
+					next = filepath.Join(current, n)
+					break
+				}
+			}
+		}
+		current = next
+	}
+	return current
+}
+
+func (f caseFoldFs) Open(name string) (afero.File, error) {
+	return f.listingCountFs.Open(f.resolve(name))
+}
+
+func (f caseFoldFs) Stat(name string) (os.FileInfo, error) {
+	return f.Fs.Stat(f.resolve(name)) //nolint:wrapcheck // test double passes the error through
+}
+
+func (f caseFoldFs) LstatIfPossible(name string) (info os.FileInfo, lstatCalled bool, err error) {
+	return f.listingCountFs.LstatIfPossible(f.resolve(name))
+}
+
+// withFoldingFilesystem treats any two directories with the same name, case
+// aside, as one directory on one filesystem, as they are on exFAT. Tests
+// using it must not run in parallel.
+func withFoldingFilesystem(t *testing.T) {
+	t.Helper()
+	original := sameDirOnOneFilesystem
+	sameDirOnOneFilesystem = func(dir, swapped, _ os.FileInfo) bool {
+		return strings.EqualFold(dir.Name(), swapped.Name())
+	}
+	t.Cleanup(func() { sameDirOnOneFilesystem = original })
+}
+
+// On a filesystem that looks names up without regard to case, a missing
+// entry is missing under every spelling, so its folder of games is not read
+// to look for another one.
+func TestFindPathCaseInsensitive_DoesNotListFoldingDirectories(t *testing.T) {
+	withFoldingFilesystem(t)
+	root := launchTestAbsPath("media")
+	games := filepath.Join(root, "fat", "games", "NES")
+	mem := afero.NewMemMapFs()
+	require.NoError(t, mem.MkdirAll(games, 0o750))
+	require.NoError(t, afero.WriteFile(mem, filepath.Join(games, "Game.nes"), nil, 0o600))
+	counting := &listingCountFs{Fs: mem, opened: map[string]int{}}
+	fs := caseFoldFs{listingCountFs: counting}
+
+	_, err := findPathCaseInsensitive(fs, filepath.Join(games, "Super Mario Bros"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	found, err := findPathCaseInsensitive(fs, filepath.Join(root, "FAT", "games", "nes", "game.NES"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "FAT", "games", "nes", "game.NES"), found,
+		"found as asked, as the first stat finds it")
+
+	assert.Zero(t, counting.opened[games], "a folding folder was read")
+}
+
+// A directory whose case-swapped name is some other directory is not taken
+// for a folding one, and is read to find an entry spelled differently.
+func TestFindPathCaseInsensitive_ListsWhenSwappedNameIsAnotherDirectory(t *testing.T) {
+	withFoldingFilesystem(t)
+	sameDirOnOneFilesystem = func(_, _, _ os.FileInfo) bool { return false }
+	root := launchTestAbsPath("games")
+	mem := afero.NewMemMapFs()
+	require.NoError(t, mem.MkdirAll(filepath.Join(root, "NES"), 0o750))
+	require.NoError(t, mem.MkdirAll(filepath.Join(root, "nes"), 0o750))
+	require.NoError(t, afero.WriteFile(mem, filepath.Join(root, "NES", "Game.nes"), nil, 0o600))
+	fs := &listingCountFs{Fs: mem, opened: map[string]int{}}
+
+	found, err := findPathCaseInsensitive(fs, filepath.Join(root, "NES", "game.nes"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "NES", "Game.nes"), found)
+}
+
+// Two paths on one filesystem are on the same device; a file and the
+// directory holding it are.
+func TestSameDevice(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	dirInfo, err := os.Lstat(dir)
+	require.NoError(t, err)
+	fileInfo, err := os.Lstat(file)
+	require.NoError(t, err)
+	if runtime.GOOS == "windows" {
+		assert.False(t, sameDevice(dirInfo, fileInfo), "never claimed where it cannot be told")
+		return
+	}
+	assert.True(t, sameDevice(dirInfo, fileInfo))
 }

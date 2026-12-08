@@ -21,6 +21,9 @@ package zapscript
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/spf13/afero"
@@ -94,4 +97,51 @@ func (f *launchLookupFs) readDirNames(dir string) ([]string, error) {
 	names, err := listDirNames(f.Fs, dir)
 	f.names[dir] = lookupNames{names: names, err: err}
 	return names, err
+}
+
+// dirFoldsCase reports whether names in dir are looked up without regard to
+// case, as on the exFAT and FAT cards MiSTer uses. There an entry a lookup
+// did not find under one spelling is not there under any other, and the
+// directory need not be read, entry by entry, to look for one. It looks dir
+// up under its own name with its letters' case swapped: that answers for the
+// filesystem holding dir only when dir is not where another one is mounted.
+func dirFoldsCase(fs afero.Fs, dir string) bool {
+	parent := filepath.Dir(dir)
+	name := filepath.Base(dir)
+	swapped := swapCase(name)
+	if parent == dir || swapped == name {
+		return false
+	}
+	dirInfo, err := lstatPath(fs, dir)
+	if err != nil || !dirInfo.IsDir() {
+		return false
+	}
+	swappedInfo, err := lstatPath(fs, filepath.Join(parent, swapped))
+	if err != nil {
+		return false
+	}
+	parentInfo, err := lstatPath(fs, parent)
+	if err != nil {
+		return false
+	}
+	return sameDirOnOneFilesystem(dirInfo, swappedInfo, parentInfo)
+}
+
+// sameDirOnOneFilesystem reports whether dir and swapped are the same
+// directory, on the same filesystem as parent.
+var sameDirOnOneFilesystem = func(dir, swapped, parent os.FileInfo) bool {
+	return os.SameFile(dir, swapped) && sameDevice(dir, parent)
+}
+
+func swapCase(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsUpper(r):
+			return unicode.ToLower(r)
+		case unicode.IsLower(r):
+			return unicode.ToUpper(r)
+		default:
+			return r
+		}
+	}, s)
 }
