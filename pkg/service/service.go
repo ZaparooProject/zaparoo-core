@@ -50,7 +50,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
-	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
@@ -1263,7 +1262,7 @@ func startServiceWithOptions(
 	}()
 
 	// Candidate MiSTer memory policy, under device stress test; see memtune.
-	if pl.ID() == platformids.Mister && db != nil && db.MediaDB != nil {
+	if pl.ID() == ids.Mister && db != nil && db.MediaDB != nil {
 		memtune.Start(st.GetContext(), func() bool {
 			return activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone ||
 				db.MediaDB.IsOptimizing()
