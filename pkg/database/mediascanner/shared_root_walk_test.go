@@ -23,6 +23,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -170,4 +171,85 @@ func TestHeldScanResultsRoundTrip(t *testing.T) {
 	assert.Positive(t, held.size())
 	empty := packScanResults(nil)
 	assert.Empty(t, empty.unpack())
+}
+
+// TestSharedWalkHoldsAccounting covers the run-level bookkeeping: a system
+// whose results already wait for a folder is not walked for again, a re-walk
+// never counts the same system twice, and the total returns to zero once
+// every held result is taken.
+func TestSharedWalkHoldsAccounting(t *testing.T) {
+	t.Parallel()
+	pending := func(string) bool { return true }
+	listing := []string{"A", "B", "C", "D"}
+	results := []platforms.ScanResult{{Path: "/g/x.nes"}, {Path: "/g/y.nes"}}
+
+	h := newSharedWalkHolds()
+	assert.Equal(t, []string{"B", "C", "D"}, h.sharers("/g", "A", listing, pending))
+	require.True(t, h.hold("/g", "B", results))
+	require.True(t, h.hold("/g", "D", results))
+	held := h.bytes
+
+	// B takes its results, then C, left out earlier by the budget, walks
+	// for itself. D already has results waiting, so it is neither walked
+	// for nor held twice.
+	got, ok := h.take("/g", "B")
+	require.True(t, ok)
+	assert.Equal(t, results, got)
+	held -= h.bytes
+	afterB := h.bytes
+	assert.Empty(t, h.sharers("/g", "C", listing, func(id string) bool { return id == "D" }))
+	assert.False(t, h.hold("/g", "D", results), "results already waiting must not be replaced")
+	assert.Equal(t, afterB, h.bytes)
+	assert.Positive(t, held)
+
+	got, ok = h.take("/g", "D")
+	require.True(t, ok)
+	assert.Equal(t, results, got)
+	assert.Zero(t, h.bytes, "nothing held, nothing counted")
+	_, ok = h.take("/g", "B")
+	assert.False(t, ok)
+}
+
+func TestSharedWalkHoldsBudgetAndSourceRoots(t *testing.T) {
+	t.Parallel()
+	pending := func(string) bool { return true }
+	h := newSharedWalkHolds()
+	assert.Nil(t, h.sharers(platforms.SourceScheme+"://root/games", "A", []string{"A", "B"}, pending),
+		"source roots are listed per system, so one system's failure cannot discard another's results")
+
+	big := make([]platforms.ScanResult, 0, 1024)
+	path := strings.Repeat("p", 4096)
+	for range cap(big) {
+		big = append(big, platforms.ScanResult{Path: path})
+	}
+	assert.False(t, h.hold("/g", "B", big), "results past the budget are not held")
+	assert.Zero(t, h.bytes)
+}
+
+func TestStatMarkerLocalFollowsSymlinkedMarkers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	_, err := statMarkerLocal(ctx, filepath.Join(dir, ".zaparooignore"))
+	require.Error(t, err, "no marker")
+
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	linked := filepath.Join(dir, "linked")
+	require.NoError(t, os.MkdirAll(linked, 0o750))
+	require.NoError(t, os.Symlink(target, filepath.Join(linked, ".zaparooignore")))
+	_, err = statMarkerLocal(ctx, filepath.Join(linked, ".zaparooignore"))
+	require.NoError(t, err, "a marker symlink to an existing file counts, as with stat")
+
+	dangling := filepath.Join(dir, "dangling")
+	require.NoError(t, os.MkdirAll(dangling, 0o750))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dangling, ".zaparooignore")))
+	_, err = statMarkerLocal(ctx, filepath.Join(dangling, ".zaparooignore"))
+	require.Error(t, err, "a dangling marker symlink does not count, as with stat")
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = statMarkerLocal(cancelled, filepath.Join(linked, ".zaparooignore"))
+	require.ErrorIs(t, err, context.Canceled, "a symlinked marker goes through the cancellable stat")
 }

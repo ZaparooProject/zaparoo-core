@@ -81,3 +81,70 @@ func (h *heldScanResults) unpack() []platforms.ScanResult {
 	}
 	return results
 }
+
+// sharedWalkHolds is the run's set of results waiting for systems that have
+// not reached a shared folder yet, with the bytes they occupy.
+type sharedWalkHolds struct {
+	held  map[string]map[string]heldScanResults
+	bytes int
+}
+
+func newSharedWalkHolds() *sharedWalkHolds {
+	return &sharedWalkHolds{held: make(map[string]map[string]heldScanResults)}
+}
+
+// take hands over and forgets systemID's waiting results for path.
+func (h *sharedWalkHolds) take(path, systemID string) ([]platforms.ScanResult, bool) {
+	waiting, ok := h.held[path][systemID]
+	if !ok {
+		return nil, false
+	}
+	delete(h.held[path], systemID)
+	if len(h.held[path]) == 0 {
+		delete(h.held, path)
+	}
+	h.bytes -= waiting.size()
+	return waiting.unpack(), true
+}
+
+// sharers returns the systems a walk of path by systemID should also collect
+// for: those listing path that are still to run (pending reports it), have
+// no results already waiting for path, and only while the budget has room.
+// A source root is never shared: each system lists it through the platform
+// separately anyway, and one system's listing failure must not discard
+// another's results.
+func (h *sharedWalkHolds) sharers(path, systemID string, listing []string, pending func(string) bool) []string {
+	if h.bytes >= sharedWalkHoldBudget || platforms.IsSourcePath(path) {
+		return nil
+	}
+	var out []string
+	for _, other := range listing {
+		if other == systemID || !pending(other) {
+			continue
+		}
+		if _, waiting := h.held[path][other]; waiting {
+			continue
+		}
+		out = append(out, other)
+	}
+	return out
+}
+
+// hold keeps results for systemID until it reaches path, unless they would
+// take the held total past the budget; then it reports false and the system
+// walks the folder itself.
+func (h *sharedWalkHolds) hold(path, systemID string, results []platforms.ScanResult) bool {
+	if _, waiting := h.held[path][systemID]; waiting {
+		return false
+	}
+	packed := packScanResults(results)
+	if h.bytes+packed.size() > sharedWalkHoldBudget {
+		return false
+	}
+	if h.held[path] == nil {
+		h.held[path] = make(map[string]heldScanResults)
+	}
+	h.held[path][systemID] = packed
+	h.bytes += packed.size()
+	return true
+}

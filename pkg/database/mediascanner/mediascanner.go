@@ -2012,41 +2012,24 @@ func NewNamesIndexWithSources(
 		}
 	}
 	visitedSystems := make(map[string]bool, len(sortedSystems))
-	sharedWalks := make(map[string]map[string]heldScanResults)
-	heldBytes := 0
+	sharedWalks := newSharedWalkHolds()
+	pendingSharer := func(other string) bool {
+		return !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other]
+	}
 	walkSystemPath := func(systemID, systemPath string, onWalk func(walkUpdate)) ([]platforms.ScanResult, error) {
-		if waiting, ok := sharedWalks[systemPath][systemID]; ok {
-			delete(sharedWalks[systemPath], systemID)
-			if len(sharedWalks[systemPath]) == 0 {
-				delete(sharedWalks, systemPath)
-			}
-			heldBytes -= waiting.size()
-			return waiting.unpack(), nil
+		if waiting, ok := sharedWalks.take(systemPath, systemID); ok {
+			return waiting, nil
 		}
-		walkFor := []string{systemID}
-		if heldBytes < sharedWalkHoldBudget {
-			for _, other := range pathSystems[systemPath] {
-				if other != systemID && !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other] {
-					walkFor = append(walkFor, other)
-				}
-			}
-		}
+		others := sharedWalks.sharers(systemPath, systemID, pathSystems[systemPath], pendingSharer)
+		walkFor := append([]string{systemID}, others...)
 		byID, walkErr := getSharedRootScanResults(ctx, cfg, platform, walkFor, systemPath, pauser, onWalk)
 		if walkErr != nil {
 			return nil, walkErr
 		}
-		for _, other := range walkFor[1:] {
-			held := packScanResults(byID[other])
+		for _, other := range others {
+			// A system left out by the budget walks the folder itself.
+			sharedWalks.hold(systemPath, other, byID[other])
 			delete(byID, other)
-			if heldBytes+held.size() > sharedWalkHoldBudget {
-				// Over budget: this system walks the folder again itself.
-				continue
-			}
-			if sharedWalks[systemPath] == nil {
-				sharedWalks[systemPath] = make(map[string]heldScanResults)
-			}
-			sharedWalks[systemPath][other] = held
-			heldBytes += held.size()
 		}
 		return byID[systemID], nil
 	}
