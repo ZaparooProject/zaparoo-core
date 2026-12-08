@@ -44,9 +44,11 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/audio"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/arcadenames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/filters"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediascanner"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scummvmnames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
@@ -669,6 +671,14 @@ func GenerateMediaDBWithLease(
 	return startMediaDBGeneration(ctx, pl, cfg, ns, systems, db, pauser, false, lease)
 }
 
+// releaseMediaJobMemory drops what an index or scrape run loaded for itself
+// and hands the freed memory back to the OS.
+func releaseMediaJobMemory(reason string) {
+	arcadenames.Release()
+	scummvmnames.Release()
+	memrelease.Release(reason)
+}
+
 func startPostIndexOptimization(
 	mediaDB database.MediaDBI,
 	lease *database.MediaWriteLease,
@@ -688,6 +698,10 @@ func startPostIndexOptimization(
 	mediaDB.TrackBackgroundOperation()
 	go func() {
 		defer mediaDB.BackgroundOperationDone()
+		// Runs last, on every path out. Indexing and optimizing are the
+		// largest allocations Core makes, and the name catalogs indexing
+		// loaded are not read again until the next index or scrape.
+		defer releaseMediaJobMemory("post-index optimization")
 		// An index that changed nothing leaves the optimization status at
 		// completed instead of queueing a pass: everything the pass rebuilds
 		// is still current.
@@ -708,8 +722,6 @@ func startPostIndexOptimization(
 					Msg("post-index background optimization failed")
 			}
 		}
-		// Indexing and optimizing are the largest allocations Core makes.
-		memrelease.Release("post-index optimization")
 	}()
 	return nil
 }
