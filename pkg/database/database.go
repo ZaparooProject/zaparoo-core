@@ -1773,6 +1773,9 @@ type MediaDBI interface {
 	// answers keyed by identity fingerprint, and the record of the last
 	// committed inventory. All of it is disposable with this database.
 	LibraryMediaPage(ctx context.Context, afterMediaDBID int64, limit int) ([]LibraryMediaRow, error)
+	LibraryMediaIdentityTags(
+		ctx context.Context, afterMediaDBID, lastMediaDBID int64,
+	) (map[int64][]TagInfo, error)
 	GetLibraryOrdinals(ctx context.Context, fingerprints []string) (map[string]LibraryOrdinal, error)
 	PutLibraryOrdinals(ctx context.Context, ordinals []LibraryOrdinal) error
 	MarkLibraryOrdinalsSeen(ctx context.Context, fingerprints []string, generation int64) error

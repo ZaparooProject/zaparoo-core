@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -246,4 +247,60 @@ func TestLibraryMediaPageWithoutLimitReturnsNothing(t *testing.T) {
 	page, err := mediaDB.LibraryMediaPage(context.Background(), 0, 0)
 	require.NoError(t, err)
 	assert.Empty(t, page)
+}
+
+// TestLibraryMediaIdentityTagsMatchesTagLookup pins the page tag read to the
+// general tag lookup, narrowed to the types an identity is built from, for
+// every row in the range and none outside it.
+func TestLibraryMediaIdentityTagsMatchesTagLookup(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	_, _, before := setupDisambTitle(t, mediaDB, "NES", "Kid Icarus", []disambTitleMedia{
+		{path: "roms/nes/Kid Icarus (USA).nes", tags: map[string]string{"region": "us"}},
+	})
+	_, _, nes := setupDisambTitle(t, mediaDB, "NES", "Metroid", []disambTitleMedia{
+		{path: "roms/nes/Metroid (USA).nes", tags: map[string]string{
+			"region": "us", "rev": "1", "genre": "action", "year": "1986",
+			"developer": "nintendo",
+		}},
+		{path: "roms/nes/Metroid (Europe).nes", tags: map[string]string{
+			"region": "eu", "lang": "en", "players": "1", "user": "favorite",
+		}},
+		{path: "roms/nes/Metroid (Japan).nes"},
+	})
+	_, _, after := setupDisambTitle(t, mediaDB, "SNES", "Super Metroid", []disambTitleMedia{
+		{path: "roms/snes/Super Metroid (USA).sfc", tags: map[string]string{"region": "us"}},
+	})
+
+	got, err := mediaDB.LibraryMediaIdentityTags(ctx, before[0], nes[len(nes)-1])
+	require.NoError(t, err)
+	require.NotContains(t, got, before[0], "the range starts after its first DBID")
+	require.NotContains(t, got, after[0], "the range ends at its last DBID")
+
+	all, err := mediaDB.GetMediaTagsByMediaDBIDs(ctx, nes)
+	require.NoError(t, err)
+	for _, id := range nes {
+		var want []database.TagInfo
+		for _, tag := range all[id] {
+			if tags.IsScannerOwnedType(tags.TagType(tag.Type)) {
+				want = append(want, database.TagInfo{Type: tag.Type, Tag: tag.Tag})
+			}
+		}
+		assert.ElementsMatch(t, want, got[id], "media %d", id)
+	}
+	assert.NotEmpty(t, got[nes[0]])
+	assert.NotContains(t, got[nes[0]], database.TagInfo{Type: "genre", Tag: "action"})
+	assert.Empty(t, got[nes[2]])
+
+	empty, err := mediaDB.LibraryMediaIdentityTags(ctx, nes[0], nes[0])
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+
+	plan := randomQueryPlan(t, mediaDB.sql.Load(), libraryMediaIdentityTagsQuery, before[0], nes[len(nes)-1])
+	assert.Contains(t, plan, "SEARCH MediaTags USING PRIMARY KEY (MediaDBID>? AND MediaDBID<?)",
+		"a page's tags are one range of the MediaTags key")
+	assert.NotContains(t, plan, "TEMP B-TREE")
 }

@@ -337,9 +337,8 @@ func (s *Service) buildInventory(
 		if len(page) == 0 {
 			break
 		}
+		identities, skipped, err := pageIdentities(ctx, mediaDB, after, page)
 		after = page[len(page)-1].MediaDBID
-
-		identities, skipped, err := pageIdentities(ctx, mediaDB, page)
 		if err != nil {
 			return nil, walk.result, err
 		}
@@ -494,11 +493,11 @@ func isEdgeRefusal(err error) bool {
 // pageIdentities builds the identity observation of each file in a page
 // whose system holds a synced media type, keyed by fingerprint. It also
 // reports how many files of a synced media type it could not describe.
+// after is the DBID the page was read after.
 func pageIdentities(
-	ctx context.Context, mediaDB database.MediaDBI, page []database.LibraryMediaRow,
+	ctx context.Context, mediaDB database.MediaDBI, after int64, page []database.LibraryMediaRow,
 ) (identities map[string]*database.MediaIdentity, skipped int, err error) {
 	kept := make([]database.LibraryMediaRow, 0, len(page))
-	ids := make([]int64, 0, len(page))
 	mediaTypes := make(map[string]slugs.MediaType)
 	for i := range page {
 		mediaType, ok := mediaTypes[page[i].SystemID]
@@ -516,13 +515,12 @@ func pageIdentities(
 			continue
 		}
 		kept = append(kept, page[i])
-		ids = append(ids, page[i].MediaDBID)
 	}
 	identities = make(map[string]*database.MediaIdentity, len(kept))
 	if len(kept) == 0 {
 		return identities, 0, nil
 	}
-	tags, err := mediaDB.GetMediaTagsByMediaDBIDs(context.WithoutCancel(ctx), ids)
+	tags, err := mediaDB.LibraryMediaIdentityTags(ctx, after, page[len(page)-1].MediaDBID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read library media tags: %w", err)
 	}

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
 )
 
@@ -100,6 +101,74 @@ func (db *MediaDB) LibraryMediaPage(
 		return nil, fmt.Errorf("iterate library media page: %w", err)
 	}
 	return page, nil
+}
+
+const libraryMediaIdentityTagsQuery = `
+	SELECT MediaTags.MediaDBID, TagTypes.Type, Tags.Tag
+	FROM MediaTags
+	INNER JOIN Tags ON Tags.DBID = MediaTags.TagDBID
+	INNER JOIN TagTypes ON TagTypes.DBID = Tags.TypeDBID
+	WHERE MediaTags.MediaDBID > ? AND MediaTags.MediaDBID <= ?`
+
+// LibraryMediaIdentityTags returns the scanner-owned file tags of the media
+// rows with a DBID in (afterMediaDBID, lastMediaDBID], keyed by media DBID,
+// for building the identity of each row of a LibraryMediaPage. Tags of
+// other types, which an identity leaves out, are not returned, and neither
+// are labels. A row's tags come in no particular order and a value can
+// repeat; identity building sorts and deduplicates them.
+//
+// The page's DBID range is one primary-key range scan of MediaTags, where
+// looking the rows up by ID would probe the index once per row and sort
+// the result.
+func (db *MediaDB) LibraryMediaIdentityTags(
+	ctx context.Context, afterMediaDBID, lastMediaDBID int64,
+) (map[int64][]database.TagInfo, error) {
+	result := make(map[int64][]database.TagInfo)
+	if lastMediaDBID <= afterMediaDBID {
+		return result, nil
+	}
+	sqlDB, err := db.readConn()
+	if err != nil {
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("library media identity tags: %w", ctxErr)
+	}
+	rows, err := sqlDB.QueryContext(context.WithoutCancel(ctx), libraryMediaIdentityTagsQuery,
+		afterMediaDBID, lastMediaDBID)
+	if err != nil {
+		return nil, fmt.Errorf("query library media identity tags: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	// A page holds a handful of tag types, so each is classified once.
+	owned := make(map[string]bool)
+	var (
+		mediaDBID int64
+		tagType   string
+		tag       string
+	)
+	for rows.Next() {
+		if scanErr := rows.Scan(&mediaDBID, &tagType, &tag); scanErr != nil {
+			return nil, fmt.Errorf("scan library media identity tag: %w", scanErr)
+		}
+		keep, known := owned[tagType]
+		if !known {
+			keep = tags.IsScannerOwnedType(tags.TagType(tagType))
+			owned[tagType] = keep
+		}
+		if !keep {
+			continue
+		}
+		result[mediaDBID] = append(result[mediaDBID], database.TagInfo{
+			Type: tagType,
+			Tag:  tags.UnpadTagValue(tag),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate library media identity tags: %w", err)
+	}
+	return result, nil
 }
 
 // GetLibraryOrdinals returns the cached resolve answers for the fingerprints

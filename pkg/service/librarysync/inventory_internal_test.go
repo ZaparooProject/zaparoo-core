@@ -37,12 +37,13 @@ var testTime = time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
 func TestPageIdentitiesKeepsOnlySyncedMediaTypes(t *testing.T) {
 	t.Parallel()
 	mediaDB := testhelpers.NewMockMediaDBI()
-	mediaDB.On("GetMediaTagsByMediaDBIDs", mock.Anything, []int64{1, 4, 5}).Return(map[int64][]database.TagInfo{
+	mediaDB.On("LibraryMediaIdentityTags", mock.Anything, int64(0), int64(5)).Return(map[int64][]database.TagInfo{
 		1: {{Type: "region", Tag: "us"}},
+		2: {{Type: "genre", Tag: "rock"}},
 		4: {{Type: "region", Tag: "us"}},
 	}, nil).Once()
 
-	identities, skipped, err := pageIdentities(context.Background(), mediaDB, []database.LibraryMediaRow{
+	identities, skipped, err := pageIdentities(context.Background(), mediaDB, 0, []database.LibraryMediaRow{
 		{MediaDBID: 1, SystemID: systemdefs.SystemNES, Name: "Metroid", Slug: "metroid"},
 		{MediaDBID: 2, SystemID: systemdefs.SystemMusicTrack, Name: "Song", Slug: "song"},
 		{MediaDBID: 3, SystemID: "NotASystem", Name: "Thing", Slug: "thing"},
