@@ -23,6 +23,7 @@ import (
 	"context"
 	"math"
 	"runtime/debug"
+	"runtime/metrics"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +52,12 @@ func TestRunSwitchesGOGCAndRestoresOnStop(t *testing.T) {
 		run(ctx, busy.Load)
 		close(done)
 	}()
+	// Stops the policy and lets it reset the runtime even if an assertion
+	// below fails first.
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 
 	require.Eventually(t, func() bool { return gcPercent() == idleGOGC }, 2*time.Second, time.Millisecond)
 	assert.Less(t, debug.SetMemoryLimit(-1), int64(math.MaxInt64), "a soft limit is set")
@@ -64,8 +71,9 @@ func TestRunSwitchesGOGCAndRestoresOnStop(t *testing.T) {
 	assert.Equal(t, int64(math.MaxInt64), debug.SetMemoryLimit(-1), "the limit is removed on stop")
 }
 
+// gcPercent reads GOGC without setting it, so it cannot race the policy.
 func gcPercent() int {
-	old := debug.SetGCPercent(-1)
-	debug.SetGCPercent(old)
-	return old
+	sample := []metrics.Sample{{Name: "/gc/gogc:percent"}}
+	metrics.Read(sample)
+	return int(sample[0].Value.Uint64()) //nolint:gosec // GOGC percentages are small
 }
