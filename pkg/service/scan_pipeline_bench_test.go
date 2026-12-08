@@ -94,6 +94,20 @@ func (p *pipelinePlatform) LaunchMedia(
 	return nil
 }
 
+// quietPlayer and quietUserDB answer the calls every scan makes directly,
+// so the benchmark does not time testify formatting a sound's bytes.
+type quietPlayer struct{ *mocks.MockPlayer }
+
+func (quietPlayer) PlayBytes([]byte) error { return nil }
+
+func (quietPlayer) PlayFile(string) error { return nil }
+
+type quietUserDB struct{ *testhelpers.MockUserDBI }
+
+func (quietUserDB) GetEnabledMappings() ([]database.Mapping, error) { return nil, nil }
+
+func (quietUserDB) AddHistory(*database.HistoryEntry) error { return nil }
+
 // scanPipelineEnv runs the reader manager and token worker over a real
 // MediaDB and a MiSTer-shaped games tree on disk.
 type scanPipelineEnv struct {
@@ -161,7 +175,7 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	userDB.On("GetZapLinkHost", mock.Anything).Return(false, false, nil).Maybe()
 	userDB.On("GetSupportedZapLinkHosts").Return([]string{}, nil).Maybe()
 	userDB.On("AddHistory", mock.Anything).Return(nil).Maybe()
-	db := &database.Database{UserDB: userDB, MediaDB: mediaDB}
+	db := &database.Database{UserDB: quietUserDB{MockUserDBI: userDB}, MediaDB: mediaDB}
 
 	cfg, err := testhelpers.NewTestConfig(nil, b.TempDir())
 	if err != nil {
@@ -210,8 +224,9 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 		launched:     make(chan string, 1),
 	}
 
-	player := mocks.NewMockPlayer()
-	player.SetupNoOpMock()
+	mockPlayer := mocks.NewMockPlayer()
+	mockPlayer.SetupNoOpMock()
+	player := quietPlayer{MockPlayer: mockPlayer}
 
 	st, notifCh := state.NewState(pl, "bench-boot-uuid")
 	st.SetRunZapScript(true)
