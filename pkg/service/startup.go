@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -684,10 +685,35 @@ func cleanupHistoryRetention(
 	}
 }
 
-func closeHangingMediaHistoryOnStartup(db *database.Database) {
+// closeHangingMediaHistoryOnStartup closes sessions an unclean shutdown left
+// open. The play heartbeat is applied first, so a session cut off by a power
+// loss closes with the play time it had reached rather than the time last
+// committed to its row.
+func closeHangingMediaHistoryOnStartup(db *database.Database, fs afero.Fs, heartbeatPath string) {
 	log.Info().Msg("closing hanging media history entries")
-	if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
-		log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+	record, ok, hbErr := playheartbeat.Read(fs, heartbeatPath)
+	if hbErr != nil {
+		log.Warn().Err(hbErr).Msg("could not read play heartbeat")
+	}
+	if !ok {
+		if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
+			log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+		}
+		return
+	}
+	// One transaction: if it fails, the session stays open with the
+	// heartbeat still unapplied rather than closing short.
+	applied, err := db.UserDB.CloseHangingMediaHistoryWithHeartbeat(database.MediaHistoryHeartbeat{
+		SessionID: record.SessionID,
+		DBID:      record.DBID,
+		PlayTime:  record.PlayTime,
+	})
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("error closing hanging media history entries")
+	case applied:
+		log.Info().Int64("dbid", record.DBID).Int("playTime", record.PlayTime).
+			Msg("recovered play time for an interrupted session")
 	}
 }
 

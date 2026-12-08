@@ -27,8 +27,10 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -719,6 +721,7 @@ func TestMediaHistoryTracker_Listen_MultipleNotifications(t *testing.T) {
 		clock: fakeClock,
 		// Manually set state as if media started 10 seconds ago
 		currentHistoryDBID:    1,
+		currentHistoryID:      "session-1",
 		currentMediaStartTime: initialTime,
 	}
 
@@ -732,7 +735,10 @@ func TestMediaHistoryTracker_Listen_MultipleNotifications(t *testing.T) {
 		mock.AnythingOfType("time.Time"),
 		10, // 10 seconds of play time
 	).Return(nil).Once()
-	mockUserDB.On("AddMediaHistory", mock.Anything).Return(int64(2), nil).Once()
+	var addedID string
+	mockUserDB.On("AddMediaHistory", mock.Anything).Run(func(args mock.Arguments) {
+		addedID = args.Get(0).(*database.MediaHistoryEntry).ID
+	}).Return(int64(2), nil).Once()
 
 	// Process notifications
 	notifChan := make(chan models.Notification, 2)
@@ -761,63 +767,76 @@ func TestMediaHistoryTracker_Listen_MultipleNotifications(t *testing.T) {
 	mockUserDB.AssertExpectations(t)
 	// After sequence, should have a new active history entry
 	assert.Equal(t, int64(2), tracker.currentHistoryDBID)
+	// The heartbeat must name the new row, not the closed one.
+	require.NotEmpty(t, addedID)
+	assert.Equal(t, addedID, tracker.currentHistoryID)
 }
 
+// fakePlayHeartbeat records heartbeat writes and signals each one.
+type fakePlayHeartbeat struct {
+	wrote chan playheartbeat.Record
+}
+
+func newFakePlayHeartbeat() *fakePlayHeartbeat {
+	return &fakePlayHeartbeat{wrote: make(chan playheartbeat.Record, 16)}
+}
+
+func (f *fakePlayHeartbeat) Write(r playheartbeat.Record) error {
+	f.wrote <- r
+	return nil
+}
+
+func (f *fakePlayHeartbeat) next(t *testing.T) playheartbeat.Record {
+	t.Helper()
+	select {
+	case r := <-f.wrote:
+		return r
+	case <-time.After(time.Second):
+		t.Fatal("play heartbeat was not written")
+		return playheartbeat.Record{}
+	}
+}
+
+// Each tick records play time in the heartbeat file, not the user database:
+// with play sync off, a running game makes no database commits.
 func TestMediaHistoryTracker_UpdatePlayTime(t *testing.T) {
 	t.Parallel()
 
-	// Setup
 	mockPlatform := mocks.NewMockPlatform()
 	mockUserDB := &testhelpers.MockUserDBI{}
 	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
 	fakeClock := clockwork.NewFakeClock()
-
-	db := &database.Database{
-		UserDB: mockUserDB,
-	}
+	heartbeat := newFakePlayHeartbeat()
 
 	startTime := fakeClock.Now()
 	tracker := &mediaHistoryTracker{
 		st:                    st,
-		db:                    db,
+		db:                    &database.Database{UserDB: mockUserDB},
 		clock:                 fakeClock,
+		heartbeat:             heartbeat,
+		requestPlaySync:       func() {},
 		currentHistoryDBID:    42,
+		currentHistoryID:      "session-42",
 		currentMediaStartTime: startTime,
 	}
 
-	// Setup mock expectations - should be called when ticker fires
-	mockUserDB.On("UpdateMediaHistoryTime", int64(42), 120). // 2 minutes = 120 seconds
-									Return(nil)
-
-	// Create context with cancel
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Execute in goroutine
-	done := make(chan bool)
+	done := make(chan struct{})
 	go func() {
 		tracker.updatePlayTime(ctx)
-		done <- true
+		close(done)
 	}()
 
-	// Wait for goroutine to reach the select statement
-	err := fakeClock.BlockUntilContext(ctx, 1)
-	require.NoError(t, err)
+	require.NoError(t, fakeClock.BlockUntilContext(ctx, 1))
+	fakeClock.Advance(time.Minute)
+	assert.Equal(t, playheartbeat.Record{SessionID: "session-42", DBID: 42, PlayTime: 60}, heartbeat.next(t))
+	require.NoError(t, fakeClock.BlockUntilContext(ctx, 1))
+	fakeClock.Advance(time.Minute)
+	assert.Equal(t, 120, heartbeat.next(t).PlayTime)
 
-	// Advance clock by 2 minutes to trigger the ticker
-	fakeClock.Advance(2 * time.Minute)
-
-	// Give time for the update to process
-	time.Sleep(10 * time.Millisecond)
-
-	// Cancel context to stop the goroutine
 	cancel()
-
-	// Wait for goroutine to exit
 	<-done
-
-	// Verify - should have been called once
-	mockUserDB.AssertExpectations(t)
+	mockUserDB.AssertNotCalled(t, "UpdateMediaHistoryTime", mock.Anything, mock.Anything)
 }
 
 func TestMediaHistoryTracker_UpdatePlayTimeRequestsActiveSyncEveryFiveMinutes(t *testing.T) {
@@ -831,14 +850,17 @@ func TestMediaHistoryTracker_UpdatePlayTimeRequestsActiveSyncEveryFiveMinutes(t 
 	syncRequested := make(chan struct{}, 1)
 	tracker := &mediaHistoryTracker{
 		st:                    st,
+		cfg:                   playSyncConfig(t, true),
 		db:                    &database.Database{UserDB: mockUserDB},
 		clock:                 fakeClock,
+		heartbeat:             newFakePlayHeartbeat(),
 		requestPlaySync:       func() { syncRequested <- struct{}{} },
 		currentHistoryDBID:    42,
+		currentHistoryID:      "session-42",
 		currentMediaStartTime: startTime,
 		lastPlaySyncRequestAt: startTime,
 	}
-	mockUserDB.On("UpdateMediaHistoryTime", int64(42), 300).Return(nil)
+	mockUserDB.On("UpdateMediaHistoryTime", int64(42), 300).Return(nil).Once()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -847,8 +869,19 @@ func TestMediaHistoryTracker_UpdatePlayTimeRequestsActiveSyncEveryFiveMinutes(t 
 		close(done)
 	}()
 
+	// The first four ticks are not due a sync and must not touch the row.
+	for range int(activePlaySyncInterval/mediaHistoryUpdateInterval) - 1 {
+		require.NoError(t, fakeClock.BlockUntilContext(ctx, 1))
+		fakeClock.Advance(mediaHistoryUpdateInterval)
+		tracker.heartbeat.(*fakePlayHeartbeat).next(t)
+	}
+	select {
+	case <-syncRequested:
+		t.Fatal("active play sync requested before five minutes")
+	default:
+	}
 	require.NoError(t, fakeClock.BlockUntilContext(ctx, 1))
-	fakeClock.Advance(activePlaySyncInterval)
+	fakeClock.Advance(mediaHistoryUpdateInterval)
 	select {
 	case <-syncRequested:
 	case <-time.After(time.Second):
@@ -859,6 +892,15 @@ func TestMediaHistoryTracker_UpdatePlayTimeRequestsActiveSyncEveryFiveMinutes(t 
 
 	mockUserDB.AssertExpectations(t)
 	assert.Equal(t, fakeClock.Now(), tracker.lastPlaySyncRequestAt)
+}
+
+// playSyncConfig returns a config with play sync set as given.
+func playSyncConfig(t *testing.T, enabled bool) *config.Instance {
+	t.Helper()
+	cfg, err := config.NewConfig(t.TempDir(), config.BaseDefaults)
+	require.NoError(t, err)
+	cfg.SetPlaytimeSync(enabled)
+	return cfg
 }
 
 func TestMediaHistoryTracker_RequestActivePlaySyncHonorsIntervalAndDBID(t *testing.T) {
