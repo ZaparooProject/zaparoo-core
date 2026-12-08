@@ -8,7 +8,21 @@ Target: < 100ms from NFC scan to launcher invocation (software path, excluding l
 
 Based on human perception research (Miller 1968, Nielsen): < 100ms feels instantaneous to the user. Physical token tap adds 100-300ms of perceived latency attributed to the physical action, giving additional forgiveness.
 
-Components: NDEF parse -> mapping match -> ZapScript parse -> command dispatch -> title resolve -> launch
+Components: NDEF parse -> mapping match -> ZapScript parse -> command dispatch -> launcher list and preference -> file lookup or title resolve -> launch
+
+With debug logging on, the `scan to launch` line gives this time on a device (`sinceScan`, from the reader seeing the token to Core handing the media to the launcher). `BenchmarkScanPipeline_*` in `pkg/service` covers the same path over a MiSTer-shaped tree.
+
+Measured December 2026 on the test device (252,625 media, 200+ launchers, a `RetroAchievements` launcher preference), median of five taps:
+
+| Card | Before | After |
+|------|--------|-------|
+| `NES/Super Mario Bros. 3` | 5,455 ms | 443 ms |
+| `@NES/Super Mario Bros. 3` | 1,574 ms | 316 ms |
+| `@NES/Legend of Zelda, The` | 1,193 ms | 180 ms |
+| Relative path into a zip | 1,823 ms | 261 ms |
+| Absolute path into a zip | 1,449 ms | 352 ms |
+
+Most of the old time went to rebuilding the launcher list on every scan, asking every launcher whether it was available for the preference, and matching the path against every launcher three or four times. What is left is mostly CPU contention: on every token the MiSTer frontend calls `media.image`, `systems` and `launchers` at the same moment.
 
 ## Slug Search Cache - Search
 
@@ -84,9 +98,7 @@ Optimization levers: GOGC/GOMEMLIMIT tuning, SQLite page cache sizing, Go memory
 
 ## Title Resolution Cache
 
-The resolution cache (`SlugResolutionCache`) only stores the `mediaDBID` and strategy name — not the full result object. A "cache hit" still executes 2 heavy DB queries via `GetMediaByDBID` (a 3-table join + a UNION with 6 table joins) to reconstruct the result. MiSTer baseline shows 7.7ms per cache hit (120x slower than x86) because DB reads dominate.
-
-Optimization opportunity: cache the full result object to make cache hits a pure memory lookup (~66x ratio instead of ~120x).
+The resolution cache (`SlugResolutionCache`) stores the `mediaDBID` and strategy name. For a launch, a hit is one query that joins the cache row to its media row without tags (`GetCachedSlugResolutionMedia`, `BenchmarkResolveTitle_CacheHitForLaunch`): 26.8µs on x86 against 65.9µs for the full read the API still uses (`GetMediaByDBID`, a 3-table join plus a UNION over tags). The cache write for a launch happens after the launch.
 
 ## Similar and Recommended Media
 
