@@ -20,7 +20,7 @@ Search is on the critical tap path via launch.search ZapScript, so the same 100m
 ## Slug Search Cache - Build
 
 Target at 500k titles: < 5s cache construction from DB
-MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
+MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The trigram build was cut by 22% on x86 in December 2026 (255 ms to 199 ms); not yet measured on MiSTer. The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
 
 ## Slug Search Cache - Memory
 
@@ -71,7 +71,17 @@ Measured November 2026 on the test device (252,261 files, 165 systems):
 | Four systems from empty (55,220 files) | 15.1 min, 1,457 MB written | 8 min, about 420 MB written |
 | One system from empty (GBA, 6,115 files) | 141 s, 177 MB written | 66 s, 54 MB written |
 
-An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. About 300 s of the 480 s is reading directory entries from the card. Systems that share a folder each walk it again (54 s on this library).
+An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. Most of it is reading directory entries from the card.
+
+Measured December 2026 on the same device, grown to 252,625 media in 168 systems, with debug logging on and the MiSTer frontend running:
+
+| Run | Before | After |
+|-----|--------|-------|
+| Update with nothing changed | 681 s, peak 188 MB | 536 s, peak 163 MB |
+| First index into a new database | 74.4-77.7 min | 72.1 min |
+| First index, including optimization | 76.1-79.4 min | 73.8 min |
+
+Systems that share a folder walk it once; results held for later systems are packed and capped at 2 MiB, and a system whose results would not fit walks the folder itself. Entries are not `lstat`ed on msdos, or when no system in the walk uses excludes, symlink or duplicate options.
 
 The marker carries a parsing-rules version and the name catalog versions, not the Core version, so an upgrade only reconciles everything again when what a file is stored as has changed. A first index still stages and reconciles every row.
 
