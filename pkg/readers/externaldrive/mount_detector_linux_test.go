@@ -643,6 +643,15 @@ func TestFallbackDetector_StopWakesWaitingPoll(t *testing.T) {
 	t.Parallel()
 	detector, err := newLinuxMountDetectorFallback()
 	require.NoError(t, err)
+	d, ok := detector.(*linuxMountDetectorFallback)
+	require.True(t, ok)
+	waiting := make(chan struct{}, 1)
+	d.beforePoll = func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	}
 	require.NoError(t, detector.Start())
 	go func() {
 		for range detector.Events() { //nolint:revive // drain
@@ -652,8 +661,8 @@ func TestFallbackDetector_StopWakesWaitingPoll(t *testing.T) {
 		for range detector.Unmounts() { //nolint:revive // drain
 		}
 	}()
-	// Let the loop finish its first scan and block in poll().
-	time.Sleep(100 * time.Millisecond)
+	// The loop has finished its first scan and is about to wait in poll().
+	<-waiting
 
 	stopped := make(chan struct{})
 	start := time.Now()
@@ -680,12 +689,30 @@ func BenchmarkFallbackScanMounts(b *testing.B) {
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = file.Close() })
 	d.mountsFile = file
+	// Drained alongside the scans: a host with more qualifying mounts than
+	// the channels hold would otherwise block a scan.
+	stop := make(chan struct{})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for {
+			select {
+			case <-d.events:
+			case <-d.unmounts:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	b.Cleanup(func() {
+		close(stop)
+		<-drained
+	})
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			b.Fatal(err)
 		}
 		d.scanMounts()
-		drainMountEvents(d)
 	}
 }
