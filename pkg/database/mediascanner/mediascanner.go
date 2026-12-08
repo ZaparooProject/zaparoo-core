@@ -2685,13 +2685,18 @@ func NewNamesIndexWithSources(
 				// a full unbounded ANALYZE. The mask is fixed (see
 				// AnalyzeApproximate), and this timer is what proves it stays
 				// cheap on the device rather than assuming it.
-				analyzeStart := time.Now()
-				analyzeErr := bestEffortMaintenanceError(
-					db.AnalyzeApproximate(), "approximate ANALYZE after system commit failed",
-				)
-				analyzeDur += time.Since(analyzeStart)
-				if analyzeErr != nil {
-					return 0, analyzeErr
+				//
+				// A batch that changed no rows changed no table's size, which
+				// is all PRAGMA optimize reacts to, so it is skipped there.
+				if batchChanged {
+					analyzeStart := time.Now()
+					analyzeErr := bestEffortMaintenanceError(
+						db.AnalyzeApproximate(), "approximate ANALYZE after system commit failed",
+					)
+					analyzeDur += time.Since(analyzeStart)
+					if analyzeErr != nil {
+						return 0, analyzeErr
+					}
 				}
 				cacheRefreshStart := time.Now()
 				var cacheErr error
