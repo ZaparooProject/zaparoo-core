@@ -2998,6 +2998,10 @@ func (db *MediaDB) rollbackTransactionLocked() error {
 	if db.tx == nil {
 		return db.releaseWriterConn()
 	}
+	// The staging DDL may have run inside this transaction, and a rollback
+	// takes the tables with it, so the next batch transaction ensures them
+	// again.
+	db.scanStagingEnsured.Store(false)
 
 	db.closeAllPreparedStatements()
 	batchErr := db.closeAllBatchInserters(false)
