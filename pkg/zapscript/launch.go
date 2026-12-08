@@ -518,13 +518,13 @@ func inferLauncherForPathWithAvailability(
 	requireAvailable bool,
 ) (platforms.Launcher, bool) {
 	launchers := env.Launchers.Get(pl, env.Cfg)
+	matches := env.Launchers.PathMatches(pl, env.Cfg, path, func(l *platforms.Launcher) bool {
+		return helpers.PathIsLauncher(env.Cfg, pl, l, path)
+	})
 	best := -1
 	bestScore := -1
 	bestMissing := true
-	for i := range launchers {
-		if !helpers.PathIsLauncher(env.Cfg, pl, &launchers[i], path) {
-			continue
-		}
+	for _, i := range matches {
 		if requireAvailable && launchers[i].Availability != nil && launchers[i].Availability(env.Cfg) != nil {
 			continue
 		}

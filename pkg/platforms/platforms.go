@@ -369,9 +369,45 @@ type ResolvedLaunch struct {
 // asked again on the next command. The zero value is ready to use; a nil
 // snapshot calls Platform.Launchers every time.
 type LauncherSnapshot struct {
-	launchers []Launcher
-	mu        syncutil.Mutex
-	loaded    bool
+	// pathMatches remembers which launchers match a path, by index into
+	// launchers. Choosing a launcher for one launch asks this of the same
+	// path several times.
+	pathMatches map[string][]int
+	launchers   []Launcher
+	mu          syncutil.Mutex
+	loaded      bool
+}
+
+// PathMatches returns the indexes, in order, of the launchers Get returns
+// that match reports true for. match must answer for path alone; its answers
+// are remembered for the life of the snapshot.
+func (s *LauncherSnapshot) PathMatches(
+	pl Platform, cfg *config.Instance, path string, match func(*Launcher) bool,
+) []int {
+	launchers := s.Get(pl, cfg)
+	if s != nil {
+		s.mu.Lock()
+		cached, ok := s.pathMatches[path]
+		s.mu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+	var matches []int
+	for i := range launchers {
+		if match(&launchers[i]) {
+			matches = append(matches, i)
+		}
+	}
+	if s != nil {
+		s.mu.Lock()
+		if s.pathMatches == nil {
+			s.pathMatches = make(map[string][]int)
+		}
+		s.pathMatches[path] = matches
+		s.mu.Unlock()
+	}
+	return matches
 }
 
 // Get returns the snapshot's launchers, asking pl on first use.
