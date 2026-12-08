@@ -75,7 +75,11 @@ var (
 //nolint:govet // fields are grouped by the lock that guards them
 type Reader struct {
 	newBackends func() []backend
-	registry    *registry
+	// detect, when set, holds the backends Detect lists through. They are
+	// shared by every Reader auto-detect builds, so the PC/SC context is
+	// established once rather than on every pass.
+	detect   *detectBackends
+	registry *registry
 	// writeWait is how long a write waits for a tag to be presented.
 	writeWait time.Duration
 
@@ -113,6 +117,7 @@ var (
 func NewReader(_ *config.Instance) *Reader {
 	return &Reader{
 		newBackends: platformBackends,
+		detect:      defaultDetectBackends,
 		registry:    defaultRegistry,
 		writeWait:   writeTimeout,
 	}
@@ -161,6 +166,30 @@ func (r *Reader) backendList() []backend {
 	return r.backends
 }
 
+// detectBackends are the backends auto-detect lists readers through. The
+// reader manager builds a new Reader for every pass, and each new Reader
+// used to establish and release its own PC/SC context to list once, which
+// on Windows and on Linux with pcscd running is a round trip to the service
+// every second. These are kept between passes instead. Only Detect uses
+// them, from the reader manager's goroutine; an opened reader still uses
+// backends of its own.
+type detectBackends struct {
+	newBackends func() []backend
+	backends    []backend
+	mu          syncutil.Mutex
+}
+
+var defaultDetectBackends = &detectBackends{newBackends: platformBackends}
+
+func (d *detectBackends) get() []backend {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.backends == nil {
+		d.backends = d.newBackends()
+	}
+	return d.backends
+}
+
 // listing is what the backends can currently see.
 type listing struct {
 	// listErr is the last error a backend gave when it could not list.
@@ -181,14 +210,26 @@ type listing struct {
 // leaves a trace. The exception is a reader another program holds while every
 // backend is working: that is the PC/SC service doing its job.
 func (r *Reader) listAll(ctx context.Context) listing {
+	return r.listWith(ctx, r.backendList(), false)
+}
+
+// listWith is listAll over the given backends. With closeFailed, a backend
+// that cannot list is closed, so a kept PC/SC context that went stale, as
+// when the service restarts, is established afresh on the next pass.
+func (r *Reader) listWith(ctx context.Context, backends []backend, closeFailed bool) listing {
 	found := listing{paths: make(map[string]bool)}
 	failed := false
 	var unusable []readerInfo
 	var unusableOwners []backend
 
-	for _, b := range r.backendList() {
+	for _, b := range backends {
 		listed, err := b.List(ctx)
 		if err != nil {
+			if closeFailed {
+				if closeErr := b.Close(); closeErr != nil {
+					log.Debug().Err(closeErr).Str("backend", b.Name()).Msg("ccid: closing failed backend")
+				}
+			}
 			failed = true
 			found.listErr = err
 			if r.registry.firstTime("list-error:" + b.Name() + ":" + err.Error()) {
@@ -271,7 +312,12 @@ func (r *Reader) Detect(connected []string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 	defer cancel()
 
-	found := r.listAll(ctx)
+	var found listing
+	if r.detect != nil {
+		found = r.listWith(ctx, r.detect.get(), true)
+	} else {
+		found = r.listAll(ctx)
+	}
 	candidate := ""
 
 	for i := range found.infos {

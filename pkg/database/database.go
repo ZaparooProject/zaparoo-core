@@ -1257,7 +1257,14 @@ type ScrapeWrite struct {
 	// types stays, such as a kind the run did not ask for or whose download
 	// failed.
 	DropOwnArtTypes []string
-	VersionKeys     []VersionKey
+	// DropStaleArt names art properties of the media row whose files the
+	// source found gone, by type and stored text. Each is deleted only while
+	// the row still stores that exact text, so art written since by another
+	// source or the user stays, and in the same transaction as the rest of
+	// the write. A type the write carries in MediaProps is kept. FillMissing
+	// and SkipImages writes keep all of them.
+	DropStaleArt []MediaProperty
+	VersionKeys  []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,
@@ -1773,6 +1780,7 @@ type MediaDBI interface {
 	// answers keyed by identity fingerprint, and the record of the last
 	// committed inventory. All of it is disposable with this database.
 	LibraryMediaPage(ctx context.Context, afterMediaDBID int64, limit int) ([]LibraryMediaRow, error)
+	LibraryMediaIdentityTags(ctx context.Context, mediaDBIDs []int64) (map[int64][]TagInfo, error)
 	GetLibraryOrdinals(ctx context.Context, fingerprints []string) (map[string]LibraryOrdinal, error)
 	PutLibraryOrdinals(ctx context.Context, ordinals []LibraryOrdinal) error
 	MarkLibraryOrdinalsSeen(ctx context.Context, fingerprints []string, generation int64) error
@@ -1868,6 +1876,9 @@ type MediaDBI interface {
 	SearchMediaByProperty(ctx context.Context, systemID, property, value string) ([]SearchResult, error)
 	// HasMediaPropertyForPath reports whether indexed media already has a stored property.
 	HasMediaPropertyForPath(ctx context.Context, systemID, path, property string) (bool, error)
+	// MediaPathsWithProperty returns the stored paths of every media in a
+	// system carrying property: HasMediaPropertyForPath for a whole system.
+	MediaPathsWithProperty(ctx context.Context, systemID, property string) (map[string]struct{}, error)
 	// PropertyTextsWithPrefix returns every distinct media, title and
 	// directory property text starting with prefix. It scans the property
 	// tables, so call it once per run.

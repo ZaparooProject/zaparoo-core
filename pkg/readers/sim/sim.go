@@ -233,6 +233,27 @@ func (h *Hub) List() []DeviceStatus {
 	return out
 }
 
+// HotplugToken returns a string that changes whenever a device is added,
+// removed, plugged, unplugged, opened or closed, which is everything
+// auto-detection's answer depends on.
+func (h *Hub) HotplugToken() string {
+	h.mu.Lock()
+	devices := make([]*Device, 0, len(h.devices))
+	for _, d := range h.devices {
+		devices = append(devices, d)
+	}
+	h.mu.Unlock()
+	sort.Slice(devices, func(i, j int) bool { return devices[i].name < devices[j].name })
+	var b strings.Builder
+	for _, d := range devices {
+		d.mu.Lock()
+		plugged, open, auto := d.plugged, d.attached != nil, !d.opts.NoAutoDetect
+		d.mu.Unlock()
+		fmt.Fprintf(&b, "%s=%t,%t,%t;", d.name, plugged, open, auto)
+	}
+	return b.String()
+}
+
 func (h *Hub) detect(excluded []string) string {
 	h.mu.Lock()
 	names := make([]string, 0, len(h.devices))

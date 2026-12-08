@@ -22,6 +22,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,6 +59,21 @@ func TestMonitorClockAndHealTimestamps_TransitionState(t *testing.T) {
 			healReturns:         []bool{false},
 			expectedCalls: []monitorHealCall{
 				{now: baseTime.Add(time.Minute), wasReliable: true, healed: false},
+			},
+		},
+		{
+			// The clock is set back after a good start, then corrected:
+			// the rows written in between are healed.
+			name: "reliable startup heals after a later reset and correction",
+			ticks: []time.Time{
+				baseTime.Add(time.Minute),
+				baseTime.Add(2 * time.Minute),
+			},
+			reliabilitySequence: []bool{true, false, true},
+			healReturns:         []bool{false, true},
+			expectedCalls: []monitorHealCall{
+				{now: baseTime.Add(time.Minute), wasReliable: true, healed: false},
+				{now: baseTime.Add(2 * time.Minute), wasReliable: false, healed: false},
 			},
 		},
 		{
@@ -255,4 +271,50 @@ func TestHealTimestampsIfClockReliable_SkipsUnreliableOrAlreadyHealed(t *testing
 	assert.False(t, healTimestampsIfClockReliable(db, "boot-uuid", unreliableNow, false, false, fixedUptime))
 	assert.True(t, healTimestampsIfClockReliable(db, "boot-uuid", reliableNow, false, true, fixedUptime))
 	mockUserDB.AssertNotCalled(t, "HealTimestamps", mock.Anything, mock.Anything)
+}
+
+// Once the timestamps are healed the monitor stops waking up every minute.
+func TestMonitorClockAndHealTimestamps_StopsAfterHealing(t *testing.T) {
+	t.Parallel()
+
+	baseTime := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	var reliable atomic.Bool
+	heals := 0
+	ticks := make(chan time.Time, 1)
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		monitorClockAndHealTimestampsWithDeps(
+			context.Background(), &database.Database{}, "boot-uuid", ticks,
+			func() time.Time { return baseTime },
+			func(time.Time) bool {
+				defer func() {
+					select {
+					case <-started:
+					default:
+						close(started)
+					}
+				}()
+				return reliable.Load()
+			},
+			func() (time.Duration, error) { return time.Hour, nil },
+			func(_ *database.Database, _ string, _ time.Time, _, _ bool,
+				_ uptimeProvider, _ clockReliabilityFunc,
+			) bool {
+				heals++
+				return true
+			},
+		)
+	}()
+
+	<-started
+	reliable.Store(true)
+	ticks <- baseTime.Add(time.Minute)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("monitor kept running after healing")
+	}
+	assert.Equal(t, 1, heals)
 }

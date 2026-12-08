@@ -893,6 +893,8 @@ func startMediaScrapeOperation(
 	scraperID := params.ScraperID
 	leaseOwned = false
 	go func() {
+		// Runs last: a scrape run's pack and catalog buffers are freed by now.
+		defer releaseMediaJobMemory("scrape run")
 		defer lease.Release()
 		defer func() { scrapingStatusInstance.clearIfOwner(scraperID) }()
 		defer cancelFunc()

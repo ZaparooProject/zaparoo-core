@@ -51,6 +51,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esapi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esmedia"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -93,8 +94,11 @@ type slugMediaSelection struct {
 // GamelistXMLScraper loads and maps EmulationStation gamelist.xml records.
 // Use [NewPlatformScraper] to obtain a configured [platforms.Scraper].
 type GamelistXMLScraper struct {
-	db    database.MediaDBI
-	fs    afero.Fs
+	db database.MediaDBI
+	fs afero.Fs
+	// clock times how long queued records wait for their batch; nil is the
+	// real clock.
+	clock clockwork.Clock
 	cfg   *config.Instance
 	scope *database.ScrapeScope
 	// dataDir resolves a relative custom_path.
@@ -108,6 +112,25 @@ type GamelistXMLScraper struct {
 	// skipArt leaves images, videos and manuals out of MapToDB, sparing
 	// the file lookups a metadata-only run has no use for.
 	skipArt bool
+	// progressInterval overrides how often the record loop reports progress;
+	// zero means scrapeProgressInterval. Tests shorten it to report every
+	// record.
+	progressInterval time.Duration
+}
+
+// now is the time on the scraper's clock, the real one unless a test set it.
+func (g *GamelistXMLScraper) now() time.Time {
+	if g.clock != nil {
+		return g.clock.Now()
+	}
+	return time.Now()
+}
+
+func (g *GamelistXMLScraper) recordProgressInterval() time.Duration {
+	if g.progressInterval > 0 {
+		return g.progressInterval
+	}
+	return scrapeProgressInterval
 }
 
 // maxGamelistFileBytes is the size limit for one gamelist.xml on this
@@ -1429,8 +1452,11 @@ func (g *GamelistXMLScraper) scrapeLoop(
 		}
 
 		lastProgress := time.Now()
+		// flushWrites commits the record writes queued below; a cancelled run
+		// still keeps them.
+		var flushWrites func() []error
 		emitProgress := func(update scraper.ScrapeUpdate, force bool) bool {
-			if !force && time.Since(lastProgress) < scrapeProgressInterval {
+			if !force && time.Since(lastProgress) < g.recordProgressInterval() {
 				return true
 			}
 			update.SystemID = system.ID
@@ -1442,6 +1468,9 @@ func (g *GamelistXMLScraper) scrapeLoop(
 			update.CurrentStep = currentStep
 			select {
 			case <-ctx.Done():
+				if flushWrites != nil {
+					_ = flushWrites()
+				}
 				ch <- scraper.ScrapeUpdate{
 					SystemID:    system.ID,
 					Processed:   companion.Processed + processed,
@@ -1458,29 +1487,78 @@ func (g *GamelistXMLScraper) scrapeLoop(
 			}
 		}
 
+		// Matched records are written WriteBatchSize at a time, one transaction
+		// each, instead of one transaction per record: on a sync-mounted card
+		// every commit is several flushed writes. A record counts as matched
+		// once its batch commits, and a record that fails to write is still
+		// skipped on its own.
+		pending := make([]database.ScrapeWriteTarget, 0, scraper.WriteBatchSize)
+		var pendingSince time.Time
+		// flushWrites commits the queued writes and returns the errors of the
+		// records that failed. Finished work is kept even when the run is
+		// being cancelled, as it was when each record committed on its own.
+		flushWrites = func() []error {
+			if len(pending) == 0 {
+				return nil
+			}
+			var errs []error
+			succeeded, failed := applyWriteTargets(context.WithoutCancel(ctx), mdb, pending, &regularWriteStats,
+				"gamelistxml", func(target database.ScrapeWriteTarget, err error) {
+					log.Warn().Err(err).
+						Int64("mediaTitleDBID", target.MediaTitleDBID).
+						Str("system", system.ID).
+						Msg("gamelistxml: write failed")
+					errs = append(errs, err)
+				})
+			matched += succeeded
+			skipped += failed
+			pending = pending[:0]
+			return errs
+		}
+		// flushAndReport commits the queued writes and reports each failed
+		// record. It returns false when the run ended while reporting.
+		flushAndReport := func() bool {
+			for _, err := range flushWrites() {
+				update := scraper.ScrapeUpdate{Processed: processed, Matched: matched, Skipped: skipped, Err: err}
+				if !emitProgress(update, true) {
+					return false
+				}
+			}
+			return true
+		}
+		// endCancelled ends a cancelled run, keeping the queued writes.
+		endCancelled := func() {
+			_ = flushWrites()
+			ch <- scraper.ScrapeUpdate{
+				SystemID:    system.ID,
+				Processed:   companion.Processed + processed,
+				Matched:     companion.Matched + matched,
+				Skipped:     companion.Skipped + skipped,
+				TotalSteps:  totalSteps,
+				CurrentStep: currentStep,
+				Done:        true,
+			}
+		}
+		// waitInLoop yields to the pauser, first committing the queued writes
+		// when the run is about to stop for a while.
+		waitInLoop := func() bool {
+			if opts.Pauser.IsPaused() && !flushAndReport() {
+				return false
+			}
+			if waitErr := opts.Pauser.Wait(ctx); waitErr != nil {
+				endCancelled()
+				return false
+			}
+			return true
+		}
+
 		for _, record := range records {
-			if !waitForResume(
-				system.ID,
-				currentStep,
-				companion.Processed+processed,
-				companion.Matched+matched,
-				companion.Skipped+skipped,
-			) {
+			if !waitInLoop() {
 				return
 			}
-			select {
-			case <-ctx.Done():
-				ch <- scraper.ScrapeUpdate{
-					SystemID:    system.ID,
-					Processed:   companion.Processed + processed,
-					Matched:     companion.Matched + matched,
-					Skipped:     companion.Skipped + skipped,
-					TotalSteps:  totalSteps,
-					CurrentStep: currentStep,
-					Done:        true,
-				}
+			if ctx.Err() != nil {
+				endCancelled()
 				return
-			default:
 			}
 
 			processed++
@@ -1510,13 +1588,7 @@ func (g *GamelistXMLScraper) scrapeLoop(
 				mapped.MediaTags = nil
 				mapped.MediaProps = nil
 			}
-			if !waitForResume(
-				system.ID,
-				currentStep,
-				companion.Processed+processed,
-				companion.Matched+matched,
-				companion.Skipped+skipped,
-			) {
+			if !waitInLoop() {
 				return
 			}
 
@@ -1533,33 +1605,26 @@ func (g *GamelistXMLScraper) scrapeLoop(
 				write.TagSource = id
 			}
 			applyRunOptions(id, opts, write)
-			writeTarget := database.ScrapeWriteTarget{
+			if len(pending) == 0 {
+				pendingSince = g.now()
+			}
+			pending = append(pending, database.ScrapeWriteTarget{
 				MediaDBID:      record.MatchedMediaDBID,
 				MediaTitleDBID: record.MatchedTitleDBID,
 				Write:          write,
-			}
-			writeStart := time.Now()
-			writeErr := mdb.ApplyScrapeResult(ctx, writeTarget.MediaDBID, writeTarget.MediaTitleDBID, writeTarget.Write)
-			regularWriteStats.recordWrite(writeTarget, time.Since(writeStart))
-			if writeErr != nil {
-				log.Warn().Err(writeErr).
-					Int64("mediaTitleDBID", record.MatchedTitleDBID).
-					Str("system", system.ID).
-					Msg("gamelistxml: write failed")
-				skipped++
-				update := scraper.ScrapeUpdate{
-					Processed: processed, Matched: matched, Skipped: skipped, Err: writeErr,
-				}
-				if !emitProgress(update, true) {
+			})
+			if len(pending) >= scraper.WriteBatchSize || g.now().Sub(pendingSince) >= scraper.BatchInterval {
+				if !flushAndReport() {
 					return
 				}
-				continue
 			}
 
-			matched++
 			if !emitProgress(scraper.ScrapeUpdate{Processed: processed, Matched: matched, Skipped: skipped}, false) {
 				return
 			}
+		}
+		if !flushAndReport() {
+			return
 		}
 
 		if !emitProgress(scraper.ScrapeUpdate{Processed: processed, Matched: matched, Skipped: skipped}, true) {
@@ -3055,6 +3120,20 @@ func applyCompanionWriteTargets(
 	targets []database.ScrapeWriteTarget,
 	writeStats *scrapeWriteStats,
 ) (succeeded, failed int) {
+	return applyWriteTargets(ctx, mdb, targets, writeStats, "gamelistxml: companion", nil)
+}
+
+// applyWriteTargets writes targets in one transaction. When that fails, each
+// target is written on its own so one bad row costs only itself; onFailed,
+// when set, receives each target that still failed.
+func applyWriteTargets(
+	ctx context.Context,
+	mdb database.MediaDBI,
+	targets []database.ScrapeWriteTarget,
+	writeStats *scrapeWriteStats,
+	label string,
+	onFailed func(target database.ScrapeWriteTarget, err error),
+) (succeeded, failed int) {
 	if len(targets) == 0 {
 		return 0, 0
 	}
@@ -3068,7 +3147,7 @@ func applyCompanionWriteTargets(
 		writeStats.BatchFallbacks++
 		log.Warn().Err(err).
 			Int("targets", len(targets)).
-			Msg("gamelistxml: companion: batch write failed, falling back to per-target writes")
+			Msg(label + ": batch write failed, falling back to per-target writes")
 	}
 
 	for _, target := range targets {
@@ -3079,8 +3158,11 @@ func applyCompanionWriteTargets(
 			log.Warn().Err(err).
 				Int64("mediaDBID", target.MediaDBID).
 				Int64("mediaTitleDBID", target.MediaTitleDBID).
-				Msg("gamelistxml: companion: write failed")
+				Msg(label + ": write failed")
 			failed++
+			if onFailed != nil {
+				onFailed(target, err)
+			}
 			continue
 		}
 		succeeded++

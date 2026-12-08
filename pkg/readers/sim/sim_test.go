@@ -430,3 +430,21 @@ func TestTapCopiesNestedTraits(t *testing.T) {
 	assert.Equal(t, []any{"red", "plumber"}, s.Token.ReaderTraits["tags"])
 	assert.Equal(t, map[string]any{"colour": "red"}, s.Token.ReaderTraits["extra"])
 }
+
+func TestHubHotplugTokenTracksDevices(t *testing.T) {
+	t.Parallel()
+	h := NewHub()
+	empty := h.HotplugToken()
+	d, err := h.Add("r1", DeviceOptions{})
+	require.NoError(t, err)
+	added := h.HotplugToken()
+	assert.NotEqual(t, empty, added, "adding a device changes the token")
+	assert.Equal(t, added, h.HotplugToken(), "nothing changed, same token")
+	d.Unplug()
+	unplugged := h.HotplugToken()
+	assert.NotEqual(t, added, unplugged, "unplugging changes it")
+	d.Plug()
+	assert.Equal(t, added, h.HotplugToken(), "plugging back returns to the plugged token")
+	require.NoError(t, h.Remove("r1"))
+	assert.Equal(t, empty, h.HotplugToken(), "removing the device changes it back")
+}

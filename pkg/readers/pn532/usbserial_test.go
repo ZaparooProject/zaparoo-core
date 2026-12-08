@@ -164,8 +164,13 @@ func TestDetectUSBSerial_SkipsIgnoredAndStopsWhenCancelled(t *testing.T) {
 	assert.Empty(t, probes)
 }
 
-func TestProbeStatPath(t *testing.T) {
-	assert.Equal(t, "/dev/ttyUSB0", probeStatPath("/dev/ttyUSB0"))
-	// An adapter that is not plugged in has no usbfs node to stat.
-	assert.Empty(t, probeStatPath("usbserial:250-9"))
+func TestProbeIdentity(t *testing.T) {
+	stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "tty-node"})
+	id, err := probeIdentity("/dev/ttyUSB0")
+	require.NoError(t, err)
+	assert.Equal(t, "tty-node", id, "a serial device node is identified by its node")
+
+	// An adapter that is not plugged in has no usbfs node to identify.
+	_, err = probeIdentity("usbserial:250-9")
+	require.Error(t, err)
 }

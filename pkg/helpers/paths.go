@@ -814,6 +814,27 @@ func (m *LauncherMatcher) ShouldSkipScanSymlink(
 	return false, nil
 }
 
+// ScanNeedsSymlinks reports whether a scan for systemID treats a symlink any
+// differently from what it points at: a launcher with scan directory
+// excludes, internal-symlink skipping or linking, or duplicate scanning. A
+// system without any of these indexes a link exactly as the file or folder it
+// reaches, so a walk need not find out which entries are links.
+func (m *LauncherMatcher) ScanNeedsSymlinks(systemID string) bool {
+	launchers := GlobalLauncherCache.GetLaunchersBySystem(systemID)
+	for i := range launchers {
+		launcher := &launchers[i]
+		if launcher.SkipFilesystemScan {
+			continue
+		}
+		lc := m.launcherPaths(launcher)
+		if len(lc.scanDirectoryExcludes) > 0 || lc.skipInternalSymlinks || lc.scanDuplicates ||
+			lc.linkInternalSymlinks {
+			return true
+		}
+	}
+	return false
+}
+
 // ShouldSkipBrokenScanSymlink reports whether a symlink under a launcher scan
 // root should be skipped because its target no longer exists. Only a launcher
 // that opted into scanning duplicates asks for this. Indexing its own alias

@@ -34,7 +34,7 @@ Search is on the critical tap path via launch.search ZapScript, so the same 100m
 ## Slug Search Cache - Build
 
 Target at 500k titles: < 5s cache construction from DB
-MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
+MiSTer baseline at 500k: 14.4s — nearly 3x over target (`BenchmarkSlugSearchCacheBuild_500k`). The trigram build was cut by 22% on x86 in December 2026 (255 ms to 199 ms); not yet measured on MiSTer. The build now also produces the index that made search fast. Build is a startup-only operation, and a normal start loads the persisted cache instead.
 
 ## Slug Search Cache - Memory
 
@@ -85,16 +85,51 @@ Measured November 2026 on the test device (252,261 files, 165 systems):
 | Four systems from empty (55,220 files) | 15.1 min, 1,457 MB written | 8 min, about 420 MB written |
 | One system from empty (GBA, 6,115 files) | 141 s, 177 MB written | 66 s, 54 MB written |
 
-An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. About 300 s of the 480 s is reading directory entries from the card. Systems that share a folder each walk it again (54 s on this library).
+An unchanged update is now the directory walk, the indexing throttle and matching files to launchers: a system whose file list matches its stored scan marker is not staged or reconciled at all. Most of it is reading directory entries from the card.
+
+Measured December 2026 on the same device, grown to 252,625 media in 168 systems, with debug logging on and the MiSTer frontend running:
+
+| Run | Before | After |
+|-----|--------|-------|
+| Update with nothing changed | 681 s, peak 188 MB | 536 s, peak 163 MB |
+| First index into a new database | 74.4-77.7 min | 72.1 min |
+| First index, including optimization | 76.1-79.4 min | 73.8 min |
+
+Systems that share a folder walk it once; results held for later systems are packed and capped at 2 MiB, and a system whose results would not fit walks the folder itself. Entries are not `lstat`ed on msdos, or when no system in the walk uses excludes, symlink or duplicate options.
 
 The marker carries a parsing-rules version and the name catalog versions, not the Core version, so an upgrade only reconciles everything again when what a file is stored as has changed. A first index still stages and reconciles every row.
 
 ## Memory Budget (Total)
 
 Target idle RSS: < 50MB (MiSTer, 129k titles / 239k media)
-Current idle RSS: 101MB — 21% of MiSTer's 492MB RAM. Slug cache is only 5MB; the remaining ~96MB is Go runtime, SQLite page cache, and unreleased post-indexing memory (RSS = peak RSS).
 
-Optimization levers: GOGC/GOMEMLIMIT tuning, SQLite page cache sizing, Go memory scavenger behavior, heap profiling at idle.
+RSS counts the mapped binary: on the test device about 41 MB of RSS is the `zaparoo` executable itself (file-backed, shared, reclaimable). Compare anonymous memory (`RssAnon` in `/proc/<pid>/status`) against the target.
+
+Measured December 2026 on the test device (252,625 media):
+
+| State | Before | After |
+|-------|--------|-------|
+| After a first index | RSS 196 MB, 170 MB anonymous | RSS 75 MB |
+| After a first index, first scrape and library inventory | RSS 216 MB, 196 MB anonymous | RSS 99 MB, 74 MB anonymous |
+| Peak during a first index | 301-308 MB | 315 MB with the MiSTer memory limit |
+
+After an index, a scrape, the startup cache load and the browse-cache heal, Core returns freed memory to the OS (`pkg/helpers/memrelease`: `debug.FreeOSMemory`, plus `malloc_trim(0)` for SQLite's C heap on glibc). On MiSTer, `pkg/service/memtune` sets GOGC 50 at rest and 100 during media jobs, with a soft limit that follows the peak live heap (max(64 MiB, 2 × peak + 16 MiB)) so it never sits below the heap GOGC=100 aims for. A fixed 128 MB limit thrashed GC on a 24-thread desktop (#604) and was removed; memtune is MiSTer-only. Each media job logs its GC CPU share (`memtune: media job finished`); a first index of the test library spent 2.95% of its CPU in GC.
+
+## Idle CPU
+
+Target: no measurable CPU at rest, with or without readers.
+
+Measured December 2026, 10 minutes with no media playing:
+
+| Device | Before | After |
+|--------|--------|-------|
+| MiSTer (PN532, ACR1552, a non-reader PL2303) | 6.55% of a core | 1.93% |
+| Batocera aarch64, no readers | 0.21% | 0.11% |
+| Windows, 8 threads, no readers | 1.08% | 0.055% |
+
+Before, reader auto-detection and the garbage collection it caused were 63% of MiSTer idle CPU, and Windows spent most of its idle CPU opening a PC/SC context every second. Auto-detect now backs off to a pass every 5 s when nothing changes and rescans at once on hotplug. A serial port that never answers a PN532 probe is probed twice per plug, not every 30 s.
+
+After an index changes, library sync rebuilds its inventory in the background: on the test device 50 minutes at about 17% of a core before, 37.7 minutes after. A first inventory is paced by the account's resolve budget (one request every 6 s); later passes after small changes need a request or two.
 
 ## Title Resolution Cache
 
@@ -109,6 +144,16 @@ Target at 129k titles: < 250ms for `media.similar` index work on one title; < 2s
 x86 baseline at 129k titles (`BenchmarkSimilar`, `BenchmarkRecommendPlan` in `pkg/database/mediadb`): 1.4-3.4ms per similar lookup, 5.6ms per plan. Both are dominated by DB reads. MiSTer baseline: not measured yet.
 
 The work is bounded by design, not by library size: a tag carried by more than 2% of titles (minimum 50) finds no candidates, and the tags that do are capped by a postings budget (6,000 index entries for `media.similar`, 3,000 per seed for a plan). Raising either bound trades latency for reach.
+
+## Scraping
+
+Every scraper writes in batches of 100 records (or each second), so a record no longer costs its own commit and flushes on the SD card. gamelist.xml, the media folder scraper and Android app icons were the last to write one record per transaction.
+
+Measured December 2026 on the test device (252,625 media):
+
+| Run | Before | After |
+|-----|--------|-------|
+| Forced media-folder scrape of the whole library (260,930 records) | 85.7 min | 20.5 min |
 
 ## x86-to-MiSTer Multiplier Bands
 
