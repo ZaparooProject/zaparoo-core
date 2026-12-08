@@ -76,6 +76,11 @@ func monitorClockAndHealTimestampsWithDeps(
 ) {
 	healed := false
 	wasReliable := isClockReliable(nowFunc())
+	// A clock that is right at startup gave this boot's rows good times
+	// already, so there is never anything to heal.
+	if wasReliable {
+		return
+	}
 
 	for {
 		select {
@@ -90,6 +95,11 @@ func monitorClockAndHealTimestampsWithDeps(
 			// can retry the same NTP transition. A successful zero-row heal marks done.
 			if !isReliable || healed || wasReliableBeforeHeal {
 				wasReliable = isReliable
+			}
+			// Healing happens once per boot; the monitor has nothing left
+			// to do and stops waking up.
+			if healed {
+				return
 			}
 
 		case <-ctx.Done():
