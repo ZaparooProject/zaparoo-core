@@ -42,10 +42,12 @@ var errCoreMissing = errors.New("core not installed")
 // availability looks at the card the way MiSTer's disc and core launchers
 // do. NES has a RetroAchievements core in that group, which is not
 // installed, and a second one that is. checks counts availability checks.
-func misterShapedLaunchers(checks *atomic.Int64) []platforms.Launcher {
+// missingCore names a file that does not exist, which the availability
+// checks stat.
+func misterShapedLaunchers(checks *atomic.Int64, missingCore string) []platforms.Launcher {
 	statCard := func(*config.Instance) error {
 		checks.Add(1)
-		_, err := os.Stat(filepath.Join(os.TempDir(), "zaparoo-no-such-core.rbf"))
+		_, err := os.Stat(missingCore)
 		if err != nil {
 			return errCoreMissing
 		}
@@ -67,6 +69,12 @@ func misterShapedLaunchers(checks *atomic.Int64) []platforms.Launcher {
 	return launchers
 }
 
+// missingCorePath is a core file in a fresh directory, so it never exists.
+func missingCorePath(tb testing.TB) string {
+	tb.Helper()
+	return filepath.Join(tb.TempDir(), "no-such-core.rbf")
+}
+
 func preferenceEnv(t testing.TB, launchers []platforms.Launcher) (*mocks.MockPlatform, *platforms.CmdEnv) {
 	t.Helper()
 	cfg := &config.Instance{}
@@ -86,7 +94,7 @@ func preferenceEnv(t testing.TB, launchers []platforms.Launcher) (*mocks.MockPla
 func TestApplyGlobalLauncherPreference_ChecksOnlyCandidates(t *testing.T) {
 	t.Parallel()
 	var checks atomic.Int64
-	pl, env := preferenceEnv(t, misterShapedLaunchers(&checks))
+	pl, env := preferenceEnv(t, misterShapedLaunchers(&checks, missingCorePath(t)))
 
 	got := applyGlobalLauncherPreference(pl, env, systemdefs.SystemNES)
 
@@ -101,7 +109,7 @@ func TestApplyGlobalLauncherPreference_ChecksOnlyCandidates(t *testing.T) {
 func TestApplyGlobalLauncherPreference_NoneAvailable(t *testing.T) {
 	t.Parallel()
 	var checks atomic.Int64
-	pl, env := preferenceEnv(t, misterShapedLaunchers(&checks))
+	pl, env := preferenceEnv(t, misterShapedLaunchers(&checks, missingCorePath(t)))
 
 	got := applyGlobalLauncherPreference(pl, env, systemdefs.SystemSNES)
 
@@ -114,7 +122,7 @@ func TestApplyGlobalLauncherPreference_NoneAvailable(t *testing.T) {
 // card, as a title launch on a MiSTer with a preference configured does.
 func BenchmarkApplyGlobalLauncherPreference_MiSTerShape(b *testing.B) {
 	var checks atomic.Int64
-	launchers := misterShapedLaunchers(&checks)
+	launchers := misterShapedLaunchers(&checks, missingCorePath(b))
 	pl, env := preferenceEnv(b, launchers)
 	b.ReportAllocs()
 	for b.Loop() {
