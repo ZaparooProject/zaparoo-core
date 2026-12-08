@@ -22,7 +22,6 @@ package zapscript
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -114,6 +113,9 @@ func TestFindPathCaseInsensitive_DoesNotFollowLinks(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "Link")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	// On a volume that folds case, Link/game.nes opens real/Game.nes before
+	// any walk starts, which says nothing about how the walk treats links.
+	skipOnFoldingVolume(t, root)
 	fs := afero.NewOsFs()
 
 	for _, spelled := range []string{"Link", "link"} {
@@ -207,16 +209,14 @@ func (f caseFoldFs) LstatIfPossible(name string) (info os.FileInfo, lstatCalled 
 	return f.listingCountFs.LstatIfPossible(f.resolve(name))
 }
 
-// withFoldingFilesystem treats any two directories with the same name, case
-// aside, as one directory on one filesystem, as they are on exFAT. Tests
-// using it must not run in parallel.
+// withFoldingFilesystem treats every directory as on a filesystem that folds
+// case everywhere, as FAT and exFAT do. Tests using it must not run in
+// parallel.
 func withFoldingFilesystem(t *testing.T) {
 	t.Helper()
-	original := sameDirOnOneFilesystem
-	sameDirOnOneFilesystem = func(dir, swapped, _ os.FileInfo) bool {
-		return strings.EqualFold(dir.Name(), swapped.Name())
-	}
-	t.Cleanup(func() { sameDirOnOneFilesystem = original })
+	original := dirFoldsCase
+	dirFoldsCase = func(afero.Fs, string) bool { return true }
+	t.Cleanup(func() { dirFoldsCase = original })
 }
 
 // On a filesystem that looks names up without regard to case, a missing
@@ -243,37 +243,39 @@ func TestFindPathCaseInsensitive_DoesNotListFoldingDirectories(t *testing.T) {
 	assert.Zero(t, counting.opened[games], "a folding folder was read")
 }
 
-// A directory whose case-swapped name is some other directory is not taken
-// for a folding one, and is read to find an entry spelled differently.
-func TestFindPathCaseInsensitive_ListsWhenSwappedNameIsAnotherDirectory(t *testing.T) {
-	withFoldingFilesystem(t)
-	sameDirOnOneFilesystem = func(_, _, _ os.FileInfo) bool { return false }
-	root := launchTestAbsPath("games")
-	mem := afero.NewMemMapFs()
-	require.NoError(t, mem.MkdirAll(filepath.Join(root, "NES"), 0o750))
-	require.NoError(t, mem.MkdirAll(filepath.Join(root, "nes"), 0o750))
-	require.NoError(t, afero.WriteFile(mem, filepath.Join(root, "NES", "Game.nes"), nil, 0o600))
-	fs := &listingCountFs{Fs: mem, opened: map[string]int{}}
-
-	found, err := findPathCaseInsensitive(fs, filepath.Join(root, "NES", "game.nes"))
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(root, "NES", "Game.nes"), found)
+// Only FAT and exFAT are trusted to fold case everywhere. A filesystem that
+// folds case per directory, such as ext4 with casefold, may hold a directory
+// that does not fold under one that does, so its directories are read.
+func TestFoldingFilesystemType(t *testing.T) {
+	t.Parallel()
+	assert.True(t, foldingFilesystemType(0x4d44), "FAT")
+	assert.True(t, foldingFilesystemType(0x2011bab0), "exFAT")
+	assert.False(t, foldingFilesystemType(0xef53), "ext4, casefold or not")
+	assert.False(t, foldingFilesystemType(0x9123683e), "btrfs")
+	assert.False(t, foldingFilesystemType(0x5346544e), "NTFS")
+	assert.False(t, foldingFilesystemType(0x65735546), "FUSE")
 }
 
-// Two paths on one filesystem are on the same device; a file and the
-// directory holding it are.
-func TestSameDevice(t *testing.T) {
+// Nothing but the operating system's filesystem is asked how it folds case,
+// and a temporary directory here does not fold it, so its folder is read.
+func TestDirFoldsCase_OnlyTheOSFilesystem(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	file := filepath.Join(dir, "f")
-	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	dirInfo, err := os.Lstat(dir)
-	require.NoError(t, err)
-	fileInfo, err := os.Lstat(file)
-	require.NoError(t, err)
-	if runtime.GOOS == "windows" {
-		assert.False(t, sameDevice(dirInfo, fileInfo), "never claimed where it cannot be told")
-		return
+	assert.False(t, dirFoldsCase(afero.NewMemMapFs(), dir))
+	assert.False(t, dirFoldsCase(newLaunchLookupFs(afero.NewMemMapFs()), dir))
+	skipOnFoldingVolume(t, dir)
+	assert.False(t, dirFoldsCase(afero.NewOsFs(), dir))
+	assert.False(t, dirFoldsCase(newLaunchLookupFs(afero.NewOsFs()), dir))
+}
+
+// skipOnFoldingVolume skips a test whose fixture in dir needs names looked up
+// with regard to case, as macOS and Windows volumes usually do not.
+func skipOnFoldingVolume(t *testing.T, dir string) {
+	t.Helper()
+	probe := filepath.Join(dir, "CaseProbe")
+	require.NoError(t, os.WriteFile(probe, nil, 0o600))
+	defer func() { require.NoError(t, os.Remove(probe)) }()
+	if _, err := os.Stat(filepath.Join(dir, "caseprobe")); err == nil {
+		t.Skip("the temporary volume looks names up without regard to case")
 	}
-	assert.True(t, sameDevice(dirInfo, fileInfo))
 }

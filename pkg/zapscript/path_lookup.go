@@ -21,9 +21,6 @@ package zapscript
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
-	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/spf13/afero"
@@ -104,48 +101,37 @@ func (f *launchLookupFs) readDirNames(dir string) ([]string, error) {
 }
 
 // dirFoldsCase reports whether names in dir are looked up without regard to
-// case, as on the exFAT and FAT cards MiSTer uses. There an entry a lookup
-// did not find under one spelling is not there under any other, and the
-// directory need not be read, entry by entry, to look for one. It looks dir
-// up under its own name with its letters' case swapped: that answers for the
-// filesystem holding dir only when dir is not where another one is mounted.
-func dirFoldsCase(fs afero.Fs, dir string) bool {
-	parent := filepath.Dir(dir)
-	name := filepath.Base(dir)
-	swapped := swapCase(name)
-	if parent == dir || swapped == name {
-		return false
-	}
-	dirInfo, err := lstatPath(fs, dir)
-	if err != nil || !dirInfo.IsDir() {
-		return false
-	}
-	swappedInfo, err := lstatPath(fs, filepath.Join(parent, swapped))
-	if err != nil {
-		return false
-	}
-	parentInfo, err := lstatPath(fs, parent)
-	if err != nil {
-		return false
-	}
-	return sameDirOnOneFilesystem(dirInfo, swappedInfo, parentInfo)
+// case. There an entry a lookup did not find under one spelling is not there
+// under any other, and the directory need not be read, entry by entry, to
+// look for one. Only a filesystem that folds case everywhere is trusted: FAT
+// and exFAT, which MiSTer's SD card and most USB drives use. A filesystem
+// that folds case per directory, such as ext4 with casefold, is not, nor is
+// anything but the operating system's own filesystem.
+var dirFoldsCase = func(fs afero.Fs, dir string) bool {
+	return onOSFilesystem(fs) && dirOnFoldingFilesystem(dir)
 }
 
-// sameDirOnOneFilesystem reports whether dir and swapped are the same
-// directory, on the same filesystem as parent.
-var sameDirOnOneFilesystem = func(dir, swapped, parent os.FileInfo) bool {
-	return os.SameFile(dir, swapped) && sameDevice(dir, parent)
+// onOSFilesystem reports whether fs is the operating system's filesystem,
+// alone or behind a launch's lookup memo.
+func onOSFilesystem(fs afero.Fs) bool {
+	switch f := fs.(type) {
+	case *afero.OsFs:
+		return true
+	case *launchLookupFs:
+		return onOSFilesystem(f.Fs)
+	default:
+		return false
+	}
 }
 
-func swapCase(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case unicode.IsUpper(r):
-			return unicode.ToLower(r)
-		case unicode.IsLower(r):
-			return unicode.ToUpper(r)
-		default:
-			return r
-		}
-	}, s)
+// Filesystem type numbers statfs reports for FAT and exFAT.
+const (
+	msdosSuperMagic = 0x4d44
+	exfatSuperMagic = 0x2011bab0
+)
+
+// foldingFilesystemType reports whether a statfs filesystem type always
+// looks names up without regard to case.
+func foldingFilesystemType(magic uint32) bool {
+	return magic == msdosSuperMagic || magic == exfatSuperMagic
 }
