@@ -50,6 +50,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
@@ -59,6 +60,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/discovery"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/memtune"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlistmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
@@ -1259,6 +1261,14 @@ func startServiceWithOptions(
 		defer close(historyUpdateDone)
 		historyTracker.updatePlayTime(st.GetContext())
 	}()
+
+	// Candidate MiSTer memory policy, under device stress test; see memtune.
+	if pl.ID() == platformids.Mister && db != nil && db.MediaDB != nil {
+		memtune.Start(st.GetContext(), func() bool {
+			return activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone ||
+				db.MediaDB.IsOptimizing()
+		})
+	}
 
 	// Start clock reliability monitor for timestamp healing (MiSTer NTP sync)
 	log.Info().Msg("starting clock reliability monitor")
