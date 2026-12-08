@@ -511,7 +511,7 @@ func TestOneshotSource_MixAddAddsWithVolumeAndDrains(t *testing.T) {
 	t.Parallel()
 
 	s := &oneshotSource{
-		samples: [][2]float64{{1, -1}, {0.5, 0.25}},
+		samples: [][2]float32{{1, -1}, {0.5, 0.25}},
 		volume:  0.5,
 	}
 	buf := [][2]float64{{0.25, 0.25}, {}, {9, 9}}
@@ -533,7 +533,7 @@ func TestOneshotSource_MixAddAddsWithVolumeAndDrains(t *testing.T) {
 func TestOneshotSource_CancelAndDrainCallback(t *testing.T) {
 	t.Parallel()
 
-	s := &oneshotSource{samples: [][2]float64{{1, 1}}, volume: 1}
+	s := &oneshotSource{samples: [][2]float32{{1, 1}}, volume: 1}
 	s.cancel()
 	n, drained := s.mixAdd(make([][2]float64, 1), 1)
 	assert.Equal(t, 0, n)
@@ -546,4 +546,22 @@ func TestOneshotSource_CancelAndDrainCallback(t *testing.T) {
 	s.onDrain = func() { called = true }
 	s.onDrained()
 	assert.True(t, called)
+}
+
+func TestCompactPCMKeepsSamplesInExactSizedFloat32(t *testing.T) {
+	t.Parallel()
+
+	in := make([][2]float64, 3, 8)
+	in[0] = [2]float64{1, -1}
+	in[1] = [2]float64{0.123456789, -0.5}
+	in[2] = [2]float64{1.25, 0} // resampler overshoot past full scale is kept
+
+	out := compactPCM(in)
+	require.Len(t, out, 3)
+	assert.Equal(t, 3, cap(out), "no append slack is kept")
+	for i := range in {
+		for ch := range 2 {
+			assert.InDelta(t, in[i][ch], float64(out[i][ch]), 1e-7)
+		}
+	}
 }
