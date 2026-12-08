@@ -34,11 +34,21 @@ import (
 	"io"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
 )
+
+// hashReadBufferSize is how much of a file one read hands the hashes.
+const hashReadBufferSize = 1 << 20
+
+//nolint:gochecknoglobals // reused hash read buffers
+var hashReadBuffers = sync.Pool{New: func() any {
+	b := make([]byte, hashReadBufferSize)
+	return &b
+}}
 
 // MaxBytes is the largest file hashed. Bigger files match by name and size
 // only.
@@ -131,7 +141,15 @@ func hashFile(t *Target, info *Info) error {
 	}
 	defer func() { _ = f.Close() }()
 	c, m, s := crc32.NewIEEE(), md5.New(), sha1.New() //nolint:gosec // identification, not security
-	n, err := io.Copy(io.MultiWriter(c, m, s), io.LimitReader(f, MaxBytes+1))
+	// One pass feeds all three hashes. A read buffer well past io.Copy's
+	// 32 KiB makes a large ROM a few hundred reads instead of thousands.
+	buf, ok := hashReadBuffers.Get().(*[]byte)
+	if !ok {
+		b := make([]byte, hashReadBufferSize)
+		buf = &b
+	}
+	defer hashReadBuffers.Put(buf)
+	n, err := io.CopyBuffer(io.MultiWriter(c, m, s), io.LimitReader(f, MaxBytes+1), *buf)
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
