@@ -220,3 +220,24 @@ func BenchmarkRecomputeDisambiguation_TitlesInLargeDB(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkBeginBatchTransaction measures opening and abandoning one indexing
+// batch transaction: connection setup, pragmas, the scanner scratch database
+// and the staging schema. A full index opens one per system and more.
+func BenchmarkBeginBatchTransaction(b *testing.B) {
+	tempDir := b.TempDir()
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("Settings").Return(platforms.Settings{DataDir: tempDir})
+	mediaDB, err := OpenMediaDB(context.Background(), mockPlatform)
+	require.NoError(b, err)
+	defer func() { _ = mediaDB.Close() }()
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := mediaDB.BeginTransaction(true); err != nil {
+			b.Fatal(err)
+		}
+		if err := mediaDB.RollbackTransaction(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
