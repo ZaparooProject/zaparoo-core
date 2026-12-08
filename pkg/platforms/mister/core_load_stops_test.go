@@ -22,6 +22,7 @@
 package mister
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -444,4 +445,57 @@ func TestLaunchMediaReturnsWithoutWaitingForTheCoreToSettle(t *testing.T) {
 	assert.Less(t, time.Since(start), launchSettle/2, "the launch waited for its own core to settle")
 	assert.Equal(t, 1, launched)
 	assert.Positive(t, p.coreLoads.settleRemaining(time.Now()), "the next launch has the settle time to wait out")
+}
+
+// A command that follows a launch in the same script waits out the rest of
+// the launched core's settle time before it runs.
+func TestWaitForLaunchSettleAfterLaunchMediaWaitsOutTheSettleTime(t *testing.T) {
+	withFakeCoreName(t, &fakeCoreName{core: "SNES"}, 5*time.Second)
+	game := filepath.Join(t.TempDir(), "Game.sfc")
+	require.NoError(t, os.WriteFile(game, nil, 0o600))
+	launcher := &platforms.Launcher{
+		ID: "TestLauncher",
+		Launch: func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+			return nil, nil //nolint:nilnil // a launch with no process to track
+		},
+	}
+	p := &Platform{}
+
+	start := time.Now()
+	require.NoError(t, p.LaunchMedia(&config.Instance{}, game, launcher, nil, nil))
+	launched := time.Since(start)
+	require.NoError(t, p.WaitForLaunchSettle(context.Background()))
+	waited := time.Since(start)
+
+	assert.Less(t, launched, launchSettle/2, "the launch itself waited")
+	assert.GreaterOrEqual(t, waited, launchSettle-50*time.Millisecond, "the next command ran before the core settled")
+	assert.Less(t, waited, launchSettle+time.Second)
+}
+
+// A second card tapped half a second after the first still waits for the
+// first one's core to settle before its launch is sent.
+func TestWaitForMainWaitsOutTheRestAfterHalfASecond(t *testing.T) {
+	withFakeCoreName(t, &fakeCoreName{core: "SNES"}, 5*time.Second)
+	var c coreLoadStops
+	c.settleAfterLaunch(time.Now().Add(-500 * time.Millisecond))
+
+	start := time.Now()
+	c.waitForMain()
+	waited := time.Since(start)
+
+	assert.GreaterOrEqual(t, waited, launchSettle-500*time.Millisecond-50*time.Millisecond)
+	assert.Less(t, waited, launchSettle)
+}
+
+// Waiting for a core to settle ends with the run that is waiting.
+func TestWaitSettledEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	var c coreLoadStops
+	c.settleAfterLaunch(time.Now())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	start := time.Now()
+	require.ErrorIs(t, c.waitSettled(ctx), context.Canceled)
+	assert.Less(t, time.Since(start), launchSettle/2)
 }

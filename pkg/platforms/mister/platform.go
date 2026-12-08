@@ -1163,6 +1163,13 @@ func (p *Platform) LaunchMedia(
 	return nil
 }
 
+// WaitForLaunchSettle implements platforms.LaunchSettler: a command that
+// follows a launch in the same script waits, as the next launch does, for the
+// launched core to settle.
+func (p *Platform) WaitForLaunchSettle(ctx context.Context) error {
+	return p.coreLoads.waitSettled(ctx)
+}
+
 func (p *Platform) ForwardCmd(env *platforms.CmdEnv) (platforms.CmdResult, error) {
 	if f, ok := p.cmdMappings[env.Cmd.Name]; ok {
 		return f(p, env)

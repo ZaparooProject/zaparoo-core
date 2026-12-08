@@ -345,6 +345,15 @@ type LaunchPathNormalizer interface {
 	NormalizeLaunchPath(string) string
 }
 
+// LaunchSettler is a platform whose launch returns before the media it
+// started has settled. A script that runs more commands after a launch waits
+// on it first, so they act on the media that was launched.
+type LaunchSettler interface {
+	// WaitForLaunchSettle returns once the last launch has settled, or when
+	// ctx ends.
+	WaitForLaunchSettle(ctx context.Context) error
+}
+
 // ResolvedLaunch identifies the target after script and launcher resolution.
 // A nil Launcher leaves launcher selection to the platform.
 type ResolvedLaunch struct {

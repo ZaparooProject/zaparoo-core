@@ -22,6 +22,7 @@
 package mister
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -64,6 +65,24 @@ func (c *coreLoadStops) settleAfterLaunch(now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.settleUntil = now.Add(launchSettle)
+}
+
+// waitSettled waits out what is left of the last launch's settle time, or
+// until ctx ends.
+func (c *coreLoadStops) waitSettled(ctx context.Context) error {
+	wait := c.settleRemaining(time.Now())
+	if wait <= 0 {
+		return nil
+	}
+	log.Debug().Dur("wait", wait).Msg("waiting for the last launched core to settle")
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for core to settle: %w", ctx.Err())
+	}
 }
 
 // settleRemaining is how much of the last launch's settle time is left at
@@ -174,10 +193,7 @@ var (
 // then settled. It gives up mainUpTimeout after that request. A request sent while it waits, such as
 // a retried stop, is waited for too, until mainUpTimeout after the first.
 func (c *coreLoadStops) waitForMain() {
-	if wait := c.settleRemaining(time.Now()); wait > 0 {
-		log.Debug().Dur("wait", wait).Msg("waiting for the last launched core to settle")
-		time.Sleep(wait)
-	}
+	_ = c.waitSettled(context.Background())
 	var covered, coveredMenu, bound time.Time
 	for {
 		c.mu.Lock()
