@@ -56,8 +56,9 @@ func BenchmarkPathIsLauncher_MiSTerShape(b *testing.B) {
 	}
 	pl := &rootsPlatform{MockPlatform: mocks.NewMockPlatform(), roots: roots}
 	pl.On("RootDirs", mock.Anything).Return(roots).Maybe()
-	var launchers []platforms.Launcher
-	for i, system := range systemdefs.AllSystems() {
+	systems := systemdefs.AllSystems()
+	launchers := make([]platforms.Launcher, 0, len(systems))
+	for i, system := range systems {
 		launchers = append(launchers, platforms.Launcher{
 			ID: system.ID, SystemID: system.ID, Folders: []string{system.ID},
 			Extensions: []string{fmt.Sprintf(".x%03d", i)},
