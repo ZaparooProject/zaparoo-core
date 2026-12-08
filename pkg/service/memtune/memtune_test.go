@@ -36,7 +36,7 @@ func TestLimitForStaysAboveTheDefaultHeapGoal(t *testing.T) {
 	assert.Equal(t, int64(limitFloor), limitFor(0))
 	assert.Equal(t, int64(limitFloor), limitFor(10<<20))
 	for _, live := range []int64{30 << 20, 100 << 20, 300 << 20} {
-		limit := limitFor(uint64(live))
+		limit := limitFor(uint64(live)) //nolint:gosec // small positive test constants
 		assert.Greater(t, limit, 2*live, "the limit never binds below GOGC=100's goal at the peak")
 	}
 }
