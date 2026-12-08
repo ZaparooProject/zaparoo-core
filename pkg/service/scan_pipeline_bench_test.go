@@ -293,25 +293,37 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	}
 }
 
-// tap sends text as a scan from one reader and waits for the launch. Each
-// tap is a different card, so none is dropped as a repeat of the last.
+// tap sends text as a scan from one reader and waits for the launch, then
+// for the run to finish so the next tap does not find this launch still in
+// progress. Each tap is a different card, so none is dropped as a repeat of
+// the last.
 func (env *scanPipelineEnv) tap(b *testing.B, i int, text string) {
 	b.Helper()
+	done := tokens.NewCompletion()
 	env.scanQueue <- readers.Scan{
 		Source:   tokens.SourceReader,
 		ReaderID: "bench-reader",
 		Token: &tokens.Token{
-			UID:      fmt.Sprintf("04%012x", i),
-			Text:     text,
-			Source:   tokens.SourceReader,
-			ReaderID: "bench-reader",
-			ScanTime: time.Now(),
+			UID:        fmt.Sprintf("04%012x", i),
+			Text:       text,
+			Source:     tokens.SourceReader,
+			ReaderID:   "bench-reader",
+			ScanTime:   time.Now(),
+			Completion: done,
 		},
 	}
 	select {
 	case <-env.launched:
 	case <-time.After(30 * time.Second):
 		b.Fatalf("no launch for %q", text)
+	}
+	select {
+	case err := <-done.Done():
+		if err != nil {
+			b.Fatalf("run for %q failed: %v", text, err)
+		}
+	case <-time.After(30 * time.Second):
+		b.Fatalf("run for %q never finished", text)
 	}
 }
 
