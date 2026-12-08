@@ -735,11 +735,8 @@ func (*linuxMountDetector) getDeviceType(props map[string]dbus.Variant) string {
 // /proc/self/mountinfo. This is used when D-Bus/UDisks2 is not available
 // (minimal Linux systems like MiSTer).
 type linuxMountDetectorFallback struct {
-	lastScan   time.Time
-	mountsFile *os.File
-	// stopFd is an eventfd Stop signals, so poll() can wait for a mount
-	// change or the next safety rescan without waking up to check stopChan.
-	stopFd      int
+	lastScan    time.Time
+	mountsFile  *os.File
 	events      chan MountEvent
 	unmounts    chan string
 	stopChan    chan struct{}
@@ -751,6 +748,9 @@ type linuxMountDetectorFallback struct {
 	wg        sync.WaitGroup
 	mu        syncutil.RWMutex
 	stopOnce  sync.Once
+	// stopFd is an eventfd Stop signals, so poll() can wait for a mount
+	// change or the next safety rescan without waking up to check stopChan.
+	stopFd int
 }
 
 // newLinuxMountDetectorFallback creates a new poll()-based mount detector for Linux.

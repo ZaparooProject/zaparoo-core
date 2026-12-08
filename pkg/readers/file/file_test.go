@@ -694,7 +694,8 @@ func TestOpen_Watched_ChangesAreSeen(t *testing.T) {
 	scanQueue := testutils.CreateTestScanChannel(t)
 	tokenFile := filepath.Join(t.TempDir(), "token.txt")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("token1"), 0o600))
-	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	device := config.ReadersConnect{Driver: "file", Path: tokenFile}
+	require.NoError(t, reader.Open(device, scanQueue, readers.OpenOpts{}))
 	defer func() { _ = reader.Close() }()
 
 	scan := testutils.AssertScanReceived(t, scanQueue, time.Second)
@@ -730,7 +731,8 @@ func TestOpen_Watched_TruncateThenWriteIsOneRead(t *testing.T) {
 	scanQueue := testutils.CreateTestScanChannel(t)
 	tokenFile := filepath.Join(t.TempDir(), "token.txt")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("same"), 0o600))
-	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	device := config.ReadersConnect{Driver: "file", Path: tokenFile}
+	require.NoError(t, reader.Open(device, scanQueue, readers.OpenOpts{}))
 	defer func() { _ = reader.Close() }()
 	testutils.AssertScanReceived(t, scanQueue, time.Second)
 
@@ -749,7 +751,8 @@ func TestClose_Watched_ReturnsPromptly(t *testing.T) {
 	reader := newWatchedReader()
 	scanQueue := testutils.CreateTestScanChannel(t)
 	tokenFile := filepath.Join(t.TempDir(), "token.txt")
-	require.NoError(t, reader.Open(config.ReadersConnect{Driver: "file", Path: tokenFile}, scanQueue, readers.OpenOpts{}))
+	device := config.ReadersConnect{Driver: "file", Path: tokenFile}
+	require.NoError(t, reader.Open(device, scanQueue, readers.OpenOpts{}))
 	time.Sleep(3 * pollInterval) // let the first read pass, so it waits on the watch
 
 	start := time.Now()

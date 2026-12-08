@@ -1151,7 +1151,7 @@ func TestAutoDetector_DetectReaders_PathlessReaderOpenedOnce(t *testing.T) {
 
 // emptyDetectPlatform returns a platform whose one auto-detect driver never
 // finds anything, and a counter of how often it was asked.
-func emptyDetectPlatform(t *testing.T, cfg *config.Instance) (*mocks.MockPlatform, func() int) {
+func emptyDetectPlatform(t *testing.T, cfg *config.Instance) (pl *mocks.MockPlatform, detectCalls func() int) {
 	t.Helper()
 	reader := mocks.NewMockReader()
 	reader.On("Metadata").Return(readers.DriverMetadata{
@@ -1162,12 +1162,12 @@ func emptyDetectPlatform(t *testing.T, cfg *config.Instance) (*mocks.MockPlatfor
 	reader.On("IDs").Return([]string{"simpleserial"}).Maybe()
 	reader.On("Detect", mock.Anything).Return("")
 	reader.On("Close").Return(nil)
-	pl := mocks.NewMockPlatform()
+	pl = mocks.NewMockPlatform()
 	pl.On("SupportedReaders", cfg).Return([]readers.Reader{reader})
 	return pl, func() int {
 		calls := 0
-		for _, call := range reader.Calls {
-			if call.Method == "Detect" {
+		for i := range reader.Calls {
+			if reader.Calls[i].Method == "Detect" {
 				calls++
 			}
 		}
