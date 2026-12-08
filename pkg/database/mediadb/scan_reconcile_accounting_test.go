@@ -390,7 +390,7 @@ func TestReconcileStepTimings_EveryStatementIsAttributed(t *testing.T) {
 			files: rescan,
 			wantStep: []string{
 				"resolve system", "rename titles", "upsert media", "flag missing media",
-				"delete stale tag links", "count touched titles", "disambiguation",
+				"capture stale tag links", "count touched titles", "disambiguation",
 			},
 		},
 	}

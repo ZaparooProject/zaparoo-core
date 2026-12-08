@@ -1862,6 +1862,19 @@ func (m *MockMediaDBI) HasMediaPropertyForPath(ctx context.Context, systemID, pa
 	return args.Bool(0), nil
 }
 
+func (m *MockMediaDBI) MediaPathsWithProperty(
+	ctx context.Context, systemID, property string,
+) (map[string]struct{}, error) {
+	args := m.Called(ctx, systemID, property)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if paths, ok := args.Get(0).(map[string]struct{}); ok {
+		return paths, nil
+	}
+	return map[string]struct{}{}, nil
+}
+
 func (m *MockMediaDBI) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
 	args := m.Called(ctx, prefix)
 	if err := args.Error(1); err != nil {

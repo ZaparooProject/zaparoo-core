@@ -105,6 +105,32 @@ func TestHasMediaPropertyForPath_MatchesStoredProperty(t *testing.T) {
 	assert.False(t, wrongSystem)
 }
 
+func TestMediaPathsWithProperty_MatchesHasMediaPropertyForPath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+
+	media := insertMediaWithGameIDProperty(t, mediaDB, "PSX", "SLUS-00594")
+
+	paths, err := mediaDB.MediaPathsWithProperty(ctx, "PSX", string(tags.TagPropertyGameID))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]struct{}{media.Path: {}}, paths)
+	for path := range paths {
+		has, hasErr := mediaDB.HasMediaPropertyForPath(ctx, "PSX", path, string(tags.TagPropertyGameID))
+		require.NoError(t, hasErr)
+		assert.True(t, has, "every listed path must answer true one at a time")
+	}
+
+	otherSystem, err := mediaDB.MediaPathsWithProperty(ctx, "PS2", string(tags.TagPropertyGameID))
+	require.NoError(t, err)
+	assert.Empty(t, otherSystem)
+
+	unknownProperty, err := mediaDB.MediaPathsWithProperty(ctx, "PSX", "no-such-property")
+	require.NoError(t, err)
+	assert.Empty(t, unknownProperty)
+}
+
 func insertMediaWithGameIDProperty(t *testing.T, mediaDB *MediaDB, systemID, gameID string) database.Media {
 	t.Helper()
 	ctx := context.Background()
