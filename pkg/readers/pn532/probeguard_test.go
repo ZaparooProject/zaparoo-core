@@ -23,6 +23,7 @@ package pn532
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -272,4 +273,50 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 	start = clock.Now()
 	assert.Empty(t, reader.Detect(nil))
 	assert.Equal(t, []time.Duration{0}, probedAt, "clearing the path makes it probe-able again")
+}
+
+// A driverless CH34x adapter is set up with USB control transfers on every
+// probe, which can move its usbfs node's change time. Its plug identity must
+// stay the same, or each probe looks like a replug and it is probed every
+// 30 s for as long as it is plugged in.
+func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	clock := clockwork.NewFakeClock()
+	origClock := probeClock
+	t.Cleanup(func() { probeClock = origClock })
+	probeClock = clock
+
+	// NodeID would change after every probe; the plug identity does not.
+	nodeTime := 0
+	origNode, origUSBNode := probeNodeID, probeUSBNodeID
+	t.Cleanup(func() { probeNodeID, probeUSBNodeID = origNode, origUSBNode })
+	probeNodeID = func(string) (string, error) { return fmt.Sprint("ctime-", nodeTime), nil }
+	probeUSBNodeID = func(string) (string, error) { return "plug-1", nil }
+
+	origList, origProbe := listUSBSerial, probeUSBSerial
+	t.Cleanup(func() { listUSBSerial, probeUSBSerial = origList, origProbe })
+	listUSBSerial = func() ([]usbserial.PortInfo, error) {
+		return []usbserial.PortInfo{{Path: "usbserial:1-2", VendorID: 0x1A86, ProductID: 0x7523}}, nil
+	}
+	var probedAt []time.Duration
+	start := clock.Now()
+	probeUSBSerial = func(context.Context, string) bool {
+		probedAt = append(probedAt, clock.Since(start))
+		nodeTime++
+		return false
+	}
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	detectAll = func(context.Context, *detection.Options) ([]detection.DeviceInfo, error) {
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	reader := &Reader{}
+	for range 10 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	assert.Equal(t, []time.Duration{0, 30 * time.Second}, probedAt)
 }

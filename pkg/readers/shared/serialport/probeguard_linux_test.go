@@ -295,3 +295,34 @@ func TestPortsInUseOnTheRealProcTree(t *testing.T) {
 	assert.Empty(t, PortsInUse([]string{path}))
 	assert.False(t, GuardProbes([]string{path}).Busy(path))
 }
+
+// Talking to a USB device through usbfs can move its node's change time. A
+// probe's own transfers must not make the adapter look replugged, or the
+// failed-probe count restarts on every probe.
+func TestPlugIDIgnoresChangeTime(t *testing.T) {
+	t.Parallel()
+
+	node := touch(t, filepath.Join(t.TempDir(), "004"))
+	before, err := PlugID(node)
+	require.NoError(t, err)
+	beforeNode, err := NodeID(node)
+	require.NoError(t, err)
+
+	// chmod moves the change time the way a usbfs transfer can.
+	time.Sleep(10 * time.Millisecond)
+	require.NoError(t, os.Chmod(node, 0o640))
+	after, err := PlugID(node)
+	require.NoError(t, err)
+	afterNode, err := NodeID(node)
+	require.NoError(t, err)
+	require.NotEqual(t, beforeNode, afterNode, "the change time did move")
+	assert.Equal(t, before, after, "the plug identity did not")
+
+	other := touch(t, filepath.Join(t.TempDir(), "005"))
+	otherID, err := PlugID(other)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, otherID, "a new node is a new plug")
+
+	_, err = PlugID(filepath.Join(t.TempDir(), "gone"))
+	require.Error(t, err)
+}

@@ -61,3 +61,9 @@ func NodeID(path string) (string, error) {
 	}
 	return strconv.FormatInt(info.ModTime().UnixNano(), 10), nil
 }
+
+// PlugID identifies a USB device node while it stays plugged in. Only Linux
+// has usbfs nodes; elsewhere it is NodeID.
+func PlugID(path string) (string, error) {
+	return NodeID(path)
+}

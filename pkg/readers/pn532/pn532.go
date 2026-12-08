@@ -137,7 +137,7 @@ type failedProbeCount struct {
 func exhaustedProbes() []string {
 	var exhausted []string
 	for path, count := range failedProbeCounts {
-		nodeID, err := probeNodeID(probeStatPath(path))
+		nodeID, err := probeIdentity(path)
 		if err != nil || nodeID != count.nodeID {
 			delete(failedProbeCounts, path)
 			continue
@@ -166,7 +166,7 @@ func failedProbeWait(attempts int) time.Duration {
 func refreshFailedProbes() {
 	now := probeClock.Now()
 	for path, entry := range failedProbePaths {
-		nodeID, err := probeNodeID(probeStatPath(path))
+		nodeID, err := probeIdentity(path)
 		if err != nil || nodeID != entry.nodeID || !now.Before(entry.retryAt) {
 			delete(failedProbePaths, path)
 		}
@@ -197,7 +197,7 @@ func recordFailedProbes(
 		if _, alreadyFailed := failedProbePaths[probe.Path]; alreadyFailed {
 			continue
 		}
-		nodeID, err := probeNodeID(probeStatPath(probe.Path))
+		nodeID, err := probeIdentity(probe.Path)
 		if err != nil {
 			continue
 		}
@@ -221,15 +221,19 @@ func recordFailedProbes(
 	}
 }
 
-// probeStatPath is the file whose identity tracks the device at path. A
-// usbserial port has no device file of its own, so its usbfs node stands in:
-// the node is recreated whenever the adapter is plugged in again.
-func probeStatPath(path string) string {
+// probeIdentity identifies the device at path until it is unplugged. A
+// usbserial port has no device file of its own, so its usbfs node stands in,
+// identified by PlugID: its change time can move while a probe talks to the
+// adapter, which would make every probe look like a new plug.
+func probeIdentity(path string) (string, error) {
 	if usbserial.IsPath(path) {
-		return usbserial.DeviceNode(path)
+		return probeUSBNodeID(usbserial.DeviceNode(path))
 	}
-	return path
+	return probeNodeID(path)
 }
+
+// probeUSBNodeID is serialport.PlugID, indirected for tests.
+var probeUSBNodeID = serialport.PlugID
 
 // ClearFailedProbe removes the failed probe entry for a single path.
 // Called when a reader disconnects so its port is re-probed on next cycle.
