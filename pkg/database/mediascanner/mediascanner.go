@@ -1095,6 +1095,30 @@ func getSharedRootScanResults(
 	// Resolved once per root rather than per entry: one statfs, and the answer
 	// cannot change under the walk.
 	direntSymlinkTypes := direntTypesReportSymlinks(path)
+	noSymlinks, localFilesystem := rootFilesystemTraits(path)
+	if !direntSymlinkTypes {
+		// Where the dirent cannot say, finding links costs an lstat per
+		// entry. That is only worth paying when a link can exist at all and
+		// some system here treats a link differently from its target.
+		needSymlinks := false
+		for _, system := range systems {
+			if matcher.ScanNeedsSymlinks(system.ID) {
+				needSymlinks = true
+				break
+			}
+		}
+		if noSymlinks || !needSymlinks {
+			direntSymlinkTypes = true
+		}
+	}
+	// The marker stat runs once per directory. On a local filesystem it is a
+	// plain stat; elsewhere it keeps the timeout against a hung network mount.
+	statMarker := statWithContext
+	if localFilesystem {
+		statMarker = func(_ context.Context, name string) (os.FileInfo, error) {
+			return os.Stat(name)
+		}
+	}
 
 	log.Debug().Str("system", logSystems).Str("path", path).
 		Bool("direntSymlinkTypes", direntSymlinkTypes).Msg("starting directory walk")
@@ -1259,7 +1283,7 @@ func getSharedRootScanResults(
 			}
 
 			markerPath := filepath.Join(p, ".zaparooignore")
-			if _, statErr := statWithContext(ctx, markerPath); statErr == nil {
+			if _, statErr := statMarker(ctx, markerPath); statErr == nil {
 				log.Info().Str("path", p).Msg("skipping directory with .zaparooignore marker")
 				return filepath.SkipDir
 			}

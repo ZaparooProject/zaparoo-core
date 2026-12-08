@@ -863,3 +863,44 @@ func TestPathIsLauncher_ExplicitOnlyNeverMatches(t *testing.T) {
 	_, guessed := GuessLauncherForPath("/music/Audio/Album.cue")
 	assert.False(t, guessed)
 }
+
+func TestLauncherMatcher_ScanNeedsSymlinks(t *testing.T) {
+	// Cannot use t.Parallel() - modifies shared GlobalLauncherCache
+	rootDir := t.TempDir()
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("Settings").Return(platforms.Settings{})
+	mockPlatform.On("RootDirs", mock.AnythingOfType("*config.Instance")).Return([]string{rootDir})
+	mockPlatform.On("Launchers", mock.AnythingOfType("*config.Instance")).Return([]platforms.Launcher{
+		{ID: "Plain", SystemID: "NES", Folders: []string{"nes"}, Extensions: []string{".nes"}},
+		{
+			ID: "Arcade", SystemID: "Arcade", Folders: []string{"_Arcade"}, Extensions: []string{".mra"},
+			ScanDirectoryExcludes: []string{"_Organized"},
+		},
+		{
+			ID: "Links", SystemID: "SNES", Folders: []string{"snes"}, Extensions: []string{".sfc"},
+			ScanSkipInternalSymlinks: true,
+		},
+		{
+			ID: "Remote", SystemID: "PSX", Folders: []string{"psx"}, SkipFilesystemScan: true,
+			ScanDirectoryExcludes: []string{"x"},
+		},
+	})
+
+	cfg := &config.Instance{}
+	testLauncherCacheMutex.Lock()
+	originalCache := GlobalLauncherCache
+	testCache := &LauncherCache{}
+	testCache.Initialize(mockPlatform, cfg)
+	GlobalLauncherCache = testCache
+	defer func() {
+		GlobalLauncherCache = originalCache
+		testLauncherCacheMutex.Unlock()
+	}()
+
+	matcher := NewLauncherMatcher(cfg, mockPlatform)
+	assert.False(t, matcher.ScanNeedsSymlinks("NES"))
+	assert.True(t, matcher.ScanNeedsSymlinks("Arcade"))
+	assert.True(t, matcher.ScanNeedsSymlinks("SNES"))
+	assert.False(t, matcher.ScanNeedsSymlinks("PSX"), "a launcher that does not walk the filesystem needs no lstat")
+	assert.False(t, matcher.ScanNeedsSymlinks("Genesis"), "a system without launchers")
+}
