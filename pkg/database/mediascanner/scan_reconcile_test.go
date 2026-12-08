@@ -21,6 +21,7 @@ package mediascanner
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -570,4 +571,59 @@ func TestReconcile_CrashLeftoverStagingIsIsolated(t *testing.T) {
 	rows := mediaBySystem(t, mediaDB, "Genesis")
 	require.Len(t, rows, 1)
 	assert.NotContains(t, rows, stalePath)
+}
+
+// TestReconcile_ScopedDisambiguationMatchesSystemRecompute checks that a
+// rescan touching several titles of a system, which recomputes only those
+// titles, leaves every title's disambiguation exactly as recomputing the whole
+// system would.
+func TestReconcile_ScopedDisambiguationMatchesSystemRecompute(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	root := filepath.Join(string(filepath.Separator), "roms", "SNES")
+	var paths []string
+	for i := range 20 {
+		paths = append(paths,
+			filepath.Join(root, fmt.Sprintf("Game %d (USA).sfc", i)),
+			filepath.Join(root, fmt.Sprintf("Game %d (Europe).sfc", i)))
+	}
+	indexMediaPaths(t, mediaDB, "SNES", paths...)
+
+	// Three titles gain a variant and one loses its sibling.
+	rescan := append([]string{}, paths[2:]...)
+	for _, i := range []int{3, 7, 11} {
+		rescan = append(rescan, filepath.Join(root, fmt.Sprintf("Game %d (Japan) (Rev 1).sfc", i)))
+	}
+	stats := indexMediaPaths(t, mediaDB, "SNES", rescan...)
+	require.Greater(t, stats.TouchedTitles, int64(1), "the rescan must touch several titles")
+
+	snapshot := func() map[int64]string {
+		rows, err := mediaDB.UnsafeGetSQLDb().QueryContext(ctx,
+			"SELECT DBID, DisambiguationTypes FROM MediaTitles ORDER BY DBID")
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		out := make(map[int64]string)
+		for rows.Next() {
+			var id int64
+			var types string
+			require.NoError(t, rows.Scan(&id, &types))
+			out[id] = types
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+	scoped := snapshot()
+	require.NoError(t, mediaDB.RecomputeSystemDisambiguation(ctx, []int64{byPathSystemDBID(t, mediaDB, "SNES")}))
+	assert.Equal(t, snapshot(), scoped)
+}
+
+func byPathSystemDBID(t *testing.T, db *mediadb.MediaDB, systemID string) int64 {
+	t.Helper()
+	var dbid int64
+	require.NoError(t, db.UnsafeGetSQLDb().QueryRowContext(context.Background(),
+		"SELECT DBID FROM Systems WHERE SystemID = ?", systemID).Scan(&dbid))
+	return dbid
 }

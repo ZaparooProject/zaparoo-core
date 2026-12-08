@@ -69,11 +69,18 @@ const (
 	// ~1.1-1.6ms/row rate seen at every observed system scale — see
 	// sqlUpsertStagedMedia and #1279.
 	scanUpsertMediaBatchSize = 2000
-	// Title-scoped disambiguation performs poorly on large media databases even
-	// for modest touched sets because SQLite repeatedly plans around a long ID
-	// scope. During scan reconcile, recomputing the current system in one pass is
-	// faster and still bounded; keep single-title updates scoped for tiny changes.
-	scanSystemDisambiguationThreshold = 1
+	// Above this many touched titles the reconcile recomputes the whole system
+	// instead of the touched titles. Measured (BenchmarkRecomputeDisambiguation_
+	// Titles, _TitlesInLargeDB, _System and _SystemInLargeDB): the title-scoped
+	// recompute costs about 11 µs per touched title plus a fixed ~0.5 ms, the
+	// system one about 10 µs per title the system holds, with or without
+	// planner statistics and other systems in the database. A rescan that
+	// touched a handful of titles in a 50,000-title system therefore paid
+	// ~500 ms for the system pass against ~1 ms scoped. Since a system holds at
+	// least as many titles as were touched, the scoped pass is never much
+	// dearer below this bound, and a fresh or heavily changed system still
+	// takes the single system-wide statement.
+	scanSystemDisambiguationThreshold = 1024
 	// #1279: on a 66k-file system this filter (used by "capture stale tag
 	// titles" and "delete stale tag links") and "capture tag additions" cost
 	// 205s combined finding zero rows. EXPLAIN QUERY PLAN at 50k synthetic
@@ -1285,10 +1292,8 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 		} else {
 			// Only the title-scoped path needs the actual IDs; the system-wide
 			// path above recomputes by systemDBID and never touches this slice.
-			// With scanSystemDisambiguationThreshold this small, large scans
-			// almost always take the system-wide branch, so deferring this
-			// load until here avoids allocating every touched title ID for
-			// scans that never use them.
+			// Deferring this load until here avoids allocating every touched
+			// title ID for scans that take the system-wide branch.
 			var touched []int64
 			touched, err = sqlReadScanTouchedTitles(ctx, db)
 			if err == nil {
