@@ -1112,12 +1112,12 @@ func getSharedRootScanResults(
 		}
 	}
 	// The marker stat runs once per directory. On a local filesystem it is a
-	// plain stat; elsewhere it keeps the timeout against a hung network mount.
+	// plain lstat; elsewhere it keeps the timeout against a hung network
+	// mount. A marker that is itself a symlink may point anywhere, including
+	// a stalled mount, so it is followed with the timeout as before.
 	statMarker := statWithContext
 	if localFilesystem {
-		statMarker = func(_ context.Context, name string) (os.FileInfo, error) {
-			return os.Stat(name)
-		}
+		statMarker = statMarkerLocal
 	}
 
 	log.Debug().Str("system", logSystems).Str("path", path).
@@ -1408,6 +1408,17 @@ func getSharedRootScanResults(
 	}
 
 	return out, nil
+}
+
+// statMarkerLocal stats a .zaparooignore marker under a local root: lstat,
+// which cannot hang there, and the cancellable stat only when the marker is
+// a symlink whose target could be anywhere.
+func statMarkerLocal(ctx context.Context, name string) (os.FileInfo, error) {
+	info, err := os.Lstat(name)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return statWithContext(ctx, name)
+	}
+	return info, err //nolint:wrapcheck // The caller only tests for success.
 }
 
 // handleCancellation performs cleanup when media indexing is cancelled
