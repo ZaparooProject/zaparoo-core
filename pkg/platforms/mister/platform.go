@@ -1128,7 +1128,6 @@ func (p *Platform) LaunchMedia(
 	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
 	path = p.NormalizeLaunchPath(path)
-	launchers := helpers.PathToLaunchers(cfg, p, path)
 
 	if launcher == nil {
 		foundLauncher, err := helpers.FindLauncher(cfg, p, path)
@@ -1138,10 +1137,15 @@ func (p *Platform) LaunchMedia(
 		launcher = &foundLauncher
 	}
 
+	// Counting every launcher that matches the path asks all of them, so it
+	// is only done when debug logging would show it.
+	if e := log.Debug(); e.Enabled() {
+		e.Int("available_launchers", len(helpers.PathToLaunchers(cfg, p, path))).
+			Str("path", path).Msg("launchers matching media")
+	}
 	log.Info().
 		Str("launcher", launcher.ID).
 		Str("path", path).
-		Int("available_launchers", len(launchers)).
 		Msg("launching media")
 	err := platforms.DoLaunch(&platforms.LaunchParams{
 		Context:        p.ctx,
