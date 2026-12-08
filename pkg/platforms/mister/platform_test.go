@@ -129,7 +129,7 @@ func TestResourceTopologyManager_RetriesFailedMMCAffinityUpdate(t *testing.T) {
 	require.True(t, <-coreCalls)
 	require.True(t, <-irqCalls)
 	ticks <- time.Now()
-	require.True(t, <-coreCalls)
+	// Core affinity already applied for this lease state is not reapplied.
 	select {
 	case active := <-irqCalls:
 		require.True(t, active, "failed MMC update must be retried on next tick")
@@ -177,7 +177,10 @@ func TestResourceTopologyManager_PersistentMMCAffinityFailureWarnsOnce(t *testin
 	}()
 
 	for attempt := range 3 {
-		require.True(t, <-coreCalls)
+		if attempt == 0 {
+			// Core affinity is applied once; only the MMC update is retried.
+			require.True(t, <-coreCalls)
+		}
 		require.True(t, <-irqCalls)
 		if attempt < 2 {
 			ticks <- time.Now()
@@ -191,6 +194,7 @@ func TestResourceTopologyManager_PersistentMMCAffinityFailureWarnsOnce(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("resource topology manager did not stop after cancellation")
 	}
+	assert.Empty(t, coreCalls, "core affinity was not reapplied on every tick")
 
 	assert.Equal(t, 1, strings.Count(logs.String(), "failed to apply MiSTer MMC IRQ affinity"))
 }
