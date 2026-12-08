@@ -39,7 +39,7 @@ import (
 //nolint:gocritic // single-use parameter in command handler
 func cmdTitle(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	explicitLauncher := env.Cmd.AdvArgs.Get(zapscript.KeyLauncher) != ""
-	result, fellBack, err := resolveTitleQuery(pl, &env)
+	result, fellBack, err := resolveTitleQuery(pl, &env, true)
 	if err != nil {
 		return platforms.CmdResult{}, err
 	}
@@ -64,22 +64,28 @@ func cmdTitle(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult,
 	target := launchTarget{
 		path: result.Result.Path, systemID: result.Result.SystemID, mediaID: result.Result.MediaID,
 	}
-	return cmdResult, launch(target)
+	launchErr := launch(target)
+	// Cached only now, so the write does not compete with the launch for
+	// the storage.
+	result.WriteCache()
+	return cmdResult, launchErr
 }
 
 // ResolveLaunchTitle finds the media a launch.title command, or a launch
 // command whose argument is a title, would start, without starting it.
 // env.Cmd is the command; its first argument is the SystemID/GameName query.
 func ResolveLaunchTitle(pl platforms.Platform, env *platforms.CmdEnv) (*titles.ResolveResult, error) {
-	result, _, err := resolveTitleQuery(pl, env)
+	result, _, err := resolveTitleQuery(pl, env, false)
 	return result, err
 }
 
 // resolveTitleQuery resolves the title query in env.Cmd's first argument.
 // fellBack is true when the match came from one of the system's fallbacks.
 // It sets the system's default launcher on env.Cmd when none is given.
+// forLaunch is set when the result is only launched, which lets a cached
+// answer be read without the media's tags.
 func resolveTitleQuery(
-	pl platforms.Platform, env *platforms.CmdEnv,
+	pl platforms.Platform, env *platforms.CmdEnv, forLaunch bool,
 ) (result *titles.ResolveResult, fellBack bool, err error) {
 	if len(env.Cmd.Args) != 1 {
 		return nil, false, ErrArgCount
@@ -146,9 +152,10 @@ func resolveTitleQuery(
 		Cfg:            env.Cfg,
 		Launchers:      launchersForSystem,
 		MediaType:      system.GetMediaType(),
+		ForLaunch:      forLaunch,
 	})
 	if err != nil && (errors.Is(err, titles.ErrNoMatch) || errors.Is(err, titles.ErrLowConfidence)) {
-		if fallback, ok := resolveTitleInFallbacks(ctx, env, system, gameName, args.Tags); ok {
+		if fallback, ok := resolveTitleInFallbacks(ctx, env, system, gameName, args.Tags, forLaunch); ok {
 			result, err, fellBack = fallback, nil, true
 		}
 	}
@@ -164,7 +171,8 @@ func resolveTitleQuery(
 // working. Only a confident match is taken: another system's weak guess is
 // not the game the card was written for.
 func resolveTitleInFallbacks(
-	ctx context.Context, env *platforms.CmdEnv, system *systemdefs.System, gameName string, tags []zapscript.TagFilter,
+	ctx context.Context, env *platforms.CmdEnv, system *systemdefs.System, gameName string,
+	tags []zapscript.TagFilter, forLaunch bool,
 ) (*titles.ResolveResult, bool) {
 	for _, fallbackID := range system.Fallbacks {
 		fallback, err := systemdefs.GetSystem(fallbackID)
@@ -179,8 +187,14 @@ func resolveTitleInFallbacks(
 			Cfg:            env.Cfg,
 			Launchers:      helpers.GlobalLauncherCache.GetLaunchersBySystem(fallback.ID),
 			MediaType:      fallback.GetMediaType(),
+			ForLaunch:      forLaunch,
 		})
-		if err != nil || result.Confidence < titles.ConfidenceAcceptable {
+		if err != nil {
+			continue
+		}
+		if result.Confidence < titles.ConfidenceAcceptable {
+			// Not used, but cached all the same, as it is when not launching.
+			result.WriteCache()
 			continue
 		}
 		log.Info().Str("system", system.ID).Str("fallback", fallback.ID).Str("title", gameName).

@@ -3509,6 +3509,21 @@ func (m *MockMediaDBI) GetCachedSlugResolution(
 	return database.SlugResolution{}, false
 }
 
+func (m *MockMediaDBI) GetCachedSlugResolutionMedia(
+	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+) (database.SlugResolution, database.SearchResultWithCursor, bool) {
+	args := m.Called(ctx, systemID, slug, tagFilters)
+	resolution, ok := args.Get(0).(database.SlugResolution)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	media, ok := args.Get(1).(database.SearchResultWithCursor)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	return resolution, media, args.Bool(2)
+}
+
 func (m *MockMediaDBI) SetCachedSlugResolution(
 	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter, resolution database.SlugResolution,
 ) error {

@@ -31,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -202,6 +203,13 @@ func TestInitLogging(t *testing.T) {
 		err = InitLogging(platform, []io.Writer{dummyWriter})
 		require.NoError(t, err)
 	})
+}
+
+// Log timestamps carry sub-second precision, so the time between a scan and
+// its launch can be read from the log.
+func TestLogTimestampsHaveSubSecondPrecision(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, time.RFC3339Nano, zerolog.TimeFieldFormat)
 }
 
 // testWriter is a no-op io.Writer for testing

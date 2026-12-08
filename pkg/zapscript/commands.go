@@ -448,43 +448,107 @@ func findPathCaseInsensitive(fs afero.Fs, path string) (string, error) {
 			rest := append([]string{current}, parts[i:]...)
 			return filepath.Join(rest...), fmt.Errorf("%w: %s", os.ErrNotExist, path)
 		}
-		entries, err := afero.ReadDir(fs, current)
+
+		// An entry spelled as asked is found with one lstat rather than by
+		// reading the whole directory, which for a games folder means
+		// thousands of entries. Lstat, as a directory listing reports, so a
+		// link is never walked through.
+		if part != "." && part != ".." {
+			exact := filepath.Join(current, part)
+			if info, err := lstatPath(fs, exact); err == nil {
+				current = exact
+				currentIsDir = info.IsDir()
+				continue
+			}
+		}
+
+		// Where names are looked up without regard to case, the lstat
+		// above has already answered for every spelling.
+		if dirFoldsCase(fs, current) {
+			return "", os.ErrNotExist
+		}
+
+		names, err := readDirNames(fs, current)
 		if err != nil {
 			return "", fmt.Errorf("failed to read directory %s: %w", current, err)
 		}
 
-		exactMatched := false
-		var foldMatches []os.FileInfo
-		for _, entry := range entries {
-			if entry.Name() == part {
-				current = filepath.Join(current, entry.Name())
-				currentIsDir = entry.IsDir()
-				exactMatched = true
+		var foldMatches []string
+		for _, name := range names {
+			if name == part {
+				foldMatches = []string{name}
 				break
 			}
-			if strings.EqualFold(entry.Name(), part) {
-				foldMatches = append(foldMatches, entry)
+			if strings.EqualFold(name, part) {
+				foldMatches = append(foldMatches, name)
 			}
-		}
-		if exactMatched {
-			continue
 		}
 		if len(foldMatches) == 0 {
 			return "", os.ErrNotExist
 		}
 		if len(foldMatches) > 1 {
-			names := make([]string, 0, len(foldMatches))
-			for _, m := range foldMatches {
-				names = append(names, m.Name())
-			}
+			slices.Sort(foldMatches)
 			return "", fmt.Errorf("%w: component %q in %s matches %s", errAmbiguousPath, part, current,
-				strings.Join(names, ", "))
+				strings.Join(foldMatches, ", "))
 		}
-		current = filepath.Join(current, foldMatches[0].Name())
-		currentIsDir = foldMatches[0].IsDir()
+		next := filepath.Join(current, foldMatches[0])
+		info, err := lstatPath(fs, next)
+		if err != nil {
+			// The entry went away after the directory was read.
+			return "", os.ErrNotExist
+		}
+		current = next
+		currentIsDir = info.IsDir()
 	}
 
 	return current, nil
+}
+
+// lstatPath stats path without following a final symlink when the
+// filesystem can tell the difference, as a directory listing does.
+func lstatPath(fs afero.Fs, path string) (os.FileInfo, error) {
+	if lstater, ok := fs.(afero.Lstater); ok {
+		info, _, err := lstater.LstatIfPossible(path)
+		if err != nil {
+			return nil, fmt.Errorf("lstat %s: %w", path, err)
+		}
+		return info, nil
+	}
+	info, err := fs.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return info, nil
+}
+
+// dirNamesReader is a filesystem that answers directory listings itself,
+// such as one that remembers them for the length of a launch.
+type dirNamesReader interface {
+	readDirNames(dir string) ([]string, error)
+}
+
+// readDirNames lists the entry names in dir, unsorted, without reading each
+// entry's metadata.
+func readDirNames(fs afero.Fs, dir string) ([]string, error) {
+	if r, ok := fs.(dirNamesReader); ok {
+		return r.readDirNames(dir)
+	}
+	return listDirNames(fs, dir)
+}
+
+func listDirNames(fs afero.Fs, dir string) ([]string, error) {
+	f, err := fs.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open directory: %w", err)
+	}
+	names, err := f.Readdirnames(-1)
+	if closeErr := f.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read directory names: %w", err)
+	}
+	return names, nil
 }
 
 func normalizeVirtualLookupPath(path string) string {
@@ -982,6 +1046,7 @@ func executeCommand(
 		UI:                 opts.UI,
 		Playlist:           plsc,
 		Source:             token.Source,
+		ScanTime:           token.ScanTime,
 		PathRoot:           token.PathRoot,
 		// A ZapLink resolves one card command into a whole script, so the
 		// count on the card understates what this token runs. Commands that

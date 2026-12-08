@@ -53,8 +53,19 @@ type RBFCache struct {
 	lastDirMtimes map[string]int64
 	lastRootRBFs  []string
 	mu            syncutil.RWMutex
-	initialized   bool
-	needsRescan   bool
+	// generation counts rebuilds of the core index, so a launcher list built
+	// from it can tell when it is out of date.
+	generation  uint64
+	initialized bool
+	needsRescan bool
+}
+
+// Generation identifies the current core index. It changes whenever the
+// index is rebuilt from the card or from the persisted cache.
+func (c *RBFCache) Generation() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.generation
 }
 
 // GlobalRBFCache is the singleton instance for the MiSTer platform.
@@ -329,6 +340,7 @@ func preferRBFBuild(a, b RBFInfo) bool {
 // unstable-nightly fallbacks, and among builds sharing a short name the newest
 // dated release is listed first. No filesystem access; safe to call in tests.
 func (c *RBFCache) BuildFromRBFs(rbfFiles []RBFInfo) {
+	c.generation++
 	c.bySystemID = make(map[string]RBFInfo)
 	c.byShortName = make(map[string][]RBFInfo)
 	unstableByBase := make(map[string][]RBFInfo)
