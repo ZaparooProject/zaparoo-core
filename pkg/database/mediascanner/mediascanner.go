@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -968,25 +969,81 @@ func getScanResultsReporting(
 	pauser *syncutil.Pauser,
 	onWalk func(walkUpdate),
 ) ([]platforms.ScanResult, error) {
-	system, err := systemdefs.GetSystem(systemID)
+	results, err := getSharedRootScanResults(ctx, cfg, platform, []string{systemID}, path, pauser, onWalk)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get system %s: %w", systemID, err)
+		return nil, err
 	}
+	return results[systemID], nil
+}
+
+// maxSharedRootSystems is how many systems one walk can serve; each takes a
+// bit of the per-directory mask.
+const maxSharedRootSystems = 64
+
+// getSharedRootScanResults walks path once on behalf of every system in
+// systemIDs, returning each system's results as getScanResultsReporting would
+// have for it alone. Systems that share a folder used to walk it once each.
+//
+// Everything a walk decides per system (launcher-excluded directories, symlink
+// aliases, broken aliases, link targets, which files match) is decided per
+// system here too: a directory one system excludes is still walked for the
+// others, and the per-directory mask records which systems are still
+// collecting beneath it. Decisions that do not depend on the system (hidden
+// and metadata directories, .zaparooignore markers, AppleDouble files, the
+// pauser, cancellation) are made once.
+func getSharedRootScanResults(
+	ctx context.Context,
+	cfg *config.Instance,
+	platform platforms.Platform,
+	systemIDs []string,
+	path string,
+	pauser *syncutil.Pauser,
+	onWalk func(walkUpdate),
+) (map[string][]platforms.ScanResult, error) {
+	if len(systemIDs) == 0 {
+		return map[string][]platforms.ScanResult{}, nil
+	}
+	if len(systemIDs) > maxSharedRootSystems {
+		merged := make(map[string][]platforms.ScanResult, len(systemIDs))
+		for start := 0; start < len(systemIDs); start += maxSharedRootSystems {
+			chunk := systemIDs[start:min(start+maxSharedRootSystems, len(systemIDs))]
+			part, err := getSharedRootScanResults(ctx, cfg, platform, chunk, path, pauser, onWalk)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(merged, part)
+		}
+		return merged, nil
+	}
+
+	systems := make([]*systemdefs.System, len(systemIDs))
+	for i, systemID := range systemIDs {
+		system, err := systemdefs.GetSystem(systemID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get system %s: %w", systemID, err)
+		}
+		systems[i] = system
+	}
+	logSystems := strings.Join(systemIDs, ",")
 
 	if platforms.IsSourcePath(path) {
 		reader, ok := platform.(platforms.SourceRootReader)
 		if !ok {
 			return nil, fmt.Errorf("platform cannot read source root path %s", path)
 		}
-		files, sourceErr := getSourceFiles(ctx, cfg, platform, reader, system.ID, path, pauser)
-		if sourceErr != nil {
-			return nil, sourceErr
+		out := make(map[string][]platforms.ScanResult, len(systems))
+		for _, system := range systems {
+			files, sourceErr := getSourceFiles(ctx, cfg, platform, reader, system.ID, path, pauser)
+			if sourceErr != nil {
+				return nil, sourceErr
+			}
+			results := make([]platforms.ScanResult, 0, len(files))
+			for _, f := range files {
+				results = append(results, platforms.ScanResult{Path: f})
+			}
+			out[system.ID] = results
 		}
-		results := make([]platforms.ScanResult, 0, len(files))
-		for _, f := range files {
-			results = append(results, platforms.ScanResult{Path: f})
-		}
-		return results, nil
+		return out, nil
 	}
 
 	var entriesScanned atomic.Int64
@@ -995,10 +1052,38 @@ func getScanResultsReporting(
 	var symlinkAliasesSkipped atomic.Int64
 	var brokenAliasesSkipped atomic.Int64
 	walkStartTime := time.Now()
-	progress := newWalkProgress(systemID, path, walkStartTime, onWalk)
+	progress := newWalkProgress(logSystems, path, walkStartTime, onWalk)
 
 	var mu syncutil.Mutex
-	var results []platforms.ScanResult
+	results := make([][]platforms.ScanResult, len(systems))
+	allSystems := uint64(1)<<len(systems) - 1
+	// dirMasks holds, for each directory the walk entered, the systems still
+	// collecting beneath it. A single-system walk never narrows the mask, so
+	// it keeps none.
+	var dirMasks map[string]uint64
+	if len(systems) > 1 {
+		dirMasks = make(map[string]uint64)
+	}
+	maskFor := func(p string) uint64 {
+		if dirMasks == nil || p == path {
+			return allSystems
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		mask, ok := dirMasks[filepath.Dir(p)]
+		if !ok {
+			return allSystems
+		}
+		return mask
+	}
+	setMask := func(p string, mask uint64) {
+		if dirMasks == nil {
+			return
+		}
+		mu.Lock()
+		dirMasks[p] = mask
+		mu.Unlock()
+	}
 
 	conf := &fastwalk.Config{
 		Follow:     true,
@@ -1011,9 +1096,9 @@ func getScanResultsReporting(
 	// cannot change under the walk.
 	direntSymlinkTypes := direntTypesReportSymlinks(path)
 
-	log.Debug().Str("system", systemID).Str("path", path).
+	log.Debug().Str("system", logSystems).Str("path", path).
 		Bool("direntSymlinkTypes", direntSymlinkTypes).Msg("starting directory walk")
-	err = fastwalk.Walk(conf, path, func(p string, d fs.DirEntry, err error) error {
+	err := fastwalk.Walk(conf, path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// fastwalk reports a directory read failure by re-invoking this
 			// callback with the error an entry callback returned (see
@@ -1044,77 +1129,111 @@ func getScanResultsReporting(
 		if isSymlink {
 			symlinksEncountered.Add(1)
 		}
-		if (d.IsDir() || isSymlink) && matcher.ShouldSkipScanDirectory(system.ID, p) {
-			shouldSkip := d.IsDir()
-			if isSymlink {
-				var skipErr error
-				shouldSkip, skipErr = shouldSkipExcludedSymlink(ctx, p, statWithContext)
-				if skipErr != nil {
-					return skipErr
+		mask := maskFor(p)
+		if d.IsDir() || isSymlink {
+			// The target's type is the same for every system, so it is
+			// stat'ed at most once.
+			var excludedLinkChecked, excludedLinkIsDir bool
+			for i, system := range systems {
+				if mask&(1<<i) == 0 || !matcher.ShouldSkipScanDirectory(system.ID, p) {
+					continue
+				}
+				shouldSkip := d.IsDir()
+				if isSymlink {
+					if !excludedLinkChecked {
+						var skipErr error
+						excludedLinkIsDir, skipErr = shouldSkipExcludedSymlink(ctx, p, statWithContext)
+						if skipErr != nil {
+							return skipErr
+						}
+						excludedLinkChecked = true
+					}
+					shouldSkip = excludedLinkIsDir
+				}
+				if shouldSkip {
+					mask &^= 1 << i
+					directoriesExcluded.Add(1)
+					log.Info().
+						Str("system", system.ID).
+						Str("path", p).
+						Msg("skipping launcher-excluded scan directory")
 				}
 			}
-			if shouldSkip {
-				directoriesExcluded.Add(1)
-				log.Info().
-					Str("system", systemID).
-					Str("path", p).
-					Msg("skipping launcher-excluded scan directory")
+			if mask == 0 {
 				return skipEntry(d)
 			}
 		}
 
-		var linkTarget string
+		var linkTargets []string
 		if isSymlink {
-			skip, skipErr := shouldSkipSymlinkAlias(ctx, func() (bool, error) {
-				return matcher.ShouldSkipScanSymlink(system.ID, p, func() (string, error) {
-					return readlinkWithContext(ctx, p)
-				})
-			})
-			if skipErr != nil {
-				return skipErr
-			}
-			if skip {
-				symlinkAliasesSkipped.Add(1)
-				log.Debug().
-					Str("system", systemID).
-					Str("path", p).
-					Msg("skipping symlink alias of scanned media")
-				return skipEntry(d)
-			}
-
-			broken, brokenErr := shouldSkipBrokenAlias(ctx, func() (bool, error) {
-				return matcher.ShouldSkipBrokenScanSymlink(system.ID, p, func() (bool, error) {
-					return symlinkTargetExists(ctx, p)
-				})
-			})
-			if brokenErr != nil {
-				return brokenErr
-			}
-			if broken {
-				brokenAliasesSkipped.Add(1)
-				log.Debug().
-					Str("system", systemID).
-					Str("path", p).
-					Msg("skipping symlink whose target no longer exists")
-				return skipEntry(d)
-			}
-
-			if !d.IsDir() {
-				var linkErr error
-				linkTarget, linkErr = scanLinkTarget(ctx, p, func() (string, bool, error) {
-					return matcher.ScanDuplicateLinkTarget(system.ID, p, func() (string, error) {
+			for i, system := range systems {
+				if mask&(1<<i) == 0 {
+					continue
+				}
+				skip, skipErr := shouldSkipSymlinkAlias(ctx, func() (bool, error) {
+					return matcher.ShouldSkipScanSymlink(system.ID, p, func() (string, error) {
 						return readlinkWithContext(ctx, p)
 					})
 				})
-				if linkErr != nil {
-					return linkErr
+				if skipErr != nil {
+					return skipErr
+				}
+				if skip {
+					mask &^= 1 << i
+					symlinkAliasesSkipped.Add(1)
+					log.Debug().
+						Str("system", system.ID).
+						Str("path", p).
+						Msg("skipping symlink alias of scanned media")
+					continue
+				}
+
+				broken, brokenErr := shouldSkipBrokenAlias(ctx, func() (bool, error) {
+					return matcher.ShouldSkipBrokenScanSymlink(system.ID, p, func() (bool, error) {
+						return symlinkTargetExists(ctx, p)
+					})
+				})
+				if brokenErr != nil {
+					return brokenErr
+				}
+				if broken {
+					mask &^= 1 << i
+					brokenAliasesSkipped.Add(1)
+					log.Debug().
+						Str("system", system.ID).
+						Str("path", p).
+						Msg("skipping symlink whose target no longer exists")
+					continue
+				}
+
+				if !d.IsDir() {
+					linkTarget, linkErr := scanLinkTarget(ctx, p, func() (string, bool, error) {
+						return matcher.ScanDuplicateLinkTarget(system.ID, p, func() (string, error) {
+							return readlinkWithContext(ctx, p)
+						})
+					})
+					if linkErr != nil {
+						return linkErr
+					}
+					if linkTarget != "" {
+						if linkTargets == nil {
+							linkTargets = make([]string, len(systems))
+						}
+						linkTargets[i] = linkTarget
+					}
 				}
 			}
+			if mask == 0 {
+				return skipEntry(d)
+			}
+			// A followed link to a directory is walked under the link's own
+			// path, so its children look their mask up here.
+			setMask(p, mask)
 		}
 
 		if n%5000 == 0 {
 			log.Debug().
-				Str("system", systemID).
+				Str("system", logSystems).
 				Str("path", p).
 				Int64("entriesScanned", n).
 				Dur("elapsed", time.Since(walkStartTime)).
@@ -1144,6 +1263,7 @@ func getScanResultsReporting(
 				log.Info().Str("path", p).Msg("skipping directory with .zaparooignore marker")
 				return filepath.SkipDir
 			}
+			setMask(p, mask)
 			return nil
 		}
 
@@ -1180,17 +1300,28 @@ func getScanResultsReporting(
 			mu.Lock()
 			for i := range zipFiles {
 				abs := filepath.Join(p, zipFiles[i])
-				if matcher.MatchSystemArchiveEntryForScan(system.ID, abs) {
-					results = append(results, platforms.ScanResult{
-						Path:            abs,
-						UnicodeFileName: unicodeNames[zipFiles[i]],
-					})
+				for s, system := range systems {
+					if mask&(1<<s) != 0 && matcher.MatchSystemArchiveEntryForScan(system.ID, abs) {
+						results[s] = append(results[s], platforms.ScanResult{
+							Path:            abs,
+							UnicodeFileName: unicodeNames[zipFiles[i]],
+						})
+					}
 				}
 			}
 			mu.Unlock()
-		} else if matcher.MatchSystemFileForScan(system.ID, p) {
+			return nil
+		}
+		for s, system := range systems {
+			if mask&(1<<s) == 0 || !matcher.MatchSystemFileForScan(system.ID, p) {
+				continue
+			}
+			result := platforms.ScanResult{Path: p}
+			if linkTargets != nil {
+				result.LinkTarget = linkTargets[s]
+			}
 			mu.Lock()
-			results = append(results, platforms.ScanResult{Path: p, LinkTarget: linkTarget})
+			results[s] = append(results[s], result)
 			mu.Unlock()
 		}
 
@@ -1212,24 +1343,29 @@ func getScanResultsReporting(
 		onWalk(walkUpdate{dir: path, entries: scanned})
 	}
 
-	log.Debug().
-		Str("system", systemID).
-		Str("path", path).
-		Int64("entriesScanned", scanned).
-		Int64("symlinksEncountered", symlinksEncountered.Load()).
-		Int64("directoriesExcluded", directoriesExcluded.Load()).
-		Int64("symlinkAliasesSkipped", symlinkAliasesSkipped.Load()).
-		Int64("brokenAliasesSkipped", brokenAliasesSkipped.Load()).
-		Int("filesFound", len(results)).
-		Dur("elapsed", walkElapsed).
-		Msg("completed directory walk")
-
-	if scanned > 0 && len(results) == 0 {
-		log.Info().
-			Str("system", systemID).
+	out := make(map[string][]platforms.ScanResult, len(systems))
+	for i, system := range systems {
+		out[system.ID] = results[i]
+		log.Debug().
+			Str("system", system.ID).
 			Str("path", path).
 			Int64("entriesScanned", scanned).
-			Msg("directory walk found entries but no files matched any launcher")
+			Int64("symlinksEncountered", symlinksEncountered.Load()).
+			Int64("directoriesExcluded", directoriesExcluded.Load()).
+			Int64("symlinkAliasesSkipped", symlinkAliasesSkipped.Load()).
+			Int64("brokenAliasesSkipped", brokenAliasesSkipped.Load()).
+			Int("filesFound", len(results[i])).
+			Int("systemsSharingWalk", len(systems)).
+			Dur("elapsed", walkElapsed).
+			Msg("completed directory walk")
+
+		if scanned > 0 && len(results[i]) == 0 {
+			log.Info().
+				Str("system", system.ID).
+				Str("path", path).
+				Int64("entriesScanned", scanned).
+				Msg("directory walk found entries but no files matched any launcher")
+		}
 	}
 
 	// Warn when the walk rate is slow rather than when absolute elapsed
@@ -1238,7 +1374,7 @@ func getScanResultsReporting(
 		rate := float64(scanned) / walkElapsed.Seconds()
 		if rate < minWalkEntriesPerSec {
 			log.Warn().
-				Str("system", systemID).
+				Str("system", logSystems).
 				Str("path", path).
 				Int64("entriesScanned", scanned).
 				Dur("elapsed", walkElapsed).
@@ -1247,7 +1383,7 @@ func getScanResultsReporting(
 		}
 	}
 
-	return results, nil
+	return out, nil
 }
 
 // handleCancellation performs cleanup when media indexing is cancelled
@@ -1828,7 +1964,47 @@ func NewNamesIndexWithSources(
 	// batchChanged is the same question for the systems waiting on the next
 	// commit: a batch that changed nothing leaves nothing to refresh.
 	batchChanged := false
+	// Folders listed by more than one system are walked once, by the first
+	// of them to run, on behalf of every system still to come that lists it.
+	// Their results wait here until each of those systems reaches its walk.
+	// A failed or cancelled shared walk stores nothing, so the others walk
+	// for themselves as before.
+	pathSystems := make(map[string][]string)
 	for _, sys := range sortedSystems {
+		for _, systemPath := range systemPaths[sys.ID] {
+			pathSystems[systemPath] = append(pathSystems[systemPath], sys.ID)
+		}
+	}
+	visitedSystems := make(map[string]bool, len(sortedSystems))
+	sharedWalks := make(map[string]map[string][]platforms.ScanResult)
+	walkSystemPath := func(systemID, systemPath string, onWalk func(walkUpdate)) ([]platforms.ScanResult, error) {
+		if waiting, ok := sharedWalks[systemPath][systemID]; ok {
+			delete(sharedWalks[systemPath], systemID)
+			if len(sharedWalks[systemPath]) == 0 {
+				delete(sharedWalks, systemPath)
+			}
+			return waiting, nil
+		}
+		walkFor := []string{systemID}
+		for _, other := range pathSystems[systemPath] {
+			if other != systemID && !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other] {
+				walkFor = append(walkFor, other)
+			}
+		}
+		byID, walkErr := getSharedRootScanResults(ctx, cfg, platform, walkFor, systemPath, pauser, onWalk)
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		for _, other := range walkFor[1:] {
+			if sharedWalks[systemPath] == nil {
+				sharedWalks[systemPath] = make(map[string][]platforms.ScanResult)
+			}
+			sharedWalks[systemPath][other] = byID[other]
+		}
+		return byID[systemID], nil
+	}
+	for _, sys := range sortedSystems {
+		visitedSystems[sys.ID] = true
 		// Starts the iteration, not the collect phase: the pauser wait, status
 		// update, slug cache drop and scan-stage clear below all cost real time
 		// and used to fall outside the measured window entirely, so a system
@@ -1956,7 +2132,7 @@ func NewNamesIndexWithSources(
 			status.WalkStalled = false
 		}
 		for _, systemPath := range systemPaths[systemID] {
-			pathFiles, pathErr := getScanResultsReporting(ctx, cfg, platform, systemID, systemPath, pauser, onWalk)
+			pathFiles, pathErr := walkSystemPath(systemID, systemPath, onWalk)
 			walkMu.Lock()
 			walkBase = status.WalkEntries
 			walkMu.Unlock()
