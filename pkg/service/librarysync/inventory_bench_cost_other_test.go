@@ -23,14 +23,10 @@ package librarysync_test
 
 import (
 	"testing"
-	"time"
 )
 
 // benchCost is only measured on Linux.
-type benchCost struct {
-	cpu     time.Duration
-	written int64
-}
+type benchCost struct{}
 
 func readBenchCost(testing.TB) benchCost { return benchCost{} }
 
