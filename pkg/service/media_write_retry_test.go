@@ -34,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	testmocks "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -321,28 +322,26 @@ func TestRetryDurableMediaWriteOperationsResumesBrowseCacheHealAfterConflict(t *
 	mockDB.AssertExpectations(t)
 }
 
-// The recovery watcher polls every few seconds, but reads the stored scrape
-// job only when one can have been queued: on its first pass, after it has
-// seen a write operation running, after a media indexing notification, and
-// otherwise once per discovery interval. An idle device ran that query on
-// every poll.
-func TestWatchMediaDBRecoveryReadsStoredJobOnlyWhenOneCanBeQueued(t *testing.T) {
+// recoveryWatcher runs watchMediaDBRecovery over mockDB with a 5 ms poll and
+// a discovery interval longer than any test.
+type recoveryWatcher struct {
+	ticks  chan struct{}
+	source chan models.Notification
+}
+
+func startRecoveryWatcher(t *testing.T, mockDB *helpers.MockMediaDBI) *recoveryWatcher {
+	t.Helper()
 	pendingMediaWriteRetries.Store(0)
 	t.Cleanup(func() { pendingMediaWriteRetries.Store(0) })
 
-	mockDB := helpers.NewMockMediaDBI()
-	ticks := make(chan struct{}, 100)
+	w := &recoveryWatcher{ticks: make(chan struct{}, 100), source: make(chan models.Notification, 10)}
 	mockDB.On("IsMarkedCorrupt").Return(false).Run(func(mock.Arguments) {
 		select {
-		case ticks <- struct{}{}:
+		case w.ticks <- struct{}{}:
 		default:
 		}
 	})
 	mockDB.On("GetIndexingStatus").Return(mediadb.IndexingStatusCompleted, nil)
-	var reads atomic.Int32
-	mockDB.On("GetScrapingOperation").Return(database.ScrapingOperation{}, false, nil).Run(func(mock.Arguments) {
-		reads.Add(1)
-	})
 
 	pl := testmocks.NewMockPlatform()
 	st, _ := state.NewState(pl, "test-boot-uuid")
@@ -350,45 +349,108 @@ func TestWatchMediaDBRecoveryReadsStoredJobOnlyWhenOneCanBeQueued(t *testing.T) 
 	db := &database.Database{MediaDB: mockDB}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	source := make(chan models.Notification, 10)
-	b := broker.NewBroker(ctx, source)
+	b := broker.NewBroker(ctx, w.source)
 	b.Start()
-	t.Cleanup(b.Stop)
-
 	done := make(chan struct{})
 	go func() {
 		watchMediaDBRecovery(ctx, b, pl, nil, db, st, nil, nil, 5*time.Millisecond, time.Hour)
 		close(done)
 	}()
-	waitTicks := func(n int) {
-		t.Helper()
-		for range n {
-			select {
-			case <-ticks:
-			case <-time.After(2 * time.Second):
-				t.Fatal("watcher stopped polling")
-			}
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		b.Stop()
+	})
+	return w
+}
+
+// passes waits until n whole poll passes have run after the call. Signals
+// already buffered come from passes that may have started earlier, so they
+// are dropped first; a pass signals before its retry runs, so the n-th fresh
+// signal is only taken as proof of the n-1 passes before it.
+func (w *recoveryWatcher) passes(t *testing.T, n int) {
+	t.Helper()
+	for {
+		select {
+		case <-w.ticks:
+			continue
+		default:
+		}
+		break
+	}
+	for range n + 1 {
+		select {
+		case <-w.ticks:
+		case <-time.After(2 * time.Second):
+			t.Fatal("watcher stopped polling")
 		}
 	}
+}
 
-	waitTicks(10)
+// The recovery watcher polls every few seconds, but reads the stored scrape
+// job only when one can have been queued: on its first pass, after it has
+// seen a write operation running, after a media indexing notification, and
+// otherwise once per discovery interval. An idle device ran that query on
+// every poll.
+func TestWatchMediaDBRecoveryReadsStoredJobOnlyWhenOneCanBeQueued(t *testing.T) {
+	mockDB := helpers.NewMockMediaDBI()
+	var reads atomic.Int32
+	mockDB.On("GetScrapingOperation").Return(database.ScrapingOperation{}, false, nil).Run(func(mock.Arguments) {
+		reads.Add(1)
+	})
+	w := startRecoveryWatcher(t, mockDB)
+
+	w.passes(t, 10)
 	require.Equal(t, int32(1), reads.Load(), "read once on the first pass, then not while idle")
 
 	lease, err := mockDB.AcquireMediaWrite(database.MediaWriteOperationIndexing)
 	require.NoError(t, err)
-	waitTicks(3)
+	// At least one whole pass has seen the lease held.
+	w.passes(t, 2)
 	require.Equal(t, int32(1), reads.Load(), "not read while a write operation holds the database")
 	lease.Release()
-	waitTicks(3)
-	require.Equal(t, int32(2), reads.Load(), "read once after the write operation that could queue a job")
+	require.Eventually(t, func() bool { return reads.Load() == 2 }, 2*time.Second, time.Millisecond,
+		"read once after the write operation that could queue a job")
+	w.passes(t, 5)
+	require.Equal(t, int32(2), reads.Load())
 
-	source <- models.Notification{Method: models.NotificationMediaIndexing}
+	w.source <- models.Notification{Method: models.NotificationMediaIndexing}
 	require.Eventually(t, func() bool { return reads.Load() == 3 }, 2*time.Second, time.Millisecond,
 		"read after a media indexing notification")
-	waitTicks(5)
+	w.passes(t, 5)
 	require.Equal(t, int32(3), reads.Load())
+}
 
-	cancel()
-	<-done
+// A failed read of the stored job is not a finished discovery: the next
+// poll reads again rather than waiting for the discovery interval.
+func TestWatchMediaDBRecoveryRetriesAFailedDiscoveryRead(t *testing.T) {
+	mockDB := helpers.NewMockMediaDBI()
+	var reads atomic.Int32
+	mockDB.On("GetScrapingOperation").Return(database.ScrapingOperation{}, false, errors.New("database is locked")).
+		Run(func(mock.Arguments) { reads.Add(1) }).Once()
+	mockDB.On("GetScrapingOperation").Return(database.ScrapingOperation{}, false, nil).
+		Run(func(mock.Arguments) { reads.Add(1) })
+	w := startRecoveryWatcher(t, mockDB)
+
+	require.Eventually(t, func() bool { return reads.Load() == 2 }, 2*time.Second, time.Millisecond,
+		"the failed read is retried on the next poll")
+	w.passes(t, 5)
+	require.Equal(t, int32(2), reads.Load(), "and then not again once a read succeeded")
+}
+
+// A queued job that was found but did not start, as when resuming it could
+// not read its state, is looked for again on the next poll.
+func TestWatchMediaDBRecoveryRetriesAQueuedJobThatDidNotStart(t *testing.T) {
+	mockDB := helpers.NewMockMediaDBI()
+	queued := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "libretro-thumbs",
+	}
+	var reads atomic.Int32
+	mockDB.On("GetScrapingOperation").Return(queued, true, nil).Run(func(mock.Arguments) { reads.Add(1) })
+	// Resuming fails to read the scrape status, so nothing starts.
+	mockDB.On("GetScrapingStatus").Return("", errors.New("database is locked"))
+	w := startRecoveryWatcher(t, mockDB)
+
+	w.passes(t, 4)
+	assert.GreaterOrEqual(t, reads.Load(), int32(3), "the job is looked for on every poll until it starts")
 }
