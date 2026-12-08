@@ -556,6 +556,14 @@ func (m *MockUserDBI) AddMediaHistory(entry *database.MediaHistoryEntry) (int64,
 	return dbid, nil
 }
 
+func (m *MockUserDBI) ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error) {
+	args := m.Called(dbid, id, playTime)
+	if err := args.Error(1); err != nil {
+		return false, fmt.Errorf("mock UserDBI apply media history heartbeat failed: %w", err)
+	}
+	return args.Bool(0), nil
+}
+
 func (m *MockUserDBI) UpdateMediaHistoryTime(dbid int64, playTime int) error {
 	args := m.Called(dbid, playTime)
 	if err := args.Error(0); err != nil {

@@ -20,6 +20,7 @@
 package userdb
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -524,6 +525,47 @@ func TestResetMediaHistorySyncAfter_Integration(t *testing.T) {
 	batch, err = userDB.GetMediaHistorySyncBatch(time.Time{}, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, batch, 2, "nil server watermark must requeue every local row")
+}
+
+func TestResetMediaHistorySyncAfter_SkipsUnsyncedRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	userDB, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	base := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	dbidA := addSyncTestEntry(t, userDB, "11111111-1111-4111-8111-111111111111", "Game A", base)
+	addSyncTestEntry(t, userDB, "22222222-2222-4222-8222-222222222222", "Game B", base.Add(time.Hour))
+	require.NoError(t, userDB.MarkMediaHistorySynced(
+		[]database.MediaHistorySyncRef{{DBID: dbidA, UpdatedAt: base}}, time.Now().Truncate(time.Second),
+	))
+
+	// Count every row the reset rewrites. Game B is already unsynced, so
+	// only Game A may be touched.
+	sqlDB := userDB.sql.Load()
+	_, err := sqlDB.ExecContext(context.Background(), `
+		CREATE TABLE ResetRewrites (DBID INTEGER);
+		CREATE TRIGGER count_reset_rewrites AFTER UPDATE OF SyncedAt ON MediaHistory
+		BEGIN INSERT INTO ResetRewrites (DBID) VALUES (NEW.DBID); END;
+	`)
+	require.NoError(t, err)
+
+	watermark := base.Add(-time.Hour)
+	require.NoError(t, userDB.ResetMediaHistorySyncAfter(&watermark))
+	require.NoError(t, userDB.ResetMediaHistorySyncAfter(nil))
+
+	var rewritten []int64
+	rows, err := sqlDB.QueryContext(context.Background(), `SELECT DBID FROM ResetRewrites ORDER BY rowid`)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	for rows.Next() {
+		var dbid int64
+		require.NoError(t, rows.Scan(&dbid))
+		rewritten = append(rewritten, dbid)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []int64{dbidA}, rewritten)
 }
 
 func TestMarkMediaHistorySynced_Integration(t *testing.T) {

@@ -58,6 +58,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/discovery"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlistmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
@@ -727,7 +728,8 @@ func startServiceWithOptions(
 			fmt.Errorf("recovering interrupted backup restore: %w", recoveryErr),
 		)
 	}
-	closeHangingMediaHistoryOnStartup(db)
+	playHeartbeatPath := filepath.Join(helpers.DataDir(pl), playheartbeat.FileName)
+	closeHangingMediaHistoryOnStartup(db, afero.NewOsFs(), playHeartbeatPath)
 	// Before the API starts, so no request reads an image mid-move and the
 	// thumbnail cache opens in its new folder.
 	migrateImageStorage(st.GetContext(), afero.NewOsFs(), helpers.DataDir(pl),
@@ -1236,11 +1238,13 @@ func startServiceWithOptions(
 
 	// Start media history tracking
 	log.Info().Msg("starting media history listener")
+	playHeartbeat := playheartbeat.NewWriter(afero.NewOsFs(), playHeartbeatPath)
 	historyTracker := &mediaHistoryTracker{
 		st:              st,
 		cfg:             cfg,
 		db:              db,
 		clock:           clockwork.NewRealClock(),
+		heartbeat:       playHeartbeat,
 		requestPlaySync: requestPlaySync,
 	}
 	historyNotifications, _ := notifBroker.Subscribe(100, models.NotificationStarted, models.NotificationStopped)
@@ -1339,6 +1343,9 @@ func startServiceWithOptions(
 		notifBroker.Stop()
 		<-historyListenDone
 		<-historyUpdateDone
+		if closeErr := playHeartbeat.Close(); closeErr != nil {
+			log.Warn().Err(closeErr).Msg("error closing play heartbeat")
+		}
 		<-clockMonitorDone
 		<-processTokenQueueDone
 		<-readerManagerDone

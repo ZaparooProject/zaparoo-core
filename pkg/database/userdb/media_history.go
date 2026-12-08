@@ -48,6 +48,16 @@ func (db *UserDB) UpdateMediaHistoryTime(dbid int64, playTime int) error {
 	return sqlUpdateMediaHistoryTime(db.ctx, db.sql.Load(), dbid, playTime)
 }
 
+// ApplyMediaHistoryHeartbeat raises an open session's PlayTime to the time
+// its play heartbeat last recorded. Run before CloseHangingMediaHistory, which
+// then closes the row at StartTime + PlayTime.
+func (db *UserDB) ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error) {
+	if db.sql.Load() == nil {
+		return false, ErrNullSQL
+	}
+	return sqlApplyMediaHistoryHeartbeat(db.ctx, db.sql.Load(), dbid, id, playTime)
+}
+
 // UpdateMediaHistoryIdentity stores a complete scanner identity snapshot and
 // reports whether this policy version changed the history row.
 func (db *UserDB) UpdateMediaHistoryIdentity(dbid int64, identity *database.MediaIdentity) (bool, error) {
@@ -362,6 +372,28 @@ func sqlUpdateMediaHistoryTime(ctx context.Context, db *sql.DB, dbid int64, play
 	}
 
 	return nil
+}
+
+func sqlApplyMediaHistoryHeartbeat(
+	ctx context.Context, db *sql.DB, dbid int64, id string, playTime int,
+) (bool, error) {
+	// DBIDs can be reused after a row is deleted, so the row's ID must match
+	// too. Only a forward move is applied; UpdatedAt and SyncedAt are left to
+	// the hanging-session close that follows.
+	result, err := db.ExecContext(ctx, `
+		UPDATE MediaHistory
+		SET PlayTime = ?, DurationSec = ?
+		WHERE DBID = ? AND ID = ? AND EndTime IS NULL
+		  AND SessionSource = 'active_media' AND PlayTime < ?;
+	`, playTime, playTime, dbid, id, playTime)
+	if err != nil {
+		return false, fmt.Errorf("failed to apply media history heartbeat: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("failed to read media history heartbeat result: %w", err)
+	}
+	return rows > 0, nil
 }
 
 // historyIdentityName is the MediaName an identity snapshot writes, or nil to

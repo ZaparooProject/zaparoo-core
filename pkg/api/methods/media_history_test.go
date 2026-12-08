@@ -959,3 +959,33 @@ func TestHandleMediaHistory_ZapScriptFailureIsNonFatal(t *testing.T) {
 	assert.Equal(t, int64(42), resp.Entries[0].MediaID)
 	assert.Empty(t, resp.Entries[0].ZapScript)
 }
+
+func TestHistoryPlayTime_CountsRunningSession(t *testing.T) {
+	t.Parallel()
+	active := models.NewActiveMedia("NES", "Nintendo", "roms/nes/contra.nes", "Contra", "test")
+	active.Started = time.Now().Add(-10 * time.Minute)
+	open := database.MediaHistoryEntry{
+		StartTime: active.Started.Truncate(time.Second), SystemID: "NES",
+		MediaPath: "roms/nes/contra.nes", PlayTime: 0, SessionSource: "active_media",
+	}
+
+	got := historyPlayTime(&open, active)
+	assert.InDelta(t, 600, got, 2, "the running session counts up to now")
+
+	ended := open
+	endTime := open.StartTime.Add(5 * time.Minute)
+	ended.EndTime = &endTime
+	ended.PlayTime = 300
+	assert.Equal(t, 300, historyPlayTime(&ended, active), "a closed row keeps its own play time")
+
+	other := open
+	other.StartTime = open.StartTime.Add(-time.Hour)
+	other.PlayTime = 60
+	assert.Equal(t, 60, historyPlayTime(&other, active), "an older open row is not the running session")
+
+	assert.Equal(t, 0, historyPlayTime(&open, nil), "nothing running")
+
+	external := open
+	external.SessionSource = "external"
+	assert.Equal(t, 0, historyPlayTime(&external, active), "externally timed rows are left alone")
+}

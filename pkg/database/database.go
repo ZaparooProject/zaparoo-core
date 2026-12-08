@@ -1558,6 +1558,10 @@ type UserDBI interface {
 	CleanupHistory(retentionDays int) (int64, error)
 	AddMediaHistory(entry *MediaHistoryEntry) (int64, error)
 	UpdateMediaHistoryTime(dbid int64, playTime int) error
+	// ApplyMediaHistoryHeartbeat raises the PlayTime of a session left open
+	// by an unclean shutdown to the time its play heartbeat last recorded.
+	// It matches both DBID and ID, and reports whether a row changed.
+	ApplyMediaHistoryHeartbeat(dbid int64, id string, playTime int) (bool, error)
 	UpdateMediaHistoryIdentity(dbid int64, identity *MediaIdentity) (bool, error)
 	// UpdateMediaHistoryIdentityAndPath is UpdateMediaHistoryIdentity plus a
 	// MediaPath correction, for backfilling legacy rows recorded under a

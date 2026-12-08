@@ -155,6 +155,10 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	enrichElapsed := time.Since(enrichStarted)
 
 	buildStarted := time.Now()
+	var activeMedia *models.ActiveMedia
+	if env.State != nil {
+		activeMedia = env.State.ActiveMedia()
+	}
 	responseEntries := make([]models.MediaHistoryResponseEntry, 0, len(entries))
 	for i := range entries {
 		entry := &entries[i]
@@ -185,7 +189,7 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 			LauncherID:        entry.LauncherID,
 			StartedAt:         startedAt,
 			EndedAt:           endedAt,
-			PlayTime:          entry.PlayTime,
+			PlayTime:          historyPlayTime(entry, activeMedia),
 			SessionSource:     entry.SessionSource,
 			SessionConfidence: entry.SessionConfidence,
 			Tags:              mediaEntryTags(tagsKnown, mediaID, tagsByID),
@@ -225,4 +229,25 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 		Entries:    responseEntries,
 		Pagination: pagination,
 	}, nil
+}
+
+// activeMediaSessionSource is the SessionSource of rows Core's own media
+// tracker records.
+const activeMediaSessionSource = "active_media"
+
+// historyPlayTime is an entry's play time, counting up to now for the session
+// running at this moment. A running session's row only gets its play time
+// committed when play sync uploads it (the play heartbeat file covers power
+// loss), so the row alone can lag the session by its whole length.
+func historyPlayTime(entry *database.MediaHistoryEntry, active *models.ActiveMedia) int {
+	if active == nil || entry.EndTime != nil ||
+		(entry.SessionSource != "" && entry.SessionSource != activeMediaSessionSource) ||
+		entry.SystemID != active.SystemID || entry.MediaPath != active.Path ||
+		entry.StartTime.Unix() != active.Started.Unix() {
+		return entry.PlayTime
+	}
+	// Started carries a monotonic reading, so a wall-clock jump such as a
+	// MiSTer's first NTP sync cannot inflate this.
+	elapsed := int(time.Since(active.Started).Seconds())
+	return max(entry.PlayTime, elapsed)
 }

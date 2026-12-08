@@ -34,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/google/uuid"
 	"github.com/jonboulle/clockwork"
@@ -74,10 +75,17 @@ type mediaIdentityLookupFunc func(
 	context.Context, database.MediaDBI, string, string,
 ) (database.MediaIdentity, bool, error)
 
+// playHeartbeatWriter records the running session's play time between the
+// row's insert and close. It is satisfied by *playheartbeat.Writer.
+type playHeartbeatWriter interface {
+	Write(r playheartbeat.Record) error
+}
+
 // mediaHistoryTracker encapsulates the state and logic for tracking media history.
 // It coordinates between the notification listener and the periodic PlayTime updater.
 type mediaHistoryTracker struct {
 	clock                     clockwork.Clock
+	heartbeat                 playHeartbeatWriter
 	currentMediaStartTime     time.Time
 	currentMediaStartTimeMono time.Time
 	lastPlaySyncRequestAt     time.Time
@@ -85,6 +93,7 @@ type mediaHistoryTracker struct {
 	cfg                       *config.Instance
 	db                        *database.Database
 	requestPlaySync           func()
+	currentHistoryID          string
 	currentHistoryDBID        int64
 	closingHistoryDBID        int64
 	mu                        syncutil.RWMutex
@@ -123,6 +132,7 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 				t.mu.Lock()
 				if t.currentHistoryDBID == prevDBID {
 					t.currentHistoryDBID = 0
+					t.currentHistoryID = ""
 					t.currentMediaStartTime = time.Time{}
 					t.currentMediaStartTimeMono = time.Time{}
 					t.lastPlaySyncRequestAt = time.Time{}
@@ -184,6 +194,7 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 				} else {
 					t.mu.Lock()
 					t.currentHistoryDBID = dbid
+					t.currentHistoryID = entry.ID
 					t.currentMediaStartTime = activeMedia.Started
 					t.currentMediaStartTimeMono = nowMono
 					t.mu.Unlock()
@@ -235,6 +246,7 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 					t.mu.Lock()
 					if t.currentHistoryDBID == dbid {
 						t.currentHistoryDBID = 0
+						t.currentHistoryID = ""
 						t.currentMediaStartTime = time.Time{}
 						t.currentMediaStartTimeMono = time.Time{}
 						t.lastPlaySyncRequestAt = time.Time{}
@@ -379,11 +391,32 @@ func (t *mediaHistoryTracker) requestActivePlaySyncIfDue(dbid int64, now time.Ti
 	requestPlaySync()
 }
 
-// updatePlayTime periodically updates the current entry, limiting the play
-// time lost to a crash or power-off to one interval. MiSTer sessions usually
-// end by switching the console off, so this bounds how far they undercount;
-// limits enforcement does not depend on it because it tracks the running
-// session in memory.
+// activePlaySyncDue reports whether the open session is due a now-playing
+// upload: play sync is on, the session is still current and not closing,
+// and activePlaySyncInterval has passed since the last request.
+func (t *mediaHistoryTracker) activePlaySyncDue(dbid int64, now time.Time) bool {
+	if t.requestPlaySync == nil || t.cfg == nil || !t.cfg.PlaytimeSyncEnabled() {
+		return false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.currentHistoryDBID != dbid || t.closingHistoryDBID == dbid {
+		return false
+	}
+	return t.lastPlaySyncRequestAt.IsZero() ||
+		!now.Before(t.lastPlaySyncRequestAt.Add(activePlaySyncInterval))
+}
+
+// updatePlayTime records the running session's play time every interval,
+// limiting what a crash or power-off loses to one interval. MiSTer sessions
+// usually end by switching the console off, so this bounds how far they
+// undercount; limits enforcement does not depend on it because it tracks the
+// running session in memory.
+//
+// Each tick goes to the play heartbeat file, an in-place write of one small
+// block, and boot recovery reads it back. The history row itself is only
+// updated when play sync is due to upload it, so a running game does not
+// commit to the user database every minute.
 func (t *mediaHistoryTracker) updatePlayTime(ctx context.Context) {
 	ticker := t.clock.NewTicker(mediaHistoryUpdateInterval)
 	defer ticker.Stop()
@@ -393,35 +426,46 @@ func (t *mediaHistoryTracker) updatePlayTime(ctx context.Context) {
 		case <-ticker.Chan():
 			t.mu.RLock()
 			dbid := t.currentHistoryDBID
+			id := t.currentHistoryID
 			closingDBID := t.closingHistoryDBID
 			startTime := t.currentMediaStartTime
 			startTimeMono := t.currentMediaStartTimeMono
 			t.mu.RUnlock()
 
-			if dbid != 0 && dbid != closingDBID {
-				// Calculate duration - prefer monotonic if available, fall back to wall-clock
-				var playTime int
-				switch {
-				case !startTimeMono.IsZero():
-					// Use monotonic clock (more accurate, handles sleep/hibernate)
-					nowMono := time.Now()
-					playTime = int(nowMono.Sub(startTimeMono).Seconds())
-				case !startTime.IsZero():
-					// Fall back to wall-clock (for tests or if mono not initialized)
-					playTime = int(t.clock.Since(startTime).Seconds())
-				default:
-					// No valid start time - skip update
-					continue
-				}
+			if dbid == 0 || dbid == closingDBID {
+				continue
+			}
+			// Calculate duration - prefer monotonic if available, fall back to wall-clock
+			var playTime int
+			switch {
+			case !startTimeMono.IsZero():
+				// Use monotonic clock (more accurate, handles sleep/hibernate)
+				playTime = int(time.Since(startTimeMono).Seconds())
+			case !startTime.IsZero():
+				// Fall back to wall-clock (for tests or if mono not initialized)
+				playTime = int(t.clock.Since(startTime).Seconds())
+			default:
+				// No valid start time - skip update
+				continue
+			}
 
-				updateErr := t.db.UserDB.UpdateMediaHistoryTime(dbid, playTime)
-				if updateErr != nil {
-					log.Warn().Err(updateErr).Msg("failed to update media history play time")
-				} else {
-					log.Debug().Int64("dbid", dbid).Int("playTime", playTime).Msg("updated media history play time")
-					t.requestActivePlaySyncIfDue(dbid, t.clock.Now(), false)
+			if t.heartbeat != nil && id != "" {
+				hbErr := t.heartbeat.Write(playheartbeat.Record{SessionID: id, DBID: dbid, PlayTime: playTime})
+				if hbErr != nil {
+					log.Warn().Err(hbErr).Msg("failed to write play heartbeat")
 				}
 			}
+
+			now := t.clock.Now()
+			if !t.activePlaySyncDue(dbid, now) {
+				continue
+			}
+			if updateErr := t.db.UserDB.UpdateMediaHistoryTime(dbid, playTime); updateErr != nil {
+				log.Warn().Err(updateErr).Msg("failed to update media history play time")
+				continue
+			}
+			log.Debug().Int64("dbid", dbid).Int("playTime", playTime).Msg("updated media history play time")
+			t.requestActivePlaySyncIfDue(dbid, now, false)
 		case <-ctx.Done():
 			return
 		}
