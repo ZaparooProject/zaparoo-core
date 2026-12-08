@@ -318,6 +318,70 @@ func BenchmarkMediaScanner_Reconcile_ExistingRows(b *testing.B) {
 	}
 }
 
+// BenchmarkMediaScanner_Reconcile_StaleLinkPass times the reconcile of an
+// unchanged rescan whose files carry several filename tags each (region,
+// revision, languages, dump flag), the shape that made the stale tag-link
+// steps the most expensive part of a rescan on a real library (#1279: 205 s
+// on a 66k-file system, finding nothing). Staging is outside the timer, so
+// the figure is the reconcile and its commit alone.
+func BenchmarkMediaScanner_Reconcile_StaleLinkPass(b *testing.B) {
+	sizes := []struct {
+		name string
+		n    int
+	}{
+		{name: "10k", n: 10_000},
+		{name: "50k", n: largeReconcileBenchSize},
+	}
+
+	for _, sz := range sizes {
+		b.Run(sz.name, func(b *testing.B) {
+			if sz.n == largeReconcileBenchSize {
+				skipUnlessLargeReconcileBench(b)
+			}
+			b.ReportAllocs()
+			filenames := buildSyntheticFilenames(sz.n)
+			for i, fn := range filenames {
+				filenames[i] = fmt.Sprintf("%s (Rev %d) (En,Fr,De) [!] %d.nes", fn[:len(fn)-4], i%3, i)
+			}
+			ctx := context.Background()
+
+			db, cleanup := helpers.NewInMemoryMediaDB(b)
+			defer cleanup()
+			if err := SeedCanonicalTags(ctx, db); err != nil {
+				b.Fatal(err)
+			}
+			stage := func() {
+				if err := db.BeginTransaction(true); err != nil {
+					b.Fatal(err)
+				}
+				for _, fn := range filenames {
+					if err := stageBenchPath(db, fn); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			reconcile := func() {
+				if _, err := db.ReconcileStagedSystem(ctx, "nes", database.ScanReconcileOpts{}); err != nil {
+					b.Fatal(err)
+				}
+				if err := db.CommitTransaction(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			stage()
+			reconcile()
+
+			b.ResetTimer()
+			for b.Loop() {
+				b.StopTimer()
+				stage()
+				b.StartTimer()
+				reconcile()
+			}
+		})
+	}
+}
+
 // growingRunSystemCount, growingRunFilesPerSystem, and growingRunMegaFiles
 // shape BenchmarkMediaScanner_GrowingRun_AnalyzeCadence: a full library's
 // worth of distinct systems reconciled in sequence against one continuously

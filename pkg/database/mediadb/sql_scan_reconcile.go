@@ -129,7 +129,7 @@ const scanScratchSchema = "scan"
 // scanStagingTables are the scanner's scratch tables, children first.
 var scanStagingTables = []string{
 	"ScanStageLinks", "ScanStageSources", "ScanStageProducers", "ScanStageProperties", "ScanStageTags",
-	"ScanStage", "ScanTouchedTitles",
+	"ScanStage", "ScanTouchedTitles", "ScanStaleLinks",
 }
 
 // scanScratchQueryable marks a connection that has the scratch database
@@ -209,6 +209,12 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 		) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanTouchedTitles (
 			TitleDBID INTEGER PRIMARY KEY
+		) WITHOUT ROWID`,
+		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanStaleLinks (
+			MediaDBID      INTEGER NOT NULL,
+			TagDBID        INTEGER NOT NULL,
+			MediaTitleDBID INTEGER NOT NULL,
+			PRIMARY KEY (MediaDBID, TagDBID)
 		) WITHOUT ROWID`,
 	}...)
 	for _, stmt := range statements {
@@ -1119,28 +1125,45 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 	// writers cannot have touched media that did not exist, and reconcile holds
 	// the only write transaction.
 	//
+	// The filter has to visit every existing (media, tag) pair of the staged
+	// media to prove none is stale, and it almost never finds one. It used to
+	// run twice, once to capture titles and once to delete; now it runs once
+	// into ScanStaleLinks and the other two steps only run when it found
+	// something.
+	//
 	// A lone title only disambiguates on game-variant tags, so losing one of
 	// those is the only stale link that changes a single-file title.
 	if !freshSystem {
-		staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
-		staleTagTitleArgs := append([]any{systemDBID}, scanNonScannerTypeArgs(systemDBID)...)
-		staleTagTitleArgs = append(staleTagTitleArgs, staleVariantArgs...)
-		if _, err = execStep("capture stale tag titles",
-			"WITH multi_titles AS ("+
-				"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
-				"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
-				"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT m.MediaTitleDBID"+scanStaleLinkFilter+
-				" AND (EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = m.MediaTitleDBID)"+
-				" OR "+staleVariantClause+")",
-			staleTagTitleArgs...); err != nil {
-			return stats, err
-		}
-		stats.TagLinksDeleted, err = execStep("delete stale tag links",
-			"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN (SELECT mt.MediaDBID, mt.TagDBID"+
-				scanStaleLinkFilter+")",
+		staleLinks, staleErr := execStep("capture stale tag links",
+			"INSERT OR IGNORE INTO ScanStaleLinks (MediaDBID, TagDBID, MediaTitleDBID) "+
+				"SELECT mt.MediaDBID, mt.TagDBID, m.MediaTitleDBID"+scanStaleLinkFilter,
 			scanNonScannerTypeArgs(systemDBID)...)
-		if err != nil {
-			return stats, err
+		if staleErr != nil {
+			return stats, staleErr
+		}
+		if staleLinks > 0 {
+			staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
+			staleTagTitleArgs := append([]any{systemDBID}, staleVariantArgs...)
+			//nolint:gosec // staleVariantClause is a parameterized predicate built from constants.
+			if _, err = execStep("capture stale tag titles",
+				"WITH multi_titles AS ("+
+					"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
+					"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
+					"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT sl.MediaTitleDBID "+
+					"FROM ScanStaleLinks sl "+
+					"JOIN Tags t ON t.DBID = sl.TagDBID "+
+					"JOIN TagTypes tt ON tt.DBID = t.TypeDBID "+
+					"WHERE EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = sl.MediaTitleDBID)"+
+					" OR "+staleVariantClause,
+				staleTagTitleArgs...); err != nil {
+				return stats, err
+			}
+			stats.TagLinksDeleted, err = execStep("delete stale tag links",
+				"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN "+
+					"(SELECT MediaDBID, TagDBID FROM ScanStaleLinks)")
+			if err != nil {
+				return stats, err
+			}
 		}
 	}
 
