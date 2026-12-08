@@ -35,10 +35,24 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
+	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog/log"
 )
 
 const TokenType = "file"
+
+const (
+	// pollInterval is how often the file is read when it is not watched,
+	// and while reading it fails.
+	pollInterval = 100 * time.Millisecond
+	// watchedRescanInterval is how often a watched file is read anyway, in
+	// case a change event was missed.
+	watchedRescanInterval = 5 * time.Second
+	// watchSettle is how long a change event waits for the writer to finish
+	// before the file is read, so a truncate-then-write is read once, whole,
+	// rather than as an empty file and then a new token.
+	watchSettle = 10 * time.Millisecond
+)
 
 // ReaderOptions customizes a file-backed reader for a specific bridge.
 type ReaderOptions struct {
@@ -46,6 +60,11 @@ type ReaderOptions struct {
 	AutoDetectPath string
 	IDs            []string
 	Metadata       readers.DriverMetadata
+	// Watch reads the file when inotify reports a change instead of polling
+	// it ten times a second. Only for a file on a local filesystem, such as
+	// tmpfs: network filesystems do not report changes. Polling is used
+	// when a watch cannot be set up.
+	Watch bool
 }
 
 type Reader struct {
@@ -55,10 +74,12 @@ type Reader struct {
 	path           string
 	autoDetectPath string
 	ids            []string
+	stop           chan struct{}
 	metadata       readers.DriverMetadata
 	wg             sync.WaitGroup
 	mu             syncutil.RWMutex
 	polling        bool
+	watch          bool
 }
 
 func defaultMetadata() readers.DriverMetadata {
@@ -86,6 +107,7 @@ func NewReaderWithOptions(cfg *config.Instance, options *ReaderOptions) *Reader 
 		ids:            append([]string(nil), options.IDs...),
 		autoDetectPath: options.AutoDetectPath,
 		isAvailable:    options.IsAvailable,
+		watch:          options.Watch,
 	}
 }
 
@@ -145,16 +167,28 @@ func (r *Reader) Open(
 
 	r.device = device
 	r.path = path
+	stop := make(chan struct{})
 	r.mu.Lock()
 	r.polling = true
+	r.stop = stop
 	r.mu.Unlock()
+
+	var watcher *fsnotify.Watcher
+	if r.watch {
+		watcher = watchFile(path)
+	}
 
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		if watcher != nil {
+			defer func() { _ = watcher.Close() }()
+		}
 		var token *tokens.Token
 		var consecutiveErrors int
 		const maxConsecutiveErrors = 10
+		w := newFileWaiter(watcher, path, stop)
+		first := true
 
 		for {
 			r.mu.RLock()
@@ -163,7 +197,12 @@ func (r *Reader) Open(
 			if !polling {
 				break
 			}
-			time.Sleep(100 * time.Millisecond)
+			// The first read comes a poll interval in, as it always has,
+			// to pick up what the file already holds.
+			if !w.wait(first || consecutiveErrors > 0) {
+				break
+			}
+			first = false
 
 			contents, err := os.ReadFile(r.path)
 			if err != nil {
@@ -241,6 +280,10 @@ func (r *Reader) Open(
 func (r *Reader) Close() error {
 	r.mu.Lock()
 	r.polling = false
+	if r.stop != nil {
+		close(r.stop)
+		r.stop = nil
+	}
 	r.mu.Unlock()
 
 	// Wait for the polling goroutine to exit
@@ -306,4 +349,94 @@ func (*Reader) Capabilities() []readers.Capability {
 
 func (*Reader) OnMediaChange(*models.ActiveMedia) error {
 	return nil
+}
+
+// watchFile watches the directory holding path, so the file being created,
+// replaced or removed is seen as well as written. It returns nil when no
+// watch can be set up, and the reader polls instead.
+func watchFile(path string) *fsnotify.Watcher {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		log.Debug().Err(err).Str("path", path).Msg("file reader: no inotify, polling instead")
+		return nil
+	}
+	if err := watcher.Add(filepath.Dir(path)); err != nil {
+		_ = watcher.Close()
+		log.Debug().Err(err).Str("path", path).Msg("file reader: cannot watch, polling instead")
+		return nil
+	}
+	return watcher
+}
+
+// fileWaiter paces reads of the token file: every pollInterval without a
+// watcher, and on a change event, or every watchedRescanInterval, with one.
+type fileWaiter struct {
+	watcher *fsnotify.Watcher
+	stop    <-chan struct{}
+	path    string
+}
+
+func newFileWaiter(watcher *fsnotify.Watcher, path string, stop <-chan struct{}) *fileWaiter {
+	return &fileWaiter{watcher: watcher, path: filepath.Clean(path), stop: stop}
+}
+
+// wait blocks until the file should be read again, and reports false once
+// the reader is closing. poll waits pollInterval even with a watcher: for
+// the first read, and so a file that cannot be read is retried as often as
+// it always was.
+func (w *fileWaiter) wait(poll bool) bool {
+	if w.watcher == nil || poll {
+		select {
+		case <-w.stop:
+			return false
+		case <-time.After(pollInterval):
+			return true
+		}
+	}
+	rescan := time.NewTimer(watchedRescanInterval)
+	defer rescan.Stop()
+	for {
+		select {
+		case <-w.stop:
+			return false
+		case <-rescan.C:
+			return true
+		case event, ok := <-w.watcher.Events:
+			if !ok {
+				w.watcher = nil
+				return true
+			}
+			if filepath.Clean(event.Name) != w.path {
+				continue
+			}
+			return w.settle()
+		case err, ok := <-w.watcher.Errors:
+			if ok {
+				log.Debug().Err(err).Str("path", w.path).Msg("file reader: watch failed, polling instead")
+			}
+			_ = w.watcher.Close()
+			w.watcher = nil
+			return true
+		}
+	}
+}
+
+// settle lets a writer finish before the file is read, absorbing the
+// further events its write makes.
+func (w *fileWaiter) settle() bool {
+	timer := time.NewTimer(watchSettle)
+	defer timer.Stop()
+	for {
+		select {
+		case <-w.stop:
+			return false
+		case <-timer.C:
+			return true
+		case _, ok := <-w.watcher.Events:
+			if !ok {
+				w.watcher = nil
+				return true
+			}
+		}
+	}
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb/boltmigration"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
@@ -864,6 +865,7 @@ func runMediaDBStartupMaintenanceWork(
 	if runErr := coordinator.RunBackgroundOptimizationWithLease(nil, pauser, lease); runErr != nil {
 		log.WithLevel(optimizationFailureLevel(runErr)).Err(runErr).Msg("temporary media repair optimization failed")
 	}
+	memrelease.Release("temporary media repair")
 }
 
 // optimizationFailureLevel is the level to log a failed background

@@ -39,6 +39,17 @@ const (
 	// that failed to open is kept out of auto-detect.
 	failedPathInitialBackoff = 2 * time.Second
 	failedPathMaxBackoff     = 60 * time.Second
+
+	// detectMinInterval and detectMaxInterval bound how often auto-detect
+	// runs. Each pass that connects nothing doubles the wait up to the
+	// maximum, so a device with nothing to find probes every few seconds
+	// instead of every second. A connect, a pruned reader or a hotplug
+	// signal brings it back to the minimum.
+	detectMinInterval = 1 * time.Second
+	detectMaxInterval = 5 * time.Second
+	// detectSlack absorbs ticker jitter, so a pass due "in one second"
+	// runs on the next one-second tick rather than the one after.
+	detectSlack = 250 * time.Millisecond
 )
 
 // failedPath suppresses a device path that failed to open, temporarily.
@@ -63,11 +74,17 @@ type failedPath struct {
 // open would suppress the rest, and the shared entry surfaced in the detection
 // summary as a suppressed path that no device owned.
 type AutoDetector struct {
-	clock                clockwork.Clock
-	lastLogTime          time.Time
-	connected            map[string]bool
-	failed               map[string]failedPath
+	clock       clockwork.Clock
+	lastLogTime time.Time
+	nextDetect  time.Time
+	connected   map[string]bool
+	failed      map[string]failedPath
+	// hotplug returns a token that changes when reader hardware may have
+	// been added or removed. Nil means the platform has no such signal.
+	hotplug              func() string
 	lastDetectionSummary string
+	lastHotplug          string
+	detectInterval       time.Duration
 	mu                   syncutil.RWMutex
 }
 
@@ -80,6 +97,48 @@ func NewAutoDetector(clock clockwork.Clock) *AutoDetector {
 		connected: make(map[string]bool),
 		failed:    make(map[string]failedPath),
 	}
+}
+
+// Due reports whether an auto-detect pass should run now. It is due when the
+// backoff wait has passed or the hotplug token has changed since the last
+// call; a changed token also resets the backoff.
+func (ad *AutoDetector) Due() bool {
+	token := ""
+	if ad.hotplug != nil {
+		token = ad.hotplug()
+	}
+	ad.mu.Lock()
+	defer ad.mu.Unlock()
+	if token != ad.lastHotplug {
+		ad.lastHotplug = token
+		ad.detectInterval = 0
+		return true
+	}
+	return !ad.clock.Now().Before(ad.nextDetect)
+}
+
+// Wake makes the next pass due straight away and resets the backoff, for a
+// reader that has just gone away and may be plugged back in.
+func (ad *AutoDetector) Wake() {
+	ad.mu.Lock()
+	defer ad.mu.Unlock()
+	ad.detectInterval = 0
+	ad.nextDetect = time.Time{}
+}
+
+// recordPass schedules the next pass: at the minimum interval after a pass
+// that connected a reader, which may not be the last one, and otherwise
+// after twice the previous wait, up to detectMaxInterval.
+func (ad *AutoDetector) recordPass(connectedAny bool) {
+	ad.mu.Lock()
+	defer ad.mu.Unlock()
+	switch {
+	case connectedAny || ad.detectInterval == 0:
+		ad.detectInterval = detectMinInterval
+	default:
+		ad.detectInterval = min(ad.detectInterval*2, detectMaxInterval)
+	}
+	ad.nextDetect = ad.clock.Now().Add(ad.detectInterval - detectSlack)
 }
 
 func (ad *AutoDetector) DetectReaders(
@@ -98,6 +157,8 @@ func (ad *AutoDetector) DetectReaders(
 
 	var detectedDevices []string
 	var skippedDrivers []string
+	connectedAny := false
+	defer func() { ad.recordPass(connectedAny) }()
 
 	for _, reader := range supportedReaders {
 		metadata := reader.Metadata()
@@ -181,7 +242,9 @@ func (ad *AutoDetector) DetectReaders(
 				Msg("failed to connect detected reader")
 
 			ad.setFailed(path)
+			continue
 		}
+		connectedAny = true
 	}
 
 	ad.logDetectionResults(detectedDevices, skippedDrivers)

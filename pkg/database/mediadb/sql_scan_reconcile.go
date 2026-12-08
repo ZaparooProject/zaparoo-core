@@ -69,11 +69,18 @@ const (
 	// ~1.1-1.6ms/row rate seen at every observed system scale — see
 	// sqlUpsertStagedMedia and #1279.
 	scanUpsertMediaBatchSize = 2000
-	// Title-scoped disambiguation performs poorly on large media databases even
-	// for modest touched sets because SQLite repeatedly plans around a long ID
-	// scope. During scan reconcile, recomputing the current system in one pass is
-	// faster and still bounded; keep single-title updates scoped for tiny changes.
-	scanSystemDisambiguationThreshold = 1
+	// Above this many touched titles the reconcile recomputes the whole system
+	// instead of the touched titles. Measured (BenchmarkRecomputeDisambiguation_
+	// Titles, _TitlesInLargeDB, _System and _SystemInLargeDB): the title-scoped
+	// recompute costs about 11 µs per touched title plus a fixed ~0.5 ms, the
+	// system one about 10 µs per title the system holds, with or without
+	// planner statistics and other systems in the database. A rescan that
+	// touched a handful of titles in a 50,000-title system therefore paid
+	// ~500 ms for the system pass against ~1 ms scoped. Since a system holds at
+	// least as many titles as were touched, the scoped pass is never much
+	// dearer below this bound, and a fresh or heavily changed system still
+	// takes the single system-wide statement.
+	scanSystemDisambiguationThreshold = 1024
 	// #1279: on a 66k-file system this filter (used by "capture stale tag
 	// titles" and "delete stale tag links") and "capture tag additions" cost
 	// 205s combined finding zero rows. EXPLAIN QUERY PLAN at 50k synthetic
@@ -129,7 +136,7 @@ const scanScratchSchema = "scan"
 // scanStagingTables are the scanner's scratch tables, children first.
 var scanStagingTables = []string{
 	"ScanStageLinks", "ScanStageSources", "ScanStageProducers", "ScanStageProperties", "ScanStageTags",
-	"ScanStage", "ScanTouchedTitles",
+	"ScanStage", "ScanTouchedTitles", "ScanStaleLinks",
 }
 
 // scanScratchQueryable marks a connection that has the scratch database
@@ -210,6 +217,12 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanTouchedTitles (
 			TitleDBID INTEGER PRIMARY KEY
 		) WITHOUT ROWID`,
+		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanStaleLinks (
+			MediaDBID      INTEGER NOT NULL,
+			TagDBID        INTEGER NOT NULL,
+			MediaTitleDBID INTEGER NOT NULL,
+			PRIMARY KEY (MediaDBID, TagDBID)
+		) WITHOUT ROWID`,
 	}...)
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -240,7 +253,7 @@ func sqlClearScanStage(ctx context.Context, db sqlQueryable) error {
 			log.Warn().Str("table", table).Dur("elapsed", elapsed).Msg("scan staging clear took longer than expected")
 		}
 	}
-	return sqlEnsureScanStagingTables(ctx, db)
+	return nil
 }
 
 func sqlScanStageCount(ctx context.Context, db sqlQueryable) (int64, error) {
@@ -1119,28 +1132,45 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 	// writers cannot have touched media that did not exist, and reconcile holds
 	// the only write transaction.
 	//
+	// The filter has to visit every existing (media, tag) pair of the staged
+	// media to prove none is stale, and it almost never finds one. It used to
+	// run twice, once to capture titles and once to delete; now it runs once
+	// into ScanStaleLinks and the other two steps only run when it found
+	// something.
+	//
 	// A lone title only disambiguates on game-variant tags, so losing one of
 	// those is the only stale link that changes a single-file title.
 	if !freshSystem {
-		staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
-		staleTagTitleArgs := append([]any{systemDBID}, scanNonScannerTypeArgs(systemDBID)...)
-		staleTagTitleArgs = append(staleTagTitleArgs, staleVariantArgs...)
-		if _, err = execStep("capture stale tag titles",
-			"WITH multi_titles AS ("+
-				"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
-				"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
-				"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT m.MediaTitleDBID"+scanStaleLinkFilter+
-				" AND (EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = m.MediaTitleDBID)"+
-				" OR "+staleVariantClause+")",
-			staleTagTitleArgs...); err != nil {
-			return stats, err
-		}
-		stats.TagLinksDeleted, err = execStep("delete stale tag links",
-			"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN (SELECT mt.MediaDBID, mt.TagDBID"+
-				scanStaleLinkFilter+")",
+		staleLinks, staleErr := execStep("capture stale tag links",
+			"INSERT OR IGNORE INTO ScanStaleLinks (MediaDBID, TagDBID, MediaTitleDBID) "+
+				"SELECT mt.MediaDBID, mt.TagDBID, m.MediaTitleDBID"+scanStaleLinkFilter,
 			scanNonScannerTypeArgs(systemDBID)...)
-		if err != nil {
-			return stats, err
+		if staleErr != nil {
+			return stats, staleErr
+		}
+		if staleLinks > 0 {
+			staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
+			staleTagTitleArgs := append([]any{systemDBID}, staleVariantArgs...)
+			//nolint:gosec // staleVariantClause is a parameterized predicate built from constants.
+			if _, err = execStep("capture stale tag titles",
+				"WITH multi_titles AS ("+
+					"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
+					"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
+					"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT sl.MediaTitleDBID "+
+					"FROM ScanStaleLinks sl "+
+					"JOIN Tags t ON t.DBID = sl.TagDBID "+
+					"JOIN TagTypes tt ON tt.DBID = t.TypeDBID "+
+					"WHERE EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = sl.MediaTitleDBID)"+
+					" OR "+staleVariantClause,
+				staleTagTitleArgs...); err != nil {
+				return stats, err
+			}
+			stats.TagLinksDeleted, err = execStep("delete stale tag links",
+				"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN "+
+					"(SELECT MediaDBID, TagDBID FROM ScanStaleLinks)")
+			if err != nil {
+				return stats, err
+			}
 		}
 	}
 
@@ -1262,10 +1292,8 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 		} else {
 			// Only the title-scoped path needs the actual IDs; the system-wide
 			// path above recomputes by systemDBID and never touches this slice.
-			// With scanSystemDisambiguationThreshold this small, large scans
-			// almost always take the system-wide branch, so deferring this
-			// load until here avoids allocating every touched title ID for
-			// scans that never use them.
+			// Deferring this load until here avoids allocating every touched
+			// title ID for scans that take the system-wide branch.
 			var touched []int64
 			touched, err = sqlReadScanTouchedTitles(ctx, db)
 			if err == nil {

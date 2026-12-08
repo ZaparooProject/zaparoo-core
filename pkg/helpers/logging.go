@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/internal/crashdump"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -69,6 +70,9 @@ var (
 // writes to stderr, as zerolog's default logger does.
 func init() {
 	zerolog.ErrorStackMarshaler = pkgerrors.MarshalStack
+	// Sub-second timestamps, so the time between two log lines (a scan and
+	// its launch) can be read from the log.
+	zerolog.TimeFieldFormat = time.RFC3339Nano
 	log.Logger = log.Output(logOutput)
 }
 

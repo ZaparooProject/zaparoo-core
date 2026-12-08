@@ -45,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/groovyproxy"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -58,6 +59,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/discovery"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/memtune"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlistmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
@@ -1128,6 +1130,9 @@ func startServiceWithOptions(
 			// starves foreground browse (observed as 30 s browse timeouts on wake).
 			// Serializing them keeps a connection free for browsing throughout.
 			rebuildStartupSlugSearchCache(db.MediaDB, slugCacheLoaded)
+			// Loading and rebuilding the caches leaves their build
+			// garbage and SQLite's read buffers behind.
+			memrelease.Release("startup media caches")
 
 			// Recover a stale/absent browse cache so large libraries stay browsable
 			// without waiting for a full reindex to finish. Runs after the resume
@@ -1259,6 +1264,14 @@ func startServiceWithOptions(
 		defer close(historyUpdateDone)
 		historyTracker.updatePlayTime(st.GetContext())
 	}()
+
+	// MiSTer shares its ARM side with other programs; see memtune.
+	if pl.ID() == ids.Mister && db != nil && db.MediaDB != nil {
+		memtune.Start(st.GetContext(), func() bool {
+			return activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone ||
+				db.MediaDB.IsOptimizing()
+		})
+	}
 
 	// Start clock reliability monitor for timestamp healing (MiSTer NTP sync)
 	log.Info().Msg("starting clock reliability monitor")

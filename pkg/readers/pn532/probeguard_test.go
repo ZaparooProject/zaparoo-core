@@ -23,12 +23,14 @@ package pn532
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/go-pn532/detection"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/serialport"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 )
@@ -214,4 +216,107 @@ func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
 
 	assert.Empty(t, (&Reader{}).Detect(nil))
 	assert.False(t, called, "nothing is probed while the non-USB ports are unknown")
+}
+
+func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
+	// Every probe opens the port, which resets an Arduino-style board, and
+	// writes PN532 frames at it. A USB serial device that is not a reader
+	// gets two probes per plug, then is left alone until it is plugged in
+	// again (seen on a MiSTer: a PL2303 that was probed every 30 s forever).
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	nodes := map[string]string{"/dev/ttyUSB0": "a"}
+	stubProbeNodeID(t, nodes)
+	stubGuard(t, []serialport.USBPort{{Path: "/dev/ttyUSB0", VIDPID: "1A86:7523"}})
+	clock := clockwork.NewFakeClock()
+	origClock := probeClock
+	t.Cleanup(func() { probeClock = origClock })
+	probeClock = clock
+	origUSB := listUSBSerial
+	t.Cleanup(func() { listUSBSerial = origUSB })
+	listUSBSerial = func() ([]usbserial.PortInfo, error) { return nil, nil }
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	var probedAt []time.Duration
+	start := clock.Now()
+	detectAll = func(_ context.Context, opts *detection.Options) ([]detection.DeviceInfo, error) {
+		if !slices.Contains(opts.IgnorePaths, "/dev/ttyUSB0") {
+			probedAt = append(probedAt, clock.Since(start))
+			opts.ReportProbe(detection.ProbeResult{Transport: detection.TransportUART, Path: "/dev/ttyUSB0"})
+		}
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	reader := &Reader{}
+	for range 20 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	assert.Equal(t, []time.Duration{0, 30 * time.Second}, probedAt,
+		"probed once, retried once for a PN532 that was busy, then never again")
+
+	// Plugged in again: a new device node, so it is probed straight away.
+	nodes["/dev/ttyUSB0"] = "b"
+	probedAt = nil
+	start = clock.Now()
+	assert.Empty(t, reader.Detect(nil))
+	assert.Equal(t, []time.Duration{0}, probedAt, "a replugged device starts again")
+
+	// A reader that closes at the path clears the count too.
+	for range 10 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	ClearFailedProbe("/dev/ttyUSB0")
+	probedAt = nil
+	start = clock.Now()
+	assert.Empty(t, reader.Detect(nil))
+	assert.Equal(t, []time.Duration{0}, probedAt, "clearing the path makes it probe-able again")
+}
+
+// A driverless CH34x adapter is set up with USB control transfers on every
+// probe, which can move its usbfs node's change time. Its plug identity must
+// stay the same, or each probe looks like a replug and it is probed every
+// 30 s for as long as it is plugged in.
+func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
+	resetFailedProbes(t)
+	resetDetectSummary(t)
+	stubGuard(t, nil)
+	clock := clockwork.NewFakeClock()
+	origClock := probeClock
+	t.Cleanup(func() { probeClock = origClock })
+	probeClock = clock
+
+	// NodeID would change after every probe; the plug identity does not.
+	nodeTime := 0
+	origNode, origUSBNode := probeNodeID, probeUSBNodeID
+	t.Cleanup(func() { probeNodeID, probeUSBNodeID = origNode, origUSBNode })
+	probeNodeID = func(string) (string, error) { return fmt.Sprint("ctime-", nodeTime), nil }
+	probeUSBNodeID = func(string) (string, error) { return "plug-1", nil }
+
+	origList, origProbe := listUSBSerial, probeUSBSerial
+	t.Cleanup(func() { listUSBSerial, probeUSBSerial = origList, origProbe })
+	listUSBSerial = func() ([]usbserial.PortInfo, error) {
+		return []usbserial.PortInfo{{Path: "usbserial:1-2", VendorID: 0x1A86, ProductID: 0x7523}}, nil
+	}
+	var probedAt []time.Duration
+	start := clock.Now()
+	probeUSBSerial = func(context.Context, string) bool {
+		probedAt = append(probedAt, clock.Since(start))
+		nodeTime++
+		return false
+	}
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	detectAll = func(context.Context, *detection.Options) ([]detection.DeviceInfo, error) {
+		return nil, detection.ErrNoDevicesFound
+	}
+
+	reader := &Reader{}
+	for range 10 * 60 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Second)
+	}
+	assert.Equal(t, []time.Duration{0, 30 * time.Second}, probedAt)
 }

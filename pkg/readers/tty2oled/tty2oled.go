@@ -543,14 +543,19 @@ var (
 	guardProbes    = serialport.GuardProbes
 )
 
-// probeStatPath is the file whose identity tracks the device at path. A
-// usbserial port has no device file of its own, so its usbfs node stands in.
-func probeStatPath(path string) string {
+// probeIdentity identifies the device at path until it is unplugged. A
+// usbserial port has no device file of its own, so its usbfs node stands in,
+// identified by PlugID: its change time can move while a probe talks to the
+// adapter, which would make every probe look like a new plug.
+func probeIdentity(path string) (string, error) {
 	if usbserial.IsPath(path) {
-		return usbserial.DeviceNode(path)
+		return probeUSBNodeID(usbserial.DeviceNode(path))
 	}
-	return path
+	return probeNodeID(path)
 }
+
+// probeUSBNodeID is serialport.PlugID, indirected for tests.
+var probeUSBNodeID = serialport.PlugID
 
 // exhaustedProbes drops entries whose device file changed or went away and
 // returns the ports that have used up their attempts.
@@ -559,7 +564,7 @@ func exhaustedProbes() map[string]bool {
 	defer failedProbesMu.Unlock()
 	exhausted := make(map[string]bool, len(failedProbes))
 	for path, entry := range failedProbes {
-		nodeID, err := probeNodeID(probeStatPath(path))
+		nodeID, err := probeIdentity(path)
 		if err != nil || nodeID != entry.nodeID {
 			delete(failedProbes, path)
 			continue
@@ -572,7 +577,7 @@ func exhaustedProbes() map[string]bool {
 }
 
 func recordFailedProbe(path string) {
-	nodeID, err := probeNodeID(probeStatPath(path))
+	nodeID, err := probeIdentity(path)
 	if err != nil {
 		return
 	}

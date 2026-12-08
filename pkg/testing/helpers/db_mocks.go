@@ -1870,6 +1870,19 @@ func (m *MockMediaDBI) HasMediaPropertyForPath(ctx context.Context, systemID, pa
 	return args.Bool(0), nil
 }
 
+func (m *MockMediaDBI) MediaPathsWithProperty(
+	ctx context.Context, systemID, property string,
+) (map[string]struct{}, error) {
+	args := m.Called(ctx, systemID, property)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if paths, ok := args.Get(0).(map[string]struct{}); ok {
+		return paths, nil
+	}
+	return map[string]struct{}{}, nil
+}
+
 func (m *MockMediaDBI) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
 	args := m.Called(ctx, prefix)
 	if err := args.Error(1); err != nil {
@@ -3407,6 +3420,16 @@ func (m *MockMediaDBI) LibraryMediaPage(
 	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+func (m *MockMediaDBI) LibraryMediaIdentityTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	args := m.Called(ctx, mediaDBIDs)
+	if tags, ok := args.Get(0).(map[int64][]database.TagInfo); ok {
+		return tags, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+	}
+	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockMediaDBI) GetLibraryOrdinals(
 	ctx context.Context, fingerprints []string,
 ) (map[string]database.LibraryOrdinal, error) {
@@ -3492,6 +3515,21 @@ func (m *MockMediaDBI) GetCachedSlugResolution(
 		return resolution, args.Bool(1)
 	}
 	return database.SlugResolution{}, false
+}
+
+func (m *MockMediaDBI) GetCachedSlugResolutionMedia(
+	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+) (database.SlugResolution, database.SearchResultWithCursor, bool) {
+	args := m.Called(ctx, systemID, slug, tagFilters)
+	resolution, ok := args.Get(0).(database.SlugResolution)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	media, ok := args.Get(1).(database.SearchResultWithCursor)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	return resolution, media, args.Bool(2)
 }
 
 func (m *MockMediaDBI) SetCachedSlugResolution(

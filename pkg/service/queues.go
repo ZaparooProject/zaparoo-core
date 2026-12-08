@@ -278,11 +278,22 @@ func executeTokenZapScript(
 		return nil
 	}
 
+	// launched is set once a command in this run has changed media, so the
+	// commands after it wait for that media to settle where the platform
+	// asks for it.
+	launched := false
 	for i := 0; i < len(cmds); i++ {
 		if err := runCtx.Err(); err != nil {
 			return err
 		}
 		cmd := cmds[i]
+		if launched {
+			if settler, ok := svc.Platform.(platforms.LaunchSettler); ok {
+				if err := settler.WaitForLaunchSettle(runCtx); err != nil {
+					return fmt.Errorf("waiting for launched media to settle: %w", err)
+				}
+			}
+		}
 
 		// Memory changed by earlier commands is on the card before anything
 		// with an effect runs, so no effect happens that the card has not
@@ -624,6 +635,7 @@ func executeTokenZapScript(
 		// Background slot commands don't disturb primary media, so they must not
 		// clear the primary playlist or replace the hold-mode software token.
 		primaryMediaChanged := result.MediaChanged && !commandTargetsBackgroundSlot(cmd)
+		launched = launched || primaryMediaChanged
 
 		if primaryMediaChanged && token.Source != tokens.SourcePlaylist {
 			log.Debug().Any("token", token).Msg("cmd launch: clearing current playlist")

@@ -26,6 +26,7 @@ import (
 	stdpath "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -33,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformsshared "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -113,6 +115,74 @@ func inAnyFolder(normPath string, folders []string) bool {
 	return false
 }
 
+// rootDirNorms remembers the normalized form of the last root folder list
+// PathIsLauncher saw. A launch asks about one path against every launcher, and
+// every one of those questions would otherwise normalize every root again.
+var rootDirNorms struct {
+	raw  []string
+	norm []string
+	mu   syncutil.Mutex
+}
+
+// mediaDirNorm remembers the normalized media folder of the last data dir
+// PathIsLauncher saw.
+var mediaDirNorm struct {
+	dataDir string
+	norm    string
+	mu      syncutil.Mutex
+}
+
+// normalizedMediaDir returns dataDir's media folder normalized for
+// comparison.
+func normalizedMediaDir(dataDir string) string {
+	mediaDirNorm.mu.Lock()
+	defer mediaDirNorm.mu.Unlock()
+	if mediaDirNorm.norm == "" || mediaDirNorm.dataDir != dataDir {
+		mediaDirNorm.dataDir = dataDir
+		mediaDirNorm.norm = NormalizePathForComparison(filepath.Join(dataDir, config.MediaDir))
+	}
+	return mediaDirNorm.norm
+}
+
+// folderNorms remembers launcher folders normalized for comparison. Launcher
+// folders are a fixed set of short names, so it stays small.
+var folderNorms sync.Map
+
+// plainFolderNorm returns a relative launcher folder normalized for
+// comparison, and false for a folder that is absolute, empty, the current
+// directory or climbs with "..": joining one of those with a root does not
+// simply append it.
+func plainFolderNorm(folder string) (string, bool) {
+	if cached, ok := folderNorms.Load(folder); ok {
+		norm, ok := cached.(string)
+		return norm, ok && norm != ""
+	}
+	norm := ""
+	clean := filepath.Clean(folder)
+	if folder != "" && !filepath.IsAbs(folder) && filepath.VolumeName(folder) == "" &&
+		clean != "." && !strings.Contains(folder, "..") {
+		norm = NormalizePathForComparison(clean)
+	}
+	folderNorms.Store(folder, norm)
+	return norm, norm != ""
+}
+
+// normalizedRootDirs returns roots normalized for comparison, in order.
+func normalizedRootDirs(roots []string) []string {
+	rootDirNorms.mu.Lock()
+	defer rootDirNorms.mu.Unlock()
+	if slices.Equal(rootDirNorms.raw, roots) && rootDirNorms.norm != nil {
+		return rootDirNorms.norm
+	}
+	norm := make([]string, len(roots))
+	for i, root := range roots {
+		norm[i] = NormalizePathForComparison(root)
+	}
+	rootDirNorms.raw = slices.Clone(roots)
+	rootDirNorms.norm = norm
+	return norm
+}
+
 // PathIsLauncher returns true if a given path matches against any of the
 // criteria defined in a launcher.
 func PathIsLauncher(
@@ -159,14 +229,20 @@ func PathIsLauncher(
 		return false
 	}
 
+	normPath := NormalizePathForComparison(path)
+
 	// check for data dir media folder
 	inDataDir := false
 	if l.SystemID != "" && !isSource {
 		// Cache DataDir result
 		dataDir := DataDir(pl)
-		zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
-		if PathHasPrefix(path, zaparooMedia) {
-			inDataDir = true
+		// A path outside the media folder is outside every system's folder
+		// in it, so most launchers are answered without building theirs.
+		if pathHasPrefixNormalized(normPath, normalizedMediaDir(dataDir)) {
+			zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
+			if PathHasPrefix(path, zaparooMedia) {
+				inDataDir = true
+			}
 		}
 	}
 
@@ -176,14 +252,31 @@ func PathIsLauncher(
 		isAbs := false
 
 		rootDirs := pl.RootDirs(cfg)
+		normRoots := normalizedRootDirs(rootDirs)
 
-		for _, root := range rootDirs {
+		for i, root := range rootDirs {
 			if inRoot {
 				break
 			}
+			// A folder below a root that does not hold the path cannot hold
+			// it either, which saves building every root and folder pair. A
+			// relative root, or a folder climbing out with "..", is checked
+			// in full.
+			outsideRoot := filepath.IsAbs(root) && !pathHasPrefixNormalized(normPath, normRoots[i])
 			for _, folder := range l.Folders {
-				fullPath := filepath.Join(root, folder)
-				if PathHasPrefix(path, fullPath) {
+				if outsideRoot && !strings.Contains(folder, "..") {
+					continue
+				}
+				var fullPath string
+				if normFolder, ok := plainFolderNorm(folder); ok && !outsideRoot && filepath.IsAbs(root) {
+					// Joining a root with a plain relative folder and
+					// normalizing gives the normalized root, a slash and
+					// the normalized folder.
+					fullPath = strings.TrimSuffix(normRoots[i], "/") + "/" + normFolder
+				} else {
+					fullPath = NormalizePathForComparison(filepath.Join(root, folder))
+				}
+				if pathHasPrefixNormalized(normPath, fullPath) {
 					inRoot = true
 					break
 				}
@@ -719,6 +812,27 @@ func (m *LauncherMatcher) ShouldSkipScanSymlink(
 		}
 	}
 	return false, nil
+}
+
+// ScanNeedsSymlinks reports whether a scan for systemID treats a symlink any
+// differently from what it points at: a launcher with scan directory
+// excludes, internal-symlink skipping or linking, or duplicate scanning. A
+// system without any of these indexes a link exactly as the file or folder it
+// reaches, so a walk need not find out which entries are links.
+func (m *LauncherMatcher) ScanNeedsSymlinks(systemID string) bool {
+	launchers := GlobalLauncherCache.GetLaunchersBySystem(systemID)
+	for i := range launchers {
+		launcher := &launchers[i]
+		if launcher.SkipFilesystemScan {
+			continue
+		}
+		lc := m.launcherPaths(launcher)
+		if len(lc.scanDirectoryExcludes) > 0 || lc.skipInternalSymlinks || lc.scanDuplicates ||
+			lc.linkInternalSymlinks {
+			return true
+		}
+	}
+	return false
 }
 
 // ShouldSkipBrokenScanSymlink reports whether a symlink under a launcher scan
