@@ -17,9 +17,9 @@
 // You should have received a copy of the GNU General Public License
 // along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 
-// Package memtune is a candidate memory policy for MiSTer, kept off the
-// main line until device stress tests show it never costs GC CPU. See
-// Start for the policy and why it cannot thrash.
+// Package memtune is Core's memory policy on MiSTer, where the ARM side is
+// shared with other programs. See Start for the policy and why it cannot
+// thrash.
 package memtune
 
 import (
@@ -29,6 +29,7 @@ import (
 	"runtime/metrics"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -180,16 +181,16 @@ func run(ctx context.Context, busy func() bool) {
 		case isBusy && !wasBusy:
 			start, last = now, now
 			busyTicks = 0
-			log.Info().Uint64("live", now.live).Int64("limit", limit).Uint64("gomaxprocs", now.gomaxprocs).
+			log.Debug().Uint64("live", now.live).Int64("limit", limit).Uint64("gomaxprocs", now.gomaxprocs).
 				Msg("memtune: media job started")
 		case isBusy:
 			busyTicks++
 			if busyTicks%busyLogEvery == 0 {
-				logDelta("memtune: media job sample", last, now, limit)
+				logDelta(log.Debug(), "memtune: media job sample", last, now, limit)
 				last = now
 			}
 		case wasBusy:
-			logDelta("memtune: media job finished", start, now, limit)
+			logDelta(log.Info(), "memtune: media job finished", start, now, limit)
 		}
 		wasBusy = isBusy
 
@@ -201,14 +202,14 @@ func run(ctx context.Context, busy func() bool) {
 	}
 }
 
-func logDelta(msg string, from, to sample, limit int64) {
+func logDelta(event *zerolog.Event, msg string, from, to sample, limit int64) {
 	gcCPU := to.gcCPU - from.gcCPU
 	allCPU := to.allCPU - from.allCPU
 	share := 0.0
 	if allCPU > 0 {
 		share = gcCPU / allCPU
 	}
-	log.Info().
+	event.
 		Float64("gc_cpu_s", gcCPU).
 		Float64("all_cpu_s", allCPU).
 		Float64("gc_share", share).

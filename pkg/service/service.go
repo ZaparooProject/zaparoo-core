@@ -1261,7 +1261,7 @@ func startServiceWithOptions(
 		historyTracker.updatePlayTime(st.GetContext())
 	}()
 
-	// Candidate MiSTer memory policy, under device stress test; see memtune.
+	// MiSTer shares its ARM side with other programs; see memtune.
 	if pl.ID() == ids.Mister && db != nil && db.MediaDB != nil {
 		memtune.Start(st.GetContext(), func() bool {
 			return activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone ||
