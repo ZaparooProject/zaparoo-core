@@ -730,8 +730,10 @@ func retryDurableMediaWriteOperations(
 
 // retryDurableMediaWriteOperationsWith is retryDurableMediaWriteOperations,
 // reading the stored scrape job only when discover is set. It reports whether
-// it got past the checks that stop it while the database is busy, which is
-// when a requested discovery has happened.
+// discovery is done: the pass got past the checks that stop it while the
+// database is busy, the stored job could be read, and a resumable job it
+// found was started. Otherwise the caller asks for discovery again on the
+// next poll, as it did on every poll before discovery was rationed.
 func retryDurableMediaWriteOperationsWith(
 	ctx context.Context,
 	pl platforms.Platform,
@@ -751,25 +753,37 @@ func retryDurableMediaWriteOperationsWith(
 		return false
 	}
 	pending := claimMediaWriteRetries()
+	discovered := true
+	foundQueued := false
 	// Indexing can accept versioned jobs while optimization owns the next
 	// phase. Discover that ordinary work here without a separate auto worker.
 	if discover {
-		if operation, found, err := db.MediaDB.GetScrapingOperation(); err == nil && found &&
-			operation.Version == 1 && operation.IsResumable("") {
+		operation, found, err := db.MediaDB.GetScrapingOperation()
+		switch {
+		case err != nil:
+			discovered = false
+		case found && operation.Version == 1 && operation.IsResumable(""):
 			pending |= mediaWriteRetryScraping
+			foundQueued = true
 		}
 	}
 	if pending&mediaWriteRetryIndexing != 0 {
 		if checkAndResumeIndexing(pl, cfg, db, st, indexPauser) {
 			deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
-			return true
+			// The queued job is looked for again once indexing ends.
+			return discovered && !foundQueued
 		}
 	}
 	if pending&mediaWriteRetryScraping != 0 {
 		checkAndResumeScraping(pl, cfg, db, st, scrapePauser)
 		if activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone {
 			deferMediaWriteRetry(pending &^ (mediaWriteRetryIndexing | mediaWriteRetryScraping))
-			return true
+			return discovered
+		}
+		// A queued job was found but did not start, for example because
+		// reading it again failed: look for it again on the next poll.
+		if foundQueued {
+			discovered = false
 		}
 	}
 	if pending&mediaWriteRetryOptimization != 0 {
@@ -792,7 +806,7 @@ func retryDurableMediaWriteOperationsWith(
 	if pending&mediaWriteRetryBrowseCacheHeal != 0 {
 		checkAndHealBrowseCache(ctx, db, st.Notifications, indexPauser)
 	}
-	return true
+	return discovered
 }
 
 // checkAndHealBrowseCache rebuilds the browse cache in the background when it is
