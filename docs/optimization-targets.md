@@ -85,7 +85,6 @@ Measured December 2026 on the test device (252,625 media):
 
 | State | Before | After |
 |-------|--------|-------|
-| At rest, 40k media | RSS 64 MB, 25 MB anonymous | |
 | After a first index | RSS 196 MB, 170 MB anonymous | RSS 75 MB |
 | After a first index, first scrape and library inventory | RSS 216 MB, 196 MB anonymous | RSS 99 MB, 74 MB anonymous |
 | Peak during a first index | 301-308 MB | 315 MB with the MiSTer memory limit |
