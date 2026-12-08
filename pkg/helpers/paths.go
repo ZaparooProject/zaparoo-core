@@ -26,6 +26,7 @@ import (
 	stdpath "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -33,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformsshared "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -113,6 +115,31 @@ func inAnyFolder(normPath string, folders []string) bool {
 	return false
 }
 
+// rootDirNorms remembers the normalized form of the last root folder list
+// PathIsLauncher saw. A launch asks about one path against every launcher, and
+// every one of those questions would otherwise normalize every root again.
+var rootDirNorms struct {
+	raw  []string
+	norm []string
+	mu   syncutil.Mutex
+}
+
+// normalizedRootDirs returns roots normalized for comparison, in order.
+func normalizedRootDirs(roots []string) []string {
+	rootDirNorms.mu.Lock()
+	defer rootDirNorms.mu.Unlock()
+	if slices.Equal(rootDirNorms.raw, roots) && rootDirNorms.norm != nil {
+		return rootDirNorms.norm
+	}
+	norm := make([]string, len(roots))
+	for i, root := range roots {
+		norm[i] = NormalizePathForComparison(root)
+	}
+	rootDirNorms.raw = slices.Clone(roots)
+	rootDirNorms.norm = norm
+	return norm
+}
+
 // PathIsLauncher returns true if a given path matches against any of the
 // criteria defined in a launcher.
 func PathIsLauncher(
@@ -176,12 +203,22 @@ func PathIsLauncher(
 		isAbs := false
 
 		rootDirs := pl.RootDirs(cfg)
+		normRoots := normalizedRootDirs(rootDirs)
+		normPath := NormalizePathForComparison(path)
 
-		for _, root := range rootDirs {
+		for i, root := range rootDirs {
 			if inRoot {
 				break
 			}
+			// A folder below a root that does not hold the path cannot hold
+			// it either, which saves building every root and folder pair. A
+			// relative root, or a folder climbing out with "..", is checked
+			// in full.
+			outsideRoot := filepath.IsAbs(root) && !pathHasPrefixNormalized(normPath, normRoots[i])
 			for _, folder := range l.Folders {
+				if outsideRoot && !strings.Contains(folder, "..") {
+					continue
+				}
 				fullPath := filepath.Join(root, folder)
 				if PathHasPrefix(path, fullPath) {
 					inRoot = true

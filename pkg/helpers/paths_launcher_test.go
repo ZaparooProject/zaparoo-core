@@ -1217,3 +1217,68 @@ func TestMatchSystemArchiveEntryForScan_NoArchiveExtensions(t *testing.T) {
 	assert.True(t, matcher.MatchSystemArchiveEntryForScan("X68000", inZip+".hdf"))
 	assert.True(t, matcher.MatchSystemFileForScan("X68000", "/roms/X68000/Game.mgl"))
 }
+
+// folderUnderRoot is how PathIsLauncher decided root folder membership
+// before it skipped roots that do not hold the path: every root and folder
+// pair, compared in full.
+func folderUnderRoot(roots, folders []string, path string) bool {
+	for _, root := range roots {
+		for _, folder := range folders {
+			if PathHasPrefix(path, filepath.Join(root, folder)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Skipping roots that do not hold the path changes no answer, including for
+// a folder that climbs out of its root, a relative root and a root given in
+// another case.
+func TestPathIsLauncher_RootSkipKeepsEveryAnswer(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Instance{}
+	rootSets := [][]string{
+		{"/media/usb0/games", "/media/usb0", "/media/fat/games", "/media/fat"},
+		{"/Media/FAT/Games/", "roms", "x/.."},
+		{"/"},
+	}
+	folderSets := [][]string{
+		{"NES"},
+		{"../fat/games/NES"},
+		{"./NES/", "SNES"},
+		{"/abs/NES"},
+		{"."},
+	}
+	paths := []string{
+		"/media/fat/games/NES/Game.nes",
+		"/media/fat/games/nes/game.nes",
+		"/media/fat/NES/Game.nes",
+		"/media/usb0/NES/Game.nes",
+		"/abs/NES/Game.nes",
+		"roms/NES/Game.nes",
+		"NES/Game.nes",
+		"/other/NES/Game.nes",
+		"/media/fat/games/NES2/Game.nes",
+	}
+	for _, roots := range rootSets {
+		pl := mocks.NewMockPlatform()
+		pl.On("Settings").Return(platforms.Settings{})
+		pl.On("RootDirs", mock.AnythingOfType("*config.Instance")).Return(roots)
+		for _, folders := range folderSets {
+			launcher := platforms.Launcher{ID: "L", Folders: folders, Extensions: []string{".nes"}}
+			for _, path := range paths {
+				want := folderUnderRoot(roots, folders, path)
+				if !want {
+					for _, folder := range folders {
+						if filepath.IsAbs(folder) && PathHasPrefix(path, folder) {
+							want = true
+						}
+					}
+				}
+				assert.Equal(t, want, PathIsLauncher(cfg, pl, &launcher, path),
+					"roots %v folders %v path %s", roots, folders, path)
+			}
+		}
+	}
+}

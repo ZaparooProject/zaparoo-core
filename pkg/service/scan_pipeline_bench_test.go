@@ -70,6 +70,7 @@ var misterBenchRoots = []string{
 type pipelinePlatform struct {
 	*mocks.MockPlatform
 	launched  chan string
+	settings  platforms.Settings
 	roots     []string
 	launchers []platforms.Launcher
 }
@@ -77,6 +78,8 @@ type pipelinePlatform struct {
 func (*pipelinePlatform) ID() string { return "bench-platform" }
 
 func (p *pipelinePlatform) RootDirs(*config.Instance) []string { return p.roots }
+
+func (p *pipelinePlatform) Settings() platforms.Settings { return p.settings }
 
 func (p *pipelinePlatform) Launchers(*config.Instance) []platforms.Launcher { return p.launchers }
 
@@ -193,13 +196,15 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	helpers.GlobalLauncherCache.InitializeFromSlice(launchers)
 
 	mockPlatform := mocks.NewMockPlatform()
-	mockPlatform.On("Settings").Return(platforms.Settings{
+	settings := platforms.Settings{
 		DataDir: b.TempDir(), ConfigDir: b.TempDir(), TempDir: b.TempDir(), LogDir: b.TempDir(),
-	}).Maybe()
+	}
+	mockPlatform.On("Settings").Return(settings).Maybe()
 	mockPlatform.On("ConsoleManager").Return(platforms.NoOpConsoleManager{}).Maybe()
 	mockPlatform.SetupBasicMock()
 	pl := &pipelinePlatform{
 		MockPlatform: mockPlatform,
+		settings:     settings,
 		roots:        roots,
 		launchers:    launchers,
 		launched:     make(chan string, 1),
