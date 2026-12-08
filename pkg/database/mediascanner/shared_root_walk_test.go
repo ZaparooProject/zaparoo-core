@@ -154,3 +154,20 @@ func BenchmarkSharedRootWalk(b *testing.B) {
 		}
 	})
 }
+
+func TestHeldScanResultsRoundTrip(t *testing.T) {
+	t.Parallel()
+	results := []platforms.ScanResult{
+		{Path: "/g/a.nes"},
+		{Path: "/g/b.zip/c.nes", UnicodeFileName: "c ü.nes"},
+		{Path: ""},
+		{Path: "/g/link.nes", LinkTarget: "/g/a.nes"},
+		{Path: "kodi://1/x", NoExt: true, Name: "X", Source: &platforms.MediaSource{Path: "/s/x", Root: "/s"}},
+		{Path: "/g/d.nes"},
+	}
+	held := packScanResults(results)
+	assert.Equal(t, results, held.unpack())
+	assert.Positive(t, held.size())
+	empty := packScanResults(nil)
+	assert.Empty(t, empty.unpack())
+}

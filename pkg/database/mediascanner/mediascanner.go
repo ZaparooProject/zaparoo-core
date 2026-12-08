@@ -1990,9 +1990,10 @@ func NewNamesIndexWithSources(
 	batchChanged := false
 	// Folders listed by more than one system are walked once, by the first
 	// of them to run, on behalf of every system still to come that lists it.
-	// Their results wait here until each of those systems reaches its walk.
-	// A failed or cancelled shared walk stores nothing, so the others walk
-	// for themselves as before.
+	// Their results wait here, packed, until each of those systems reaches its
+	// walk. What waits is capped at sharedWalkHoldBudget: a system whose
+	// results would not fit walks the folder again itself, as it did before
+	// walks were shared. A failed or cancelled shared walk stores nothing.
 	pathSystems := make(map[string][]string)
 	for _, sys := range sortedSystems {
 		for _, systemPath := range systemPaths[sys.ID] {
@@ -2000,19 +2001,23 @@ func NewNamesIndexWithSources(
 		}
 	}
 	visitedSystems := make(map[string]bool, len(sortedSystems))
-	sharedWalks := make(map[string]map[string][]platforms.ScanResult)
+	sharedWalks := make(map[string]map[string]heldScanResults)
+	heldBytes := 0
 	walkSystemPath := func(systemID, systemPath string, onWalk func(walkUpdate)) ([]platforms.ScanResult, error) {
 		if waiting, ok := sharedWalks[systemPath][systemID]; ok {
 			delete(sharedWalks[systemPath], systemID)
 			if len(sharedWalks[systemPath]) == 0 {
 				delete(sharedWalks, systemPath)
 			}
-			return waiting, nil
+			heldBytes -= waiting.size()
+			return waiting.unpack(), nil
 		}
 		walkFor := []string{systemID}
-		for _, other := range pathSystems[systemPath] {
-			if other != systemID && !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other] {
-				walkFor = append(walkFor, other)
+		if heldBytes < sharedWalkHoldBudget {
+			for _, other := range pathSystems[systemPath] {
+				if other != systemID && !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other] {
+					walkFor = append(walkFor, other)
+				}
 			}
 		}
 		byID, walkErr := getSharedRootScanResults(ctx, cfg, platform, walkFor, systemPath, pauser, onWalk)
@@ -2020,10 +2025,17 @@ func NewNamesIndexWithSources(
 			return nil, walkErr
 		}
 		for _, other := range walkFor[1:] {
-			if sharedWalks[systemPath] == nil {
-				sharedWalks[systemPath] = make(map[string][]platforms.ScanResult)
+			held := packScanResults(byID[other])
+			delete(byID, other)
+			if heldBytes+held.size() > sharedWalkHoldBudget {
+				// Over budget: this system walks the folder again itself.
+				continue
 			}
-			sharedWalks[systemPath][other] = byID[other]
+			if sharedWalks[systemPath] == nil {
+				sharedWalks[systemPath] = make(map[string]heldScanResults)
+			}
+			sharedWalks[systemPath][other] = held
+			heldBytes += held.size()
 		}
 		return byID[systemID], nil
 	}
