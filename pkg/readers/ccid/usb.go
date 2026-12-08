@@ -47,6 +47,8 @@ const (
 	// maxDescriptorsSize bounds a read of a device's descriptors file, which
 	// holds the device descriptor and every configuration descriptor.
 	maxDescriptorsSize = 64 * 1024
+	// maxAttributeSize bounds a read of a sysfs attribute file.
+	maxAttributeSize = 4096
 )
 
 var errBadUSBPath = errors.New("not a USB reader path")
@@ -104,8 +106,15 @@ func parseUSBPath(readerPath string) (sysName string, ifaceNumber uint8, err err
 	return rest[:idx], uint8(number), nil
 }
 
+// readTrimmed reads a small sysfs attribute. Like descriptors, sysfs reports
+// every attribute as 4 KiB, which afero.ReadFile would allocate per read.
 func (b *usbBackend) readTrimmed(name string) string {
-	data, err := afero.ReadFile(b.fs, name)
+	file, err := b.fs.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxAttributeSize))
 	if err != nil {
 		return ""
 	}
