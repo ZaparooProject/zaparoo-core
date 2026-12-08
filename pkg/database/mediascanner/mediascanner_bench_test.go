@@ -24,7 +24,9 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,7 +343,8 @@ func BenchmarkMediaScanner_Reconcile_StaleLinkPass(b *testing.B) {
 			b.ReportAllocs()
 			filenames := buildSyntheticFilenames(sz.n)
 			for i, fn := range filenames {
-				filenames[i] = fmt.Sprintf("%s (Rev %d) (En,Fr,De) [!] %d.nes", fn[:len(fn)-4], i%3, i)
+				base := strings.TrimSuffix(fn, filepath.Ext(fn))
+				filenames[i] = fmt.Sprintf("%s (Rev %d) (En,Fr,De) [!] %d.nes", base, i%3, i)
 			}
 			ctx := context.Background()
 
