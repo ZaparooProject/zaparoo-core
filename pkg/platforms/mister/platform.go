@@ -1853,14 +1853,42 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	// The built-in launchers depend only on the core index, so they are
 	// built again only when it changes. The parts that read the config are
 	// applied on every call, so a reloaded config is always seen.
+	return p.launchersFor(cfg, cores.GlobalRBFCache.Generation())
+}
+
+// launchersFor returns the launcher list for the core index generation.
+func (p *Platform) launchersFor(cfg *config.Instance, generation uint64) []platforms.Launcher {
 	caches := p.caches()
-	built := caches.builtIn.get(cores.GlobalRBFCache.Generation(), p.buildBuiltInLaunchers)
+	built := caches.builtIn.get(generation, p.buildBuiltInLaunchers)
+	// Scanners that remember what they found keep it for one index run, as
+	// they did when every call built its own list, so each call gets its own.
+	bindScanState(p, built, caches.builtIn.neoGeoBase())
 	custom := caches.custom.get(p, cfg.CustomLaunchers())
 	return helpers.CombineParsedLaunchers(custom, prioritizeNGPCCore(cfg, built))
 }
 
-// buildBuiltInLaunchers builds MiSTer's own launchers from the core index.
-func (p *Platform) buildBuiltInLaunchers() []platforms.Launcher {
+// bindScanState gives the launchers whose scanners share results within an
+// index run new shared state: the arcade systems' classification and the
+// NeoGeo folder walk NeoGeoMVS reuses.
+func bindScanState(p *Platform, ls []platforms.Launcher, neoGeoBase launcherScanner) {
+	bindArcadeSystemScanners(p, ls)
+	if neoGeoBase == nil {
+		return
+	}
+	neo, mvs := neoGeoMVSScanners(neoGeoBase)
+	for i := range ls {
+		switch ls[i].ID {
+		case systemdefs.SystemNeoGeo:
+			ls[i].Scanner = neo
+		case systemdefs.SystemNeoGeoMVS:
+			ls[i].Scanner = mvs
+		}
+	}
+}
+
+// buildBuiltInLaunchers builds MiSTer's own launchers from the core index,
+// and returns the NeoGeo folder scanner before NeoGeoMVS shares it.
+func (p *Platform) buildBuiltInLaunchers() ([]platforms.Launcher, launcherScanner) {
 	amiga := platforms.Launcher{
 		ID:         systemdefs.SystemAmiga,
 		SystemID:   systemdefs.SystemAmiga,
@@ -2067,6 +2095,7 @@ func (p *Platform) buildBuiltInLaunchers() []platforms.Launcher {
 		},
 	}
 
+	neoGeoBase := neogeo.Scanner
 	neogeo, neogeoMVS := addNeoGeoMVSLauncher(p, &neogeo)
 	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, CreateLaunchers(p))))
 	ls = append(ls, withCoreReadiness(p, withCoreControls(p, []platforms.Launcher{amiga, neogeo, neogeoMVS}))...)
@@ -2079,7 +2108,7 @@ func (p *Platform) buildBuiltInLaunchers() []platforms.Launcher {
 	ls = append(ls, createDiscLaunchers(p)...)
 	ls = applyNoArchiveExtensions(ls)
 	setCoreAvailability(ls)
-	return ls
+	return ls, neoGeoBase
 }
 
 func (*Platform) MinimumUIDisplay(kind models.UIEventKind) time.Duration {

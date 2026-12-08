@@ -22,9 +22,11 @@
 package mister
 
 import (
+	"context"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/cores"
@@ -63,7 +65,8 @@ func TestLaunchersCacheFollowsCoresAndConfig(t *testing.T) {
 	cfg := &config.Instance{}
 
 	first := p.Launchers(cfg)
-	fresh := helpers.CombineParsedLaunchers(nil, prioritizeNGPCCore(cfg, p.buildBuiltInLaunchers()))
+	freshBuilt, _ := p.buildBuiltInLaunchers()
+	fresh := helpers.CombineParsedLaunchers(nil, prioritizeNGPCCore(cfg, freshBuilt))
 	assert.Equal(t, launcherIDs(fresh), launcherIDs(first))
 
 	// A caller changing its copy does not change the next caller's.
@@ -71,7 +74,7 @@ func TestLaunchersCacheFollowsCoresAndConfig(t *testing.T) {
 	assert.NotEqual(t, "Changed", p.Launchers(cfg)[0].ID)
 
 	builds := 0
-	count := func() []platforms.Launcher { builds++; return p.buildBuiltInLaunchers() }
+	count := func() ([]platforms.Launcher, launcherScanner) { builds++; return p.buildBuiltInLaunchers() }
 	gen := cores.GlobalRBFCache.Generation()
 	p.caches().builtIn.get(gen, count)
 	assert.Zero(t, builds, "rebuilt with the core index unchanged")
@@ -87,4 +90,52 @@ execute = "echo [[media_path]]"
 	withCustom := p.Launchers(cfg)
 	assert.Equal(t, "MyEmu", withCustom[0].ID, "a new custom launcher was not picked up")
 	assert.Len(t, withCustom, len(first)+1)
+}
+
+func launcherByID(t *testing.T, ls []platforms.Launcher, id string) platforms.Launcher {
+	t.Helper()
+	for i := range ls {
+		if ls[i].ID == id {
+			return ls[i]
+		}
+	}
+	t.Fatalf("no launcher %s", id)
+	return platforms.Launcher{}
+}
+
+// A NeoGeoMVS scan reuses the NeoGeo folder walk within one index run, but
+// the next run, which asks for the launchers again, walks the folder anew
+// even though the launcher list itself is cached.
+func TestLaunchersCacheKeepsNoScanResultsBetweenRuns(t *testing.T) {
+	p := NewPlatform()
+	cfg := &config.Instance{}
+	const generation = 7
+
+	built, _ := p.buildBuiltInLaunchers()
+	games := []platforms.ScanResult{{Path: "/media/fat/games/NEOGEO/mslug.zip"}}
+	walks := 0
+	walk := func(context.Context, *config.Instance, string, []platforms.ScanResult) ([]platforms.ScanResult, error) {
+		walks++
+		return append([]platforms.ScanResult(nil), games...), nil
+	}
+	p.caches().builtIn.get(generation, func() ([]platforms.Launcher, launcherScanner) {
+		return built, walk
+	})
+	ctx := context.Background()
+
+	first := launcherByID(t, p.launchersFor(cfg, generation), systemdefs.SystemNeoGeoMVS).Scanner
+	got, err := first(ctx, cfg, systemdefs.SystemNeoGeoMVS, nil)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	got, err = first(ctx, cfg, systemdefs.SystemNeoGeoMVS, nil)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	assert.Equal(t, 1, walks, "one run walked the folder twice")
+
+	games = append(games, platforms.ScanResult{Path: "/media/fat/games/NEOGEO/kof98.zip"})
+	second := launcherByID(t, p.launchersFor(cfg, generation), systemdefs.SystemNeoGeoMVS).Scanner
+	got, err = second(ctx, cfg, systemdefs.SystemNeoGeoMVS, nil)
+	require.NoError(t, err)
+	assert.Len(t, got, 2, "the next run was given the last run's games")
+	assert.Equal(t, 2, walks)
 }

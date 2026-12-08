@@ -22,6 +22,7 @@
 package mister
 
 import (
+	"context"
 	"reflect"
 	"slices"
 
@@ -31,10 +32,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 )
 
+// launcherScanner is the type of a launcher's Scanner.
+type launcherScanner = func(
+	context.Context, *config.Instance, string, []platforms.ScanResult,
+) ([]platforms.ScanResult, error)
+
 // builtInLauncherCache holds MiSTer's built-in launchers between calls to
 // Launchers, which every launch makes. They are built from static tables and
 // the core index, so they are rebuilt only when the core index changes.
 type builtInLauncherCache struct {
+	neoGeoScan launcherScanner
 	launchers  []platforms.Launcher
 	generation uint64
 	mu         syncutil.Mutex
@@ -43,17 +50,26 @@ type builtInLauncherCache struct {
 
 // get returns a copy of the launchers built for generation, building them
 // with build when the cache holds another generation or none.
-func (c *builtInLauncherCache) get(generation uint64, build func() []platforms.Launcher) []platforms.Launcher {
+func (c *builtInLauncherCache) get(
+	generation uint64, build func() ([]platforms.Launcher, launcherScanner),
+) []platforms.Launcher {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.built || c.generation != generation {
-		c.launchers = build()
+		c.launchers, c.neoGeoScan = build()
 		c.generation = generation
 		c.built = true
 	}
 	// A copy, so a caller reordering or changing its list cannot change
 	// the next caller's.
 	return slices.Clone(c.launchers)
+}
+
+// neoGeoBase returns the NeoGeo folder scanner of the cached build.
+func (c *builtInLauncherCache) neoGeoBase() launcherScanner {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.neoGeoScan
 }
 
 // customLauncherCache holds the custom launchers parsed from the config, and
