@@ -460,7 +460,9 @@ func (c *RBFCache) getByMglPathLocked(mglPath string) (RBFInfo, bool) {
 }
 
 func (c *RBFCache) getByMglGlobLocked(canonicalDir, shortNamePattern string) (RBFInfo, bool) {
-	key := strings.ToLower(canonicalDir) + "\x00" + shortNamePattern
+	// The directory as given: lower-casing could merge two the matcher's
+	// EqualFold keeps apart (ToLower("İ") is "i", EqualFold is false).
+	key := canonicalDir + "\x00" + shortNamePattern
 	c.globsMu.Lock()
 	if c.globsGen != c.generation || c.globs == nil {
 		c.globs = make(map[string]globMatch)

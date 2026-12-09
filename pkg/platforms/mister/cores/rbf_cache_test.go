@@ -1469,3 +1469,23 @@ func TestGetByMglPath_GlobMemoFollowsRebuild(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, newer.Path, got.Path, "the remembered answer is the current one")
 }
+
+// A remembered answer for one directory must not stand for another that the
+// directory match tells apart, even where lower-casing would merge them.
+func TestGetByMglPath_GlobMemoKeepsDirectoriesApart(t *testing.T) {
+	t.Parallel()
+
+	cache := &RBFCache{}
+	cache.BuildFromRBFs([]RBFInfo{{
+		Path:      "/media/fat/_İ/GBA_20260527_aaaaaaa_DB9.rbf",
+		Filename:  "GBA_20260527_aaaaaaa_DB9.rbf",
+		ShortName: "GBA_20260527_aaaaaaa_DB9",
+		MglName:   "_İ/GBA_20260527_aaaaaaa_DB9",
+	}})
+
+	_, ok := cache.GetByMglPath("_i/GBA_<date>_<hash>_DB9")
+	require.False(t, ok, "_i is not _İ")
+	got, ok := cache.GetByMglPath("_İ/GBA_<date>_<hash>_DB9")
+	require.True(t, ok, "the miss for _i must not answer for _İ")
+	assert.Equal(t, "/media/fat/_İ/GBA_20260527_aaaaaaa_DB9.rbf", got.Path)
+}
