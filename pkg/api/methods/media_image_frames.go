@@ -43,9 +43,9 @@ const (
 var decodedFrames = &decodedFrameMemo{}
 
 type decodedFrame struct {
+	expires time.Time
 	img     image.Image
 	key     string
-	expires time.Time
 	bytes   int
 }
 
