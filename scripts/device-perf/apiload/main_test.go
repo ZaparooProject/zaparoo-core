@@ -32,6 +32,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
@@ -169,7 +170,7 @@ func TestCompareReports(t *testing.T) {
 	write := func(name string, p50 float64) string {
 		data, err := json.Marshal(Report{Version: name, Results: []Summary{
 			{Label: "discover", Method: "systems", P50Ms: 1},
-			{Label: "search/keystroke", Method: "media.search", P50Ms: p50, P95Ms: p50 * 2},
+			{Label: "search/keystroke", Method: "media.search", Count: 10, P50Ms: p50, P95Ms: p50 * 2},
 		}})
 		require.NoError(t, err)
 		path := filepath.Join(dir, name+".json")
@@ -195,4 +196,58 @@ func TestBuildQueries(t *testing.T) {
 	assert.Equal(t, []string{"super", "the", "mar", "x"}, qs[:4], "the broad queries come first")
 	assert.ElementsMatch(t, []string{"super mario", "zelda", "street fighter"}, qs[4:],
 		"titles give their first two words; a name under four letters is skipped")
+}
+
+func TestCompareReportsWithoutAnsweredCalls(t *testing.T) {
+	t.Parallel()
+	b := &Summary{Count: 5, P50Ms: 100}
+	h := &Summary{Count: 0, ErrCount: 5}
+	assert.Equal(t, "N/A", change(b, h, b.P50Ms, h.P50Ms), "an all-error head has no latency")
+	assert.Equal(t, "N/A", change(h, b, h.P50Ms, b.P50Ms))
+	assert.Equal(t, "-50%", change(b, &Summary{Count: 1}, 100, 50))
+}
+
+func TestRandomPrefixKeepsWholeRunes(t *testing.T) {
+	t.Parallel()
+	for n := range 7 {
+		got := randomPrefix("pokémon", func(int) int { return n })
+		assert.True(t, utf8.ValidString(got), "%q", got)
+		assert.Equal(t, n+1, utf8.RuneCountInString(got))
+	}
+	assert.Empty(t, randomPrefix("", func(int) int { return 0 }))
+}
+
+func TestUsedCoversRoundTrip(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "used.txt")
+	used, err := readUsedCovers(path)
+	require.NoError(t, err)
+	assert.Empty(t, used, "a missing file is an empty list")
+
+	require.NoError(t, appendUsedCovers(path, []mediaRef{{id: 3}, {id: 9}}))
+	require.NoError(t, appendUsedCovers(path, []mediaRef{{id: 12}}))
+	used, err = readUsedCovers(path)
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]bool{3: true, 9: true, 12: true}, used)
+
+	require.NoError(t, os.WriteFile(path, []byte("3\nx\n"), 0o600))
+	_, err = readUsedCovers(path)
+	require.Error(t, err)
+}
+
+// A call the step ended before it was answered is counted apart from the
+// latency samples and the errors, and still puts its step in the report.
+func TestRecorderCountsCancelledCalls(t *testing.T) {
+	t.Parallel()
+	r := newRecorder()
+	r.cancel("stress-4", "media.search")
+	r.cancel("stress-4", "media.search")
+	sums := r.summaries()
+	require.Len(t, sums, 1)
+	assert.Equal(t, 2, sums[0].Cancelled)
+	assert.Zero(t, sums[0].Count)
+	assert.Zero(t, sums[0].ErrCount)
+	var buf bytes.Buffer
+	writeTable(&buf, sums)
+	assert.Contains(t, buf.String(), "cancelled stress-4 media.search x2")
 }

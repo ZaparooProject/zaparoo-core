@@ -24,7 +24,8 @@
 #
 # scan needs debug logging on the device: it reads the "scan to launch" lines.
 # api runs the driver on this machine so its own work stays off the device's
-# CPU; give each run of an A/B its own -pick-seed so its covers start cold.
+# CPU. It keeps the covers each run fetched in $OUT/used-covers.txt and gives
+# later runs others; delete the file after clearing Core's thumbnail cache.
 # Every command records the device's top processes before and after, so a busy
 # frontend or another job shows up next to the numbers.
 set -euo pipefail
@@ -271,7 +272,10 @@ EOF
     }
     cpu_before="$(core_cpu_ticks)"
     start=$(date +%s)
-    go run ./scripts/device-perf/apiload -url "ws://127.0.0.1:$port/api/v0.1" -out "$dir/api.json" "$@" |
+    # Covers any earlier run on this device fetched are not cold again; the
+    # list lives beside the labels and grows with each run.
+    go run ./scripts/device-perf/apiload -url "ws://127.0.0.1:$port/api/v0.1" -out "$dir/api.json" \
+        -used-covers "$out/used-covers.txt" "$@" |
         tee "$dir/api.txt"
     cpu_after="$(core_cpu_ticks)"
     echo "core_cpu_seconds $(( (cpu_after - cpu_before) / 100 )) over $(( $(date +%s) - start )) s" |

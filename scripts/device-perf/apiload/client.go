@@ -188,6 +188,7 @@ func (c *client) call(ctx context.Context, label, method string, params, out any
 		return c.timeout, err
 	case <-ctx.Done():
 		c.forget(id)
+		c.rec.cancel(label, method)
 		return time.Since(start), fmt.Errorf("%s: %w", method, ctx.Err())
 	}
 }

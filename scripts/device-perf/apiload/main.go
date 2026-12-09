@@ -48,6 +48,7 @@ type options struct {
 	url       string
 	key       string
 	socket    string
+	usedFile  string
 	out       string
 	scenarios string
 	stress    string
@@ -81,6 +82,8 @@ func main() {
 	var o options
 	flag.StringVar(&o.url, "url", "ws://127.0.0.1:7497/api/v0.1", "Core WebSocket API URL")
 	flag.StringVar(&o.key, "key", "", "API key sent as a bearer token")
+	flag.StringVar(&o.usedFile, "used-covers", "",
+		"file of media IDs whose covers earlier runs fetched: skipped by the cold pass and added to after it")
 	flag.StringVar(&o.socket, "unix", "", "connect through Core's Unix socket instead of TCP (needs -key)")
 	flag.StringVar(&o.out, "out", "", "write the JSON report here")
 	flag.StringVar(&o.scenarios, "scenarios", allScenarios,
@@ -135,6 +138,11 @@ func run(ctx context.Context, o *options) error {
 		delivery: o.delivery,
 		timeout:  o.timeout,
 	}
+	used, err := readUsedCovers(o.usedFile)
+	if err != nil {
+		return err
+	}
+	e.usedCovers = used
 	c, err := e.dial(ctx)
 	if err != nil {
 		return err
@@ -166,6 +174,9 @@ func run(ctx context.Context, o *options) error {
 		}
 	}
 
+	if usedErr := appendUsedCovers(o.usedFile, e.fetchedCovers); usedErr != nil {
+		return usedErr
+	}
 	sums := rec.summaries()
 	writeTable(os.Stdout, sums)
 	if o.out == "" {
@@ -194,7 +205,7 @@ func runScenario(ctx context.Context, c *client, e *env, o *options, name string
 	case "search":
 		search(ctx, c, e, o.keyGap)
 	case "images":
-		images(ctx, c, e, o.images, o.imageSize)
+		return images(ctx, c, e, o.images, o.imageSize)
 	case "details":
 		details(ctx, c, e, o.details)
 	case "storm":
@@ -213,6 +224,57 @@ func runScenario(ctx context.Context, c *client, e *env, o *options, name string
 		return writes(ctx, c, e, o.duration)
 	default:
 		return errors.New("unknown scenario")
+	}
+	return nil
+}
+
+// readUsedCovers reads the media IDs, one per line, whose covers earlier runs
+// fetched. A missing file is an empty list.
+func readUsedCovers(path string) (map[int64]bool, error) {
+	used := make(map[int64]bool)
+	if path == "" {
+		return used, nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // a path the user named
+	if errors.Is(err, os.ErrNotExist) {
+		return used, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read used covers: %w", err)
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(line, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("read used covers: bad line %q", line)
+		}
+		used[id] = true
+	}
+	return used, nil
+}
+
+// appendUsedCovers adds the covers this run fetched to the used list.
+func appendUsedCovers(path string, covers []mediaRef) error {
+	if path == "" || len(covers) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	for _, m := range covers {
+		_, _ = fmt.Fprintf(&b, "%d\n", m.id)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a path the user named
+	if err != nil {
+		return fmt.Errorf("record used covers: %w", err)
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("record used covers: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("record used covers: %w", err)
 	}
 	return nil
 }

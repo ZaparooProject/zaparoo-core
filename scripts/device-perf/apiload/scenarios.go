@@ -65,9 +65,14 @@ type env struct {
 	folders  []folder
 	media    []mediaRef
 	covers   []mediaRef
-	queries  []string
-	timeout  time.Duration
-	rngMu    syncutil.Mutex
+	// usedCovers are covers an earlier run fetched; Core has their
+	// thumbnails, so they cannot be cold again.
+	usedCovers map[int64]bool
+	// fetchedCovers are the covers this run fetched, to add to usedCovers.
+	fetchedCovers []mediaRef
+	queries       []string
+	timeout       time.Duration
+	rngMu         syncutil.Mutex
 }
 
 func (e *env) intn(n int) int {
@@ -131,7 +136,7 @@ func discover(ctx context.Context, c *client, e *env, nSystems, wantCovers int) 
 		return errors.New("discovery found no media")
 	}
 	for _, m := range e.media {
-		if m.hasCover && m.id != 0 {
+		if m.hasCover && m.id != 0 && !e.usedCovers[m.id] {
 			e.covers = append(e.covers, m)
 		}
 	}
@@ -153,22 +158,16 @@ type artworkSample struct {
 	Items []artworkItem `json:"items"`
 }
 
-type metaTag struct {
-	Type string `json:"type"`
-	Tag  string `json:"tag"`
-}
-
-type metaTags struct {
-	Tags []metaTag `json:"tags"`
-}
-
 // collectCovers tops the cover list up from media.artwork.random when the
 // folders walked have little art, as on a library where only some systems
 // are scraped. Its calls are recorded under "discover".
 func (e *env) collectCovers(ctx context.Context, c *client, want int) error {
-	seen := make(map[int64]bool, len(e.covers))
+	seen := make(map[int64]bool, len(e.covers)+len(e.usedCovers))
 	for _, m := range e.covers {
 		seen[m.id] = true
+	}
+	for id := range e.usedCovers {
+		seen[id] = true
 	}
 	for range 20 {
 		if len(e.covers) >= want {
@@ -454,8 +453,9 @@ func browseFolder(ctx context.Context, c *client, f folder) {
 func search(ctx context.Context, c *client, e *env, keyGap time.Duration) {
 	for _, q := range e.queries {
 		var wg sync.WaitGroup
-		for i := 1; i <= len(q); i++ {
-			prefix := q[:i]
+		runes := []rune(q)
+		for i := 1; i <= len(runes); i++ {
+			prefix := string(runes[:i])
 			if strings.HasSuffix(prefix, " ") {
 				continue
 			}
@@ -492,11 +492,19 @@ func search(ctx context.Context, c *client, e *env, keyGap time.Duration) {
 // images fetches covers with the frontend's four requests in flight: a
 // 32 px colour preview, then the grid cover, first for covers nothing has
 // asked for yet and then the same set again warm.
-func images(ctx context.Context, c *client, e *env, n, size int) {
+func images(ctx context.Context, c *client, e *env, n, size int) error {
 	refs := e.pickCovers(n)
 	if len(refs) == 0 {
+		if len(e.usedCovers) > 0 {
+			return errors.New("no covers left that an earlier run has not fetched; " +
+				"clear the -used-covers file after resetting Core's thumbnail cache")
+		}
 		log.Warn().Msg("no media with covers: skipping images")
-		return
+		return nil
+	}
+	if len(refs) < n {
+		return fmt.Errorf("only %d covers are left that an earlier run has not fetched, %d asked for; "+
+			"lower -images or reset Core's thumbnail cache and clear the -used-covers file", len(refs), n)
 	}
 	pass := func(label string, sizes []int) {
 		work := make(chan mediaRef)
@@ -526,12 +534,17 @@ func images(ctx context.Context, c *client, e *env, n, size int) {
 			MediaID: ptr(m.id), MaxSize: ptr(int32(512)), ImageTypes: coverTypes[:1], Delivery: e.delivery,
 		}, nil)
 	}
+	e.fetchedCovers = append(e.fetchedCovers, refs...)
+	return nil
 }
 
 // details walks a list with the detail pane open: meta for each focused
 // item, then the version count, and similar titles for a few.
 func details(ctx context.Context, c *client, e *env, n int) {
 	refs := e.pickMedia(n, false)
+	if len(refs) == 0 {
+		return
+	}
 	for i, m := range refs {
 		_, _ = c.call(ctx, "details/meta", "media.meta", models.MediaMetaParams{MediaID: ptr(m.id)}, nil)
 		_, _ = c.call(ctx, "details/versions-count", "media.versions",
@@ -577,6 +590,15 @@ func stress(ctx context.Context, e *env, prefix string, clients int, d time.Dura
 	return nil
 }
 
+// randomPrefix is a prefix of q that typing it would produce: whole runes.
+func randomPrefix(q string, intn func(int) int) string {
+	runes := []rune(q)
+	if len(runes) == 0 {
+		return q
+	}
+	return string(runes[:1+intn(len(runes))])
+}
+
 func randomOp(ctx context.Context, c *client, e *env, label string) {
 	switch e.intn(5) {
 	case 0:
@@ -588,7 +610,7 @@ func randomOp(ctx context.Context, c *client, e *env, label string) {
 	case 1:
 		q := e.queries[e.intn(len(e.queries))]
 		_, _ = c.call(ctx, label, "media.search", models.SearchParams{
-			Query: ptr(q[:1+e.intn(len(q))]), MaxResults: ptr(100), Sort: ptr("name-asc"),
+			Query: ptr(randomPrefix(q, e.intn)), MaxResults: ptr(100), Sort: ptr("name-asc"),
 		}, nil)
 	case 2, 3:
 		if len(e.covers) == 0 {
@@ -610,13 +632,13 @@ func randomOp(ctx context.Context, c *client, e *env, label string) {
 func writes(ctx context.Context, c *client, e *env, d time.Duration) error {
 	var target *mediaRef
 	for _, m := range e.pickMedia(20, false) {
-		var meta metaTags
+		var meta models.MediaMetaResponse
 		params := models.MediaMetaParams{MediaID: ptr(m.id)}
 		if _, err := c.call(ctx, "writes/check", "media.meta", params, &meta); err != nil {
 			continue
 		}
 		fav := false
-		for _, t := range meta.Tags {
+		for _, t := range meta.Media.Tags {
 			if t.Type+":"+t.Tag == favoriteTag {
 				fav = true
 			}
@@ -646,11 +668,14 @@ func writes(ctx context.Context, c *client, e *env, d time.Duration) error {
 		add = !add
 		time.Sleep(500 * time.Millisecond)
 	}
-	if !add {
-		_, _ = c.call(context.WithoutCancel(ctx), "writes", "media.tags.update",
-			models.MediaTagsUpdateParams{MediaID: ptr(target.id), Remove: []string{favoriteTag}}, nil)
-	}
+	// The target was not a favourite, so it ends as one only if a removal
+	// failed: remove once more whatever the last call was.
+	_, cleanupErr := c.call(context.WithoutCancel(ctx), "writes/cleanup", "media.tags.update",
+		models.MediaTagsUpdateParams{MediaID: ptr(target.id), Remove: []string{favoriteTag}}, nil)
 	err := <-errc
 	cancel()
+	if cleanupErr != nil {
+		return fmt.Errorf("writes: media %d may still be a favourite: %w", target.id, cleanupErr)
+	}
 	return err
 }

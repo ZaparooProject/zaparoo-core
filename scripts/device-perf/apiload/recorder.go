@@ -35,11 +35,12 @@ import (
 // series collects one label's round trips: a scenario step such as
 // "browse/folder-open" with the method it called.
 type series struct {
-	errors  map[string]int
-	label   string
-	method  string
-	samples []time.Duration
-	bytes   int64
+	errors    map[string]int
+	label     string
+	method    string
+	samples   []time.Duration
+	bytes     int64
+	cancelled int
 }
 
 type recorder struct {
@@ -52,16 +53,30 @@ func newRecorder() *recorder {
 	return &recorder{series: make(map[string]*series)}
 }
 
-func (r *recorder) record(label, method string, d time.Duration, size int, err error) {
+func (r *recorder) seriesLocked(label, method string) *series {
 	key := label + "\x00" + method
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	s, ok := r.series[key]
 	if !ok {
 		s = &series{label: label, method: method, errors: make(map[string]int)}
 		r.series[key] = s
 		r.order = append(r.order, key)
 	}
+	return s
+}
+
+// cancel counts a call the step ended before it was answered, such as one
+// in flight when a stress level's time ran out. It is neither a latency
+// sample nor an error.
+func (r *recorder) cancel(label, method string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seriesLocked(label, method).cancelled++
+}
+
+func (r *recorder) record(label, method string, d time.Duration, size int, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.seriesLocked(label, method)
 	if err != nil {
 		s.errors[errorKind(err)]++
 		return
@@ -72,17 +87,18 @@ func (r *recorder) record(label, method string, d time.Duration, size int, err e
 
 // Summary is one label's result, written to the JSON report.
 type Summary struct {
-	Errors   map[string]int `json:"errors,omitempty"`
-	Label    string         `json:"label"`
-	Method   string         `json:"method"`
-	Count    int            `json:"count"`
-	ErrCount int            `json:"errCount"`
-	P50Ms    float64        `json:"p50Ms"`
-	P95Ms    float64        `json:"p95Ms"`
-	P99Ms    float64        `json:"p99Ms"`
-	MaxMs    float64        `json:"maxMs"`
-	MeanMs   float64        `json:"meanMs"`
-	AvgBytes int64          `json:"avgBytes"`
+	Errors    map[string]int `json:"errors,omitempty"`
+	Label     string         `json:"label"`
+	Method    string         `json:"method"`
+	Count     int            `json:"count"`
+	Cancelled int            `json:"cancelled,omitempty"`
+	ErrCount  int            `json:"errCount"`
+	P50Ms     float64        `json:"p50Ms"`
+	P95Ms     float64        `json:"p95Ms"`
+	P99Ms     float64        `json:"p99Ms"`
+	MaxMs     float64        `json:"maxMs"`
+	MeanMs    float64        `json:"meanMs"`
+	AvgBytes  int64          `json:"avgBytes"`
 }
 
 func (r *recorder) summaries() []Summary {
@@ -91,7 +107,7 @@ func (r *recorder) summaries() []Summary {
 	out := make([]Summary, 0, len(r.order))
 	for _, key := range r.order {
 		s := r.series[key]
-		sum := Summary{Label: s.label, Method: s.method, Count: len(s.samples)}
+		sum := Summary{Label: s.label, Method: s.method, Count: len(s.samples), Cancelled: s.cancelled}
 		for _, n := range s.errors {
 			sum.ErrCount += n
 		}
@@ -138,6 +154,12 @@ func writeTable(w io.Writer, sums []Summary) {
 		_, _ = fmt.Fprintf(w, "%-34s %-22s %6d %4d %9.1f %9.1f %9.1f %9.1f %9.1f\n",
 			truncate(s.Label, 34), truncate(s.Method, 22), s.Count, s.ErrCount,
 			s.P50Ms, s.P95Ms, s.P99Ms, s.MaxMs, float64(s.AvgBytes)/1024)
+	}
+	for _, s := range sums {
+		if s.Cancelled > 0 {
+			_, _ = fmt.Fprintf(w, "  cancelled %s %s x%d: unanswered when the step ended\n",
+				s.Label, s.Method, s.Cancelled)
+		}
 	}
 	for _, s := range sums {
 		if len(s.Errors) == 0 {

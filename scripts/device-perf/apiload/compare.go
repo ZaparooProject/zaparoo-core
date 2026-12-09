@@ -62,20 +62,27 @@ func compareReports(w io.Writer, pair string) error {
 	}
 	_, _ = fmt.Fprintf(w, "%-30s %-20s %9s %9s %7s %9s %9s %7s %9s\n",
 		"label", "method", "p50 base", "p50 head", "change", "p95 base", "p95 head", "change", "errors")
-	for _, h := range head.Results {
-		b, found := byKey[h.Label+"\x00"+h.Method]
+	for i := range head.Results {
+		h := &head.Results[i]
+		bs, found := byKey[h.Label+"\x00"+h.Method]
+		b := &bs
 		if !found || h.Label == "discover" {
 			continue
 		}
 		_, _ = fmt.Fprintf(w, "%-30s %-20s %9.1f %9.1f %7s %9.1f %9.1f %7s %4d/%-4d\n",
 			truncate(h.Label, 30), truncate(h.Method, 20),
-			b.P50Ms, h.P50Ms, change(b.P50Ms, h.P50Ms), b.P95Ms, h.P95Ms, change(b.P95Ms, h.P95Ms),
+			b.P50Ms, h.P50Ms, change(b, h, b.P50Ms, h.P50Ms), b.P95Ms, h.P95Ms, change(b, h, b.P95Ms, h.P95Ms),
 			b.ErrCount, h.ErrCount)
 	}
 	return nil
 }
 
-func change(base, head float64) string {
+// change is the head's latency against the base's. With no answered call on
+// either side there is no latency to compare, whatever the errors were.
+func change(b, h *Summary, base, head float64) string {
+	if b.Count == 0 || h.Count == 0 {
+		return "N/A"
+	}
 	if base == 0 {
 		return "-"
 	}
