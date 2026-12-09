@@ -135,6 +135,16 @@ After an index changes, library sync rebuilds its inventory in the background: o
 
 The resolution cache (`SlugResolutionCache`) stores the `mediaDBID` and strategy name. For a launch, a hit is one query that joins the cache row to its media row without tags (`GetCachedSlugResolutionMedia`, `BenchmarkResolveTitle_CacheHitForLaunch`): 26.8µs on x86 against 65.9µs for the full read the API still uses (`GetMediaByDBID`, a 3-table join plus a UNION over tags). The cache write for a launch happens after the launch.
 
+## Media-Browser API
+
+Target: < 100ms for a search keystroke, a folder page or a cover on MiSTer, measured as the client sees it; < 1s for the calls a client fires together when it connects or returns from a game.
+
+These are the calls behind browsing a library in the MiSTer frontend and the app: `media.browse` and `media.browse.index`, `media.search` as the user types (sorted by name), `media.image` for every cover, `media.meta` for the focused item, and the home calls (`systems`, `launchers`, `media.history`, `media.history.top`, `media.recommended`, `media.tags`). On a MiSTer they share one free core with the frontend, which itself uses about a third of it.
+
+`scripts/device-perf/device-perf.sh api` runs the `scripts/device-perf/apiload` driver from the development machine over an SSH tunnel. It replays the clients' patterns with their concurrency (a first page sized to the look-ahead, serial paging, letter jumps, a restore by anchor, every prefix of a typed query, four covers in flight with a 32 px colour preview before each, the detail pane, the refetch every client fires when an index finishes) and ramps concurrent clients. Each run reports p50/p95/p99 per step. Give each run of an A/B its own `-pick-seed`: a cover fetched once is no longer cold.
+
+Before measuring, check that library sync is not building its inventory: a `building library inventory` log line with no `library inventory committed` after it. The build uses most of a MiSTer's free core for about 12 minutes on the test device and starts over if Core restarts before it finishes.
+
 ## Similar and Recommended Media
 
 Target at 129k titles: < 250ms for `media.similar` index work on one title; < 2s to build a `media.recommended` plan from ten seeds, uncached.
@@ -161,6 +171,6 @@ Every comparison is A/B on one machine in one session. No benchmark numbers are 
 
 - **Go benchmarks:** `task bench-compare` (`scripts/bench-ab.sh`) builds the merge base with `origin/main` and the working tree as test binaries and runs them alternately, then compares them with benchstat. Pass packages, `--bench` and `--count` to narrow it; `--changed` picks the packages with Go changes. Use at least 10 rounds, and expect about 5% of a large set to show a significant change by chance.
 - **Pull requests:** the `benchmark` label runs the changed packages' benchmarks A/B against the base commit on a GitHub runner (`.github/workflows/bench.yml`). Time on a shared runner varies too much to gate on, so the job fails only when `B/op` or `allocs/op` grow by more than 5%; times go to the job summary.
-- **Devices:** `scripts/device-perf/device-perf.sh` measures the build deployed on a device: `idle` (CPU, memory and wakeups at rest), `scan` (scan-to-launch per card, from the `scan to launch` debug line), `index` and `scrape` (wall time and peak memory). Deploy the base build, run the scenarios under one label, deploy the changed build, run them under another, then `compare`. Each run records the device's busiest processes before and after; on a MiSTer running the Zaparoo frontend, the frontend alone took about half a core in December 2026, which slows every number on the device.
+- **Devices:** `scripts/device-perf/device-perf.sh` measures the build deployed on a device: `idle` (CPU, memory and wakeups at rest), `scan` (scan-to-launch per card, from the `scan to launch` debug line), `index` and `scrape` (wall time and peak memory), and `api` (media-browser API round trips; see Media-Browser API). Deploy the base build, run the scenarios under one label, deploy the changed build, run them under another, then `compare`. Each run records the device's busiest processes before and after; on a MiSTer running the Zaparoo frontend, the frontend alone took about half a core in December 2026, which slows every number on the device.
 
 MiSTer hardware: DE10-Nano, ARM Cortex-A9 ~800MHz, 492MB RAM, SD card storage. Effectively single-core — the second core runs the FPGA main process at 100%. `task mister:bench` runs Go benchmarks on the device with `TMPDIR` on the card when a device-side micro-benchmark is needed.

@@ -10,6 +10,9 @@
 #   scan <label> <tokens-file> [n]   scan-to-launch per ZapScript line, n rounds (default 5)
 #   index <label> [update|rebuild]   time a full index (default update) and its sampled peak RSS
 #   scrape <label> <scraper> [force] time one scraper over the library and its sampled peak RSS
+#   api <label> [apiload flags]      media-browser API round trips through the
+#                                    apiload driver (scripts/device-perf/apiload),
+#                                    run here over an SSH tunnel to Core
 #   compare <labelA> <labelB>        print two labels' summaries side by side
 #
 # Environment:
@@ -20,6 +23,8 @@
 #   CORE_LOGS   Core log glob on the device (default /tmp/zaparoo/core*.log)
 #
 # scan needs debug logging on the device: it reads the "scan to launch" lines.
+# api runs the driver on this machine so its own work stays off the device's
+# CPU; give each run of an A/B its own -pick-seed so its covers start cold.
 # Every command records the device's top processes before and after, so a busy
 # frontend or another job shows up next to the numbers.
 set -euo pipefail
@@ -252,8 +257,34 @@ scrape)
     } | tee "$dir/scrape.txt"
     finish scrape
     ;;
+api)
+    begin api
+    port="${API_PORT:-27497}"
+    ssh "${ssh_opts[@]}" -o ExitOnForwardFailure=yes -f -N -M -S "$dir/tunnel.sock" \
+        -L "$port:127.0.0.1:7497" "${DEVICE:-root@${MISTER_IP:?set DEVICE or MISTER_IP}}"
+    trap 'ssh -S "$dir/tunnel.sock" -O exit x 2> /dev/null || true' EXIT
+    core_cpu_ticks() {
+        remote << 'EOF'
+p="$(ps -o pid,args | grep '[z]aparoo[^ ]* -service exec' | awk '{print $1}' | head -1)"
+cut -d' ' -f14,15 "/proc/$p/stat" | awk '{print $1 + $2}'
+EOF
+    }
+    cpu_before="$(core_cpu_ticks)"
+    start=$(date +%s)
+    go run ./scripts/device-perf/apiload -url "ws://127.0.0.1:$port/api/v0.1" -out "$dir/api.json" "$@" |
+        tee "$dir/api.txt"
+    cpu_after="$(core_cpu_ticks)"
+    echo "core_cpu_seconds $(( (cpu_after - cpu_before) / 100 )) over $(( $(date +%s) - start )) s" |
+        tee -a "$dir/api.txt"
+    echo "core $(core_status)" | tee -a "$dir/api.txt"
+    finish api
+    ;;
 compare)
     other="${1:?second label}"
+    if [ -f "$out/$label/api.json" ] && [ -f "$out/$other/api.json" ]; then
+        echo "== api: $label | $other"
+        go run ./scripts/device-perf/apiload -compare "$out/$label/api.json,$out/$other/api.json"
+    fi
     for f in idle index scrape scan; do
         a="$out/$label/$f.txt"
         b="$out/$other/$f.txt"
