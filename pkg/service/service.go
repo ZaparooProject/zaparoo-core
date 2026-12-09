@@ -1210,7 +1210,7 @@ func startServiceWithOptions(
 	)
 	startUpdaterScheduler(st.GetContext(), cfg, pl, db, st, idleSched, backgroundWG)
 	startDeviceMonitor(st.GetContext(), deviceMonitor, backgroundWG)
-	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, indexPauser)
+	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, db.MediaDB, indexPauser)
 	go watchDecksForPlaylistRefresh(st.GetContext(), notifBroker, svc)
 	// Joined before plq closes: a refresh in flight sends on it.
 	backgroundWG.Go(func() { watchReadersForPlaylistRefresh(st.GetContext(), notifBroker, svc) })
