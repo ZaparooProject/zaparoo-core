@@ -206,35 +206,38 @@ type systemMediaCountsSnapshot struct {
 }
 
 type MediaDB struct {
-	browseListings          database.BrowseListingCache
-	clock                   clockwork.Clock
-	ctx                     context.Context
-	pl                      platforms.Platform
-	scrapeImageSystems      map[string]struct{}
-	scrapeTagSystems        map[string]struct{}
-	beforeAllocate          func() error // set only by tests, to hold or fail an allocation
-	batchInsertTagType      *BatchInserter
-	stmtInsertMedia         *sql.Stmt
-	tx                      *sql.Tx
-	txConn                  *sql.Conn
-	stmtInsertSystem        *sql.Stmt
-	sql                     database.Conn
-	stmtInsertTag           *sql.Stmt
-	stmtInsertTagType       *sql.Stmt
-	batchInsertMediaTag     *BatchInserter
-	inMemoryTagCache        atomic.Pointer[tagCache]
-	mergedSystemTags        mergedSystemTagsMemo
-	mediaWriteArbiter       atomic.Pointer[database.MediaWriteArbiter]
-	batchInsertTag          *BatchInserter
-	mediaSearchBounds       map[int64]mediaDBIDBounds
-	mediaSearchBoundsLoads  map[int64]*mediaSearchBoundsLoad
-	stmtInsertMediaTag      *sql.Stmt
-	batchInsertMediaTitle   *BatchInserter
-	stmtInsertMediaTitle    *sql.Stmt
-	batchInsertMedia        *BatchInserter
-	batchInsertSystem       *BatchInserter
-	batchInsertScanTag      *BatchInserter
-	slugSearchCache         atomic.Pointer[SlugSearchCache]
+	clock                  clockwork.Clock
+	ctx                    context.Context
+	pl                     platforms.Platform
+	scrapeImageSystems     map[string]struct{}
+	scrapeTagSystems       map[string]struct{}
+	beforeAllocate         func() error // set only by tests, to hold or fail an allocation
+	batchInsertTagType     *BatchInserter
+	stmtInsertMedia        *sql.Stmt
+	tx                     *sql.Tx
+	txConn                 *sql.Conn
+	stmtInsertSystem       *sql.Stmt
+	sql                    database.Conn
+	stmtInsertTag          *sql.Stmt
+	stmtInsertTagType      *sql.Stmt
+	batchInsertMediaTag    *BatchInserter
+	inMemoryTagCache       atomic.Pointer[tagCache]
+	mergedSystemTags       mergedSystemTagsMemo
+	mediaWriteArbiter      atomic.Pointer[database.MediaWriteArbiter]
+	batchInsertTag         *BatchInserter
+	mediaSearchBounds      map[int64]mediaDBIDBounds
+	mediaSearchBoundsLoads map[int64]*mediaSearchBoundsLoad
+	stmtInsertMediaTag     *sql.Stmt
+	batchInsertMediaTitle  *BatchInserter
+	stmtInsertMediaTitle   *sql.Stmt
+	batchInsertMedia       *BatchInserter
+	batchInsertSystem      *BatchInserter
+	batchInsertScanTag     *BatchInserter
+	slugSearchCache        atomic.Pointer[SlugSearchCache]
+	// titleOrder is the titles' name order for the published slug search
+	// cache; see titleNameOrder. titleOrderEpoch counts renames that make it
+	// stale, and titleOrderBuilding holds while one is being built.
+	titleOrder              atomic.Pointer[titleNameOrder]
 	systemMediaCountsCache  atomic.Pointer[systemMediaCountsSnapshot]
 	batchInsertScanStage    *BatchInserter
 	batchInsertScanProperty *BatchInserter
@@ -242,8 +245,10 @@ type MediaDB struct {
 	batchInsertScanLink     *BatchInserter
 	batchInsertScanProducer *BatchInserter
 	dbPath                  string
+	browseListings          database.BrowseListingCache
 	slugCacheState          slugCacheLifecycle
 	backgroundOps           sync.WaitGroup
+	titleOrderEpoch         atomic.Uint64
 	backgroundOpsCount      atomic.Int64
 	vacuumRetryDelay        time.Duration
 	analyzeRetryDelay       time.Duration
@@ -256,6 +261,7 @@ type MediaDB struct {
 	sqlMu                   syncutil.RWMutex
 	scrapeImageChangesMu    syncutil.Mutex
 	scrapeTagChangesMu      syncutil.Mutex
+	titleOrderBuilding      atomic.Bool
 	recreating              atomic.Bool
 	browseCacheRebuilding   atomic.Bool
 	needsIndexRebuild       atomic.Bool
@@ -469,6 +475,8 @@ func (db *MediaDB) invalidateCaches(scope invalidationScope) {
 	}
 
 	if scope.PreserveSlugSearchCache {
+		// The batch may have renamed titles the published cache still names.
+		db.invalidateTitleOrder()
 		// A recovery scan already in flight must not publish across a commit,
 		// even though indexing deliberately keeps last-good coverage in place.
 		db.slugCacheState.generation++
@@ -4073,6 +4081,18 @@ func (db *MediaDB) SearchMediaWithFilters(
 	cache := db.slugSearchCache.Load()
 	cacheReady := cache != nil && cache.CanServeSystems(systemIDs)
 	cacheableGroups := mediaSearchTypeGroupsCacheable(groups)
+	if cacheReady && cacheableGroups && (filters.Sort == "name-asc" || filters.Sort == "name-desc") &&
+		!mediaSearchGroupsNarrowable(cache, groups) {
+		if order := db.titleOrderFor(cache); order != nil {
+			results, ok, err := searchByNameOrderWalk(ctx, db.sql.Load(), cache, order, groups, filters)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				return results, nil
+			}
+		}
+	}
 	if cacheReady && cacheableGroups {
 		candidateStarted := time.Now()
 		candidateIDs := searchMediaTypeGroupsInCache(cache, groups)
@@ -4163,6 +4183,11 @@ func (db *MediaDB) SearchMediaWithFilters(
 					Str("strategy", strategy).
 					Msg("media search candidate stream too sparse; falling back to grouped SQL")
 			}
+		}
+
+		if filters.Sort != "" {
+			return searchLargeCandidatesSorted(ctx, db.sql.Load(), candidateIDs,
+				cache.liveEntryCount(), db.titleOrderFor(cache), filters)
 		}
 
 		log.Debug().

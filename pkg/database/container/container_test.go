@@ -20,6 +20,8 @@
 package container_test
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"testing"
 
@@ -396,5 +398,31 @@ func TestContainerTargetExtsMatchesMayHaveContainerTarget(t *testing.T) {
 	} {
 		_, ok := listed[ext]
 		assert.Equal(t, container.MayHaveContainerTarget("/roms/PSX/Game/Game"+ext), ok, ext)
+	}
+}
+
+// Once Decided says no launch target is possible, adding rows must never
+// produce one, and it must never be said of rows that still have one.
+func TestLaunchSelectorDecidedIsFinal(t *testing.T) {
+	t.Parallel()
+
+	exts := []string{".m3u", ".cue", ".bin", ".chd", ".iso", ".d64", ".img", ".zip"}
+	rng := rand.New(rand.NewPCG(7, 7)) //nolint:gosec // test data
+	for range 20_000 {
+		var sel container.LaunchSelector
+		decided := false
+		for i := range 1 + rng.IntN(8) {
+			title := int64(1 + rng.IntN(2))
+			path := fmt.Sprintf("/roms/X/Game/f%d%s", i, exts[rng.IntN(len(exts))])
+			row := titledMedia(int64(i+1), title, path)
+			sel.Add(&row)
+			if decided {
+				require.Nil(t, sel.Result(), "a decided directory found a target after more rows")
+			}
+			if sel.Decided() {
+				require.Nil(t, sel.Result(), "decided while a target is still chosen")
+				decided = true
+			}
+		}
 	}
 }

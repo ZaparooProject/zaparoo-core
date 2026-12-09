@@ -69,6 +69,9 @@ func (db *MediaDB) SyncMediaUserFields(
 		return result, nil
 	}
 	db.browseListings.Clear()
+	if result.NameChanged {
+		db.invalidateTitleOrder()
+	}
 	if result.TagsChanged {
 		db.addScrapeTagSystems([]string{result.SystemID})
 	}

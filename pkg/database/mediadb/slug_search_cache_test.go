@@ -23,6 +23,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"testing"
 
@@ -968,4 +969,70 @@ func TestMergeIntoEmptyBaseBuildsTrigramIndex(t *testing.T) {
 	assert.ElementsMatch(t, []int64{10, 11}, merged.Search(nil, [][][]byte{{[]byte("super")}}))
 	assert.ElementsMatch(t, []int64{10}, merged.Search(nil, [][][]byte{{[]byte("mario-world")}}))
 	assert.Empty(t, merged.Search(nil, [][][]byte{{[]byte("castlevania")}}))
+}
+
+// searchSystemsLinear is the system-filtered search as it was before it used
+// the trigram index: every entry in the systems' ranges, checked in turn.
+func searchSystemsLinear(c *SlugSearchCache, systemDBIDs []int64, variantGroups [][][]byte) []int64 {
+	var out []int64
+	for _, sysID := range systemDBIDs {
+		r, ok := c.systemRanges[sysID]
+		if !ok {
+			continue
+		}
+		for i := r[0]; i < r[1]; i++ {
+			if c.matchesVariantGroups(i, variantGroups) {
+				out = append(out, c.titleDBIDs[i])
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A system-filtered search must find exactly what scanning the systems'
+// ranges finds, whether or not the trigram index can narrow the query.
+func TestSlugSearchCache_SystemFilteredSearchMatchesLinearScan(t *testing.T) {
+	t.Parallel()
+	cache := buildSyntheticCache(20_000)
+	queries := [][][][]byte{
+		{{[]byte("mario")}},
+		{{[]byte("mario")}, {[]byte("super")}},
+		{{[]byte("zelda"), []byte("metroid")}},
+		{{[]byte("kong")}, {[]byte("1")}},
+		{{[]byte("ma")}},
+		{{[]byte("s")}},
+		{{[]byte("ninja-gaiden")}},
+		{{[]byte("zzznotthere")}},
+		{{[]byte("fox"), []byte("x")}},
+	}
+	filters := [][]int64{{1, 2, 3, 4, 5}, {1}, {2, 4}, {5, 3, 1}, {9}}
+	for _, q := range queries {
+		for _, systems := range filters {
+			got := cache.Search(systems, q)
+			slices.Sort(got)
+			want := searchSystemsLinear(cache, systems, q)
+			assert.ElementsMatch(t, want, got, "query %q systems %v", q, systems)
+		}
+	}
+}
+
+func BenchmarkSlugSearchCacheSearch_AllSystemsFilter_500k(b *testing.B) {
+	cache := buildSyntheticCache(500_000)
+	all := []int64{1, 2, 3, 4, 5}
+	for _, tc := range []struct {
+		name  string
+		query [][][]byte
+	}{
+		{"TwoWords", [][][]byte{{[]byte("mario")}, {[]byte("super")}}},
+		{"OneWord", [][][]byte{{[]byte("metroid")}}},
+		{"Short", [][][]byte{{[]byte("ma")}}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cache.Search(all, tc.query)
+			}
+		})
+	}
 }

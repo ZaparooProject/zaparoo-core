@@ -987,6 +987,9 @@ const (
 	// that outlives the request budget.
 	batchLookupIDsPerQuery  = 200
 	aliasCandidatesPerQuery = 200
+	// aliasStreamMinFiles is the file count above which a singleton alias
+	// candidate is read on its own with an early stop.
+	aliasStreamMinFiles = 32
 )
 
 // scrapeLinkStats counts the statements and rows of one tag link table.
@@ -3956,6 +3959,41 @@ func (db *MediaDB) scanContainerDirRows(
 	return scanned, nil
 }
 
+// scanLargeContainerDir reads one candidate directory's direct media rows
+// until they settle that it has no launch target, and returns nil then. A
+// directory that may still be one game is read in full.
+func (db *MediaDB) scanLargeContainerDir(
+	ctx context.Context, systemDBID int64, childDir string,
+) (dirRows []database.Media, read int, err error) {
+	rows, err := db.sql.Load().QueryContext(ctx, `
+		SELECT DBID, MediaTitleDBID, SystemDBID, Path, ParentDir, IsMissing
+		FROM Media
+		WHERE SystemDBID = ? AND IsMissing = 0 AND ParentDir = ?`, systemDBID, childDir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("resolve singleton aliases query: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var sel container.LaunchSelector
+	for rows.Next() {
+		var m database.Media
+		if scanErr := rows.Scan(
+			&m.DBID, &m.MediaTitleDBID, &m.SystemDBID, &m.Path, &m.ParentDir, &m.IsMissing,
+		); scanErr != nil {
+			return nil, read, fmt.Errorf("resolve singleton aliases scan: %w", scanErr)
+		}
+		read++
+		sel.Add(&m)
+		if sel.Decided() {
+			return nil, read, nil
+		}
+		dirRows = append(dirRows, m)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, read, fmt.Errorf("resolve singleton aliases rows: %w", rowsErr)
+	}
+	return dirRows, read, nil
+}
+
 // ResolveSingletonContainerAliases implements MediaDBI.
 // It fetches the direct media rows of the candidate child directories in
 // aliasCandidatesPerQuery-sized ParentDir IN queries and returns one
@@ -4018,6 +4056,30 @@ func (db *MediaDB) ResolveSingletonContainerAliases(
 	// query and left no budget for the lookups that follow it.
 	childDirRows := make(map[string][]database.Media, len(childDirs))
 	inScanStart := time.Now()
+	// A directory with many files is read on its own and only until its rows
+	// rule out every launch target: a folder of 20,000 demo disks took about
+	// 4.7 s to read in full on a MiSTer, every time its parent was browsed,
+	// to learn that it is not one game.
+	smallDirs := make([]string, 0, len(childDirs))
+	for _, childDir := range childDirs {
+		if expectedCounts[childDir] <= aliasStreamMinFiles {
+			smallDirs = append(smallDirs, childDir)
+			continue
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("resolve singleton aliases interrupted: %w", ctxErr)
+		}
+		dirRows, read, scanErr := db.scanLargeContainerDir(ctx, systemDBID, childDir)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		inScanRows += read
+		inScanChunks++
+		if dirRows != nil {
+			childDirRows[childDir] = dirRows
+		}
+	}
+	childDirs = smallDirs
 	for chunk := range slices.Chunk(childDirs, aliasCandidatesPerQuery) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("resolve singleton aliases interrupted: %w", ctxErr)
