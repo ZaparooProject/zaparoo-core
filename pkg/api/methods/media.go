@@ -473,6 +473,37 @@ func setScanProgress(resp *models.IndexingStatusResponse, entries int, path stri
 	resp.Scan = &models.IndexingScanResponse{Entries: entries, Path: path}
 }
 
+// runningIndexStatus is the full status of a running index: its progress and
+// whether the media database already holds usable data.
+func runningIndexStatus(
+	status indexingStatusVals, mediaDB database.MediaDBI, paused, throttled bool,
+) models.IndexingStatusResponse {
+	systemsCompleted := max(status.currentStep-1, 0)
+	systemsTotal := max(status.totalSteps-1, 0)
+	resp := models.IndexingStatusResponse{
+		Exists:             mediaDBHasUsableData(mediaDB),
+		Indexing:           true,
+		Paused:             paused,
+		Throttled:          throttled,
+		TotalSteps:         &status.totalSteps,
+		CurrentStep:        &status.currentStep,
+		CurrentStepDisplay: &status.currentDesc,
+		TotalFiles:         &status.totalFiles,
+		SystemsCompleted:   &systemsCompleted,
+		SystemsTotal:       &systemsTotal,
+	}
+	setScanProgress(&resp, status.scannedEntries, status.scanPath)
+	return resp
+}
+
+// PublishIndexPauseStatus tells clients the running index was paused,
+// throttled or resumed. Clients replace their whole status with each
+// notification, so it carries the full status, not just the pause flags.
+func PublishIndexPauseStatus(ns chan<- models.Notification, mediaDB database.MediaDBI, paused, throttled bool) {
+	resp := runningIndexStatus(statusInstance.get(), mediaDB, paused, throttled)
+	notifications.MediaIndexing(ns, &resp)
+}
+
 // indexingInbox receives messages about indexing that the user should act on.
 // The service sets it once the inbox exists; indexing runs without it in tests.
 var indexingInbox atomic.Pointer[inboxservice.Service]
@@ -1685,19 +1716,7 @@ func HandleMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic // si
 	switch {
 	case resp.Database.Indexing:
 		// During indexing, don't show optimizing even if optimization is running
-		resp.Database.Optimizing = false
-		resp.Database.Paused = paused
-		resp.Database.Throttled = throttled
-		resp.Database.Exists = mediaDBHasUsableData(env.Database.MediaDB)
-		resp.Database.TotalSteps = &status.totalSteps
-		resp.Database.CurrentStep = &status.currentStep
-		resp.Database.CurrentStepDisplay = &status.currentDesc
-		resp.Database.TotalFiles = &status.totalFiles
-		systemsCompleted := max(status.currentStep-1, 0)
-		systemsTotal := max(status.totalSteps-1, 0)
-		resp.Database.SystemsCompleted = &systemsCompleted
-		resp.Database.SystemsTotal = &systemsTotal
-		setScanProgress(&resp.Database, status.scannedEntries, status.scanPath)
+		resp.Database = runningIndexStatus(status, env.Database.MediaDB, paused, throttled)
 	case persistedIndexingStatus == mediadb.IndexingStatusCorrupt || env.Database.MediaDB.IsMarkedCorrupt():
 		resp.Database.Optimizing = false
 		resp.Database.Paused = paused
