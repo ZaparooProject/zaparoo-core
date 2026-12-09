@@ -791,6 +791,15 @@ func GroupORFiltersByType(orFilters []zapscript.TagFilter) [][]zapscript.TagFilt
 // SourcePath is the file the TypeTag property currently resolves to (media
 // level before title level), or "" when it is blob-backed or absent, so a
 // caller can confirm SourceKey still names that file.
+// MediaCoverThumbRecord is one cover record to write: the image type and
+// source a media row's thumbnail resolved to and its average colour.
+type MediaCoverThumbRecord struct {
+	Color     *uint32
+	TypeTag   string
+	SourceKey string
+	MediaDBID int64
+}
+
 type MediaCoverThumb struct {
 	Color             *uint32
 	SystemID          string
@@ -1935,6 +1944,9 @@ type MediaDBI interface {
 	// that changes a row's images drops its record.
 	GetMediaCoverThumb(ctx context.Context, mediaDBID int64) (MediaCoverThumb, bool, error)
 	PutMediaCoverThumb(ctx context.Context, mediaDBID int64, typeTag, sourceKey string, color *uint32) error
+	// PutMediaCoverThumbs writes several records in one transaction, each as
+	// PutMediaCoverThumb would.
+	PutMediaCoverThumbs(ctx context.Context, records []MediaCoverThumbRecord) error
 	// GetMediaCoverColors returns the known 0xRRGGBB cover colours keyed by
 	// MediaDBID. Rows with no recorded colour are absent.
 	GetMediaCoverColors(ctx context.Context, mediaDBIDs []int64) (map[int64]uint32, error)

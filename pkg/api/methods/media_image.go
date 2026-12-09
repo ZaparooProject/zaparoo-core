@@ -991,13 +991,27 @@ func resizeImageIfNeeded(binary []byte, contentType string, maxSize int) (resize
 func resizeImageWithColor(
 	binary []byte, contentType string, maxSize int,
 ) (resized []byte, resizedType string, avgColor *uint32) {
+	return resizeSourceImage("", binary, contentType, maxSize)
+}
+
+// resizeSourceImage is resizeImageWithColor for an image with a thumbnail
+// source key: the decoded original is kept for a moment (decodedFrames) so
+// the next size asked for the same cover skips the decode.
+func resizeSourceImage(
+	sourceKey string, binary []byte, contentType string, maxSize int,
+) (resized []byte, resizedType string, avgColor *uint32) {
 	if maxSize <= 0 || len(binary) == 0 {
 		return binary, contentType, nil
 	}
 	decodeStart := time.Now()
-	src, err := decodeResizableImage(binary, contentType)
-	if err != nil {
-		return binary, contentType, nil
+	src, held := decodedFrames.get(sourceKey)
+	if !held {
+		var err error
+		src, err = decodeResizableImage(binary, contentType)
+		if err != nil {
+			return binary, contentType, nil
+		}
+		decodedFrames.put(sourceKey, src)
 	}
 	decodeDur := time.Since(decodeStart)
 	scaleStart := time.Now()
@@ -1060,6 +1074,7 @@ func resizeImageWithColor(
 		Int("inputBytes", len(binary)).
 		Int("resizedBytes", len(out)).
 		Dur("decode", decodeDur).
+		Bool("decodedHeld", held).
 		Dur("scale", scaleDur).
 		Dur("encode", encodeDur).
 		Msg("media.image: resized image")
@@ -1603,7 +1618,7 @@ func HandleMediaImage(env requests.RequestEnv) (result any, resultErr error) {
 			return nil, env.Context.Err()
 		}
 		var avgColor *uint32
-		binary, contentType, avgColor = resizeImageWithColor(binary, contentType, maxSize)
+		binary, contentType, avgColor = resizeSourceImage(raw.sourceKey, binary, contentType, maxSize)
 		<-resizeSem
 		if cache != nil {
 			writeStart := time.Now()
@@ -1820,17 +1835,16 @@ func coverRecordEligible(env *requests.RequestEnv, raw *rawMediaImage, prefs []s
 		env.Database != nil && env.Database.MediaDB != nil
 }
 
-// recordCoverThumb records the cover's resolved type and average colour.
-// Failures are logged and ignored: the record is an optimisation.
+// recordCoverThumb queues the cover's resolved type and average colour to be
+// recorded after the response (see coverRecorder). The record is an
+// optimisation, so a failure to write it is logged and ignored.
 func recordCoverThumb(env *requests.RequestEnv, raw *rawMediaImage, prefs []string, avgColor *uint32) {
 	if !coverRecordEligible(env, raw, prefs) {
 		return
 	}
-	if err := env.Database.MediaDB.PutMediaCoverThumb(
-		context.WithoutCancel(env.Context), raw.mediaDBID, raw.typeTag, raw.sourceKey, avgColor,
-	); err != nil {
-		log.Debug().Err(err).Int64("mediaDBID", raw.mediaDBID).Msg("media.image: failed to record cover thumb")
-	}
+	coverRecorder.add(env.Database.MediaDB, database.MediaCoverThumbRecord{
+		MediaDBID: raw.mediaDBID, TypeTag: raw.typeTag, SourceKey: raw.sourceKey, Color: avgColor,
+	})
 }
 
 // recordCachedCoverThumb records a cover whose thumbnail was already on disk,
