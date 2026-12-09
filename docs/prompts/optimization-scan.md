@@ -2,10 +2,9 @@ Autonomous optimization loop for zaparoo-core. Read targets, pick the highest-pr
 
 ## Setup
 
-1. Read `docs/optimization-targets.md` to understand current targets, baselines, and x86-to-MiSTer multiplier bands
+1. Read `docs/optimization-targets.md` to understand current targets and how changes are measured
 2. Read `CLAUDE.md` for project rules and background agent constraints
-3. Run `task bench-compare` to see current performance vs baseline
-4. Identify which optimization target has the largest gap between current and target
+3. Identify which optimization target has the largest gap between current and target
 
 ## Priority Order
 
@@ -28,35 +27,21 @@ Read the specific source files referenced in the target prompt. Understand the c
 ### 2. Propose a Single Change
 One optimization per experiment. Keep changes small and focused. Don't combine multiple ideas — test them individually so you can attribute improvements accurately.
 
-### 3. Measure BEFORE
-
-Before making any changes, run benchmarks to capture your local baseline. This is critical — you must compare your own before vs after, not against the committed baseline file (which may have been generated on different hardware).
-
-```bash
-go test -run='^$' -bench='BenchmarkAffected' -benchmem -count=6 -timeout=30m ./pkg/specific/ \
-  | grep -E '^(Benchmark|goos:|goarch:|pkg:|cpu:)' > /tmp/bench-before.txt
-```
-
-### 4. Implement the Change
+### 3. Implement the Change
 
 Make your single, focused optimization.
 
-### 5. Measure AFTER
+### 4. Measure A/B
 
-Run the same benchmarks again:
-
-```bash
-go test -run='^$' -bench='BenchmarkAffected' -benchmem -count=6 -timeout=30m ./pkg/specific/ \
-  | grep -E '^(Benchmark|goos:|goarch:|pkg:|cpu:)' > /tmp/bench-after.txt
-```
-
-Compare your before vs after:
+Compare the working tree against the merge base with `origin/main`, interleaved on this machine:
 
 ```bash
-benchstat /tmp/bench-before.txt /tmp/bench-after.txt
+task bench-compare -- --bench 'BenchmarkAffected' --count 10 ./pkg/specific/
 ```
 
-### 6. Decide: Keep or Discard
+It builds both sides as test binaries, alternates them every round and prints the benchstat comparison. Never compare against numbers measured on another day or machine.
+
+### 5. Decide: Keep or Discard
 
 **Keep if ALL of**:
 - Improvement >= 10% in the target metric (ns/op for latency, B/op for memory)
@@ -71,19 +56,19 @@ benchstat /tmp/bench-before.txt /tmp/bench-after.txt
 
 If discarding: revert the change (`git checkout -- .`) and try a different approach.
 
-### 7. Verify
+### 6. Verify
 
 If keeping the change:
 - Run `task lint-fix` — must pass clean
 - Run `task test` — all tests must pass
 - Run the full package benchmarks (not just the targeted one) to check for regressions
 
-### 8. Commit
+### 7. Commit
 
 Commit each optimization separately with a clear message:
 - Format: `perf(<component>): <what changed>`
 - Include the benchstat comparison in the commit message body
-- Include predicted MiSTer impact using the multiplier band
+- If the change matters on MiSTer, measure it there with `scripts/device-perf/device-perf.sh` (A/B: base build, then changed build) and include those numbers
 
 **You must commit your work in the worktree.** The maintainer will review your commits and cherry-pick changes individually during their review process. Uncommitted work is much harder to review.
 
@@ -96,38 +81,22 @@ Commit each optimization separately with a clear message:
 - One optimization per commit
 - Always run in a worktree or branch — never modify main directly
 
-## MiSTer Performance Prediction
+## MiSTer Performance
 
-After measuring x86 improvement, predict MiSTer impact using the multiplier bands:
-
-| Band | Ratio | Applies to |
-|------|-------|------------|
-| Pure CPU | 66x | Text processing, parsing, slugification |
-| Search/match | 47x | Slug search, fuzzy matching |
-| DB reads | 144x | Cache build, query-heavy paths |
-| DB writes (bulk) | 378x | Batch inserts, transaction cycles, bulk loads |
-| DB writes (single-row commit) | 1778x | One small transaction flushed to the SD card |
-
-Example: If x86 slug search improves from 8ms to 2ms, predicted MiSTer improvement is 376ms to 94ms (using 47x search band).
-
-Concurrent benchmarks are NOT predictable across platforms due to core count differences (MiSTer: 1 core, x86: 16 threads).
+x86 numbers do not predict MiSTer numbers: the ratio between them ranges from about 50x for CPU work to over 1000x for a single commit to the SD card. Measure on the device instead, A/B, with `scripts/device-perf/device-perf.sh` or `task mister:bench`.
 
 ## Review Workflow
 
 After you commit, the maintainer will:
-1. Run benchmarks against the baseline to get official numbers on their machine
+1. Rerun the A/B comparison on their machine
 2. Review each commit one at a time, staging approved changes
 3. Commit with benchstat output in the PR description
 
 This means your commits should be clean and self-contained — one optimization per commit, with a clear message explaining what changed and why.
 
-## Baseline Management
-
-The baseline (`testdata/benchmarks/baseline.txt`) is a fixed reference point. It does NOT get regenerated after every optimization. It gets regenerated at milestones (releases, large accumulations of changes, or when the delta is so large that comparisons become meaningless).
-
 ## Reference
 
-- Optimization targets and baselines: `docs/optimization-targets.md`
-- x86 baseline: `testdata/benchmarks/baseline.txt`
-- MiSTer baseline: `testdata/benchmarks/baseline-mister.txt`
+- Optimization targets and how to measure: `docs/optimization-targets.md`
+- A/B comparison: `task bench-compare` (`scripts/bench-ab.sh`)
+- Device scenarios: `scripts/device-perf/device-perf.sh`
 - Target-specific prompts: `docs/prompts/optimize-*.md`

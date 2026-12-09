@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Measure Zaparoo Core on a real Linux device (MiSTer by default) over SSH.
+#
+# Performance work is judged A/B on the device: deploy the base build, run the
+# scenarios, deploy the changed build, run them again with another label, then
+# compare. No numbers are stored in the repository.
+#
+# Usage: scripts/device-perf/device-perf.sh <command> <label> [args]
+#   idle <label> [seconds]           Core CPU, RSS and wakeups at rest (default 600 s)
+#   scan <label> <tokens-file> [n]   scan-to-launch per ZapScript line, n rounds (default 5)
+#   index <label> [update|rebuild]   time a full index (default update) and its peak RSS
+#   scrape <label> <scraper> [force] time one scraper over the library
+#   compare <labelA> <labelB>        print two labels' summaries side by side
+#
+# Environment:
+#   DEVICE      ssh target (default root@$MISTER_IP)
+#   OUT         results directory (default _build/device-perf)
+#   TOKEN_FILE  file reader token path on the device (default the MiSTer
+#               Operator token, /tmp/zaparoo-operator.token)
+#   CORE_LOGS   Core log glob on the device (default /tmp/zaparoo/core*.log)
+#
+# scan needs debug logging on the device: it reads the "scan to launch" lines.
+# Every command records the device's top processes before and after, so a busy
+# frontend or another job shows up next to the numbers.
+set -euo pipefail
+
+cmd="${1:-}"
+label="${2:-}"
+if [ -z "$cmd" ] || [ -z "$label" ]; then
+    sed -n '2,23p' "$0"
+    exit 1
+fi
+shift 2
+
+device="${DEVICE:-root@${MISTER_IP:?set DEVICE or MISTER_IP}}"
+out="${OUT:-_build/device-perf}"
+token_file="${TOKEN_FILE:-/tmp/zaparoo-operator.token}"
+core_logs="${CORE_LOGS:-/tmp/zaparoo/core*.log}"
+ssh_opts=(-o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
+
+remote() { # runs stdin as a script on the device; arguments go through base64
+    local args=()
+    for a in "$@"; do args+=("$(printf '%s' "$a" | base64 -w0)"); done
+    ssh "${ssh_opts[@]}" "$device" sh -s -- "${args[@]}"
+}
+
+api() { # method [params-json]
+    remote "$1" "${2:-null}" << 'EOF'
+m="$(echo "$1" | base64 -d)"
+p="$(echo "$2" | base64 -d)"
+curl -s -m60 -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$m\",\"params\":$p}" \
+    http://127.0.0.1:7497/api/v0.1
+EOF
+}
+
+core_status() { # pid, RSS, anonymous RSS and high-water mark of Core
+    remote << 'EOF'
+p="$(ps -o pid,args | grep '[z]aparoo[^ ]* -service exec' | awk '{print $1}' | head -1)"
+[ -n "$p" ] || { echo "core not running"; exit 0; }
+printf 'pid=%s ' "$p"
+grep -E '^(VmRSS|RssAnon|VmHWM):' "/proc/$p/status" | awk '{printf "%s=%sMB ", $1, int($2/1024)}' | tr -d ':'
+echo
+EOF
+}
+
+load_snapshot() { # name
+    remote << 'EOF' > "$dir/load-$1.txt"
+cat /proc/loadavg
+top -b -n1 | head -15
+EOF
+}
+
+dir="$out/$label"
+mkdir -p "$dir"
+
+begin() { # name
+    api version | jq -r '.result | "Core \(.version) on \(.platform)"' > "$dir/$1-meta.txt" || true
+    date '+%Y-%m-%dT%H:%M:%S%z' >> "$dir/$1-meta.txt"
+    load_snapshot "$1-before"
+}
+
+finish() { # name
+    load_snapshot "$1-after"
+    echo "results: $dir/$1.txt (device load in $dir/load-$1-*.txt)"
+}
+
+case "$cmd" in
+idle)
+    seconds="${1:-600}"
+    begin idle
+    remote "$seconds" << 'EOF' > "$dir/idle-samples.txt"
+dur="$(echo "$1" | base64 -d)"
+p="$(ps -o pid,args | grep '[z]aparoo[^ ]* -service exec' | awk '{print $1}' | head -1)"
+[ -n "$p" ] || { echo "core not running" >&2; exit 1; }
+echo "hz=$(getconf CLK_TCK 2> /dev/null || echo 100) pid=$p"
+end=$(( $(date +%s) + dur ))
+while :; do
+    now=$(date +%s)
+    set -- $(cut -d' ' -f14,15 "/proc/$p/stat")
+    mem="$(awk '/^VmRSS/{r=$2} /^RssAnon/{a=$2} END{print r, a}' "/proc/$p/status")"
+    # Wakeups: voluntary context switches summed over every thread.
+    ctx="$(cat /proc/"$p"/task/*/status 2> /dev/null | awk '/^voluntary_ctxt/{v+=$2} END{print v+0}')"
+    echo "$now $(( $1 + $2 )) $mem $ctx"
+    [ "$now" -ge "$end" ] && break
+    sleep 10
+done
+EOF
+    awk 'NR == 1 { split($1, h, "="); hz = h[2]; next }
+        { if (!t0) { t0 = $1; c0 = $2; v0 = $5 }
+          t1 = $1; c1 = $2; v1 = $5; rss = $3; anon = $4
+          if (!min || rss < min) min = rss; if (rss > max) max = rss }
+        END { dt = t1 - t0; if (dt <= 0) dt = 1
+          printf "cpu_pct_of_one_core %.3f\nseconds %d\nrss_mb_last %.1f\nrss_mb_min %.1f\nrss_mb_max %.1f\nanon_mb_last %.1f\nwakeups_per_s %.2f\n",
+            100 * (c1 - c0) / hz / dt, dt, rss / 1024, min / 1024, max / 1024, anon / 1024, (v1 - v0) / dt }' \
+        "$dir/idle-samples.txt" | tee "$dir/idle.txt"
+    finish idle
+    ;;
+scan)
+    tokens="${1:?tokens file: one ZapScript per line}"
+    rounds="${2:-5}"
+    begin scan
+    since="$(remote << 'EOF'
+date '+%Y-%m-%dT%H:%M:%S'
+EOF
+)"
+    for r in $(seq 1 "$rounds"); do
+        while IFS= read -r zs; do
+            [ -z "$zs" ] && continue
+            case "$zs" in \#*) continue ;; esac
+            echo "round $r: $zs"
+            # Hold the token long enough to launch, then remove it (hold mode
+            # exits the game) and let the device settle before the next tap.
+            remote "$token_file" "$zs" << 'EOF'
+f="$(echo "$1" | base64 -d)"
+echo "$2" | base64 -d > "$f"
+EOF
+            sleep 8
+            remote "$token_file" << 'EOF'
+: > "$(echo "$1" | base64 -d)"
+EOF
+            sleep 6
+        done < "$tokens"
+    done
+    remote "$core_logs" << 'EOF' > "$dir/scan-log.jsonl"
+for f in $(ls -tr $(echo "$1" | base64 -d) 2> /dev/null); do grep -h '^{' "$f"; done
+EOF
+    jq -R -r --arg s "$since" 'fromjson? | select(.time >= $s)
+        | select(.message == "scan to launch" or (.message | startswith("new token: ")))
+        | if .message == "scan to launch" then "L\t\(.sinceScan)" else "T\t\(.message | ltrimstr("new token: "))" end' \
+        "$dir/scan-log.jsonl" |
+        awk -F'\t' '$1 == "T" { t = $2 } $1 == "L" && t != "" { printf "%s\t%.1f\n", t, $2 }' > "$dir/scan-samples.tsv"
+    sort -t$'\t' -k1,1 -k2,2n "$dir/scan-samples.tsv" |
+        awk -F'\t' '{ v[$1] = v[$1] " " $2; n[$1]++ }
+            END { for (k in v) { split(substr(v[k], 2), s, " "); printf "scan_ms_median %s\tn=%d min=%s max=%s\t%s\n", s[int((n[k] + 1) / 2)], n[k], s[1], s[n[k]], k } }' |
+        sort -t$'\t' -k3 | tee "$dir/scan.txt"
+    [ -s "$dir/scan.txt" ] || echo "no scan-to-launch lines: is debug logging on?" >&2
+    finish scan
+    ;;
+index)
+    mode="${1:-update}"
+    params="null"
+    [ "$mode" = "rebuild" ] && params='{"rebuild":true}'
+    begin index
+    start=$(date +%s)
+    api media.generate "$params" | jq -c '.error // empty'
+    sleep 10
+    indexed=""
+    while :; do
+        db="$(api media | jq -c '.result.database')"
+        if [ "$(echo "$db" | jq -r .indexing)" = false ] && [ -z "$indexed" ]; then
+            indexed=$(( $(date +%s) - start ))
+        fi
+        if [ -n "$indexed" ] && [ "$(echo "$db" | jq -r .optimizing)" = false ]; then
+            break
+        fi
+        sleep 20
+    done
+    {
+        echo "index_mode $mode"
+        echo "index_seconds $indexed"
+        echo "index_with_optimize_seconds $(( $(date +%s) - start ))"
+        echo "total_media $(echo "$db" | jq -r .totalMedia)"
+        echo "core $(core_status)"
+    } | tee "$dir/index.txt"
+    finish index
+    ;;
+scrape)
+    scraper="${1:?scraper id, from the scrapers API method}"
+    force=false
+    [ "${2:-}" = force ] && force=true
+    begin scrape
+    start=$(date +%s)
+    api media.scrape "{\"scraperId\":\"$scraper\",\"force\":$force}" | jq -c '.error // empty'
+    sleep 10
+    while [ "$(api media.scrape.status | jq -r .result.scraping)" = true ]; do sleep 20; done
+    {
+        echo "scrape_scraper $scraper force=$force"
+        echo "scrape_seconds $(( $(date +%s) - start ))"
+        echo "core $(core_status)"
+    } | tee "$dir/scrape.txt"
+    finish scrape
+    ;;
+compare)
+    other="${1:?second label}"
+    for f in idle index scrape scan; do
+        a="$out/$label/$f.txt"
+        b="$out/$other/$f.txt"
+        [ -f "$a" ] && [ -f "$b" ] || continue
+        echo "== $f: $label | $other"
+        paste -d'|' "$a" "$b" | column -t -s'|'
+    done
+    ;;
+*)
+    echo "unknown command $cmd" >&2
+    exit 1
+    ;;
+esac

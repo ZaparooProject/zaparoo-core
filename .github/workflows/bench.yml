@@ -1,0 +1,63 @@
+name: Benchmarks
+
+# Runs when a pull request carries the "benchmark" label. The benchmarks in the
+# packages the pull request changes run A/B against its base commit on the same
+# runner (scripts/bench-ab.sh). Shared runners vary too much in time to gate on
+# it, so only allocation growth fails the job; times go to the job summary.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Benchmark A/B
+    if: contains(github.event.pull_request.labels.*.name, 'benchmark')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go and dependencies
+        uses: ./.github/actions/go-ci-setup
+        with:
+          os: ubuntu
+          build-cache: "true"
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20260312031701-16a31bc5fbd0
+
+      - name: Compare against the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/bench-ab.sh --base "$BASE_SHA" --changed --count 6 --fail-on-alloc 5
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo '## Benchmark A/B'
+            if [ -s _build/bench-ab/alloc-regressions.txt ]; then
+              echo '### Allocation regressions above 5%'
+              echo '```'
+              cat _build/bench-ab/alloc-regressions.txt
+              echo '```'
+            fi
+            if [ -f _build/bench-ab/benchstat.txt ]; then
+              echo '```'
+              cat _build/bench-ab/benchstat.txt
+              echo '```'
+            else
+              echo 'No benchmark packages changed.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
