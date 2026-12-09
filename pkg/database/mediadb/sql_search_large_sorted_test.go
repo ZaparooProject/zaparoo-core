@@ -400,7 +400,8 @@ func seedWalkLibrary(t *testing.T, mediaDB *MediaDB) {
 	tx, err := mediaDB.sql.Load().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `INSERT INTO Systems (DBID, SystemID, Name) VALUES (1, 'NES', 'NES'), (2, 'SNES', 'SNES')`)
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO Systems (DBID, SystemID, Name) VALUES (1, 'NES', 'NES'), (2, 'SNES', 'SNES')`)
 	require.NoError(t, err)
 	words := []string{"alpha", "Alpha", "bravo", "Charlie", "charlie", "delta", "Echo", "acme"}
 	mediaID := int64(0)

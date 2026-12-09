@@ -3764,7 +3764,8 @@ func TestResolveSingletonContainerAliases_LargeCandidates(t *testing.T) {
 			VALUES (?, ?, 2, ?, ?)`, id, title, dir+name, dir)
 		require.NoError(t, err)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (1, 2, 'game', 'Game')`)
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (1, 2, 'game', 'Game')`)
 	require.NoError(t, err)
 	insert(tracksDir, "Game.cue", 1)
 	for i := range files - 1 {
