@@ -4273,6 +4273,17 @@ func (m *MockMediaDBI) AttachSearchTags(ctx context.Context, results []database.
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+// AttachSearchTagsOfTypes succeeds silently unless a test sets an expectation.
+func (m *MockMediaDBI) AttachSearchTagsOfTypes(
+	ctx context.Context, results []database.SearchResultWithCursor, types []string,
+) error {
+	if !m.hasExpectedCall("AttachSearchTagsOfTypes") {
+		return nil
+	}
+	args := m.Called(ctx, results, types)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockMediaDBI) FindMediaBySystemAndPathFold(
 	ctx context.Context, systemDBID int64, path string,
 ) (*database.Media, error) {
