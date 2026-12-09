@@ -389,11 +389,9 @@ tasks:
     cmds:
       - go-mutesting {{.CLI_ARGS}}
 
-  # Benchmark workflow:
-  #   1. task bench-baseline  (generates testdata/benchmarks/baseline.txt, commit this)
-  #   2. make changes
-  #   3. task bench-compare   (compares current vs committed baseline via benchstat)
-  # Quick runs: task bench (count=3) or task bench-db (database only)
+  # Benchmarks are compared A/B, never against stored numbers: bench-compare
+  # builds the base commit and the working tree and runs them interleaved on
+  # this machine. Quick runs: task bench (count=3) or task bench-db.
   bench:
     desc: Run all benchmarks
     cmds:
@@ -404,19 +402,10 @@ tasks:
     cmds:
       - go test -run='^$' -bench=. -benchmem -count=3 -timeout=20m ./pkg/database/...
 
-  bench-baseline:
-    desc: Generate benchmark baseline (commit the output)
-    cmds:
-      - bash -o pipefail -c 'go test -run="^$$" -bench=. -benchmem -count=6 -timeout=45m ./... | grep -E "^(Benchmark|goos:|goarch:|pkg:|cpu:)" | tee testdata/benchmarks/baseline.txt'
-
   bench-compare:
-    desc: Compare current benchmarks against baseline (requires benchstat, install with go install golang.org/x/perf/cmd/benchstat@latest)
-    vars:
-      BENCH_PKGS: '{{default "./..." .BENCH_PKGS}}'
-      BENCH_PATTERN: '{{default "." .BENCH_PATTERN}}'
+    desc: "A/B benchmarks against the merge base with origin/main (task bench-compare -- [--base REF] [--bench REGEX] [--count N] [--changed] [packages]; needs benchstat)"
     cmds:
-      - bash -o pipefail -c 'go test -run="^$$" -bench="{{.BENCH_PATTERN}}" -benchmem -count=6 -timeout=45m {{.BENCH_PKGS}} | grep -E "^(Benchmark|goos:|goarch:|pkg:|cpu:)" > /tmp/zaparoo-bench-current.txt'
-      - benchstat testdata/benchmarks/baseline.txt /tmp/zaparoo-bench-current.txt
+      - scripts/bench-ab.sh {{.CLI_ARGS}}
 
   get-logs:
     desc: Download and decode logs from Zaparoo API

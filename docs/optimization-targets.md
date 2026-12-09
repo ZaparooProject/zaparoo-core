@@ -155,22 +155,12 @@ Measured December 2026 on the test device (252,625 media):
 |-----|--------|-------|
 | Forced media-folder scrape of the whole library (260,930 records) | 85.7 min | 20.5 min |
 
-## x86-to-MiSTer Multiplier Bands
+## Measuring Changes
 
-Derived from the 212 benchmarks present in both baselines (`testdata/benchmarks/baseline.txt` and `baseline-mister.txt`, both regenerated November 2026 from the same commit, the MiSTer run on the SD card). These enable CI prediction of MiSTer performance from x86 benchmark runs.
+Every comparison is A/B on one machine in one session. No benchmark numbers are stored in the repository: a stored baseline drifts with the machine (an x86 one moved 10-40% on untouched code within a month) and picks up whatever else a device was running.
 
-MiSTer hardware: DE10-Nano, ARM Cortex-A9 ~800MHz, 492MB RAM, SD card storage. Effectively single-core — the second core runs the FPGA main process at 100%.
+- **Go benchmarks:** `task bench-compare` (`scripts/bench-ab.sh`) builds the merge base with `origin/main` and the working tree as test binaries and runs them alternately, then compares them with benchstat. Pass packages, `--bench` and `--count` to narrow it; `--changed` picks the packages with Go changes. Use at least 10 rounds, and expect about 5% of a large set to show a significant change by chance.
+- **Pull requests:** the `benchmark` label runs the changed packages' benchmarks A/B against the base commit on a GitHub runner (`.github/workflows/bench.yml`). Time on a shared runner varies too much to gate on, so the job fails only when `B/op` or `allocs/op` grow by more than 5%; times go to the job summary.
+- **Devices:** `scripts/device-perf/device-perf.sh` measures the build deployed on a device: `idle` (CPU, memory and wakeups at rest), `scan` (scan-to-launch per card, from the `scan to launch` debug line), `index` and `scrape` (wall time and peak memory). Deploy the base build, run the scenarios under one label, deploy the changed build, run them under another, then `compare`. Each run records the device's busiest processes before and after; on a MiSTer running the Zaparoo frontend, the frontend alone took about half a core in December 2026, which slows every number on the device.
 
-| Band | Ratio | What it covers | Spread |
-|------|-------|----------------|--------|
-| Pure CPU | 66x | Text processing, parsing, slugification | 48-92x |
-| Search/match | 47x | Slug search, fuzzy matching, Jaro-Winkler | 29-83x |
-| DB reads | 144x | Cache build from DB, history pages, query-heavy paths | 87-204x |
-| DB writes (bulk) | 378x | Batch inserts, transaction cycles, bulk loads with commits | 144-709x |
-| DB writes (single-row commit) | 1778x | One small transaction flushed to the SD card | 1110-2069x |
-
-The MiSTer baseline covers a subset of the MediaDB and media scanner benchmarks: the full set takes more than ten hours on the SD card.
-
-To derive CI thresholds from MiSTer targets: divide the MiSTer target by the appropriate multiplier. For example, a 100ms MiSTer search target implies a 2.1ms x86 CI threshold (100ms / 47x).
-
-Concurrent benchmarks are not CI-predictable due to core count differences (MiSTer: 1 core, x86: 16 threads).
+MiSTer hardware: DE10-Nano, ARM Cortex-A9 ~800MHz, 492MB RAM, SD card storage. Effectively single-core — the second core runs the FPGA main process at 100%. `task mister:bench` runs Go benchmarks on the device with `TMPDIR` on the card when a device-side micro-benchmark is needed.

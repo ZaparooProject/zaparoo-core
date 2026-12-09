@@ -35,7 +35,7 @@ import (
 )
 
 // zaparooBenchLargeEnv gates reconcile benchmark cases large enough to blow
-// the 45-minute count=6 budget of task bench-baseline/bench-compare — neither
+// a whole-suite benchmark run such as task bench-compare — neither
 // passes -short, so testing.Short() wouldn't gate these. Added for #1279 to
 // reproduce the scale (tens of thousands of files/tag links in one system)
 // where the reconcile pipeline showed super-linear cost on device:

@@ -26,21 +26,21 @@ Every 10k files: `CommitTransaction()` + `FlushScanStateMaps()` (clears TitleIDs
 
 ## Key Files
 
-| File | What | Multiplier Band |
-|------|------|-----------------|
-| `pkg/database/mediascanner/mediascanner.go` | `NewNamesIndex()` orchestrator, transaction batching, fastwalk | Mixed |
-| `pkg/database/mediascanner/indexing_pipeline.go` | `AddMediaPath()`, `GetPathFragments()`, `FlushScanStateMaps()`, `SeedCanonicalTags()` | DB writes: 240x |
-| `pkg/database/tags/filename_parser.go` | `ParseFilenameToCanonicalTags()`, ~20 compiled regex patterns | CPU: 66x |
-| `slugify.go` in go-slugs | `Slugify()`, 9-stage Unicode normalization pipeline | CPU: 66x |
-| `normalization.go` in go-slugs | Unicode normalization stages | CPU: 66x |
-| `media_parsing.go` in go-slugs | Media-type-specific parsing dispatchers | CPU: 66x |
-| `pkg/database/mediascanner/mediascanner_bench_test.go` | All indexing benchmarks | - |
+| File | What |
+|------|------|
+| `pkg/database/mediascanner/mediascanner.go` | `NewNamesIndex()` orchestrator, transaction batching, fastwalk |
+| `pkg/database/mediascanner/indexing_pipeline.go` | `AddMediaPath()`, `GetPathFragments()`, `FlushScanStateMaps()`, `SeedCanonicalTags()` |
+| `pkg/database/tags/filename_parser.go` | `ParseFilenameToCanonicalTags()`, ~20 compiled regex patterns |
+| `slugify.go` in go-slugs | `Slugify()`, 9-stage Unicode normalization pipeline |
+| `normalization.go` in go-slugs | Unicode normalization stages |
+| `media_parsing.go` in go-slugs | Media-type-specific parsing dispatchers |
+| `pkg/database/mediascanner/mediascanner_bench_test.go` | All indexing benchmarks |
 
 ## Key Hotspots
 
 1. **DB transaction commits + fsync** (378x for bulk writes, 1778x for a single-row commit on MiSTer SD card) — Each 10k-file batch triggers a commit with fsync. This is the dominant cost on MiSTer.
-2. **Slugification** (66x CPU multiplier) — 9-stage Unicode pipeline per title: width normalization, NFKD decomposition, article stripping, character filtering. Called once per unique title.
-3. **Regex tag parsing** (66x CPU multiplier) — 20 compiled patterns per filename in `ParseFilenameToCanonicalTags()`. Called once per file.
+2. **Slugification** — 9-stage Unicode pipeline per title: width normalization, NFKD decomposition, article stripping, character filtering. Called once per unique title.
+3. **Regex tag parsing** — 20 compiled patterns per filename in `ParseFilenameToCanonicalTags()`. Called once per file.
 4. **Map operations** — `FlushScanStateMaps()` clears TitleIDs/MediaIDs every 10k files. Map clear is O(n) in Go.
 5. **GenerateSlugWithMetadata()** — Called per unique title during insert. Generates SlugLength, SlugWordCount, TokenSignature, SecondarySlug.
 
@@ -86,10 +86,8 @@ go test -run='^$' -bench='BenchmarkSlugify' -benchmem -count=6 .  # in a go-slug
 # Tag parsing (called during indexing)
 go test -run='^$' -bench='Benchmark' -benchmem -count=6 ./pkg/database/tags/
 
-# Full comparison
-go test -run='^$' -bench='Benchmark' -benchmem -count=6 -timeout=30m ./pkg/database/mediascanner/ \
-  | grep -E '^(Benchmark|goos:|goarch:|pkg:|cpu:)' > /tmp/bench-current.txt
-benchstat testdata/benchmarks/baseline.txt /tmp/bench-current.txt
+# A/B against origin/main, interleaved on this machine
+task bench-compare -- --bench 'Benchmark' --count 10 ./pkg/database/mediascanner/
 ```
 
 ## Success Criteria
