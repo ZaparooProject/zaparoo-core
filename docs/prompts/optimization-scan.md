@@ -33,11 +33,13 @@ Make your single, focused optimization.
 
 ### 4. Measure A/B
 
-Compare the working tree against the merge base with `origin/main`, interleaved on this machine:
+Compare the working tree against the commit the experiment started from, interleaved on this machine:
 
 ```bash
-task bench-compare -- --bench 'BenchmarkAffected' --count 10 ./pkg/specific/
+task bench-compare -- --base HEAD --bench 'BenchmarkAffected' --count 10 ./pkg/specific/
 ```
+
+`--base HEAD` judges this experiment alone, even after earlier ones are committed on the branch. Without `--base` it compares against the merge base with `origin/main`, which judges the whole branch.
 
 It builds both sides as test binaries, alternates them every round and prints the benchstat comparison. Never compare against numbers measured on another day or machine.
 

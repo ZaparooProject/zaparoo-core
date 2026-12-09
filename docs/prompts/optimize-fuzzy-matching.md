@@ -54,7 +54,7 @@ task bench-compare -- --bench 'Benchmark' --count 10 ./pkg/database/matcher/
 
 ## Success Criteria
 
-- Worst case (no match) at 129k titles: < 2.1ms on x86 (currently ~9.5ms)
+- Worst case (no match) at 129k titles: < 100ms on MiSTer, measured on the device; on x86, a significant improvement in the same-machine A/B (`task bench-compare`)
 - Best case (match found) must not regress
 - Match quality unchanged — same results for same inputs
 - All existing tests pass

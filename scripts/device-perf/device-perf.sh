@@ -8,8 +8,8 @@
 # Usage: scripts/device-perf/device-perf.sh <command> <label> [args]
 #   idle <label> [seconds]           Core CPU, RSS and wakeups at rest (default 600 s)
 #   scan <label> <tokens-file> [n]   scan-to-launch per ZapScript line, n rounds (default 5)
-#   index <label> [update|rebuild]   time a full index (default update) and its peak RSS
-#   scrape <label> <scraper> [force] time one scraper over the library
+#   index <label> [update|rebuild]   time a full index (default update) and its sampled peak RSS
+#   scrape <label> <scraper> [force] time one scraper over the library and its sampled peak RSS
 #   compare <labelA> <labelB>        print two labels' summaries side by side
 #
 # Environment:
@@ -32,7 +32,6 @@ if [ -z "$cmd" ] || [ -z "$label" ]; then
 fi
 shift 2
 
-device="${DEVICE:-root@${MISTER_IP:?set DEVICE or MISTER_IP}}"
 out="${OUT:-_build/device-perf}"
 token_file="${TOKEN_FILE:-/tmp/zaparoo-operator.token}"
 core_logs="${CORE_LOGS:-/tmp/zaparoo/core*.log}"
@@ -41,7 +40,8 @@ ssh_opts=(-o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=
 remote() { # runs stdin as a script on the device; arguments go through base64
     local args=()
     for a in "$@"; do args+=("$(printf '%s' "$a" | base64 -w0)"); done
-    ssh "${ssh_opts[@]}" "$device" sh -s -- "${args[@]}"
+    # Resolved here so compare, which only reads local results, needs no device.
+    ssh "${ssh_opts[@]}" "${DEVICE:-root@${MISTER_IP:?set DEVICE or MISTER_IP}}" sh -s -- "${args[@]}"
 }
 
 api() { # method [params-json]
@@ -51,6 +51,37 @@ p="$(echo "$2" | base64 -d)"
 curl -s -m60 -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$m\",\"params\":$p}" \
     http://127.0.0.1:7497/api/v0.1
+EOF
+}
+
+api_ok() { # method [params-json]: the response, or exit when Core rejects it
+    local resp
+    for attempt in 1 2 3; do
+        if resp="$(api "$@")" && echo "$resp" | jq -e 'has("result") or has("error")' > /dev/null 2>&1; then
+            if echo "$resp" | jq -e 'has("error")' > /dev/null; then
+                echo "$1 failed: $(echo "$resp" | jq -c .error)" >&2
+                exit 1
+            fi
+            echo "$resp"
+            return
+        fi
+        [ "$attempt" -lt 3 ] && sleep 10
+    done
+    echo "$1: no valid response from Core" >&2
+    exit 1
+}
+
+reset_peak() { # makes VmHWM measure from now (Linux 4.0+)
+    remote << 'EOF'
+p="$(ps -o pid,args | grep '[z]aparoo[^ ]* -service exec' | awk '{print $1}' | head -1)"
+[ -n "$p" ] && echo 5 > "/proc/$p/clear_refs" 2> /dev/null || true
+EOF
+}
+
+core_rss_mb() {
+    remote << 'EOF'
+p="$(ps -o pid,args | grep '[z]aparoo[^ ]* -service exec' | awk '{print $1}' | head -1)"
+if [ -n "$p" ]; then awk '/^VmRSS/{print int($2/1024)}' "/proc/$p/status"; else echo 0; fi
 EOF
 }
 
@@ -72,10 +103,10 @@ EOF
 }
 
 dir="$out/$label"
-mkdir -p "$dir"
 
 begin() { # name
-    api version | jq -r '.result | "Core \(.version) on \(.platform)"' > "$dir/$1-meta.txt" || true
+    mkdir -p "$dir"
+    api_ok version | jq -r '.result | "Core \(.version) on \(.platform)"' > "$dir/$1-meta.txt" || true
     date '+%Y-%m-%dT%H:%M:%S%z' >> "$dir/$1-meta.txt"
     load_snapshot "$1-before"
 }
@@ -162,12 +193,16 @@ index)
     params="null"
     [ "$mode" = "rebuild" ] && params='{"rebuild":true}'
     begin index
+    reset_peak
+    peak=0
     start=$(date +%s)
-    api media.generate "$params" | jq -c '.error // empty'
+    api_ok media.generate "$params" > /dev/null
     sleep 10
     indexed=""
     while :; do
-        db="$(api media | jq -c '.result.database')"
+        db="$(api_ok media | jq -c '.result.database')"
+        rss=$(core_rss_mb)
+        [ "$rss" -gt "$peak" ] && peak=$rss
         if [ "$(echo "$db" | jq -r .indexing)" = false ] && [ -z "$indexed" ]; then
             indexed=$(( $(date +%s) - start ))
         fi
@@ -181,6 +216,7 @@ index)
         echo "index_seconds $indexed"
         echo "index_with_optimize_seconds $(( $(date +%s) - start ))"
         echo "total_media $(echo "$db" | jq -r .totalMedia)"
+        echo "rss_mb_peak_sampled $peak"
         echo "core $(core_status)"
     } | tee "$dir/index.txt"
     finish index
@@ -190,13 +226,28 @@ scrape)
     force=false
     [ "${2:-}" = force ] && force=true
     begin scrape
+    reset_peak
+    peak=0
     start=$(date +%s)
-    api media.scrape "{\"scraperId\":\"$scraper\",\"force\":$force}" | jq -c '.error // empty'
+    api_ok media.scrape "{\"scraperId\":\"$scraper\",\"force\":$force}" > /dev/null
     sleep 10
-    while [ "$(api media.scrape.status | jq -r .result.scraping)" = true ]; do sleep 20; done
+    while :; do
+        status="$(api_ok media.scrape.status | jq -c .result)"
+        rss=$(core_rss_mb)
+        [ "$rss" -gt "$peak" ] && peak=$rss
+        [ "$(echo "$status" | jq -r .scraping)" = true ] || break
+        sleep 20
+    done
+    # Only a run that reports completing counts; a failed or cancelled one
+    # would otherwise look like a fast scrape.
+    if [ "$(echo "$status" | jq -r .state)" != completed ]; then
+        echo "scrape did not complete: $status" >&2
+        exit 1
+    fi
     {
         echo "scrape_scraper $scraper force=$force"
         echo "scrape_seconds $(( $(date +%s) - start ))"
+        echo "rss_mb_peak_sampled $peak"
         echo "core $(core_status)"
     } | tee "$dir/scrape.txt"
     finish scrape

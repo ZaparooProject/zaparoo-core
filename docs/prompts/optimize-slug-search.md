@@ -65,7 +65,7 @@ task bench-compare -- --bench 'BenchmarkSlugSearchCache' --count 10 ./pkg/databa
 
 ## Success Criteria
 
-- Search at 500k: < 2.1ms on x86 (currently ~0.75ms)
+- Search at 500k: < 100ms on MiSTer, measured on the device; on x86, no significant regression in the same-machine A/B (`task bench-compare`)
 - No regression in build time > 50% (build is a startup-only cost, some increase is acceptable)
 - Memory increase < 2x (< 50MB total at 500k)
 - All existing tests pass

@@ -38,26 +38,37 @@ jobs:
         run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20260312031701-16a31bc5fbd0
 
       - name: Compare against the base commit
+        id: compare
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: scripts/bench-ab.sh --base "$BASE_SHA" --changed --count 6 --fail-on-alloc 5
 
       - name: Write job summary
         if: always()
+        env:
+          COMPARE: ${{ steps.compare.outcome }}
         run: |
+          r=_build/bench-ab
           {
             echo '## Benchmark A/B'
-            if [ -s _build/bench-ab/alloc-regressions.txt ]; then
-              echo '### Allocation regressions above 5%'
+            if [ -f "$r/no-packages" ]; then
+              echo 'No changed package has benchmarks.'
+            elif [ -f "$r/failed-run.txt" ]; then
+              echo '### A benchmark failed'
               echo '```'
-              cat _build/bench-ab/alloc-regressions.txt
+              tail -n 60 "$r/failed-run.txt"
               echo '```'
-            fi
-            if [ -f _build/bench-ab/benchstat.txt ]; then
-              echo '```'
-              cat _build/bench-ab/benchstat.txt
-              echo '```'
+            elif [ ! -f "$r/benchstat.txt" ]; then
+              echo "The comparison did not finish (step outcome: ${COMPARE}); see the job log."
             else
-              echo 'No benchmark packages changed.'
+              if [ -s "$r/alloc-regressions.txt" ]; then
+                echo '### Allocation regressions above 5%'
+                echo '```'
+                cat "$r/alloc-regressions.txt"
+                echo '```'
+              fi
+              echo '```'
+              cat "$r/benchstat.txt"
+              echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
