@@ -405,7 +405,7 @@ func seedWalkLibrary(t *testing.T, mediaDB *MediaDB) {
 	require.NoError(t, err)
 	words := []string{"alpha", "Alpha", "bravo", "Charlie", "charlie", "delta", "Echo", "acme"}
 	mediaID := int64(0)
-	for i := 1; i <= largeSortedTitles; i++ {
+	for i := 1; i <= 2*largeSortedTitles; i++ {
 		word := words[i%len(words)]
 		name := fmt.Sprintf("%s %d", word, i%97)
 		slug := strings.ToLower(word) + strconv.Itoa(i%97)
@@ -509,4 +509,45 @@ func TestPrepareTitleOrder_StartsForCompleteCache(t *testing.T) {
 	assert.Nil(t, mediaDB.titleOrderFor(next))
 	assert.False(t, mediaDB.titleOrderBuilding.Load(), "a closing database starts no build")
 	mediaDB.titleOrderClosing.Store(false)
+}
+
+// Through SearchMediaWithFilters, a short query walks the name order and a
+// longer one with thousands of candidates reads them by rank, and both return
+// the page the candidates give.
+func TestSearchMediaWithFilters_NameSortedLargeQueries(t *testing.T) {
+	t.Parallel()
+
+	mediaDB, cleanup := setupBrowsePlanTestDB(t)
+	t.Cleanup(cleanup)
+	seedWalkLibrary(t, mediaDB)
+	ctx := context.Background()
+	db := mediaDB.sql.Load()
+	cache, err := buildSlugSearchCache(ctx, db)
+	require.NoError(t, err)
+	cache.complete = true
+	mediaDB.slugSearchCache.Store(cache)
+	mediaDB.prepareTitleOrder(cache)
+	mediaDB.titleOrderBuilds.Wait()
+	require.NotNil(t, mediaDB.titleOrderFor(cache))
+
+	nes, err := systemdefs.GetSystem("NES")
+	require.NoError(t, err)
+	snes, err := systemdefs.GetSystem("SNES")
+	require.NoError(t, err)
+	systems := []systemdefs.System{*nes, *snes}
+
+	for _, query := range []string{"a", "alpha"} {
+		groups := buildMediaSearchTypeGroups(systems, []string{query})
+		candidates := searchMediaTypeGroupsInCache(cache, groups)
+		require.Greater(t, len(candidates), sqliteMaxParams, "query %q must not fit one statement", query)
+		for _, sortOrder := range []string{"name-asc", "name-desc"} {
+			filters := &database.SearchFilters{Systems: systems, Query: query, Sort: sortOrder, Limit: 30}
+			got, err := mediaDB.SearchMediaWithFilters(ctx, filters)
+			require.NoError(t, err)
+			want, err := sqlSortedCandidateChunks(ctx, db, candidates, filters)
+			require.NoError(t, err)
+			assert.Equal(t, mediaIDs(want), mediaIDs(got), "%q %s", query, sortOrder)
+			require.Len(t, got, 30)
+		}
+	}
 }
