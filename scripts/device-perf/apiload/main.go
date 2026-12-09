@@ -47,6 +47,7 @@ const allScenarios = "boot,browse,search,images,details,storm,stress"
 type options struct {
 	url       string
 	key       string
+	socket    string
 	out       string
 	scenarios string
 	stress    string
@@ -80,6 +81,7 @@ func main() {
 	var o options
 	flag.StringVar(&o.url, "url", "ws://127.0.0.1:7497/api/v0.1", "Core WebSocket API URL")
 	flag.StringVar(&o.key, "key", "", "API key sent as a bearer token")
+	flag.StringVar(&o.socket, "unix", "", "connect through Core's Unix socket instead of TCP (needs -key)")
 	flag.StringVar(&o.out, "out", "", "write the JSON report here")
 	flag.StringVar(&o.scenarios, "scenarios", allScenarios,
 		"comma-separated scenarios; add writes to toggle a favourite")
@@ -129,6 +131,7 @@ func run(ctx context.Context, o *options) error {
 		rec:      rec,
 		url:      o.url,
 		key:      o.key,
+		socket:   o.socket,
 		delivery: o.delivery,
 		timeout:  o.timeout,
 	}

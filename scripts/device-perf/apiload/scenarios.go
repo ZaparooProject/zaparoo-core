@@ -59,6 +59,7 @@ type env struct {
 	rec      *recorder
 	url      string
 	key      string
+	socket   string
 	delivery string
 	systems  []string
 	folders  []folder
@@ -76,7 +77,7 @@ func (e *env) intn(n int) int {
 }
 
 func (e *env) dial(ctx context.Context) (*client, error) {
-	return dial(ctx, e.url, e.key, e.rec, e.timeout)
+	return dial(ctx, e.url, e.key, e.socket, e.rec, e.timeout)
 }
 
 func ptr[T any](v T) *T { return &v }

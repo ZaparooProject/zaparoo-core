@@ -135,7 +135,7 @@ func TestClientCall(t *testing.T) {
 	defer srv.Close()
 	rec := newRecorder()
 	ctx := context.Background()
-	c, err := dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), "key", rec, 200*time.Millisecond)
+	c, err := dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), "key", "", rec, 200*time.Millisecond)
 	require.NoError(t, err)
 	defer c.close()
 

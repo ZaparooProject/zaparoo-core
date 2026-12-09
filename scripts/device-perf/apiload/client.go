@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -64,12 +65,19 @@ type client struct {
 	timeout time.Duration
 }
 
-func dial(ctx context.Context, url, key string, rec *recorder, timeout time.Duration) (*client, error) {
+func dial(ctx context.Context, url, key, socket string, rec *recorder, timeout time.Duration) (*client, error) {
 	header := http.Header{}
 	if key != "" {
 		header.Set("Authorization", "Bearer "+key)
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	if socket != "" {
+		// Core's Unix listener, as a hosted frontend reaches it. The URL's
+		// host is then only a name.
+		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}
+	}
 	conn, resp, err := dialer.DialContext(ctx, url, header)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
