@@ -238,6 +238,7 @@ type MediaDB struct {
 	// cache; see titleNameOrder. titleOrderEpoch counts renames that make it
 	// stale, and titleOrderBuilding holds while one is being built.
 	titleOrder              atomic.Pointer[titleNameOrder]
+	titleOrderCancel        atomic.Pointer[context.CancelFunc]
 	systemMediaCountsCache  atomic.Pointer[systemMediaCountsSnapshot]
 	batchInsertScanStage    *BatchInserter
 	batchInsertScanProperty *BatchInserter
@@ -248,6 +249,7 @@ type MediaDB struct {
 	browseListings          database.BrowseListingCache
 	slugCacheState          slugCacheLifecycle
 	backgroundOps           sync.WaitGroup
+	titleOrderBuilds        sync.WaitGroup
 	titleOrderEpoch         atomic.Uint64
 	backgroundOpsCount      atomic.Int64
 	vacuumRetryDelay        time.Duration
@@ -262,6 +264,7 @@ type MediaDB struct {
 	scrapeImageChangesMu    syncutil.Mutex
 	scrapeTagChangesMu      syncutil.Mutex
 	titleOrderBuilding      atomic.Bool
+	titleOrderClosing       atomic.Bool
 	recreating              atomic.Bool
 	browseCacheRebuilding   atomic.Bool
 	needsIndexRebuild       atomic.Bool
@@ -691,6 +694,8 @@ func OpenMediaDB(ctx context.Context, pl platforms.Platform) (*MediaDB, error) {
 }
 
 func (db *MediaDB) Open() error {
+	// Recreate closes and opens the same MediaDB.
+	db.titleOrderClosing.Store(false)
 	exists := true
 	dbPath := db.GetDBPath()
 	log.Debug().Str("path", dbPath).Msg("checking if media database file exists")
@@ -2529,6 +2534,7 @@ func (db *MediaDB) CleanMediaOrphans(ctx context.Context) (int64, error) {
 }
 
 func (db *MediaDB) Close() error {
+	db.stopTitleOrderBuild()
 	db.stopSlugCacheRecovery(true)
 	sqlDB := db.sql.Load()
 	if sqlDB == nil {
@@ -5813,6 +5819,7 @@ func (db *MediaDB) RunBackgroundOptimizationWithLease(
 func (db *MediaDB) WaitForBackgroundOperations() {
 	db.backgroundOps.Wait()
 	db.waitForSlugCacheRecovery()
+	db.titleOrderBuilds.Wait()
 }
 
 // SetIndexingConnBoost widens the connection pool while an index runs (the

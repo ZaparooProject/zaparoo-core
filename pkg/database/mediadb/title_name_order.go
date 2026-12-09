@@ -87,15 +87,46 @@ func (db *MediaDB) titleOrderFor(cache *SlugSearchCache) *titleNameOrder {
 	if o := db.titleOrder.Load(); o != nil && o.cache == cache && o.epoch == epoch {
 		return o
 	}
+	if db.titleOrderClosing.Load() {
+		return nil
+	}
 	if db.titleOrderBuilding.CompareAndSwap(false, true) {
+		db.titleOrderBuilds.Add(1)
+		ctx, cancel := context.WithCancel(db.ctx)
+		db.titleOrderCancel.Store(&cancel)
 		go func() {
+			defer db.titleOrderBuilds.Done()
 			defer db.titleOrderBuilding.Store(false)
-			if err := db.buildTitleOrder(db.ctx, cache, epoch); err != nil {
+			defer cancel()
+			// Close may have started between the check above and the store.
+			if db.titleOrderClosing.Load() {
+				return
+			}
+			if err := db.buildTitleOrder(ctx, cache, epoch); err != nil {
 				log.Debug().Err(err).Msg("title name order not built")
 			}
 		}()
 	}
 	return nil
+}
+
+// stopTitleOrderBuild cancels a build in progress. Close calls it before it
+// waits for background work: a build waiting for a pooled connection would
+// otherwise wait on a transaction Close only rolls back after that wait.
+func (db *MediaDB) stopTitleOrderBuild() {
+	db.titleOrderClosing.Store(true)
+	if cancel := db.titleOrderCancel.Load(); cancel != nil {
+		(*cancel)()
+	}
+}
+
+// prepareTitleOrder starts building the name order for a newly published
+// complete cache, so the first name-sorted search after a start or an index
+// does not wait on it or compete with it.
+func (db *MediaDB) prepareTitleOrder(cache *SlugSearchCache) {
+	if cache != nil && cache.complete {
+		db.titleOrderFor(cache)
+	}
 }
 
 // invalidateTitleOrder marks the name order stale after titles may have been

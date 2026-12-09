@@ -480,3 +480,33 @@ func TestSearchByNameOrderWalk_MatchesCandidatePath(t *testing.T) {
 		}
 	}
 }
+
+// Publishing a complete cache starts building its name order, a closing
+// database starts none, and opening it again allows them.
+func TestPrepareTitleOrder_StartsForCompleteCache(t *testing.T) {
+	t.Parallel()
+
+	mediaDB, cleanup := setupBrowsePlanTestDB(t)
+	t.Cleanup(cleanup)
+	seedLargeSortedLibrary(t, mediaDB)
+
+	partial := &SlugSearchCache{}
+	mediaDB.slugSearchCache.Store(partial)
+	mediaDB.prepareTitleOrder(partial)
+	assert.False(t, mediaDB.titleOrderBuilding.Load(), "a partial cache builds nothing")
+
+	complete := &SlugSearchCache{complete: true}
+	mediaDB.slugSearchCache.Store(complete)
+	mediaDB.prepareTitleOrder(complete)
+	mediaDB.titleOrderBuilds.Wait()
+	order := mediaDB.titleOrder.Load()
+	require.NotNil(t, order)
+	assert.Same(t, complete, order.cache)
+
+	mediaDB.titleOrderClosing.Store(true)
+	next := &SlugSearchCache{complete: true}
+	mediaDB.slugSearchCache.Store(next)
+	assert.Nil(t, mediaDB.titleOrderFor(next))
+	assert.False(t, mediaDB.titleOrderBuilding.Load(), "a closing database starts no build")
+	mediaDB.titleOrderClosing.Store(false)
+}
