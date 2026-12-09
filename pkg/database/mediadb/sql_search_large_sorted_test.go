@@ -551,3 +551,61 @@ func TestSearchMediaWithFilters_NameSortedLargeQueries(t *testing.T) {
 		}
 	}
 }
+
+// A title renamed after a page was read keeps the next page where the cursor
+// left it: the ranked read and the walk decline rather than continue from the
+// renamed title's new place in the order.
+func TestRankedReadsDeclineCursorOfRenamedTitle(t *testing.T) {
+	t.Parallel()
+
+	mediaDB, cleanup := setupBrowsePlanTestDB(t)
+	t.Cleanup(cleanup)
+	seedWalkLibrary(t, mediaDB)
+	ctx := context.Background()
+	db := mediaDB.sql.Load()
+	cache, err := buildSlugSearchCache(ctx, db)
+	require.NoError(t, err)
+	cache.complete = true
+	mediaDB.slugSearchCache.Store(cache)
+	require.NoError(t, mediaDB.buildTitleOrder(ctx, cache, mediaDB.titleOrderEpoch.Load()))
+	order := mediaDB.titleOrder.Load()
+	require.NotNil(t, order)
+
+	nes, err := systemdefs.GetSystem("NES")
+	require.NoError(t, err)
+	snes, err := systemdefs.GetSystem("SNES")
+	require.NoError(t, err)
+	groups := buildMediaSearchTypeGroups([]systemdefs.System{*nes, *snes}, []string{"a"})
+	candidates := searchMediaTypeGroupsInCache(cache, groups)
+
+	first := &database.SearchFilters{Sort: "name-asc", Limit: 25}
+	page, ok, err := sqlRankedSortedCandidates(ctx, db, order, candidates, first)
+	require.NoError(t, err)
+	require.True(t, ok)
+	last := page[len(page)-1]
+	cursor := &database.SearchCursor{Sort: "name-asc", SortValue: last.SortValue, LastID: last.MediaID}
+
+	// Unrenamed, the cursor is placed by its rank.
+	_, ok, err = cursorTitleRank(ctx, db, order, cursor)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, err = db.ExecContext(ctx, `UPDATE MediaTitles SET Name = 'zzz renamed' WHERE DBID = ?`, last.MediaTitleID)
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.buildTitleOrder(ctx, cache, mediaDB.titleOrderEpoch.Load()))
+	order = mediaDB.titleOrder.Load()
+
+	next := &database.SearchFilters{Sort: "name-asc", Limit: 25, SortCursor: cursor}
+	_, ok, err = sqlRankedSortedCandidates(ctx, db, order, candidates, next)
+	require.NoError(t, err)
+	assert.False(t, ok, "the ranked read declines a renamed cursor title")
+	_, ok, err = searchByNameOrderWalk(ctx, db, cache, order, groups, next)
+	require.NoError(t, err)
+	assert.False(t, ok, "the walk declines it too")
+
+	want, err := sqlSortedCandidateChunks(ctx, db, candidates, next)
+	require.NoError(t, err)
+	got, err := searchLargeCandidatesSorted(ctx, db, candidates, len(order.byRank), order, next)
+	require.NoError(t, err)
+	assert.Equal(t, mediaIDs(want), mediaIDs(got), "the next page continues from the stored name")
+}

@@ -21,7 +21,6 @@ package mediadb
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -262,17 +261,9 @@ func sqlRankedSortedCandidates(
 
 	var floor uint32
 	if c := filters.SortCursor; c != nil {
-		var titleDBID int64
-		err := db.QueryRowContext(ctx, `SELECT MediaTitleDBID FROM Media WHERE DBID = ?`, c.LastID).Scan(&titleDBID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, false, nil
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("search cursor title: %w", err)
-		}
-		r, ok := order.rank(titleDBID)
-		if !ok {
-			return nil, false, nil
+		r, ok, err := cursorTitleRank(ctx, db, order, c)
+		if err != nil || !ok {
+			return nil, false, err
 		}
 		floor = r
 	}

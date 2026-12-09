@@ -118,17 +118,9 @@ func searchByNameOrderWalk(
 		pos, step = n-1, -1
 	}
 	if c := filters.SortCursor; c != nil {
-		var titleDBID int64
-		err := db.QueryRowContext(ctx, `SELECT MediaTitleDBID FROM Media WHERE DBID = ?`, c.LastID).Scan(&titleDBID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, false, nil
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("search cursor title: %w", err)
-		}
-		r, ok := order.rank(titleDBID)
-		if !ok {
-			return nil, false, nil
+		r, ok, err := cursorTitleRank(ctx, db, order, c)
+		if err != nil || !ok {
+			return nil, false, err
 		}
 		rankAt := func(i int) uint32 { rr, _ := order.rank(order.byRank[i]); return rr }
 		if desc {
@@ -201,4 +193,33 @@ func searchByNameOrderWalk(
 		Dur("duration", time.Since(started)).
 		Msg("media search walked name order")
 	return results, true, nil
+}
+
+// cursorTitleRank is the name rank of the title a search cursor stopped at,
+// the point a ranked read continues from. It reports false when the order
+// cannot say: the row or its title is gone, the order has not seen the
+// title, or the title has been renamed since the page was read. A rename
+// moves the title's rank away from the name the cursor holds, and titles
+// between the two would be skipped; the SQL cursor paths still continue
+// from the stored name.
+func cursorTitleRank(
+	ctx context.Context, db sqlQueryable, order *titleNameOrder, c *database.SearchCursor,
+) (rank uint32, ok bool, err error) {
+	var titleDBID int64
+	var name string
+	err = db.QueryRowContext(ctx, `
+		SELECT Media.MediaTitleDBID, MediaTitles.Name
+		FROM Media JOIN MediaTitles ON MediaTitles.DBID = Media.MediaTitleDBID
+		WHERE Media.DBID = ?`, c.LastID).Scan(&titleDBID, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("search cursor title: %w", err)
+	}
+	if sqliteNoCaseCompare(name, c.SortValue) != 0 {
+		return 0, false, nil
+	}
+	rank, ok = order.rank(titleDBID)
+	return rank, ok, nil
 }
