@@ -275,6 +275,7 @@ func TestParseImageRef(t *testing.T) {
 		"/library/metadata/12/art/1":                 "art",
 		"/library/metadata/12/banner/1":              "banner",
 		"/library/metadata/12/clearLogo/1":           "clearLogo",
+		"/library/metadata/12/squareArt/1":           "squareArt",
 		"/library/metadata/12/theme/1":               "",
 		"/library/metadata/12/thumb/1?url=x":         "",
 		"/library/metadata/12/thumb/1/x":             "",

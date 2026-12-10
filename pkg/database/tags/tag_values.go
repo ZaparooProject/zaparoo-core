@@ -2233,6 +2233,8 @@ const (
 	TagPropertyImagePoster      TagValue = "image-poster"      // Film, show or season poster (filesystem path)
 	TagPropertyImageBanner      TagValue = "image-banner"      // Wide banner (filesystem path)
 	TagPropertyImageClearart    TagValue = "image-clearart"    // Transparent character art (filesystem path)
+	TagPropertyImageSquare      TagValue = "image-square"      // Square art for square tiles (filesystem path)
+	TagPropertyImageIcon        TagValue = "image-icon"        // Small square icon (filesystem path)
 	TagPropertyTagline          TagValue = "tagline"           // One-line tagline of a film or show
 	TagPropertyRuntime          TagValue = "runtime"           // Running time in whole minutes
 	TagPropertyCast             TagValue = "cast"              // Full billed cast, one name per line
@@ -2283,6 +2285,8 @@ const (
 	TagPropertyTMDBID                  TagValue = "tmdb-id"        // TMDB film or show ID
 	TagPropertyIMDBID                  TagValue = "imdb-id"        // IMDb title ID (tt...)
 	TagPropertyTVDBID                  TagValue = "tvdb-id"        // TheTVDB show or episode ID
+	TagPropertyAniDBID                 TagValue = "anidb-id"       // AniDB anime ID
+	TagPropertyTVmazeID                TagValue = "tvmaze-id"      // TVmaze show or episode ID
 	TagPropertyMusicBrainzID           TagValue = "musicbrainz-id" // MusicBrainz recording, release or artist ID
 )
 

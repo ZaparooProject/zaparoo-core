@@ -77,6 +77,8 @@ type Person struct {
 //nolint:tagliatelle // Jellyfin's API uses PascalCase JSON fields.
 type MediaStream struct {
 	Type           string `json:"Type"`
+	Codec          string `json:"Codec"`
+	ChannelLayout  string `json:"ChannelLayout"`
 	Language       string `json:"Language"`
 	VideoRangeType string `json:"VideoRangeType"`
 	Channels       int    `json:"Channels"`

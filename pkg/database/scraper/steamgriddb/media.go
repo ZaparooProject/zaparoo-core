@@ -47,38 +47,68 @@ const (
 	endpointGrids  = "grids"
 	endpointHeroes = "heroes"
 	endpointLogos  = "logos"
+	endpointIcons  = "icons"
 )
 
-// kindSpec is one kind of art and where it comes from. A zero width and
-// height take any size.
+// size is an image's width and height in pixels.
+type size struct{ width, height int64 }
+
+// kindSpec is one kind of art and where it comes from. No sizes takes any
+// size.
 type kindSpec struct {
 	kind     string
 	property tags.TagValue
 	endpoint string
-	width    int64
-	height   int64
+	sizes    []size
 }
 
 // kinds is every kind of art the scraper fetches, in download order. Grids
-// in other sizes (460×215, 342×482, 512×512, 1024×1024) and icons are not
-// fetched.
-// TODO: map square grids and icons once a media kind and property exist for
-// them.
+// in other sizes (460×215, 342×482) are not fetched.
 var kinds = []kindSpec{
 	{
 		kind: config.ScraperMediaPoster, property: tags.TagPropertyImagePoster,
-		endpoint: endpointGrids, width: 600, height: 900,
+		endpoint: endpointGrids, sizes: []size{{600, 900}},
 	},
 	{
 		kind: config.ScraperMediaBanner, property: tags.TagPropertyImageBanner,
-		endpoint: endpointGrids, width: 920, height: 430,
+		endpoint: endpointGrids, sizes: []size{{920, 430}},
+	},
+	{
+		kind: config.ScraperMediaSquare, property: tags.TagPropertyImageSquare,
+		endpoint: endpointGrids, sizes: []size{{1024, 1024}, {512, 512}},
 	},
 	{kind: config.ScraperMediaFanart, property: tags.TagPropertyImageFanart, endpoint: endpointHeroes},
 	{kind: config.ScraperMediaWheel, property: tags.TagPropertyImageWheel, endpoint: endpointLogos},
+	{kind: config.ScraperMediaIcon, property: tags.TagPropertyImageIcon, endpoint: endpointIcons},
 }
 
-// gridDimensions is the sizes asked of the grids endpoint.
-const gridDimensions = "600x900,920x430"
+// gridDimensions is the sizes the wanted grid kinds take, as the grids
+// endpoint asks for them: "600x900,920x430".
+func gridDimensions(wanted map[string]bool) string {
+	var dims []string
+	for i := range kinds {
+		if kinds[i].endpoint != endpointGrids || !wanted[kinds[i].kind] {
+			continue
+		}
+		for _, sz := range kinds[i].sizes {
+			dims = append(dims, strconv.FormatInt(sz.width, 10)+"x"+strconv.FormatInt(sz.height, 10))
+		}
+	}
+	return strings.Join(dims, ",")
+}
+
+// fits reports whether an image is one of a kind's sizes.
+func (s *kindSpec) fits(width, height int64) bool {
+	if len(s.sizes) == 0 {
+		return true
+	}
+	for _, sz := range s.sizes {
+		if width == sz.width && height == sz.height {
+			return true
+		}
+	}
+	return false
+}
 
 // staticMimes are the image types kept. Animated art comes as other types
 // and is excluded by the request too.
@@ -106,7 +136,7 @@ func (c *client) best(list []asset, spec *kindSpec) (image, bool) {
 		if !staticMimes[strings.ToLower(strings.TrimSpace(a.Mime))] {
 			continue
 		}
-		if spec.width > 0 && (int64(a.Width) != spec.width || int64(a.Height) != spec.height) {
+		if !spec.fits(int64(a.Width), int64(a.Height)) {
 			continue
 		}
 		u, ok := c.imageURL(a.URL)
@@ -144,7 +174,7 @@ func (r *run) art(ctx context.Context, gameID int64) (*art, error) {
 		if !asked {
 			dims := ""
 			if spec.endpoint == endpointGrids {
-				dims = gridDimensions
+				dims = gridDimensions(r.mediaWanted)
 			}
 			var err error
 			list, err = r.client.assets(ctx, spec.endpoint, gameID, dims)

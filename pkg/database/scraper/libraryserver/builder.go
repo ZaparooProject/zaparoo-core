@@ -298,8 +298,9 @@ func (b *Builder) Cast(names []string) {
 	}
 }
 
-// IDs writes the TMDB, IMDb and TVDB IDs in unique, keyed "tmdb", "imdb" and
-// "tvdb". Values that are not IDs of that provider are dropped.
+// IDs writes the TMDB, IMDb, TVDB, AniDB and TVmaze IDs in unique, keyed
+// "tmdb", "imdb", "tvdb", "anidb" and "tvmaze". Values that are not IDs of
+// that provider are dropped.
 func (b *Builder) IDs(unique map[string]string) {
 	if id := strings.TrimSpace(unique["tmdb"]); IsDigits(id) {
 		b.TitleProp(tags.TagPropertyTMDBID, id)
@@ -309,6 +310,12 @@ func (b *Builder) IDs(unique map[string]string) {
 	}
 	if id := strings.TrimSpace(unique["tvdb"]); IsDigits(id) {
 		b.TitleProp(tags.TagPropertyTVDBID, id)
+	}
+	if id := strings.TrimSpace(unique["anidb"]); IsDigits(id) {
+		b.TitleProp(tags.TagPropertyAniDBID, id)
+	}
+	if id := strings.TrimSpace(unique["tvmaze"]); IsDigits(id) {
+		b.TitleProp(tags.TagPropertyTVmazeID, id)
 	}
 }
 
@@ -322,6 +329,8 @@ func (b *Builder) MusicBrainz(id string) {
 // Streams is what a server read from a file: its picture, sound tracks and
 // subtitles.
 type Streams struct {
+	// VideoCodec is the picture's codec, in a server's spelling.
+	VideoCodec string
 	// HDR lists the picture's HDR formats, in a server's spelling.
 	HDR       []string
 	Audio     []AudioStream
@@ -330,20 +339,22 @@ type Streams struct {
 	Height    int
 }
 
-// AudioStream is one sound track.
+// AudioStream is one sound track. Layout is FFmpeg's name for its channel
+// layout ("5.1(side)"), when the server gives one.
 type AudioStream struct {
 	Language string
+	Codec    string
+	Layout   string
 	Channels int
 }
 
-// Streams writes the picture's resolution and HDR formats, each sound
-// track's channel layout and language, and each subtitle's language.
-//
-// TODO: video and audio codecs are not stored.
+// Streams writes the picture's resolution, codec and HDR formats, each sound
+// track's codec, channel layout and language, and each subtitle's language.
 func (b *Builder) Streams(s *Streams) {
 	if value, ok := tags.ResolutionFor(s.Width, s.Height); ok {
 		b.Media(tags.TagTypeResolution, value)
 	}
+	b.codec(tags.TagTypeVideoCodec, s.VideoCodec, tags.LookupVideoCodec)
 	for _, hdr := range s.HDR {
 		hdr = strings.TrimSpace(hdr)
 		if hdr == "" {
@@ -356,17 +367,43 @@ func (b *Builder) Streams(s *Streams) {
 		}
 	}
 	for _, a := range s.Audio {
-		if value, ok := tags.AudioChannelsFor(a.Channels); ok {
-			b.Media(tags.TagTypeAudioChannels, value)
-		} else if a.Channels > 0 {
-			// TODO: channel counts with no common layout (3, 4, 5, 10+) are dropped.
-			b.Note(tags.TagTypeAudioChannels, strconv.Itoa(a.Channels))
-		}
+		b.audioChannels(&a)
+		b.codec(tags.TagTypeAudioCodec, a.Codec, tags.LookupAudioCodec)
 		b.Language(tags.TagTypeAudioLang, a.Language)
 	}
 	for _, sub := range s.Subtitles {
 		b.Language(tags.TagTypeSubtitle, sub)
 	}
+}
+
+// audioChannels writes a sound track's channel layout: its layout name when
+// the server gives one, else its channel count, which leaves 3, 4 and 5
+// channels unnamed since each count is two layouts.
+func (b *Builder) audioChannels(a *AudioStream) {
+	if layout := strings.TrimSpace(a.Layout); layout != "" {
+		if value, ok := tags.LookupAudioChannelLayout(layout); ok {
+			b.Media(tags.TagTypeAudioChannels, value)
+			return
+		}
+	}
+	if value, ok := tags.AudioChannelsFor(a.Channels); ok {
+		b.Media(tags.TagTypeAudioChannels, value)
+	} else if a.Channels > 0 {
+		b.Note(tags.TagTypeAudioChannels, strconv.Itoa(a.Channels))
+	}
+}
+
+// codec writes a stream's codec, noting one the vocabulary lacks.
+func (b *Builder) codec(tagType tags.TagType, raw string, lookup func(string) (tags.TagValue, bool)) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	if value, ok := lookup(raw); ok {
+		b.Media(tagType, value)
+		return
+	}
+	b.Note(tagType, raw)
 }
 
 // Language adds a stream's language. Undetermined and multiple-language

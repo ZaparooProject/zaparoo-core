@@ -293,6 +293,7 @@ func richMovie() map[string]any {
 		"Image": []map[string]any{
 			{"type": "coverPoster", "url": ref("12", "thumb", "100")},
 			{"type": "clearLogo", "url": ref("12", "clearLogo", "103")},
+			{"type": "backgroundSquare", "url": ref("12", "squareArt", "104")},
 		},
 		"Media": []map[string]any{{"width": 3840, "height": 1600, "Part": []map[string]any{{"Stream": []map[string]any{
 			{

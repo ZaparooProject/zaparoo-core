@@ -340,7 +340,8 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 			case known:
 				note(tags.TagTypeSearch, m.Source+" ID")
 			default:
-				// TODO: Libretro and any new source have no ID property.
+				// Libretro's ID names an entry in its database files, with no
+				// page to link to, so it and any new source are noted.
 				note(tags.TagTypeSearch, m.Source+" ID")
 			}
 		}

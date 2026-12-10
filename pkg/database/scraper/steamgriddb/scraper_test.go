@@ -597,6 +597,35 @@ func TestScrapePicksBestStaticSafeImage(t *testing.T) {
 	assert.Len(t, h.srv.calls(imgPath+"/"), 3, "stored images are not downloaded again")
 }
 
+func TestScrapeSquareGridsAndIcons(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.SetScraperSteamGridDBMedia([]string{config.ScraperMediaSquare, config.ScraperMediaIcon})
+	db := &fakeDB{}
+	db.add(1, "steam://620/Portal 2", "Portal 2")
+	h.srv.games["/games/steam/620"] = gameJSON(10, "Portal 2", 0)
+	h.srv.assets["/grids/game/10"] = "[" +
+		imageEntry(h, 1, 50, 600, 900, "image/png", "") + "," +
+		imageEntry(h, 2, 5, 512, 512, "image/png", "") + "," +
+		imageEntry(h, 3, 9, 1024, 1024, "image/png", "") + "]"
+	h.srv.assets["/icons/game/10"] = "[" +
+		imageEntry(h, 4, 1, 256, 256, "image/vnd.microsoft.icon", "") + "," +
+		imageEntry(h, 5, 0, 256, 256, "image/png", "") + "]"
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	w := db.byMedia()[1]
+	require.NotNil(t, w)
+	props := propMap(w.MediaProps)
+	assert.Contains(t, props[pt(tags.TagPropertyImageSquare)], "/square-3-", "either square size, best score first")
+	assert.Contains(t, props[pt(tags.TagPropertyImageIcon)], "/icon-5-", "an .ico icon is not a static image type")
+	assert.NotContains(t, props, pt(tags.TagPropertyImagePoster), "posters are not wanted")
+
+	grids := h.srv.calls(apiPath + "/grids/game/10")
+	require.Len(t, grids, 1)
+	assert.Contains(t, grids[0].query, "dimensions=1024x1024%2C512x512", "only the wanted grid sizes are asked")
+}
+
 func TestScrapeFillMissing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

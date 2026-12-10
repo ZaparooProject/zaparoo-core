@@ -257,3 +257,49 @@ func TestFilmRatingsAreAgeRatings(t *testing.T) {
 	assert.True(t, IsCanonicalValue(TagTypeAgeRating, "bbfc:15"))
 	assert.True(t, IsCanonicalValue(TagTypeAgeRating, "acb:ma15plus"))
 }
+
+func TestLookupAudioChannelLayout(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]TagValue{
+		"mono": "1-0", "stereo": "2-0", "2.1": "2-1", "3.0": "3-0", "3.0(back)": "3-0", "3.1": "3-1",
+		"quad": "4-0", "quad(side)": "4-0", "4.0": "4-0", "4.1": "4-1", "5.0(side)": "5-0",
+		"5.1": "5-1", "5.1(side)": "5-1", "6.1": "6-1", "7.1": "7-1", "7.1(wide)": "7-1",
+	} {
+		got, ok := LookupAudioChannelLayout(raw)
+		assert.True(t, ok, raw)
+		assert.Equal(t, want, got, raw)
+	}
+	for _, raw := range []string{"", "downmix", "22.2", "hexagonal", "5.1.2"} {
+		_, ok := LookupAudioChannelLayout(raw)
+		assert.False(t, ok, raw)
+	}
+}
+
+func TestLookupCodecs(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]TagValue{
+		"h264": TagVideoCodecH264, "AVC": TagVideoCodecH264, "HEVC": TagVideoCodecHEVC, "h265": TagVideoCodecHEVC,
+		"av1": TagVideoCodecAV1, "vp9": TagVideoCodecVP9, "mpeg2video": TagVideoCodecMPEG2,
+		"MPEG-4": TagVideoCodecMPEG4, "xvid": TagVideoCodecMPEG4, "VC-1": TagVideoCodecVC1,
+	} {
+		got, ok := LookupVideoCodec(raw)
+		assert.True(t, ok, raw)
+		assert.Equal(t, want, got, raw)
+		assert.True(t, IsValidTagValue(TagTypeVideoCodec, string(got)), raw)
+	}
+	for raw, want := range map[string]TagValue{
+		"aac": TagAudioCodecAAC, "AC3": TagAudioCodecAC3, "E-AC-3": TagAudioCodecEAC3, "eac3": TagAudioCodecEAC3,
+		"dca": TagAudioCodecDTS, "DTS": TagAudioCodecDTS, "dtshd_ma": TagAudioCodecDTSHD, "dca-ma": TagAudioCodecDTSHD,
+		"truehd": TagAudioCodecTrueHD, "flac": TagAudioCodecFLAC, "mp3": TagAudioCodecMP3,
+		"pcm_s24le": TagAudioCodecPCM, "pcm_bluray": TagAudioCodecPCM, "opus": TagAudioCodecOpus,
+	} {
+		got, ok := LookupAudioCodec(raw)
+		assert.True(t, ok, raw)
+		assert.Equal(t, want, got, raw)
+		assert.True(t, IsValidTagValue(TagTypeAudioCodec, string(got)), raw)
+	}
+	_, ok := LookupVideoCodec("cinepak")
+	assert.False(t, ok)
+	_, ok = LookupAudioCodec("wmapro")
+	assert.False(t, ok)
+}

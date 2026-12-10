@@ -244,12 +244,111 @@ var resolutionValues = []TagValue{
 
 var hdrValues = []TagValue{TagHDR10, TagHDR10Plus, TagHDRDolbyVision, TagHDRHLG}
 
-// audioChannelLayouts maps a track's channel count to its layout.
+// audioChannelLayouts maps a track's channel count to its layout. 3, 4 and 5
+// channels are left out: each is two layouts (3.0 or 2.1, 4.0 or 3.1, 5.0 or
+// 4.1), which only the source's layout name tells apart.
 var audioChannelLayouts = map[int]TagValue{
 	1: "1-0", 2: "2-0", 6: "5-1", 7: "6-1", 8: "7-1",
 }
 
-var audioChannelValues = []TagValue{"1-0", "2-0", "2-1", "5-1", "6-1", "7-1"}
+var audioChannelValues = []TagValue{
+	"1-0", "2-0", "2-1", "3-0", "3-1", "4-0", "4-1", "5-0", "5-1", "6-1", "7-1",
+}
+
+// Codec values. A file has one video codec and a codec per sound track.
+const (
+	TagVideoCodecH264  TagValue = "h264"
+	TagVideoCodecHEVC  TagValue = "hevc"
+	TagVideoCodecAV1   TagValue = "av1"
+	TagVideoCodecVP9   TagValue = "vp9"
+	TagVideoCodecVP8   TagValue = "vp8"
+	TagVideoCodecMPEG2 TagValue = "mpeg2"
+	TagVideoCodecMPEG4 TagValue = "mpeg4"
+	TagVideoCodecVC1   TagValue = "vc1"
+
+	TagAudioCodecAAC    TagValue = "aac"
+	TagAudioCodecAC3    TagValue = "ac3"
+	TagAudioCodecEAC3   TagValue = "eac3"
+	TagAudioCodecDTS    TagValue = "dts"
+	TagAudioCodecDTSHD  TagValue = "dtshd"
+	TagAudioCodecTrueHD TagValue = "truehd"
+	TagAudioCodecFLAC   TagValue = "flac"
+	TagAudioCodecALAC   TagValue = "alac"
+	TagAudioCodecMP3    TagValue = "mp3"
+	TagAudioCodecOpus   TagValue = "opus"
+	TagAudioCodecVorbis TagValue = "vorbis"
+	TagAudioCodecPCM    TagValue = "pcm"
+)
+
+var videoCodecValues = []TagValue{
+	TagVideoCodecH264, TagVideoCodecHEVC, TagVideoCodecAV1, TagVideoCodecVP9, TagVideoCodecVP8,
+	TagVideoCodecMPEG2, TagVideoCodecMPEG4, TagVideoCodecVC1,
+}
+
+var audioCodecValues = []TagValue{
+	TagAudioCodecAAC, TagAudioCodecAC3, TagAudioCodecEAC3, TagAudioCodecDTS, TagAudioCodecDTSHD,
+	TagAudioCodecTrueHD, TagAudioCodecFLAC, TagAudioCodecALAC, TagAudioCodecMP3, TagAudioCodecOpus,
+	TagAudioCodecVorbis, TagAudioCodecPCM,
+}
+
+// videoCodecNames maps the codec names Kodi, Jellyfin and Plex report (FFmpeg's
+// names and common aliases), folded by codecKey, to codec values.
+var videoCodecNames = map[string]TagValue{
+	"h264": TagVideoCodecH264, "avc": TagVideoCodecH264, "avc1": TagVideoCodecH264, "x264": TagVideoCodecH264,
+	"hevc": TagVideoCodecHEVC, "h265": TagVideoCodecHEVC, "x265": TagVideoCodecHEVC,
+	"hvc1": TagVideoCodecHEVC, "hev1": TagVideoCodecHEVC,
+	"av1": TagVideoCodecAV1, "av01": TagVideoCodecAV1,
+	"vp9": TagVideoCodecVP9, "vp8": TagVideoCodecVP8,
+	"mpeg2": TagVideoCodecMPEG2, "mpeg2video": TagVideoCodecMPEG2,
+	"mpeg4": TagVideoCodecMPEG4, "mp4v": TagVideoCodecMPEG4, "xvid": TagVideoCodecMPEG4, "divx": TagVideoCodecMPEG4,
+	"vc1": TagVideoCodecVC1, "wvc1": TagVideoCodecVC1,
+}
+
+// audioCodecNames maps reported audio codec names, folded by codecKey, to
+// codec values. Kodi and Plex call DTS "dca", and DTS-HD Master Audio
+// "dtshdma" or "dcama".
+var audioCodecNames = map[string]TagValue{
+	"aac": TagAudioCodecAAC, "ac3": TagAudioCodecAC3, "a52": TagAudioCodecAC3,
+	"eac3": TagAudioCodecEAC3, "ec3": TagAudioCodecEAC3,
+	"dts": TagAudioCodecDTS, "dca": TagAudioCodecDTS,
+	"dtshd": TagAudioCodecDTSHD, "dtshdma": TagAudioCodecDTSHD, "dtshdhra": TagAudioCodecDTSHD,
+	"dcama": TagAudioCodecDTSHD, "dcahra": TagAudioCodecDTSHD,
+	"truehd": TagAudioCodecTrueHD, "mlp": TagAudioCodecTrueHD,
+	"flac": TagAudioCodecFLAC, "alac": TagAudioCodecALAC,
+	"mp3": TagAudioCodecMP3, "mp3float": TagAudioCodecMP3,
+	"opus": TagAudioCodecOpus, "vorbis": TagAudioCodecVorbis,
+	"pcm": TagAudioCodecPCM, "lpcm": TagAudioCodecPCM,
+}
+
+// codecKey folds a codec name for lookup: lower case, without separators.
+func codecKey(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// LookupVideoCodec resolves a video stream's codec name ("h264", "HEVC",
+// "mpeg2video"). ok is false for an unknown codec.
+func LookupVideoCodec(raw string) (value TagValue, ok bool) {
+	value, ok = videoCodecNames[codecKey(raw)]
+	return value, ok
+}
+
+// LookupAudioCodec resolves an audio stream's codec name ("eac3", "DCA",
+// "dtshd_ma", "pcm_s24le"). Every PCM sample format is pcm. ok is false for
+// an unknown codec.
+func LookupAudioCodec(raw string) (value TagValue, ok bool) {
+	key := codecKey(raw)
+	if strings.HasPrefix(key, "pcm") {
+		return TagAudioCodecPCM, true
+	}
+	value, ok = audioCodecNames[key]
+	return value, ok
+}
 
 // ResolutionFor classes a picture size. Either side counts, so a cropped
 // widescreen film (1920x800) is still 1080p. ok is false for a missing size.
@@ -290,12 +389,37 @@ func LookupHDR(raw string) (value TagValue, ok bool) {
 }
 
 // AudioChannelsFor names a track's channel layout from its channel count.
-// ok is false for a count with no common layout.
-// TODO: 3, 4 and 5 channels are ambiguous (3.0 or 2.1, 4.0 or 3.1, 5.0 or
-// 4.1); map them when a source gives the layout as well as the count.
+// ok is false for a count with no single layout.
 func AudioChannelsFor(channels int) (value TagValue, ok bool) {
 	value, ok = audioChannelLayouts[channels]
 	return value, ok
+}
+
+// namedChannelLayouts are FFmpeg's layout names that are not "X.Y".
+var namedChannelLayouts = map[string]TagValue{
+	"mono": "1-0", "stereo": "2-0", "quad": "4-0",
+}
+
+// LookupAudioChannelLayout resolves a track's channel layout as FFmpeg names
+// it, which Jellyfin and Plex pass on ("stereo", "2.1", "5.1(side)", "quad").
+// ok is false for a layout with no value.
+func LookupAudioChannelLayout(raw string) (value TagValue, ok bool) {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if i := strings.IndexByte(name, '('); i >= 0 {
+		name = strings.TrimSpace(name[:i])
+	}
+	if v, found := namedChannelLayouts[name]; found {
+		return v, true
+	}
+	front, lfe, found := strings.Cut(name, ".")
+	if !found {
+		return "", false
+	}
+	value = TagValue(front + "-" + lfe)
+	if !IsCanonicalValue(TagTypeAudioChannels, value) {
+		return "", false
+	}
+	return value, true
 }
 
 // iso6392 maps ISO 639-2 codes, bibliographic and terminology forms, to the

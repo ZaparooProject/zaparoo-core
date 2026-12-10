@@ -515,6 +515,8 @@ const (
 	ScraperMediaBanner     = "banner"
 	ScraperMediaClearart   = "clearart"
 	ScraperMediaThumbnail  = "thumbnail"
+	ScraperMediaSquare     = "square"
+	ScraperMediaIcon       = "icon"
 )
 
 // ScraperMediaKinds is every valid [scraper] media value.
@@ -524,6 +526,7 @@ var ScraperMediaKinds = []string{
 	ScraperMediaFanart, ScraperMediaMap, ScraperMediaPhysical, ScraperMediaBezel,
 	ScraperMediaMix, ScraperMediaVideo, ScraperMediaManual, ScraperMediaFlyer, ScraperMediaCabinet,
 	ScraperMediaPoster, ScraperMediaBanner, ScraperMediaClearart, ScraperMediaThumbnail,
+	ScraperMediaSquare, ScraperMediaIcon,
 }
 
 // DefaultScraperMedia is what downloading scrapers fetch when [scraper]

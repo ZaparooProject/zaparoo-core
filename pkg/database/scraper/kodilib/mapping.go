@@ -123,12 +123,15 @@ func streams(b *libraryserver.Builder, s *kodi.StreamDetails) {
 	if len(s.Video) > 0 {
 		v := s.Video[0]
 		out.Width, out.Height = v.Width, v.Height
+		out.VideoCodec = v.Codec
 		if hdr := strings.TrimSpace(v.HDRType); hdr != "" {
 			out.HDR = []string{hdr}
 		}
 	}
 	for _, a := range s.Audio {
-		out.Audio = append(out.Audio, libraryserver.AudioStream{Language: a.Language, Channels: a.Channels})
+		out.Audio = append(out.Audio, libraryserver.AudioStream{
+			Language: a.Language, Codec: a.Codec, Channels: a.Channels,
+		})
 	}
 	for _, sub := range s.Subtitle {
 		out.Subtitles = append(out.Subtitles, sub.Language)
