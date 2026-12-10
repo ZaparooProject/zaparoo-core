@@ -61,6 +61,7 @@ func TestLookup(t *testing.T) {
 		{name: "plain", raw: "Sports", want: []tags.TagValue{"sports"}},
 		{name: "case and punctuation", raw: "shoot em up", want: []tags.TagValue{"shmup"}},
 		{name: "subgenre adds parent", raw: "Platform", want: []tags.TagValue{"action:platformer", "action"}},
+		{name: "scene demo", raw: "Demo", want: []tags.TagValue{"notagame:demoscene", "notagame"}},
 		{
 			name: "pack hierarchy",
 			raw:  "Shoot'em Up / Vertical/Shoot'em Up",

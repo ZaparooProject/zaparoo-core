@@ -50,10 +50,17 @@ func TestTitleValuesReadsJoystickWays(t *testing.T) {
 		"joy:2":         {tags.TagInputJoystick2H},
 		"joy:vertical2": {tags.TagInputJoystick2V},
 		"joy:3 (half4)": {tags.TagInputJoystick3},
-		"joy:16":        {tags.TagInputJoystick},
+		"joy:16":        {tags.TagInputJoystick16},
+		"joy:5 (half8)": {tags.TagInputJoystick5},
+		"joy:strange2":  {tags.TagInputJoystick},
+		"joy:1":         {},
 		"joy":           {tags.TagInputJoystick},
 		"doublejoy:8":   {tags.TagInputJoystickDouble, tags.TagInputJoystick8},
-		"doublejoy:16":  {tags.TagInputJoystickDouble},
+		"doublejoy:16":  {tags.TagInputJoystickDouble, tags.TagInputJoystick16},
+		"doublejoy:odd": {tags.TagInputJoystickDouble},
+		"mouse":         {tags.TagInputMouse},
+		"hanafuda":      {tags.TagInputKeyboardHanafuda},
+		"gambling":      {tags.TagInputKeyboardGambling},
 	}
 	for control, want := range cases {
 		values, unknown := titleValues(&arcadenames.Details{Controls: []string{control}})
@@ -69,7 +76,7 @@ func TestTitleValuesReadsJoystickWays(t *testing.T) {
 func TestTitleValuesReportsUnknownControlsAndSkipsIgnoredOnes(t *testing.T) {
 	t.Parallel()
 	values, unknown := titleValues(&arcadenames.Details{
-		Controls: []string{"only_buttons", "hanafuda", "gambling", "mouse", "keyboard"},
+		Controls: []string{"only_buttons", "keyboard"},
 	})
 	assert.Empty(t, values)
 	assert.Equal(t, []typedValue{{Type: tags.TagTypeInput, Value: "keyboard"}}, unknown)
@@ -91,6 +98,9 @@ func TestTitleValuesRotation(t *testing.T) {
 func TestEveryMappedValueIsInTheVocabulary(t *testing.T) {
 	t.Parallel()
 	for ways, value := range joystickWays {
+		if value == "" {
+			continue // ways that write no joystick
+		}
 		assert.True(t, tags.IsValidTagValue(tags.TagTypeInput, string(value)), ways)
 	}
 	for control, value := range controlValues {

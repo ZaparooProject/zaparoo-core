@@ -57,18 +57,22 @@ var (
 )
 
 // joystickWays maps a joystick's ways, as MAME names them, to the input
-// value naming that throw. Ways with no value write a plain joystick.
-//
-// TODO: 16-way, 5 (half8), 1-way and strange2 have no input value.
+// value naming that throw. Ways with no value, such as strange2 (two
+// directions that are not opposite), write a plain joystick. MAME writes
+// 1-way when a game reads a single direction, as guitar, drum and gear-lever
+// games do; that is no joystick, so it writes nothing.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var joystickWays = map[string]tags.TagValue{
+	"16":         tags.TagInputJoystick16,
 	"8":          tags.TagInputJoystick8,
+	"5 (half8)":  tags.TagInputJoystick5,
 	"4":          tags.TagInputJoystick4,
+	"3 (half4)":  tags.TagInputJoystick3,
 	"2":          tags.TagInputJoystick2H,
 	"vertical2":  tags.TagInputJoystick2V,
 	"vertical 2": tags.TagInputJoystick2V,
-	"3 (half4)":  tags.TagInputJoystick3,
+	"1":          "",
 }
 
 // controlValues maps MAME's other control types, as the service spells
@@ -85,23 +89,20 @@ var controlValues = map[string]tags.TagValue{
 	"positional": tags.TagInputPositional,
 	"mahjong":    tags.TagInputKeyboardMahjong,
 	"keyboard":   tags.TagInputKeyboard,
+	"keypad":     tags.TagInputKeypad,
+	"mouse":      tags.TagInputMouse,
+	"hanafuda":   tags.TagInputKeyboardHanafuda,
+	"gambling":   tags.TagInputKeyboardGambling,
 }
 
 // ignoredControls write nothing. "only buttons" says the machine has no
 // stick, which the button count already covers.
-//
-// TODO: hanafuda and gambling panels, keypads and the mouse have no input
-// value.
 //
 //nolint:gochecknoglobals // Static lookup set.
 var ignoredControls = map[string]struct{}{
 	"only buttons": {},
 	"only_buttons": {},
 	"buttons only": {},
-	"hanafuda":     {},
-	"gambling":     {},
-	"mouse":        {},
-	"keypad":       {},
 }
 
 // statusValues maps MAME's driver status to its mamestatus value.
@@ -354,7 +355,9 @@ func controlTags(raw string) (values []tags.TagValue, unknown []string) {
 			}
 			ways := strings.TrimSuffix(strings.TrimSpace(m[2]), "-way")
 			if value, ok := joystickWays[ways]; ok {
-				values = append(values, value)
+				if value != "" {
+					values = append(values, value)
+				}
 			} else if m[1] == "" {
 				values = append(values, tags.TagInputJoystick)
 			}
@@ -374,9 +377,9 @@ func controlTags(raw string) (values []tags.TagValue, unknown []string) {
 // tateValue reads the rotation MAME appends to a screen resolution. MAME
 // turns a screen clockwise by 90 degrees and anticlockwise by 270.
 //
-// TODO: a 180-degree screen is upside down rather than vertical and has no
-// value, and a vertical screen with no rotation in the resolution writes
-// nothing since its direction is unknown.
+// A 180-degree screen is a horizontal monitor mounted upside down, which
+// emulators turn back, so it writes nothing. A vertical screen with no
+// rotation in the resolution writes nothing since its direction is unknown.
 func tateValue(resolution string) tags.TagValue {
 	m := rotationPattern.FindStringSubmatch(resolution)
 	if m == nil {

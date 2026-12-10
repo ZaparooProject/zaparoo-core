@@ -178,7 +178,7 @@ const (
 	TagTypeArtist        TagType = "artist"        // Performing artist of a song or album, free text
 	TagTypeAlbumArtist   TagType = "albumartist"   // Album's credited artist, free text
 	TagTypeAlbum         TagType = "album"         // Album a song is on, free text
-	TagTypeCountry       TagType = "country"       // Country of production, ISO 3166-1 code
+	TagTypeCountry       TagType = "country"       // Country of production, ISO 3166-1 (or 3166-3) code
 	TagTypeResolution    TagType = "resolution"    // Video resolution class of a file (1080p, 4k)
 	TagTypeHDR           TagType = "hdr"           // HDR format of a file's video (hdr10, dolbyvision)
 	TagTypeAudioChannels TagType = "audiochannels" // Channel layout of a file's audio tracks (5-1)
@@ -318,6 +318,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagInputDDRPad, TagInputHRM, TagInputJoystick,
 		TagInputPedals, TagInputPedals3, TagInputPositional,
 		TagInputPuncher6, TagInputPuncher7, TagInputStick,
+		TagInputJoystick16, TagInputJoystick5, TagInputJoystickTriple,
+		TagInputMouse, TagInputKeypad, TagInputKeyboardHanafuda, TagInputKeyboardGambling,
 	},
 	TagTypePlayers: {
 		// Player counts
@@ -429,6 +431,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagGameGenreNotAGameSound,       // Audio-only content,
 		TagGameGenreSimManagement, TagGameGenreSportsRoller,
 		TagGameGenreParlorCasino, TagGameGenreSimVehicle,
+		TagGameGenreBoardCheckers, TagGameGenreBoardXiangqi, TagGameGenreBoardRenju, TagGameGenreBoardBingo,
+		TagGameGenreNotAGameDemoscene, // Tech and scene demos
 	},
 
 	TagTypeAddon: {

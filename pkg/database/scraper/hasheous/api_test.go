@@ -256,10 +256,6 @@ func TestGenreContextTags(t *testing.T) {
 			want:   []tagPair{{Type: tags.TagTypeRelease, Value: tags.TagReleaseIndie}},
 			wantOK: true,
 		},
-		{
-			name: "MOBA is unmapped",
-			id:   36,
-		},
 	} {
 		got, ok := genreContextTags(&c.game, c.id)
 		assert.Equal(t, c.wantOK, ok, c.name)
@@ -268,6 +264,12 @@ func TestGenreContextTags(t *testing.T) {
 			assert.True(t, tags.IsValidTagValue(p.Type, string(p.Value)), "%s: %s", c.name, p.Value)
 		}
 	}
+}
+
+func TestMOBAIsStrategy(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []tags.TagValue{tags.TagGameGenreSim, tags.TagGameGenreSimStrategy}, genreTags[36])
+	assert.NotContains(t, genreNames, int64(36))
 }
 
 func TestAgeRatingTags(t *testing.T) {

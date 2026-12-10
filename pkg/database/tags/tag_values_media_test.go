@@ -180,14 +180,18 @@ func TestLookupCountry(t *testing.T) {
 		"United States of America": "us", "USA": "us", "United Kingdom": "gb", "UK": "gb",
 		"Germany": "de", "South Korea": "kr", "Korea, Republic of": "kr", "Côte d'Ivoire": "ci",
 		"Czech Republic": "cz", "GB": "gb", "jp": "jp", "Bosnia and Herzegovina": "ba",
+		"Soviet Union": "suhh", "USSR": "suhh", "Yugoslavia": "yucs", "Czechoslovakia": "cshh",
+		"East Germany": "ddde", "German Democratic Republic": "ddde", "Serbia and Montenegro": "csxx",
+		"West Germany": "de",
 	} {
 		got, ok := LookupCountry(raw)
 		assert.True(t, ok, raw)
 		assert.Equal(t, want, got, raw)
+		assert.True(t, IsValidTagValue(TagTypeCountry, string(got)), raw)
 	}
-	assert.Len(t, countryValues, 249)
-	_, ok := LookupCountry("Soviet Union")
-	assert.False(t, ok, "a former country has no code")
+	assert.Len(t, countryValues, 254, "249 ISO 3166-1 countries and 5 former ones")
+	_, ok := LookupCountry("CS")
+	assert.False(t, ok, "an ambiguous retired two-letter code resolves to nothing")
 }
 
 func TestNormalizePersonName(t *testing.T) {

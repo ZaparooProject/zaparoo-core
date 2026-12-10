@@ -392,75 +392,93 @@ var countryNames = map[string]string{
 	"za": "South Africa", "zm": "Zambia", "zw": "Zimbabwe",
 }
 
+// formerCountryNames lists countries that no longer exist by their ISO 3166-3
+// code. Their old two-letter codes were reused or are ambiguous ("cs" later
+// named Serbia and Montenegro), so the four-letter code is stored.
+var formerCountryNames = map[string]string{
+	"suhh": "Soviet Union", "yucs": "Yugoslavia", "cshh": "Czechoslovakia",
+	"ddde": "East Germany", "csxx": "Serbia and Montenegro",
+}
+
 // countryAliases maps other names, by SourceListSlug, to codes. TMDB and
 // TheTVDB name some countries differently from ISO's short names.
-// TODO: former countries (Soviet Union, Yugoslavia, Czechoslovakia, East
-// Germany) have no current code and are dropped.
 var countryAliases = map[string]string{
-	"usa":                                  "us",
-	"us":                                   "us",
-	"america":                              "us",
-	"united-states-of-america":             "us",
-	"uk":                                   "gb",
-	"great-britain":                        "gb",
-	"britain":                              "gb",
-	"england":                              "gb",
-	"scotland":                             "gb",
-	"wales":                                "gb",
-	"northern-ireland":                     "gb",
-	"west-germany":                         "de",
-	"federal-republic-of-germany":          "de",
-	"russian-federation":                   "ru",
-	"korea":                                "kr",
-	"republic-of-korea":                    "kr",
-	"korea-republic-of":                    "kr",
-	"korea-south":                          "kr",
-	"democratic-peoples-republic-of-korea": "kp",
-	"czech-republic":                       "cz",
-	"macedonia":                            "mk",
-	"swaziland":                            "sz",
-	"burma":                                "mm",
-	"holland":                              "nl",
-	"the-netherlands":                      "nl",
-	"ivory-coast":                          "ci",
-	"vatican":                              "va",
-	"holy-see":                             "va",
-	"east-timor":                           "tl",
-	"cabo-verde":                           "cv",
-	"brunei-darussalam":                    "bn",
-	"lao-peoples-democratic-republic":      "la",
-	"syrian-arab-republic":                 "sy",
-	"iran-islamic-republic-of":             "ir",
-	"viet-nam":                             "vn",
-	"taiwan-province-of-china":             "tw",
-	"republic-of-china":                    "tw",
-	"peoples-republic-of-china":            "cn",
-	"hong-kong-sar-china":                  "hk",
-	"macau":                                "mo",
-	"palestinian-territories":              "ps",
-	"state-of-palestine":                   "ps",
-	"turkiye":                              "tr",
-	"moldova-republic-of":                  "md",
-	"tanzania-united-republic-of":          "tz",
-	"bolivia-plurinational-state-of":       "bo",
-	"venezuela-bolivarian-republic-of":     "ve",
-	"congo":                                "cg",
-	"congo-the-democratic-republic-of-the": "cd",
-	"dr-congo":                             "cd",
-	"uae":                                  "ae",
+	"ussr":                                "suhh",
+	"union-of-soviet-socialist-republics": "suhh",
+	"socialist-federal-republic-of-yugoslavia": "yucs",
+	"federal-republic-of-yugoslavia":           "yucs",
+	"german-democratic-republic":               "ddde",
+	"gdr":                                      "ddde",
+	"usa":                                      "us",
+	"us":                                       "us",
+	"america":                                  "us",
+	"united-states-of-america":                 "us",
+	"uk":                                       "gb",
+	"great-britain":                            "gb",
+	"britain":                                  "gb",
+	"england":                                  "gb",
+	"scotland":                                 "gb",
+	"wales":                                    "gb",
+	"northern-ireland":                         "gb",
+	"west-germany":                             "de",
+	"federal-republic-of-germany":              "de",
+	"russian-federation":                       "ru",
+	"korea":                                    "kr",
+	"republic-of-korea":                        "kr",
+	"korea-republic-of":                        "kr",
+	"korea-south":                              "kr",
+	"democratic-peoples-republic-of-korea":     "kp",
+	"czech-republic":                           "cz",
+	"macedonia":                                "mk",
+	"swaziland":                                "sz",
+	"burma":                                    "mm",
+	"holland":                                  "nl",
+	"the-netherlands":                          "nl",
+	"ivory-coast":                              "ci",
+	"vatican":                                  "va",
+	"holy-see":                                 "va",
+	"east-timor":                               "tl",
+	"cabo-verde":                               "cv",
+	"brunei-darussalam":                        "bn",
+	"lao-peoples-democratic-republic":          "la",
+	"syrian-arab-republic":                     "sy",
+	"iran-islamic-republic-of":                 "ir",
+	"viet-nam":                                 "vn",
+	"taiwan-province-of-china":                 "tw",
+	"republic-of-china":                        "tw",
+	"peoples-republic-of-china":                "cn",
+	"hong-kong-sar-china":                      "hk",
+	"macau":                                    "mo",
+	"palestinian-territories":                  "ps",
+	"state-of-palestine":                       "ps",
+	"turkiye":                                  "tr",
+	"moldova-republic-of":                      "md",
+	"tanzania-united-republic-of":              "tz",
+	"bolivia-plurinational-state-of":           "bo",
+	"venezuela-bolivarian-republic-of":         "ve",
+	"congo":                                    "cg",
+	"congo-the-democratic-republic-of-the":     "cd",
+	"dr-congo":                                 "cd",
+	"uae":                                      "ae",
 }
 
 var countryValues = func() []TagValue {
-	out := make([]TagValue, 0, len(countryNames))
+	out := make([]TagValue, 0, len(countryNames)+len(formerCountryNames))
 	for code := range countryNames {
+		out = append(out, TagValue(code))
+	}
+	for code := range formerCountryNames {
 		out = append(out, TagValue(code))
 	}
 	return out
 }()
 
 var countryByName = func() map[string]string {
-	out := make(map[string]string, len(countryNames)+len(countryAliases))
+	out := make(map[string]string, len(countryNames)+len(formerCountryNames)+len(countryAliases))
 	for code, name := range countryNames {
+		out[SourceListSlug(name)] = code
+	}
+	for code, name := range formerCountryNames {
 		out[SourceListSlug(name)] = code
 	}
 	for alias, code := range countryAliases {
@@ -470,7 +488,8 @@ var countryByName = func() map[string]string {
 }()
 
 // LookupCountry resolves a country's English name or two-letter code
-// ("United States of America", "Germany", "GB") to its ISO 3166-1 code.
+// ("United States of America", "Germany", "GB") to its ISO 3166-1 code, or a
+// former country's name ("Soviet Union") to its ISO 3166-3 code.
 // Accents are folded first, so "Côte d'Ivoire" and "Türkiye" resolve.
 func LookupCountry(raw string) (value TagValue, ok bool) {
 	folded := slugs.NormalizeUnicode(slugs.NormalizeWidth(strings.TrimSpace(raw)), nil)
