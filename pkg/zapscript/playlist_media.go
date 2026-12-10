@@ -22,6 +22,8 @@ package zapscript
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -100,6 +102,34 @@ func playlistChoiceMedia(env *platforms.CmdEnv, items []playlists.PlaylistItem) 
 		out[i] = titleChoiceMedia(titleCtx, env, items[i].ZapScript)
 	}
 	return out
+}
+
+// playlistItemLabel names a picker item: its own name, then the indexed game
+// it launches, then the game or file its launch command names.
+func playlistItemLabel(item *playlists.PlaylistItem, media *apimodels.UIChoiceMedia) string {
+	if strings.TrimSpace(item.Name) != "" {
+		return item.Name
+	}
+	if media != nil && strings.TrimSpace(media.Name) != "" {
+		return media.Name
+	}
+	if _, game, ok := decks.ParseTitleLaunch(item.ZapScript); ok {
+		return game
+	}
+	parsed, err := zapscript.NewParser(item.ZapScript).ParseScript()
+	if err == nil && len(parsed.Cmds) == 1 {
+		cmd := parsed.Cmds[0]
+		if cmd.Name == zapscript.ZapScriptCmdLaunch && len(cmd.Args) == 1 {
+			if name := helpers.FilenameFromPath(cmd.Args[0]); name != "" {
+				return name
+			}
+		}
+	}
+	if !strings.HasPrefix(item.ZapScript, "**") {
+		name := filepath.Base(item.ZapScript)
+		return strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	return item.ZapScript
 }
 
 // launchWithSystem returns the system and path of a script that is a single

@@ -524,11 +524,14 @@ type IndexingStatusResponse struct {
 	// Scan reports a system's folder scan while it runs. A scan can take many
 	// minutes on a large library, and without it nothing visibly moves.
 	// Absent outside a scan.
-	Scan       *IndexingScanResponse `json:"scan,omitempty"`
-	Exists     bool                  `json:"exists"`
-	Indexing   bool                  `json:"indexing"`
-	Optimizing bool                  `json:"optimizing"`
-	Paused     bool                  `json:"paused"`
+	Scan *IndexingScanResponse `json:"scan,omitempty"`
+	// Error is why indexing failed, on the final notification of a failed
+	// run only.
+	Error      string `json:"error,omitempty"`
+	Exists     bool   `json:"exists"`
+	Indexing   bool   `json:"indexing"`
+	Optimizing bool   `json:"optimizing"`
+	Paused     bool   `json:"paused"`
 	// Throttled reports that indexing is running at reduced speed while
 	// media plays.
 	Throttled bool `json:"throttled,omitempty"`

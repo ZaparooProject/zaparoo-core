@@ -604,6 +604,17 @@ func notifyMediaIndexingStopped(ns chan<- models.Notification, mediaDB database.
 	}, mediaDB))
 }
 
+// indexingFailedStatus is the final status of an indexing run that failed,
+// carrying the reason so a client can show it.
+func indexingFailedStatus(mediaDB database.MediaDBI, total int, err error) *models.IndexingStatusResponse {
+	return WithMediaCounts(&models.IndexingStatusResponse{
+		Exists:     mediaDBHasUsableData(mediaDB),
+		Indexing:   false,
+		TotalFiles: &total,
+		Error:      err.Error(),
+	}, mediaDB)
+}
+
 // WithMediaCounts adds the library size to a settled (not indexing) status.
 // Clients replace their whole status with each notification, and the counts
 // are otherwise only in the media query, so a notification without them makes
@@ -1024,12 +1035,7 @@ func startMediaDBGeneration(
 				}, db.MediaDB))
 			default:
 				log.WithLevel(database.StorageFailureLevel(err)).Err(err).Msg("error generating media db")
-				// TODO: error notification to client
-				notifications.MediaIndexing(ns, WithMediaCounts(&models.IndexingStatusResponse{
-					Exists:     mediaDBHasUsableData(db.MediaDB),
-					Indexing:   false,
-					TotalFiles: &total,
-				}, db.MediaDB))
+				notifications.MediaIndexing(ns, indexingFailedStatus(db.MediaDB, total, err))
 			}
 			statusInstance.clear()
 			return
