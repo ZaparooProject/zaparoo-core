@@ -267,8 +267,10 @@ func launchFile(fs afero.Fs, commandWriter io.Writer, path string, requested boo
 	return nil
 }
 
-func launchTempMgl(cfg *config.Instance, system *cores.Core, path string, options []Setting) error {
-	mgl, err := buildLaunchMgl(cfg, cores.GlobalRBFCache, system, path, options)
+func launchTempMgl(
+	cfg *config.Instance, roots cores.RootDirLister, system *cores.Core, path string, options []Setting,
+) error {
+	mgl, err := buildLaunchMgl(cfg, roots, cores.GlobalRBFCache, system, path, options)
 	if err != nil {
 		return err
 	}
@@ -284,14 +286,19 @@ func launchTempMgl(cfg *config.Instance, system *cores.Core, path string, option
 // buildLaunchMgl generates the MGL for launching path on system, naming the
 // exact RBF the cache resolved so Main cannot pick another build of it.
 func buildLaunchMgl(
-	cfg *config.Instance, cache *cores.RBFCache, system *cores.Core, path string, options []Setting,
+	cfg *config.Instance,
+	roots cores.RootDirLister,
+	cache *cores.RBFCache,
+	system *cores.Core,
+	path string,
+	options []Setting,
 ) (string, error) {
 	rbfInfo, err := cache.Resolve(cfg, system)
 	if err != nil {
 		return "", fmt.Errorf("resolving core RBF: %w", err)
 	}
 
-	override, err := cores.RunSystemHook(cfg, system, path)
+	override, err := cores.RunSystemHook(cfg, roots, system, path)
 	if err != nil {
 		return "", fmt.Errorf("failed to run system hook: %w", err)
 	}
@@ -362,14 +369,18 @@ func writeCurrentPathTo(
 	}
 }
 
-func LaunchGame(cfg *config.Instance, system *cores.Core, path string) error {
-	return LaunchGameWithOptions(cfg, system, path, nil)
+// LaunchGame launches path on system. roots is the platform's root dir
+// list, which some system hooks search for files the core needs.
+func LaunchGame(cfg *config.Instance, roots cores.RootDirLister, system *cores.Core, path string) error {
+	return LaunchGameWithOptions(cfg, roots, system, path, nil)
 }
 
 // LaunchGameWithOptions launches a game and asks Main to set OSD options on the
 // core first. Options only travel in a generated MGL, so media that launches as
 // an .mra or .mgl file ignores them.
-func LaunchGameWithOptions(cfg *config.Instance, system *cores.Core, path string, options []Setting) error {
+func LaunchGameWithOptions(
+	cfg *config.Instance, roots cores.RootDirLister, system *cores.Core, path string, options []Setting,
+) error {
 	ext := s.ToLower(filepath.Ext(path))
 	log.Info().Str("system", system.ID).Str("path", path).Str("type", ext).Msg("launching game")
 
@@ -394,7 +405,7 @@ func LaunchGameWithOptions(cfg *config.Instance, system *cores.Core, path string
 			}
 		}
 	default:
-		err := launchTempMgl(cfg, system, path, options)
+		err := launchTempMgl(cfg, roots, system, path, options)
 		if err != nil {
 			return fmt.Errorf("failed to write to command interface: %w", err)
 		}
@@ -411,9 +422,9 @@ func LaunchGameWithOptions(cfg *config.Instance, system *cores.Core, path string
 }
 
 // LaunchCore Launch a core given a possibly partial path, as per MGL files.
-func LaunchCore(cfg *config.Instance, _ platforms.Platform, system *cores.Core) error {
+func LaunchCore(cfg *config.Instance, pl platforms.Platform, system *cores.Core) error {
 	if system.SetName != "" {
-		return LaunchGame(cfg, system, "")
+		return LaunchGame(cfg, pl, system, "")
 	}
 
 	rbfInfo, err := cores.GlobalRBFCache.Resolve(cfg, system)
