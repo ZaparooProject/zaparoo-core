@@ -109,6 +109,31 @@ func TestPickFallsBackToReconstructedBox(t *testing.T) {
 	assert.Equal(t, "r.png", im.fileName)
 }
 
+func TestPickFallsBackToFanArt(t *testing.T) {
+	t.Parallel()
+	boxart := kindNamed(t, config.ScraperMediaBoxart)
+	images := []image{
+		{fileName: "f.png", kind: "Fanart - Box - Front"},
+		{fileName: "r.png", kind: "Box - Front - Reconstructed"},
+	}
+	im, ok := pickFirst(images, boxart, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "r.png", im.fileName, "a reconstructed box beats fan art")
+	im, ok = pickFirst(images[:1], boxart, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "f.png", im.fileName)
+
+	physical := kindNamed(t, config.ScraperMediaPhysical)
+	im, ok = pickFirst([]image{{fileName: "c.png", kind: "Fanart - Cart - Front"}}, physical, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "c.png", im.fileName)
+
+	back := kindNamed(t, config.ScraperMediaBoxartBack)
+	im, ok = pickFirst([]image{{fileName: "b.png", kind: "Fanart - Box - Back"}}, back, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "b.png", im.fileName)
+}
+
 func TestPickSkipsUnsafeNames(t *testing.T) {
 	t.Parallel()
 	wheel := kindNamed(t, config.ScraperMediaWheel)

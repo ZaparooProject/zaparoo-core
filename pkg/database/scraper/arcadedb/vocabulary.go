@@ -28,6 +28,15 @@ import (
 // themeErotic is the theme a "* Mature *" category states.
 const themeErotic tags.TagValue = "erotic"
 
+// categoryThemes are categories that name no genre but a theme, by the
+// theme's name in the vocabulary.
+//
+//nolint:gochecknoglobals // Static mapping table.
+var categoryThemes = map[string]string{
+	"handheld / plug n' play tv game / dressing": "fashion",
+	"handheld / plug n' play tv game / fashion":  "fashion",
+}
+
 // genreTable maps each catver category ArcadeDB reports to the canonical
 // genre values it states, most specific first. genreTags adds a value's
 // parent ("shmup" for "shmup:v"), so the table lists only the specific value.
@@ -503,7 +512,8 @@ var notGenres = map[string]string{
 	"handheld / plug n' play tv game / compilation": "a compilation of unrelated games has no one genre",
 	"handheld / plug n' play tv game / misc.":       "says nothing about how the game plays",
 	"handheld / plug n' play tv game / multi-games": "a compilation of unrelated games has no one genre",
-	// TODO: these plug-and-play themes have no genre value.
+	// TODO: these plug-and-play themes have no genre value. Dress-up games
+	// write theme:fashion through categoryThemes.
 	"handheld / plug n' play tv game / building":  "no genre value for construction toys",
 	"handheld / plug n' play tv game / dressing":  "no genre value for dress-up games",
 	"handheld / plug n' play tv game / fashion":   "no genre value for dress-up games",

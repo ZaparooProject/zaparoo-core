@@ -63,10 +63,11 @@ type kind struct {
 }
 
 // kinds are the media kinds LaunchBox images fill, in download order. A
-// reconstructed box is used only when no scanned box is listed.
+// kind's later types are fallbacks, tried only after every image of the
+// earlier ones: a reconstructed box follows the scanned boxes, and fan-made
+// box, cart and disc art follows both.
 //
-// TODO: Fanart - Box - Front, Fanart - Box - Back, Fanart - Cart - Front,
-// Fanart - Cart - Back, Fanart - Disc, Square, Icon, Cart - Back, Cart - 3D,
+// TODO: Fanart - Cart - Back, Square, Icon, Cart - Back, Cart - 3D,
 // Advertisement Flyer - Back, Screenshot - Game Select, Screenshot - Game
 // Over, Screenshot - High Scores, Arcade - Controls Information, Arcade -
 // Control Panel and Arcade - Circuit Board have no media kind.
@@ -75,12 +76,12 @@ type kind struct {
 var kinds = []kind{
 	{
 		name: config.ScraperMediaBoxart, property: tags.TagPropertyImageBoxart,
-		types: []string{"Box - Front", "Box - Front - Reconstructed"},
+		types: []string{"Box - Front", "Box - Front - Reconstructed", "Fanart - Box - Front"},
 	},
 	{name: config.ScraperMediaBoxart3D, property: tags.TagPropertyImageBoxart3D, types: []string{"Box - 3D"}},
 	{
 		name: config.ScraperMediaBoxartBack, property: tags.TagPropertyImageBoxartBack,
-		types: []string{"Box - Back", "Box - Back - Reconstructed"},
+		types: []string{"Box - Back", "Box - Back - Reconstructed", "Fanart - Box - Back"},
 	},
 	{name: config.ScraperMediaBoxartSide, property: tags.TagPropertyImageBoxartSide, types: []string{"Box - Spine"}},
 	{
@@ -95,7 +96,7 @@ var kinds = []kind{
 	{name: config.ScraperMediaFanart, property: tags.TagPropertyImageFanart, types: []string{"Fanart - Background"}},
 	{
 		name: config.ScraperMediaPhysical, property: tags.TagPropertyImagePhysical,
-		types: []string{"Disc", "Cart - Front"},
+		types: []string{"Disc", "Cart - Front", "Fanart - Disc", "Fanart - Cart - Front"},
 	},
 	{name: config.ScraperMediaBanner, property: tags.TagPropertyImageBanner, types: []string{"Banner"}},
 	{

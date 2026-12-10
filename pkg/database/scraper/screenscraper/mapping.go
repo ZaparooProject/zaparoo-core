@@ -210,6 +210,27 @@ var genreExtras = map[string]struct {
 	"compilation": {tags.TagTypeMultigame, tags.TagMultigameCompilation},
 }
 
+// addRomFlags writes what the matched file's own rom block says it is.
+func addRomFlags(media *tagSet, rom *apiRom) {
+	for _, f := range []struct {
+		typ   tags.TagType
+		value tags.TagValue
+		set   apiFlag
+	}{
+		{tags.TagTypeUnfinished, tags.TagUnfinishedBeta, rom.Beta},
+		{tags.TagTypeUnfinished, tags.TagUnfinishedDemo, rom.Demo},
+		{tags.TagTypeUnfinished, tags.TagUnfinishedProto, rom.Proto},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensedTranslation, rom.Trad},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensedHack, rom.Hack},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensed, rom.Unl},
+		{tags.TagTypeAchievements, tags.TagAchievementsRetroAchievements, rom.RetroAchievement},
+	} {
+		if f.set {
+			media.add(f.typ, f.value, "")
+		}
+	}
+}
+
 // buildMetadata maps a game's metadata onto title and media tags and
 // properties. Images are added separately.
 func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
@@ -352,13 +373,16 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 	if v := strings.TrimSpace(g.NotGame); strings.EqualFold(v, "true") || v == "1" {
 		title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGame, "")
 	}
-	// TODO: cloneof, the rom block's hack/beta/demo flags and
-	// RetroAchievements marker, actions, tips and staff are not mapped.
+	// TODO: cloneof, actions, tips and staff are not mapped.
 
 	if !m.byFile || g.Rom == nil {
-		// Region and language come only from the file's own rom block;
-		// without it, keep what an earlier file match found.
-		write.KeepMediaTagTypes = []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}
+		// Region, language and the release flags come only from the
+		// file's own rom block; without it, keep what an earlier file match
+		// found.
+		write.KeepMediaTagTypes = []string{
+			string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+			string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+		}
 	} else {
 		// A blank field is unknown, not an empty list: keep what an
 		// earlier match found for it.
@@ -386,6 +410,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 				note(tags.TagTypeLang, c)
 			}
 		}
+		addRomFlags(&media, g.Rom)
 	}
 
 	if d := truncateRunes(pickText(g.Synopsis, p.langs, true), maxDescriptionLength); d != "" {

@@ -218,6 +218,13 @@ func titleTags(b *writeBuilder, g *game) {
 	if mature {
 		b.title(tags.TagTypeTheme, themeErotic)
 	}
+	if name, ok := categoryThemes[key]; ok {
+		if theme, found := tags.LookupTheme(name); found {
+			for _, value := range tags.WithThemeParent(theme) {
+				b.title(tags.TagTypeTheme, value)
+			}
+		}
+	}
 	if series := strings.TrimSpace(g.Serie); series != "" {
 		if value, ok := tags.LookupFranchise(series); ok {
 			b.title(tags.TagTypeSearch, value)

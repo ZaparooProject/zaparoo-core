@@ -304,3 +304,13 @@ func TestDescription_CutsAtBoundary(t *testing.T) {
 	assert.LessOrEqual(t, utf8.RuneCountInString(got), maxDescriptionLength)
 	assert.True(t, strings.HasSuffix(got, "word"), "cut at a space, not mid-word")
 }
+
+func TestBuildMetadataDressUpIsFashion(t *testing.T) {
+	t.Parallel()
+	g := sample(t, "1942")
+	g.Genre = "Handheld / Plug n' Play TV Game / Dressing"
+	w := buildMetadata(g, "1942", true, &scraper.UnmappedValues{})
+	theme, ok := tags.LookupTheme("fashion")
+	require.True(t, ok)
+	assert.Contains(t, tagStrings(w.TitleTags), string(tags.TagTypeTheme)+":"+string(theme))
+}

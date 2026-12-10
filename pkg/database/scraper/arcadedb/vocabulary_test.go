@@ -128,3 +128,13 @@ func TestGenreTagsBoardGames(t *testing.T) {
 		assert.Contains(t, got, tags.TagGameGenreBoard, category)
 	}
 }
+
+func TestCategoryThemesAreInTheVocabulary(t *testing.T) {
+	t.Parallel()
+	for category, name := range categoryThemes {
+		_, found := tags.LookupTheme(name)
+		assert.True(t, found, category)
+		_, known := genreTags(category)
+		assert.True(t, known, "%s is a known category", category)
+	}
+}
