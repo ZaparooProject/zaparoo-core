@@ -109,6 +109,7 @@ func TestBuildMetadata(t *testing.T) {
 	assert.Contains(t, title, string(tags.TagTypePublisher)+":"+string(tags.NormalizeCompanyName("Nintendo")))
 	assert.Contains(t, title, string(tags.TagTypeGenre)+":"+string(tags.TagGameGenreActionPlatformer))
 	assert.Contains(t, title, string(tags.TagTypeTheme)+":horror")
+	assert.Contains(t, title, string(tags.TagTypeGenre)+":"+string(tags.TagGameGenreNotAGame))
 	assert.Contains(t, title, string(tags.TagTypeGenre)+":"+string(tags.TagGameGenreNotAGameTest))
 	assert.Zero(t, r.unmapped.Count(tags.TagTypeRelease), "~Test Kit~ is mapped")
 	for _, tg := range append(append([]database.TagInfo(nil), w.TitleTags...), w.MediaTags...) {

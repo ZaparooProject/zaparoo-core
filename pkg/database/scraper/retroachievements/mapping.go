@@ -268,6 +268,7 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 	for _, label := range labels {
 		if label == "test kit" {
 			// A test kit exercises hardware rather than being a game.
+			title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGame, "")
 			title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGameTest, "")
 			continue
 		}

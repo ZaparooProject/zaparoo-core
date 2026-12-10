@@ -54,7 +54,6 @@ func TestTitleValuesReadsJoystickWays(t *testing.T) {
 		"joy":           {tags.TagInputJoystick},
 		"doublejoy:8":   {tags.TagInputJoystickDouble, tags.TagInputJoystick8},
 		"doublejoy:16":  {tags.TagInputJoystickDouble},
-		"keyboard":      {tags.TagInputKeyboard},
 	}
 	for control, want := range cases {
 		values, unknown := titleValues(&arcadenames.Details{Controls: []string{control}})
@@ -70,10 +69,10 @@ func TestTitleValuesReadsJoystickWays(t *testing.T) {
 func TestTitleValuesReportsUnknownControlsAndSkipsIgnoredOnes(t *testing.T) {
 	t.Parallel()
 	values, unknown := titleValues(&arcadenames.Details{
-		Controls: []string{"only_buttons", "hanafuda", "gambling", "mouse", "keypad"},
+		Controls: []string{"only_buttons", "hanafuda", "gambling", "mouse", "keyboard"},
 	})
 	assert.Empty(t, values)
-	assert.Equal(t, []typedValue{{Type: tags.TagTypeInput, Value: "keypad"}}, unknown)
+	assert.Equal(t, []typedValue{{Type: tags.TagTypeInput, Value: "keyboard"}}, unknown)
 }
 
 func TestTitleValuesRotation(t *testing.T) {
