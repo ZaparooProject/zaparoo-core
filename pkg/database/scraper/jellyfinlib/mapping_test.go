@@ -210,6 +210,20 @@ func TestMovieBoxAndScreenshotSlots(t *testing.T) {
 	assert.Equal(t, jellyfin.ImageRef(id(7), "Screenshot", 0, "shot"), got[tags.TagPropertyImageScreenshot])
 }
 
+func TestSongTrackAndDisc(t *testing.T) {
+	t.Parallel()
+	var song jellyfin.LibraryItem
+	require.NoError(t, json.Unmarshal([]byte(`{"Id":"s","IndexNumber":7,"ParentIndexNumber":2}`), &song))
+	w, _ := songWrite(&song, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"7"}, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Equal(t, []string{"2"}, scrapertest.MediaTags(w, tags.TagTypeDisc))
+
+	w, _ = songWrite(&jellyfin.LibraryItem{ID: "s"}, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeDisc))
+}
+
 func FuzzItemWrites(f *testing.F) {
 	movie, err := json.Marshal(richMovie())
 	require.NoError(f, err)

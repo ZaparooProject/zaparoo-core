@@ -301,10 +301,8 @@ func showWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*data
 }
 
 // episodeWrite maps a library episode, with its series' genres, studios and
-// rating. show is nil when the series is not in the library.
-//
-// TODO: the season and episode numbers are not stored as tags; they are in
-// the name.
+// rating. show is nil when the series is not in the library. The season and
+// episode numbers come from the SxxEyy in the indexed name.
 func episodeWrite(
 	e, show *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -325,7 +323,7 @@ func episodeWrite(
 
 // songWrite maps a library song.
 //
-// TODO: track and disc numbers and the song's length are not stored.
+// The song's length is not stored; whole minutes are too coarse for a song.
 func songWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Year(s.ProductionYear)
@@ -335,6 +333,12 @@ func songWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*data
 		b.Name(tags.TagTypeAlbumArtist, a.Name)
 	}
 	b.Name(tags.TagTypeAlbum, s.Album)
+	if s.IndexNumber != nil {
+		b.Sequence(tags.TagTypeTrack, *s.IndexNumber)
+	}
+	if s.ParentIndexNumber != nil {
+		b.Sequence(tags.TagTypeDisc, *s.ParentIndexNumber)
+	}
 	b.MusicBrainz(providerID(s.ProviderIDs, "MusicBrainzTrack"))
 	return b.Write(), libraryserver.ArtRefs(artMap(s), songArt)
 }

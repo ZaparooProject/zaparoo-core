@@ -276,10 +276,45 @@ func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 	return libraryserver.NewBuilder(ScraperID, unmapped)
 }
 
+// editionKeywords map words in a Plex edition title onto edition values,
+// most specific first. Other editions, such as "Extended Cut", "Theatrical"
+// or "IMAX", have no value and are noted.
+//
+//nolint:gochecknoglobals // Static mapping table.
+var editionKeywords = []struct {
+	word  string
+	value tags.TagValue
+}{
+	{"director", tags.TagEditionDirectorsCut},
+	{"anniversary", tags.TagEditionAnniversary},
+	{"collector", tags.TagEditionCollectors},
+	{"remaster", tags.TagEditionRemaster},
+	{"ultimate", tags.TagEditionUltimate},
+	{"special", tags.TagEditionSpecial},
+	{"limited", tags.TagEditionLimited},
+	{"deluxe", tags.TagEditionDeluxe},
+	{"complete", tags.TagEditionComplete},
+}
+
+// edition writes the edition a movie's file holds.
+func edition(b *libraryserver.Builder, title string) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return
+	}
+	lower := strings.ToLower(title)
+	for _, k := range editionKeywords {
+		if strings.Contains(lower, k.word) {
+			b.Media(tags.TagTypeEdition, k.value)
+			return
+		}
+	}
+	b.Note(tags.TagTypeEdition, title)
+}
+
 // movieWrite maps a library movie.
 //
-// TODO: collections, labels, the original title and the edition are not
-// stored.
+// TODO: collections, labels and the original title are not stored.
 func movieWrite(m *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(m.Summary)
@@ -292,6 +327,7 @@ func movieWrite(m *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*databas
 	people(b, m)
 	b.Company(m.Studio)
 	b.Countries(tagNames(m.Country))
+	edition(b, m.EditionTitle)
 	ids(b, m)
 	streams(b, m.Media)
 	return b.Write(), libraryserver.ArtRefs(artMap(m), videoArt)
@@ -330,9 +366,7 @@ func showWrite(s *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database
 // episodeWrite maps a library episode, with its show's genres, studio,
 // content rating and countries. show is nil when the show is not in the
 // library; the episode's own content rating is used when the show has none.
-//
-// TODO: the season and episode numbers are not stored as tags; they are in
-// the name.
+// The season and episode numbers come from the SxxEyy in the indexed name.
 func episodeWrite(
 	e, show *plex.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -371,8 +405,9 @@ func albumFacts(b *libraryserver.Builder, a *plex.LibraryItem) bool {
 // track's own year is used when the album has none. Plex
 // sets a track's own artist only when it differs from the album's.
 //
-// TODO: track-level genres and moods, track and disc numbers and the
-// track's length are not stored.
+// The track's length is not stored; whole minutes are too coarse for a song.
+//
+// TODO: track-level genres and moods are not stored.
 func trackWrite(
 	t, album *plex.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -384,6 +419,8 @@ func trackWrite(
 	b.Name(tags.TagTypeArtist, artist)
 	b.Name(tags.TagTypeAlbumArtist, t.GrandparentTitle)
 	b.Name(tags.TagTypeAlbum, t.ParentTitle)
+	b.Sequence(tags.TagTypeTrack, int(t.Index))
+	b.Sequence(tags.TagTypeDisc, int(t.ParentIndex))
 	if album == nil || !albumFacts(b, album) {
 		b.Year(int(t.Year))
 	}
@@ -408,7 +445,7 @@ func albumWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*databas
 
 // artistWrite maps a library artist.
 //
-// TODO: the artist's country and similar artists are not stored.
+// TODO: similar artists are not stored.
 func artistWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Summary)
@@ -418,6 +455,7 @@ func artistWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*databa
 		b.Name(tags.TagTypeMusicStyle, style.Tag)
 	}
 	b.MusicMoods(tagNames(a.Mood))
+	b.Countries(tagNames(a.Country))
 	b.MusicBrainz(guidIDs(a)["mbid"])
 	return b.Write(), libraryserver.ArtRefs(artMap(a), artistArt)
 }
