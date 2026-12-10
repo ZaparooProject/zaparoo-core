@@ -111,3 +111,20 @@ func TestGenreTagsAddsParent(t *testing.T) {
 	_, known = genreTags("maze / something new")
 	assert.False(t, known)
 }
+
+func TestGenreTagsBoardGames(t *testing.T) {
+	t.Parallel()
+	for category, want := range map[string]tags.TagValue{
+		"board game / checker machine":         tags.TagGameGenreBoardCheckers,
+		"board game / chinese's chess machine": tags.TagGameGenreBoardXiangqi,
+		"tabletop / chinese's chess machine":   tags.TagGameGenreBoardXiangqi,
+		"tabletop / renju":                     tags.TagGameGenreBoardRenju,
+		"gambling / bingo":                     tags.TagGameGenreBoardBingo,
+		"medal game / bingo":                   tags.TagGameGenreBoardBingo,
+	} {
+		got, known := genreTags(category)
+		assert.True(t, known, category)
+		assert.Contains(t, got, want, category)
+		assert.Contains(t, got, tags.TagGameGenreBoard, category)
+	}
+}

@@ -302,12 +302,12 @@ var sourceGenres = map[string][]tags.TagValue{
 	"Utility":              {tags.TagGameGenreNotAGameApplication},
 	"Productivity":         {tags.TagGameGenreNotAGameApplication},
 	"Various / Print Club": {tags.TagGameGenreNotAGamePurikura},
+	"Demo":                 {tags.TagGameGenreNotAGameDemoscene}, // tech and scene demos
 
 	// Dropped on purpose.
 	"Compilation": nil, // a release format, not a genre
 	"Various":     nil, // ScreenScraper's catch-all, says nothing
 	"Adults":      nil, // a content rating, not a genre
-	"Demo":        nil, // tech and scene demos; no "demo" value in the vocabulary
 	"Casual Game": nil, // no casual value in the vocabulary
 	"Family":      nil, // an audience, not a genre
 	"Sandbox":     nil, // no sandbox value in the vocabulary

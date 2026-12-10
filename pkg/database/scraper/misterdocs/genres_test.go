@@ -36,7 +36,6 @@ var packNotAGenre = map[string]struct{}{
 	"Adults":      {}, // a content rating
 	"Casual Game": {}, // the vocabulary has no casual genre
 	"Compilation": {}, // a release format
-	"Demo":        {}, // tech and scene demos
 	"Various":     {}, // ScreenScraper's catch-all
 }
 

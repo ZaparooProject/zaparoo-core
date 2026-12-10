@@ -107,8 +107,7 @@ var releaseTypes = map[string]tags.CanonicalTag{
 
 // controllerValues maps Mame.xml's controller names onto input values.
 //
-// TODO: Generic Keypad, Generic Mouse, Generic Flight Stick, 16-Way Joystick,
-// Half 8-Way Joystick and the triple joysticks have no input value.
+// A flight stick is an analogue stick, as MAME files it.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var controllerValues = map[string][]tags.TagValue{
@@ -116,6 +115,15 @@ var controllerValues = map[string][]tags.TagValue{
 	"4-way joystick":              {tags.TagInputJoystick4},
 	"horizontal joystick":         {tags.TagInputJoystick2H},
 	"vertical joystick":           {tags.TagInputJoystick2V},
+	"4-way diagonal joystick":     {tags.TagInputJoystick4},
+	"16-way joystick":             {tags.TagInputJoystick16},
+	"half 8-way joystick":         {tags.TagInputJoystick5},
+	"double half 8-way joysticks": {tags.TagInputJoystickDouble, tags.TagInputJoystick5},
+	"triple horizontal joystick":  {tags.TagInputJoystickTriple, tags.TagInputJoystick2H},
+	"triple 16-way joysticks":     {tags.TagInputJoystickTriple, tags.TagInputJoystick16},
+	"generic flight stick":        {tags.TagInputStick},
+	"generic mouse":               {tags.TagInputMouse},
+	"generic keypad":              {tags.TagInputKeypad},
 	"half 4-way joystick":         {tags.TagInputJoystick3},
 	"double 8-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick8},
 	"double 4-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick4},

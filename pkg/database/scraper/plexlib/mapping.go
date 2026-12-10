@@ -21,6 +21,7 @@ package plexlib
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -278,8 +279,9 @@ func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 }
 
 // editionKeywords map words in a Plex edition title onto edition values,
-// most specific first. Other editions, such as "Extended Cut", "Theatrical"
-// or "IMAX", have no value and are noted.
+// most specific first. A keyword matches the start of a word, so "Remastered"
+// matches but "Despecialized" does not. Other editions, such as "Extended
+// Cut", "Theatrical" or "IMAX", have no value and are noted.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var editionKeywords = []struct {
@@ -303,11 +305,15 @@ func edition(b *libraryserver.Builder, title string) {
 	if title == "" {
 		return
 	}
-	lower := strings.ToLower(title)
+	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
 	for _, k := range editionKeywords {
-		if strings.Contains(lower, k.word) {
-			b.Media(tags.TagTypeEdition, k.value)
-			return
+		for _, w := range words {
+			if strings.HasPrefix(w, k.word) {
+				b.Media(tags.TagTypeEdition, k.value)
+				return
+			}
 		}
 	}
 	b.Note(tags.TagTypeEdition, title)

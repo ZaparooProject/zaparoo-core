@@ -88,6 +88,16 @@ const (
 	TagInputPuncher6              TagValue = "puncher:6"
 	TagInputPuncher7              TagValue = "puncher:7"
 	TagInputStick                 TagValue = "stick"
+	// TagInputJoystick16 is MAME's 16-way: any combination of directions,
+	// opposite ones included, as dance pads and the separate direction
+	// buttons of LCD handhelds allow.
+	TagInputJoystick16       TagValue = "joystick:16"
+	TagInputJoystick5        TagValue = "joystick:5" // half 8-way
+	TagInputJoystickTriple   TagValue = "joystick:triple"
+	TagInputMouse            TagValue = "mouse"
+	TagInputKeypad           TagValue = "keypad"
+	TagInputKeyboardHanafuda TagValue = "keyboard:hanafuda"
+	TagInputKeyboardGambling TagValue = "keyboard:gambling"
 )
 
 // Players tag values
@@ -261,6 +271,11 @@ const (
 	TagGameGenreSportsRoller            TagValue = "sports:roller"
 	TagGameGenreParlorCasino            TagValue = "parlor:casino"
 	TagGameGenreSimVehicle              TagValue = "sim:vehicle"
+	TagGameGenreBoardCheckers           TagValue = "board:checkers"
+	TagGameGenreBoardXiangqi            TagValue = "board:xiangqi"
+	TagGameGenreBoardRenju              TagValue = "board:renju"
+	TagGameGenreBoardBingo              TagValue = "board:bingo"
+	TagGameGenreNotAGameDemoscene       TagValue = "notagame:demoscene"
 )
 
 // Save tag values

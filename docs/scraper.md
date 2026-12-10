@@ -214,7 +214,7 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 
 Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
 
-Film, TV and music types are closed too, except the names. `filmgenre` holds the film and TV genres of the big film databases (`science-fiction`, `talk-show`); a combined source genre such as `Action & Adventure` writes both halves. `musicgenre` holds AllMusic's 21 genres (`pop-rock`, `r-and-b`) and anything else a file calls its genre is a free-text `musicstyle`. `musicmood` and `musictheme` hold AllMusic's moods and themes. Film and TV certificates are `agerating` values too, under their country's board (`mpa:pg-13`, `ustv:ma`, `bbfc:12a`, `fsk:12`; `tags.ParseCertification`). `country` is a lower-case ISO 3166 code. A file's streams are media tags: `resolution` holds one of `sd`, `720p`, `1080p`, `4k`, `8k`; `hdr` the HDR formats; `videocodec` the picture's codec (`h264`, `hevc`, `av1`); `audiochannels` one layout per sound track (`2-0`, `2-1`, `3-0`, `5-1`, `7-1`); `audiocodec` each sound track's codec (`aac`, `eac3`, `dtshd`, `truehd`); `audiolang` each sound track's language and `subtitle` each subtitle's, both as `lang` values. None of these types is part of a file's scanner identity.
+Film, TV and music types are closed too, except the names. `filmgenre` holds the film and TV genres of the big film databases (`science-fiction`, `talk-show`); a combined source genre such as `Action & Adventure` writes both halves. `musicgenre` holds AllMusic's 21 genres (`pop-rock`, `r-and-b`) and anything else a file calls its genre is a free-text `musicstyle`. `musicmood` and `musictheme` hold AllMusic's moods and themes. Film and TV certificates are `agerating` values too, under their country's board (`mpa:pg-13`, `ustv:ma`, `bbfc:12a`, `fsk:12`; `tags.ParseCertification`). `country` is a lower-case ISO 3166-1 code, or the ISO 3166-3 code of a country that no longer exists (`suhh` for the Soviet Union, `yucs` Yugoslavia, `cshh` Czechoslovakia, `ddde` East Germany, `csxx` Serbia and Montenegro). A file's streams are media tags: `resolution` holds one of `sd`, `720p`, `1080p`, `4k`, `8k`; `hdr` the HDR formats; `videocodec` the picture's codec (`h264`, `hevc`, `av1`); `audiochannels` one layout per sound track (`2-0`, `2-1`, `3-0`, `5-1`, `7-1`); `audiocodec` each sound track's codec (`aac`, `eac3`, `dtshd`, `truehd`); `audiolang` each sound track's language and `subtitle` each subtitle's, both as `lang` values. None of these types is part of a file's scanner identity.
 
 Names are the only free text because they are the only values that cannot be listed: companies, people, artists, albums, and music styles, which file tags spell any way they like. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyNames` exists to make that visible.
 
@@ -720,9 +720,9 @@ The scraper covers every system `arcadenames.IsArcadeSystem` accepts. A `.zip` o
 | `cloneof` | `MediaTags: mameparent` | A parent set gets none |
 | `driver status` | `MediaTags: mamestatus` | Exclusive: `good`, `imperfect` or `preliminary`. Only on set archives: a `.mra` runs on a MiSTer core, whose accuracy MAME's driver status says nothing about |
 | `input players` | `MediaTitleTags: players` | The count, when above zero |
-| `control type` and `ways` | `MediaTitleTags: input` | A joystick by its ways (`joystick:8`, `joystick:4`, `joystick:2h`, `joystick:2v`, `joystick:3`), a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal (`pedals:1`), `positional` and a mahjong panel (`keyboard:mahjong`) have values of their own. Joystick ways with no value of their own (16, half-8, 1, strange2) write a plain `joystick`. Hanafuda and gambling panels and the mouse have no value and are dropped |
+| `control type` and `ways` | `MediaTitleTags: input` | A joystick by its ways (`joystick:16`, `joystick:8`, `joystick:5` for half-8, `joystick:4`, `joystick:3` for half-4, `joystick:2h`, `joystick:2v`), a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal (`pedals:1`), `positional`, mouse and mahjong, hanafuda and gambling panels (`keyboard:mahjong`, `keyboard:hanafuda`, `keyboard:gambling`) have values of their own. 16-way is MAME's any-combination joystick (dance pads, LCD handheld direction buttons). Strange2 (two directions that are not opposite) writes a plain `joystick`; 1-way (a single direction, as guitar, drum and gear-lever games read) writes none |
 | `control buttons` | `MediaTitleTags: input:buttons:N` | The most buttons any player control has, leaving out keyboard-like panels (mahjong, hanafuda, gambling) |
-| `display rotate` | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0 and 180 are not vertical |
+| `display rotate` | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0 and 180 are not vertical (180 is a horizontal monitor mounted upside down) |
 
 The scraper runs before `gamedatabase` after an index, so its rotation and button count are the ones a title keeps when the two disagree (see Fill-Missing Policy).
 
@@ -826,7 +826,8 @@ A row with no match is marked done, so later runs do not spend the daily unrecog
 |---|---|---|
 | `dates` | `year` | Earliest year |
 | `developpeur`, `editeur` | `developer`, `publisher` | `NormalizeCompanyName` |
-| `genres` | `genre`, `theme` | Through `ssgenre`; a genre with no genre mapping is tried as a theme |
+| `genres` | `genre`, `theme`, `players:mmo`, `multigame:compilation` | Through `ssgenre`; MMO is `players:mmo` and Compilation `multigame:compilation`, and any other genre with no genre mapping is tried as a theme. Demo (viewing software) is `notagame:demoscene`; Family, Casual Game and Various are dropped |
+| `notgame` | `genre:notagame` | When true |
 | `styles`, `themes` | `theme` | By English name |
 | `joueurs`, `modes` | `players` | Highest player count; co-op, versus, split screen, simultaneous and MMO from modes |
 | `note` (out of 20) | `rating` | ×5 |
@@ -898,7 +899,7 @@ On a resource-constrained platform with no client key there is nothing to look u
 | mapped cross IDs | `property:<source>-id`, `property:wikipedia` | Media level; Libretro IDs, IDs with unexpected characters and non-Wikipedia URLs are dropped |
 | IGDB `id` | `property:igdb-id` | Media level |
 | IGDB `involved_companies` | `developer`, `publisher` | `NormalizeCompanyName` |
-| IGDB `genres` | `genre`, `release` | By ID. Hack and slash/Beat 'em up is `brawler` from a side view, `action:hackandslash` in third person or isometric, otherwise `action`. Tactical is `rpg:s` when the game is also an RPG, otherwise dropped. Indie is `release:indie`, Arcade `genre:arcade`. MOBA is not mapped |
+| IGDB `genres` | `genre`, `release` | By ID. Hack and slash/Beat 'em up is `brawler` from a side view, `action:hackandslash` in third person or isometric, otherwise `action`. Tactical is `rpg:s` when the game is also an RPG, otherwise dropped. Indie is `release:indie`, Arcade `genre:arcade`. MOBA is `sim:strategy` |
 | IGDB `themes` | `theme`, `genre` | By English name through `tags.LookupTheme`; Action, Educational, Party and 4X are genres |
 | IGDB `game_modes` | `players`, `genre` | Single player `1`, co-op `coop`, split screen `splitscreen`, MMO `mmo`, battle royale `shooting:battleroyale`; plain multiplayer adds nothing |
 | IGDB `player_perspectives` | `perspective`, `search:vr` | |
@@ -947,7 +948,7 @@ A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it,
 | `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`. Unlisted categories are reported as unmapped |
 | `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`; series the list lacks are dropped |
 | `nplayers`, `players` | `MediaTitleTags: players` | Each count and its play mode (`alt`, `simultaneous`) from the nplayers modes, else the plain player count |
-| `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional and mahjong panel have values of their own |
+| `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, as for `mame`, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional, keyboard, keypad, mouse and mahjong, hanafuda and gambling panels have values of their own |
 | `input_buttons` | `MediaTitleTags: input:buttons:N` | When above zero |
 | `screen_resolution` rotation | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0, 180 and a vertical screen with no rotation write nothing |
 | `rate` | `MediaTitleTags: rating` | 1 to 100; 0 means unrated and is skipped |
@@ -987,7 +988,7 @@ The archive is read as a stream, keeping only the records of the platforms and t
 
 ### Matching
 
-Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`). A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
+Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`, `SNES` reads `Nintendo Satellaview`, `SG-1000` reads `Sega SC-3000`, `PC` reads `Windows 3.X`, `Windows` reads `Windows` and `Windows 3.X`, and `Arcade` reads `Sega System 32` and `ZiNc`). A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
 
 An arcade row's set name comes from a `.zip` or `.7z` file name, or the set name inside an `.mra`, read through the MiSTer and MiSTeX set-name cache when the platform keeps one.
 
@@ -1073,7 +1074,7 @@ A row with no match is marked done and keeps its hash; a forced run tries again,
 | `ID` | `MediaProperties: retroachievements-id` | |
 | `NumAchievements` | `MediaTags: achievements:retroachievements`, `MediaProperties: retroachievements-count` | Only when the set has achievements and supports the file |
 | `Points` | `MediaProperties: retroachievements-points` | As for the count |
-| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`. Other labels are reported as unmapped |
+| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed`; `MediaTitleTags: genre:notagame:test` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`, and `~Test Kit~` as `notagame` and `notagame:test`. Other labels are reported as unmapped |
 | `Publisher`, `Developer` | `MediaTitleTags: publisher`, `developer` | `NormalizeCompanyName`, each name in a comma or slash list |
 | `Genre` | `MediaTitleTags: genre`, `theme` | Through a genre table; Horror, Stealth and Sandbox are themes. Unlisted genres are reported as unmapped |
 | `Released` | `MediaTitleTags: year` | |

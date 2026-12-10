@@ -41,11 +41,8 @@ const themeErotic tags.TagValue = "erotic"
 // is a brawler and a one-on-one "Versus" fighter is fighting, "Maze" is
 // action:maze, "Ball & Paddle" is action:blockbreaker, "Driving" is racing
 // and "Tabletop" is board. Gambling, medal and electromechanical machines are
-// parlor games.
-//
-// TODO: catver has no checkers, Chinese chess, renju or bingo genre value,
-// so those categories write only their family's genre until the vocabulary
-// gains one.
+// parlor games. Bingo played for credits or medals is a parlor game and a
+// bingo game; an electromechanical bingo is a pinball-style machine.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var genreTable = map[string][]tags.TagValue{
@@ -67,10 +64,10 @@ var genreTable = map[string][]tags.TagValue{
 	"board game / backgammon machine":      {tags.TagGameGenreBoardBackgammon},
 	"board game / bridge machine":          {tags.TagGameGenreBoardCards},
 	"board game / cards":                   {tags.TagGameGenreBoardCards},
-	"board game / checker machine":         {tags.TagGameGenreBoard},
+	"board game / checker machine":         {tags.TagGameGenreBoardCheckers},
 	"board game / chess console":           {tags.TagGameGenreBoardChess},
 	"board game / chess machine":           {tags.TagGameGenreBoardChess},
-	"board game / chinese's chess machine": {tags.TagGameGenreBoard},
+	"board game / chinese's chess machine": {tags.TagGameGenreBoardXiangqi},
 	"board game / dame machine":            {tags.TagGameGenreBoard},
 	"board game / multi-games":             {tags.TagGameGenreBoard},
 	"board game / multi-games machine":     {tags.TagGameGenreBoard},
@@ -148,7 +145,7 @@ var genreTable = map[string][]tags.TagValue{
 	"fighter / versus co-op":        {tags.TagGameGenreFighting},
 	"fighter / vertical":            {tags.TagGameGenreBrawler},
 
-	"gambling / bingo":               {tags.TagGameGenreParlor},
+	"gambling / bingo":               {tags.TagGameGenreParlor, tags.TagGameGenreBoardBingo},
 	"gambling / blackjack":           {tags.TagGameGenreParlor, tags.TagGameGenreBoardCards},
 	"gambling / cards":               {tags.TagGameGenreParlor, tags.TagGameGenreBoardCards},
 	"gambling / cycling":             {tags.TagGameGenreParlor},
@@ -253,7 +250,7 @@ var genreTable = map[string][]tags.TagValue{
 	"medal game / adventure":           {tags.TagGameGenreParlor},
 	"medal game / aquarium":            {tags.TagGameGenreParlor},
 	"medal game / baseball":            {tags.TagGameGenreParlor, tags.TagGameGenreSportsBaseball},
-	"medal game / bingo":               {tags.TagGameGenreParlor},
+	"medal game / bingo":               {tags.TagGameGenreParlor, tags.TagGameGenreBoardBingo},
 	"medal game / cards":               {tags.TagGameGenreParlor, tags.TagGameGenreBoardCards},
 	"medal game / casino":              {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
 	"medal game / children's game":     {tags.TagGameGenreParlor},
@@ -439,7 +436,7 @@ var genreTable = map[string][]tags.TagValue{
 	"sports / wrestling":        {tags.TagGameGenreSportsWrestling},
 
 	"tabletop / cards":                   {tags.TagGameGenreBoardCards},
-	"tabletop / chinese's chess machine": {tags.TagGameGenreBoard},
+	"tabletop / chinese's chess machine": {tags.TagGameGenreBoardXiangqi},
 	"tabletop / go":                      {tags.TagGameGenreBoardGo},
 	"tabletop / hanafuda":                {tags.TagGameGenreBoardHanafuda},
 	"tabletop / mahjong":                 {tags.TagGameGenreBoardMahjong},
@@ -448,7 +445,7 @@ var genreTable = map[string][]tags.TagValue{
 	"tabletop / multi-games":             {tags.TagGameGenreBoard},
 	"tabletop / multiplay":               {tags.TagGameGenreBoard},
 	"tabletop / othello - reversi":       {tags.TagGameGenreBoardOthello},
-	"tabletop / renju":                   {tags.TagGameGenreBoard},
+	"tabletop / renju":                   {tags.TagGameGenreBoardRenju},
 	// Shanghai is tile-matching solitaire played with mahjong tiles.
 	"tabletop / shanghai": {tags.TagGameGenrePuzzle},
 	"tabletop / shougi":   {tags.TagGameGenreBoardShougi},
