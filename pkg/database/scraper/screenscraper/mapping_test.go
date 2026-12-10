@@ -170,8 +170,11 @@ func TestBuildMetadataRomFlags(t *testing.T) {
 		"achievements:" + string(tags.TagAchievementsRetroAchievements),
 	}, media)
 
-	media = tagStrings(r.buildMetadata(matched{game: &g}, &p).MediaTags)
-	assert.Empty(t, media, "a title match says nothing about the file")
+	byTitle := r.buildMetadata(matched{game: &g}, &p)
+	assert.Empty(t, byTitle.MediaTags, "a title match says nothing about the file")
+	assert.Subset(t, byTitle.KeepMediaTagTypes, []string{
+		string(tags.TagTypeUnfinished), string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+	}, "a title match keeps the flags an earlier file match found")
 }
 
 func TestBuildMetadataBounds(t *testing.T) {
@@ -222,8 +225,10 @@ func TestBuildMetadata_IDMatchKeepsFileTags(t *testing.T) {
 
 	byID := r.buildMetadata(matched{game: g}, &p)
 	assert.Empty(t, byID.MediaTags)
-	assert.ElementsMatch(t,
-		[]string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}, byID.KeepMediaTagTypes)
+	assert.ElementsMatch(t, []string{
+		string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+		string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+	}, byID.KeepMediaTagTypes)
 
 	noLangs := r.buildMetadata(matched{game: &apiGame{ID: "1234", Rom: &apiRom{Regions: "jp"}}, byFile: true}, &p)
 	assert.Contains(t, tagStrings(noLangs.MediaTags), "region:jp")

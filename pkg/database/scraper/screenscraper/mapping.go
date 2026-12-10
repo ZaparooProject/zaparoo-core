@@ -376,9 +376,13 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 	// TODO: cloneof, actions, tips and staff are not mapped.
 
 	if !m.byFile || g.Rom == nil {
-		// Region and language come only from the file's own rom block;
-		// without it, keep what an earlier file match found.
-		write.KeepMediaTagTypes = []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}
+		// Region, language and the release flags come only from the
+		// file's own rom block; without it, keep what an earlier file match
+		// found.
+		write.KeepMediaTagTypes = []string{
+			string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+			string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+		}
 	} else {
 		// A blank field is unknown, not an empty list: keep what an
 		// earlier match found for it.

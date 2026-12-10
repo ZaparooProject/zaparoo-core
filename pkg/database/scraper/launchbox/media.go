@@ -63,8 +63,9 @@ type kind struct {
 }
 
 // kinds are the media kinds LaunchBox images fill, in download order. A
-// reconstructed box is used only when no scanned box is listed, and fan-made
-// box, cart and disc art only when neither is.
+// kind's later types are fallbacks, tried only after every image of the
+// earlier ones: a reconstructed box follows the scanned boxes, and fan-made
+// box, cart and disc art follows both.
 //
 // TODO: Fanart - Cart - Back, Square, Icon, Cart - Back, Cart - 3D,
 // Advertisement Flyer - Back, Screenshot - Game Select, Screenshot - Game
