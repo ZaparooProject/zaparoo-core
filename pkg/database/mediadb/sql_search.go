@@ -24,6 +24,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -218,8 +219,20 @@ type sourceTags struct {
 // fetchTagsBySourceIDs runs the media-ID plus title-ID tag query for one
 // batch and fans title-level tags out to every media row sharing the title.
 func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTagIDs) (sourceTags, error) {
+	return fetchTagsBySourceIDsOfTypes(ctx, db, tagIDs, nil)
+}
+
+// fetchTagsBySourceIDsOfTypes is fetchTagsBySourceIDs reading only the given
+// tag types, or every type when types is empty.
+func fetchTagsBySourceIDsOfTypes(
+	ctx context.Context, db sqlQueryable, tagIDs resultTagIDs, types []string,
+) (sourceTags, error) {
 	mediaPlaceholders := prepareVariadic("?", ",", len(tagIDs.mediaIDs))
 	titlePlaceholders := prepareVariadic("?", ",", len(tagIDs.titleIDs))
+	typeCondition := ""
+	if len(types) > 0 {
+		typeCondition = " AND TagTypes.Type IN (" + prepareVariadic("?", ",", len(types)) + ")"
+	}
 	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?"
 	tagsQuery := `
 		SELECT
@@ -231,7 +244,7 @@ func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTag
 		FROM MediaTags
 		JOIN Tags ON Tags.DBID = MediaTags.TagDBID
 		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTags.MediaDBID IN (` + mediaPlaceholders + `)
+		WHERE MediaTags.MediaDBID IN (` + mediaPlaceholders + `)` + typeCondition + `
 
 		UNION ALL
 
@@ -244,14 +257,20 @@ func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTag
 		FROM MediaTitleTags
 		JOIN Tags ON Tags.DBID = MediaTitleTags.TagDBID
 		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTitleTags.MediaTitleDBID IN (` + titlePlaceholders + `)`
+		WHERE MediaTitleTags.MediaTitleDBID IN (` + titlePlaceholders + `)` + typeCondition
 
-	tagsArgs := make([]any, 0, len(tagIDs.mediaIDs)+len(tagIDs.titleIDs))
+	tagsArgs := make([]any, 0, len(tagIDs.mediaIDs)+len(tagIDs.titleIDs)+2*len(types))
 	for _, id := range tagIDs.mediaIDs {
 		tagsArgs = append(tagsArgs, id)
 	}
+	for _, t := range types {
+		tagsArgs = append(tagsArgs, t)
+	}
 	for _, id := range tagIDs.titleIDs {
 		tagsArgs = append(tagsArgs, id)
+	}
+	for _, t := range types {
+		tagsArgs = append(tagsArgs, t)
 	}
 
 	tagsStmt, err := db.PrepareContext(ctx, tagsQuery)
@@ -574,6 +593,31 @@ func withoutSearchTags(ctx context.Context) context.Context {
 func searchTagsSkipped(ctx context.Context) bool {
 	skipped, ok := ctx.Value(skipSearchTagsKey{}).(bool)
 	return ok && skipped
+}
+
+// AttachSearchTagsOfTypes implements MediaDBI.
+func (db *MediaDB) AttachSearchTagsOfTypes(
+	ctx context.Context, results []database.SearchResultWithCursor, types []string,
+) error {
+	sqlDB := db.sql.Load()
+	if sqlDB == nil {
+		return ErrNullSQL
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	if len(types) == 0 || !allResultsHaveTitleIDs(results) {
+		return attachTagsAndDisambiguation(ctx, sqlDB, results)
+	}
+	chunkSize := max(sqliteMaxParams/2-len(types), 1)
+	for chunk := range slices.Chunk(results, chunkSize) {
+		fetched, err := fetchTagsBySourceIDsOfTypes(ctx, sqlDB, collectResultTagIDs(chunk), types)
+		if err != nil {
+			return err
+		}
+		finishAttachTags(chunk, fetched.tagsMap)
+	}
+	return nil
 }
 
 // AttachSearchTags implements MediaDBI.

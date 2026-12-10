@@ -2176,6 +2176,10 @@ type MediaDBI interface {
 	// AttachSearchTags reads the tags and disambiguating tags of results
 	// read with SearchFilters.SkipTags, as a search would have attached them.
 	AttachSearchTags(ctx context.Context, results []SearchResultWithCursor) error
+	// AttachSearchTagsOfTypes reads only the given tag types into results
+	// read with SearchFilters.SkipTags, for a caller that compares rows by a
+	// few types and shows none of them. ZapScriptTags are left unset.
+	AttachSearchTagsOfTypes(ctx context.Context, results []SearchResultWithCursor, types []string) error
 
 	// FindMediaBySystemAndPathFold returns the Media row matching systemDBID and
 	// path using a case-insensitive path comparison, or nil, nil when no row is
