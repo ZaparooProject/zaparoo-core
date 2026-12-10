@@ -22,6 +22,7 @@ package zapscript
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -953,6 +954,17 @@ func TestMightBeTitle(t *testing.T) {
 			expected: true,
 		},
 	}
+
+	// A backslash separates the system on Windows only.
+	tests = append(tests, struct {
+		name     string
+		input    string
+		expected bool
+	}{
+		name:     "backslash system separator",
+		input:    `snes\Super Mario World`,
+		expected: runtime.GOOS == "windows",
+	})
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

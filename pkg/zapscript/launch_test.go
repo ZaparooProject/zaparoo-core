@@ -2902,6 +2902,80 @@ func TestCmdSearchUsesOrderedFallback(t *testing.T) {
 	mockPlatform.AssertExpectations(t)
 }
 
+// A backslash separates the system from the query on Windows, as it does for
+// launch. Elsewhere it is part of the query.
+func TestCmdRandom_BackslashSystemSeparatorOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash only separates the system on Windows")
+	}
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	cfg := &config.Instance{}
+	mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{})
+
+	romPath := filepath.Join(launchTestAbsPath("games"), "SNES", "Mario.sfc")
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("RandomGameWithQuery", mock.Anything,
+		mock.MatchedBy(func(query *database.MediaQuery) bool {
+			return len(query.Systems) == 1 && query.Systems[0] == systemdefs.SystemSNES &&
+				query.PathGlob == "mario*"
+		}),
+	).Return(database.SearchResult{SystemID: systemdefs.SystemSNES, Path: romPath}, nil).Once()
+	mockPlatform.On("LaunchMedia", cfg, romPath,
+		(*platforms.Launcher)(nil),
+		mock.Anything,
+		(*platforms.LaunchOptions)(nil),
+	).Return(nil).Once()
+
+	result, err := cmdRandom(mockPlatform, platforms.CmdEnv{
+		Cmd: zapscript.Command{Name: "launch.random", Args: []string{systemdefs.SystemSNES + `\mario*`}},
+		Cfg: cfg, Database: &database.Database{MediaDB: mockMediaDB},
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.MediaChanged)
+	mockMediaDB.AssertExpectations(t)
+	mockPlatform.AssertExpectations(t)
+}
+
+func TestCmdSearch_BackslashSystemSeparator(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	cfg := &config.Instance{}
+	mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{})
+
+	romPath := filepath.Join(launchTestAbsPath("games"), "SNES", "Mario.sfc")
+	onWindows := runtime.GOOS == "windows"
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("SearchMediaWithFilters", mock.Anything,
+		mock.MatchedBy(func(filters *database.SearchFilters) bool {
+			if onWindows {
+				return len(filters.Systems) == 1 && filters.Systems[0].ID == systemdefs.SystemSNES &&
+					filters.Query == "mario"
+			}
+			// Elsewhere the backslash is part of an all-systems query.
+			return len(filters.Systems) > 1 && filters.Query == `snes\mario`
+		}),
+	).Return([]database.SearchResultWithCursor{{SystemID: systemdefs.SystemSNES, Path: romPath}}, nil).Once()
+	mockPlatform.On("LaunchMedia", cfg, romPath,
+		(*platforms.Launcher)(nil),
+		mock.Anything,
+		(*platforms.LaunchOptions)(nil),
+	).Return(nil).Once()
+
+	result, err := cmdSearch(mockPlatform, platforms.CmdEnv{
+		Cmd: zapscript.Command{Name: "launch.search", Args: []string{`SNES\mario`}},
+		Cfg: cfg, Database: &database.Database{MediaDB: mockMediaDB},
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.MediaChanged)
+	mockMediaDB.AssertExpectations(t)
+	mockPlatform.AssertExpectations(t)
+}
+
 func TestCmdRandom_RejectsEntirelyInvalidSystemList(t *testing.T) {
 	t.Parallel()
 	mockPlatform := mocks.NewMockPlatform()

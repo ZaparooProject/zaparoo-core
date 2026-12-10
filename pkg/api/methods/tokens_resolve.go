@@ -33,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
@@ -209,7 +210,7 @@ func findLaunchMedia(env *requests.RequestEnv, arg string) *database.MediaFullRo
 		return row
 	}
 
-	systemPart, rest, ok := strings.Cut(filepath.ToSlash(arg), "/")
+	systemPart, rest, ok := helpers.CutSystemPath(filepath.ToSlash(arg))
 	if !ok || systemPart == "" || rest == "" {
 		return nil
 	}
