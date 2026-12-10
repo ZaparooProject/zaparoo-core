@@ -202,22 +202,20 @@ func streams(b *libraryserver.Builder, media []plex.Media) {
 	b.Streams(&out)
 }
 
-// people writes directors, writers and the billed cast. Plex lists roles in
-// billing order.
-//
-// TODO: character names, actor photos, producers and other crew are not
-// stored.
+// people writes directors, writers, producers and the billed cast. Plex
+// lists roles in billing order. Character names and actor photos are not
+// stored: there is nothing to attach a photo to.
 func people(b *libraryserver.Builder, item *plex.LibraryItem) {
 	b.Names(tags.TagTypeDirector, tagNames(item.Director))
 	b.Names(tags.TagTypeWriter, tagNames(item.Writer))
+	b.Names(tags.TagTypeProducer, tagNames(item.Producer))
 	b.Cast(tagNames(item.Role))
 }
 
 // ratings writes the audience rating and the critics' rating, both out of
 // 10. Plex's rating is the critics' score when it comes from Rotten Tomatoes;
-// from any other source it stands in for a missing audience rating.
-//
-// TODO: vote counts are not stored.
+// from any other source it stands in for a missing audience rating. Plex
+// sends no vote counts.
 func ratings(b *libraryserver.Builder, item *plex.LibraryItem) {
 	audience := float64(item.AudienceRating)
 	critic := float64(item.Rating)
@@ -319,12 +317,13 @@ func edition(b *libraryserver.Builder, title string) {
 	b.Note(tags.TagTypeEdition, title)
 }
 
-// movieWrite maps a library movie.
-//
-// TODO: collections, labels and the original title are not stored.
+// movieWrite maps a library movie. Plex labels are left out: users set them
+// to restrict sharing, and tools fill them with their own bookkeeping.
 func movieWrite(m *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(m.Summary)
+	b.OriginalTitle(m.OriginalTitle, m.Title)
+	b.Collection(tagNames(m.Collection)...)
 	b.TitleProp(tags.TagPropertyTagline, m.Tagline)
 	runtime(b, m)
 	year(b, m)
@@ -353,13 +352,14 @@ func showFacts(b *libraryserver.Builder, s *plex.LibraryItem) bool {
 	return true
 }
 
-// showWrite maps a library show.
-//
-// TODO: collections, Plex labels, the original title and the network are
-// not stored.
+// showWrite maps a library show. Its network is a credit, as Kodi and
+// Jellyfin write it. Plex labels are left out.
 func showWrite(s *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(s.Summary)
+	b.OriginalTitle(s.OriginalTitle, s.Title)
+	b.Collection(tagNames(s.Collection)...)
+	b.Company(s.Network)
 	b.TitleProp(tags.TagPropertyTagline, s.Tagline)
 	runtime(b, s)
 	year(b, s)
@@ -413,8 +413,8 @@ func albumFacts(b *libraryserver.Builder, a *plex.LibraryItem) bool {
 // sets a track's own artist only when it differs from the album's.
 //
 // The track's length is not stored; whole minutes are too coarse for a song.
-//
-// TODO: track-level genres and moods are not stored.
+// A track's own genres and moods would take a full read of every track, so
+// it shares its album's.
 func trackWrite(
 	t, album *plex.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -435,13 +435,13 @@ func trackWrite(
 	return b.Write(), libraryserver.ArtRefs(artMap(t), trackArt)
 }
 
-// albumWrite maps a library album.
-//
-// TODO: collections, Plex labels and the release type (album or single)
-// are not stored.
+// albumWrite maps a library album. Plex labels are left out.
 func albumWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Summary)
+	b.Collection(tagNames(a.Collection)...)
+	b.AlbumTypes(tagNames(a.Format)...)
+	b.AlbumTypes(tagNames(a.Subformat)...)
 	albumFacts(b, a)
 	b.Name(tags.TagTypeAlbumArtist, a.ParentTitle)
 	b.Name(tags.TagTypeAlbum, a.Title)
@@ -450,12 +450,12 @@ func albumWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*databas
 	return b.Write(), libraryserver.ArtRefs(artMap(a), albumArt)
 }
 
-// artistWrite maps a library artist.
-//
-// TODO: similar artists are not stored.
+// artistWrite maps a library artist. Similar artists are not stored: they
+// link items rather than describe one.
 func artistWrite(a *plex.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Summary)
+	b.Collection(tagNames(a.Collection)...)
 	b.Name(tags.TagTypeArtist, a.Title)
 	b.MusicGenres(tagNames(a.Genre))
 	for _, style := range a.Style {

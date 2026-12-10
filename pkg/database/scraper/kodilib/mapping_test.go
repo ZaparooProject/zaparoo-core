@@ -228,3 +228,62 @@ func FuzzItemWrites(f *testing.F) {
 		}
 	})
 }
+
+func TestMovieCollectionTrailerAndOriginalTitle(t *testing.T) {
+	t.Parallel()
+	w, _ := movieWrite(&kodi.MovieDetails{
+		Title: "Spirited Away", OriginalTitle: "Sen to Chihiro no Kamikakushi", Set: "Ghibli Collection",
+		Trailer: "plugin://plugin.video.youtube/play/?video_id=ByXuk9QqQkk",
+	}, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"ghibli"}, scrapertest.TitleTags(w, tags.TagTypeCollection))
+	assert.Equal(t, "https://www.youtube.com/watch?v=ByXuk9QqQkk",
+		scrapertest.PropText(w.TitleProps, tags.TagPropertyTrailer))
+	assert.Equal(t, "Sen to Chihiro no Kamikakushi", scrapertest.PropText(w.TitleProps, tags.TagPropertyOriginalTitle))
+}
+
+func TestTVShowStatus(t *testing.T) {
+	t.Parallel()
+	w, _ := tvShowWrite(&kodi.TVShowDetails{Title: "Show", Status: "Returning Series"}, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{string(tags.TagShowStatusContinuing)}, scrapertest.TitleTags(w, tags.TagTypeShowStatus))
+}
+
+func TestAlbumTypes(t *testing.T) {
+	t.Parallel()
+	w, _ := albumWrite(&kodi.AlbumDetails{Title: "Hits", Type: "album; compilation", ReleaseType: "album"},
+		&scraper.UnmappedValues{})
+	assert.Equal(t, []string{"album", "compilation"}, scrapertest.TitleTags(w, tags.TagTypeAlbumType))
+
+	w, _ = albumWrite(&kodi.AlbumDetails{Title: "Hit", ReleaseType: "single", Compilation: true},
+		&scraper.UnmappedValues{})
+	assert.Equal(t, []string{"single", "compilation"}, scrapertest.TitleTags(w, tags.TagTypeAlbumType),
+		"without the files' types, Kodi's album or single, and the compilation flag")
+}
+
+func TestSongComposers(t *testing.T) {
+	t.Parallel()
+	w, _ := songWrite(&kodi.SongDetails{DisplayComposer: "John Lennon / Paul McCartney"}, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"john-lennon", "paul-mccartney"}, scrapertest.TitleTags(w, tags.TagTypeComposer))
+	w, _ = songWrite(&kodi.SongDetails{DisplayComposer: "AC/DC"}, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"ac-dc"}, scrapertest.TitleTags(w, tags.TagTypeComposer))
+}
+
+func TestArtFallbacks(t *testing.T) {
+	t.Parallel()
+	refs := libraryserver.ArtRefs(map[string]string{"keyart": "image://key/", "landscape": "image://land/"}, videoArt)
+	got := map[tags.TagValue]string{}
+	for _, r := range refs {
+		got[r.Property] = r.Ref
+	}
+	assert.Equal(t, "image://key/", got[tags.TagPropertyImagePoster], "key art stands in for a missing poster")
+	assert.Equal(t, "image://land/", got[tags.TagPropertyImageLandscape])
+
+	refs = libraryserver.ArtRefs(map[string]string{
+		"season.poster": "image://season/", "tvshow.poster": "image://show/",
+	}, episodeArt)
+	for _, r := range refs {
+		if r.Property == tags.TagPropertyImagePoster {
+			assert.Equal(t, "image://season/", r.Ref, "a season's poster before its show's")
+		}
+	}
+}

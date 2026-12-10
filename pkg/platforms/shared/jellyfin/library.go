@@ -45,7 +45,8 @@ const (
 // libraryFields are the optional fields a library read asks for on top of
 // itemFields, enough to describe an item.
 const libraryFields = itemFields +
-	",Genres,Overview,People,ProductionLocations,Studios,Taglines,PremiereDate,OfficialRating"
+	",Genres,Overview,People,ProductionLocations,Studios,Taglines,PremiereDate,OfficialRating" +
+	",OriginalTitle,RemoteTrailers"
 
 // ErrImageNotFound is returned for artwork the server does not have.
 var ErrImageNotFound = errors.New("jellyfin image not found")
@@ -91,47 +92,101 @@ type MediaStream struct {
 //
 //nolint:tagliatelle // Jellyfin's API uses PascalCase JSON fields.
 type LibraryItem struct {
-	ImageTags               map[string]string `json:"ImageTags"`
-	ProviderIDs             map[string]string `json:"ProviderIds"`
-	CommunityRating         *float64          `json:"CommunityRating"`
-	CriticRating            *float64          `json:"CriticRating"`
-	IndexNumber             *int              `json:"IndexNumber"`
-	ParentIndexNumber       *int              `json:"ParentIndexNumber"`
-	ParentBackdropItemID    string            `json:"ParentBackdropItemId"`
-	SeriesPrimaryImageTag   string            `json:"SeriesPrimaryImageTag"`
-	ID                      string            `json:"Id"`
-	Name                    string            `json:"Name"`
-	Type                    string            `json:"Type"`
-	Overview                string            `json:"Overview"`
-	PremiereDate            string            `json:"PremiereDate"`
-	OfficialRating          string            `json:"OfficialRating"`
-	Album                   string            `json:"Album"`
-	AlbumID                 string            `json:"AlbumId"`
-	AlbumPrimaryImageTag    string            `json:"AlbumPrimaryImageTag"`
-	SeriesID                string            `json:"SeriesId"`
-	ParentArtImageTag       string            `json:"ParentArtImageTag"`
-	ParentLogoItemID        string            `json:"ParentLogoItemId"`
-	ParentLogoImageTag      string            `json:"ParentLogoImageTag"`
-	ParentArtItemID         string            `json:"ParentArtItemId"`
-	ParentThumbItemID       string            `json:"ParentThumbItemId"`
-	ParentThumbImageTag     string            `json:"ParentThumbImageTag"`
-	BackdropImageTags       []string          `json:"BackdropImageTags"`
-	ParentBackdropImageTags []string          `json:"ParentBackdropImageTags"`
-	Genres                  []string          `json:"Genres"`
-	Taglines                []string          `json:"Taglines"`
-	ProductionLocations     []string          `json:"ProductionLocations"`
-	Artists                 []string          `json:"Artists"`
-	AlbumArtists            []NameID          `json:"AlbumArtists"`
-	Studios                 []NameID          `json:"Studios"`
-	People                  []Person          `json:"People"`
-	MediaStreams            []MediaStream     `json:"MediaStreams"`
-	RunTimeTicks            int64             `json:"RunTimeTicks"`
-	ProductionYear          int               `json:"ProductionYear"`
+	ImageTags             map[string]string `json:"ImageTags"`
+	ProviderIDs           map[string]string `json:"ProviderIds"`
+	CommunityRating       *float64          `json:"CommunityRating"`
+	CriticRating          *float64          `json:"CriticRating"`
+	IndexNumber           *int              `json:"IndexNumber"`
+	ParentIndexNumber     *int              `json:"ParentIndexNumber"`
+	ParentBackdropItemID  string            `json:"ParentBackdropItemId"`
+	SeriesPrimaryImageTag string            `json:"SeriesPrimaryImageTag"`
+	ID                    string            `json:"Id"`
+	Name                  string            `json:"Name"`
+	OriginalTitle         string            `json:"OriginalTitle"`
+	// Status is a series' status: Continuing, Ended or Unreleased.
+	Status                  string          `json:"Status"`
+	Type                    string          `json:"Type"`
+	Overview                string          `json:"Overview"`
+	PremiereDate            string          `json:"PremiereDate"`
+	OfficialRating          string          `json:"OfficialRating"`
+	Album                   string          `json:"Album"`
+	AlbumID                 string          `json:"AlbumId"`
+	AlbumPrimaryImageTag    string          `json:"AlbumPrimaryImageTag"`
+	SeriesID                string          `json:"SeriesId"`
+	ParentArtImageTag       string          `json:"ParentArtImageTag"`
+	ParentLogoItemID        string          `json:"ParentLogoItemId"`
+	ParentLogoImageTag      string          `json:"ParentLogoImageTag"`
+	ParentArtItemID         string          `json:"ParentArtItemId"`
+	ParentThumbItemID       string          `json:"ParentThumbItemId"`
+	ParentThumbImageTag     string          `json:"ParentThumbImageTag"`
+	BackdropImageTags       []string        `json:"BackdropImageTags"`
+	ParentBackdropImageTags []string        `json:"ParentBackdropImageTags"`
+	Genres                  []string        `json:"Genres"`
+	Taglines                []string        `json:"Taglines"`
+	ProductionLocations     []string        `json:"ProductionLocations"`
+	Artists                 []string        `json:"Artists"`
+	AlbumArtists            []NameID        `json:"AlbumArtists"`
+	Studios                 []NameID        `json:"Studios"`
+	People                  []Person        `json:"People"`
+	MediaStreams            []MediaStream   `json:"MediaStreams"`
+	RemoteTrailers          []RemoteTrailer `json:"RemoteTrailers"`
+	RunTimeTicks            int64           `json:"RunTimeTicks"`
+	ProductionYear          int             `json:"ProductionYear"`
 }
 
 type libraryPage struct {
 	Items            []LibraryItem `json:"Items"`            //nolint:tagliatelle // Jellyfin's API
 	TotalRecordCount int           `json:"TotalRecordCount"` //nolint:tagliatelle // Jellyfin's API
+}
+
+// RemoteTrailer is a trailer on another site, such as YouTube.
+//
+//nolint:tagliatelle // Jellyfin's API uses PascalCase JSON fields.
+type RemoteTrailer struct {
+	URL  string `json:"Url"`
+	Name string `json:"Name"`
+}
+
+// LibraryCollections maps each TMDb collection ID a collection in the
+// library carries to the collection's name. A film names its TMDb
+// collection only by ID.
+func (c *HTTPClient) LibraryCollections(ctx context.Context) (map[string]string, error) {
+	q := url.Values{}
+	q.Set("Recursive", "true")
+	q.Set("IncludeItemTypes", "BoxSet")
+	q.Set("Fields", "ProviderIds")
+	q.Set("EnableUserData", "false")
+	q.Set("EnableImages", "false")
+	out := make(map[string]string)
+	for start := 0; ; {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("jellyfin query cancelled: %w", err)
+		}
+		page := cloneValues(q)
+		page.Set("StartIndex", strconv.Itoa(start))
+		page.Set("Limit", strconv.Itoa(pageSize))
+		userID, err := c.CurrentUserID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		page.Set("userId", userID)
+		var got libraryPage
+		if err := c.do(ctx, http.MethodGet, "/Items", page, nil, &got); err != nil {
+			return nil, fmt.Errorf("failed to list jellyfin collections: %w", err)
+		}
+		for i := range got.Items {
+			item := &got.Items[i]
+			for k, v := range item.ProviderIDs {
+				if strings.EqualFold(k, "Tmdb") && strings.TrimSpace(v) != "" && strings.TrimSpace(item.Name) != "" {
+					out[strings.TrimSpace(v)] = item.Name
+				}
+			}
+		}
+		start += len(got.Items)
+		if len(got.Items) == 0 || start >= got.TotalRecordCount {
+			return out, nil
+		}
+	}
 }
 
 // ServerURL is the server's base URL. It never holds the access token.

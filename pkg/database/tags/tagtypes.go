@@ -48,6 +48,7 @@ var CanonicalIsExclusive = map[TagType]bool{
 	TagTypeMameStatus:  true, // one MAME driver status per set
 	TagTypeResolution:  true, // one picture size per file
 	TagTypeVideoCodec:  true, // one video codec per file
+	TagTypeShowStatus:  true, // one status per show
 
 	// Sequential ordering types
 	TagTypeSeason:  true,
@@ -116,7 +117,8 @@ func IsScannerOwnedType(t TagType) bool {
 		TagTypeAlbumArtist, TagTypeAlbum, TagTypeCountry, TagTypeResolution, TagTypeHDR,
 		TagTypeAudioChannels, TagTypeVideoCodec, TagTypeAudioCodec, TagTypeAudioLang, TagTypeSubtitle,
 		TagTypeAchievements,
-		TagTypePinball, TagTypeDesigner:
+		TagTypePinball, TagTypeDesigner, TagTypeCollection, TagTypeComposer, TagTypeProducer,
+		TagTypeShowStatus, TagTypeAlbumType:
 		return false
 	default:
 	}

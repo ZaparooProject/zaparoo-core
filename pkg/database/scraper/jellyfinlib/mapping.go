@@ -45,6 +45,7 @@ const (
 	artBoxRear        = "boxrear"
 	artBox            = "box"
 	artScreenshot     = "screenshot"
+	artThumb          = "thumb"
 	artParentBackdrop = "parent.backdrop"
 	artParentLogo     = "parent.logo"
 	artParentArt      = "parent.art"
@@ -52,9 +53,8 @@ const (
 	artAlbumPrimary   = "album.primary"
 )
 
-// Art slots per item kind, in download order.
-//
-// TODO: Thumb (landscape) and Menu images are not stored.
+// Art slots per item kind, in download order. A film's or series' Thumb is
+// wide art with its title on it. Menu images, DVD menu art, are not read.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (
@@ -67,6 +67,7 @@ var (
 		{Key: artDisc, Kind: config.ScraperMediaPhysical, Property: tags.TagPropertyImagePhysical},
 		{Key: artBox, Kind: config.ScraperMediaBoxart, Property: tags.TagPropertyImageBoxart},
 		{Key: artScreenshot, Kind: config.ScraperMediaScreenshot, Property: tags.TagPropertyImageScreenshot},
+		{Key: artThumb, Kind: config.ScraperMediaLandscape, Property: tags.TagPropertyImageLandscape},
 	}
 	// episodeArt is an episode's own still and the series art it shares.
 	episodeArt = []libraryserver.Slot{
@@ -178,7 +179,7 @@ func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 // people writes directors, writers and the billed cast. Jellyfin lists
 // people in billing order.
 //
-// TODO: producers, composers and other crew are not stored.
+// Producers and composers are kept; other crew is not.
 func people(b *libraryserver.Builder, list []jellyfin.Person) {
 	var cast []string
 	for _, p := range list {
@@ -189,6 +190,10 @@ func people(b *libraryserver.Builder, list []jellyfin.Person) {
 			b.Name(tags.TagTypeDirector, p.Name)
 		case "Writer":
 			b.Name(tags.TagTypeWriter, p.Name)
+		case "Producer":
+			b.Name(tags.TagTypeProducer, p.Name)
+		case "Composer":
+			b.Name(tags.TagTypeComposer, p.Name)
 		}
 	}
 	b.Cast(cast)
@@ -253,14 +258,26 @@ func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 	return libraryserver.NewBuilder(ScraperID, unmapped)
 }
 
-// movieWrite maps a library movie.
-//
-// TODO: collections, user tags and the original title are not stored.
+// movieWrite maps a library movie with no collection names known.
 func movieWrite(
 	m *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
+	return movieWriteIn(m, nil, unmapped)
+}
+
+// movieWriteIn maps a library movie. collections names the library's TMDb
+// collections by ID, which is all a film says of its collection. Its tags
+// are left out: Jellyfin fills them with TMDb keywords and a user's labels.
+func movieWriteIn(
+	m *jellyfin.LibraryItem, collections map[string]string, unmapped *scraper.UnmappedValues,
+) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(m.Overview)
+	b.OriginalTitle(m.OriginalTitle, m.Name)
+	if name := collections[strings.TrimSpace(providerID(m.ProviderIDs, "TmdbCollection"))]; name != "" {
+		b.Collection(name)
+	}
+	trailer(b, m)
 	tagline(b, m)
 	runtime(b, m)
 	year(b, m)
@@ -283,12 +300,14 @@ func showFacts(b *libraryserver.Builder, s *jellyfin.LibraryItem) {
 	b.Certification(s.OfficialRating)
 }
 
-// showWrite maps a library series.
-//
-// TODO: the series' status and air days are not stored.
+// showWrite maps a library series. Air days and times are left out: they
+// carry no time zone and go stale once a series ends.
 func showWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(s.Overview)
+	b.OriginalTitle(s.OriginalTitle, s.Name)
+	b.ShowStatus(s.Status)
+	trailer(b, s)
 	tagline(b, s)
 	runtime(b, s)
 	year(b, s)
@@ -372,4 +391,14 @@ func artistWrite(
 	b.MusicGenres(a.Genres)
 	b.MusicBrainz(providerID(a.ProviderIDs, "MusicBrainzArtist"))
 	return b.Write(), libraryserver.ArtRefs(artMap(a), artistArt)
+}
+
+// trailer stores the first of an item's trailers a client can open.
+func trailer(b *libraryserver.Builder, item *jellyfin.LibraryItem) {
+	for _, t := range item.RemoteTrailers {
+		if u, ok := libraryserver.TrailerURL(t.URL); ok {
+			b.TitleProp(tags.TagPropertyTrailer, u)
+			return
+		}
+	}
 }
