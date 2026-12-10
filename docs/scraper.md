@@ -826,7 +826,8 @@ A row with no match is marked done, so later runs do not spend the daily unrecog
 |---|---|---|
 | `dates` | `year` | Earliest year |
 | `developpeur`, `editeur` | `developer`, `publisher` | `NormalizeCompanyName` |
-| `genres` | `genre`, `theme` | Through `ssgenre`; a genre with no genre mapping is tried as a theme |
+| `genres` | `genre`, `theme`, `players:mmo`, `multigame:compilation` | Through `ssgenre`; MMO is `players:mmo` and Compilation `multigame:compilation`, and any other genre with no genre mapping is tried as a theme. Demo (viewing software) is `notagame:demoscene`; Family, Casual Game and Various are dropped |
+| `notgame` | `genre:notagame` | When true |
 | `styles`, `themes` | `theme` | By English name |
 | `joueurs`, `modes` | `players` | Highest player count; co-op, versus, split screen, simultaneous and MMO from modes |
 | `note` (out of 20) | `rating` | ×5 |
@@ -987,7 +988,7 @@ The archive is read as a stream, keeping only the records of the platforms and t
 
 ### Matching
 
-Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`). A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
+Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`, `SNES` reads `Nintendo Satellaview`, `SG-1000` reads `Sega SC-3000`, `PC` reads `Windows 3.X`, `Windows` reads `Windows` and `Windows 3.X`, and `Arcade` reads `Sega System 32` and `ZiNc`). A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
 
 An arcade row's set name comes from a `.zip` or `.7z` file name, or the set name inside an `.mra`, read through the MiSTer and MiSTeX set-name cache when the platform keeps one.
 
@@ -1073,7 +1074,7 @@ A row with no match is marked done and keeps its hash; a forced run tries again,
 | `ID` | `MediaProperties: retroachievements-id` | |
 | `NumAchievements` | `MediaTags: achievements:retroachievements`, `MediaProperties: retroachievements-count` | Only when the set has achievements and supports the file |
 | `Points` | `MediaProperties: retroachievements-points` | As for the count |
-| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`. Other labels are reported as unmapped |
+| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed`; `MediaTitleTags: genre:notagame:test` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`, and `~Test Kit~` as `notagame` and `notagame:test`. Other labels are reported as unmapped |
 | `Publisher`, `Developer` | `MediaTitleTags: publisher`, `developer` | `NormalizeCompanyName`, each name in a comma or slash list |
 | `Genre` | `MediaTitleTags: genre`, `theme` | Through a genre table; Horror, Stealth and Sandbox are themes. Unlisted genres are reported as unmapped |
 | `Released` | `MediaTitleTags: year` | |
