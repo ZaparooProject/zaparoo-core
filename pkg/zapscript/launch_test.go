@@ -2260,6 +2260,77 @@ func TestFindFile_ResolvesAbsolute7zMemberPath(t *testing.T) {
 	mockPlatform.AssertExpectations(t)
 }
 
+// containerPlatform is a mock platform that declares its own container
+// extensions.
+type containerPlatform struct {
+	*mocks.MockPlatform
+	exts []string
+}
+
+func (p containerPlatform) ContainerExtensions() []string { return p.exts }
+
+// An entry inside a file is found only when the file's extension is one of
+// the platform's container extensions. A platform that declares none, such
+// as MiSTer, gets zip, 7z, txt and vhd.
+func TestFindFile_PlatformContainerExtensions(t *testing.T) {
+	t.Parallel()
+
+	containers := []string{"Pack.zip", "Pack.7z", "List.txt", "Disk.vhd"}
+	tests := []struct {
+		want     map[string]bool
+		name     string
+		declared []string
+		declares bool
+	}{
+		{
+			name: "default",
+			want: map[string]bool{"Pack.zip": true, "Pack.7z": true, "List.txt": true, "Disk.vhd": true},
+		},
+		{
+			name:     "zip only",
+			declares: true,
+			declared: []string{".zip"},
+			want:     map[string]bool{"Pack.zip": true},
+		},
+		{
+			name:     "none",
+			declares: true,
+			declared: []string{},
+			want:     map[string]bool{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockPlatform := mocks.NewMockPlatform()
+			cfg := &config.Instance{}
+			mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{}).Maybe()
+			var pl platforms.Platform = mockPlatform
+			if tt.declares {
+				pl = containerPlatform{MockPlatform: mockPlatform, exts: tt.declared}
+			}
+			fs := afero.NewMemMapFs()
+			rootDir := launchTestAbsPath("games")
+			for _, name := range containers {
+				container := filepath.Join(rootDir, "snes", name)
+				require.NoError(t, fs.MkdirAll(filepath.Dir(container), 0o700))
+				require.NoError(t, afero.WriteFile(fs, container, []byte("test"), 0o600))
+
+				entry := filepath.Join(container, "Game.sfc")
+				result, err := findFile(fs, pl, cfg, nil, entry)
+				if tt.want[name] {
+					require.NoError(t, err, name)
+					assert.Equal(t, entry, result, name)
+				} else {
+					require.Error(t, err, name)
+				}
+			}
+		})
+	}
+}
+
 func TestFindFile_FolderNamedLikeArchiveIsLookedUpAsFolder(t *testing.T) {
 	t.Parallel()
 

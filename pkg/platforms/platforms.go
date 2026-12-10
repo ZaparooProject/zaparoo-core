@@ -907,6 +907,31 @@ type Settings struct {
 	ThrottleBackground bool
 }
 
+// ContainerExtensionDeclarer is implemented by a platform that declares
+// which files a launch path can name an entry inside, such as an archive in
+// "Games.zip/game.sfc" or a game list in "list.txt/Game". Platforms that do
+// not implement it use DefaultContainerExtensions.
+type ContainerExtensionDeclarer interface {
+	// ContainerExtensions returns lower-case file extensions with their
+	// leading dot. An empty list declares no containers.
+	ContainerExtensions() []string
+}
+
+// DefaultContainerExtensions returns the container extensions of a platform
+// that does not implement ContainerExtensionDeclarer.
+func DefaultContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
+}
+
+// ContainerExtensions returns the container extensions pl declares, or
+// DefaultContainerExtensions if it declares none.
+func ContainerExtensions(pl Platform) []string {
+	if declarer, ok := pl.(ContainerExtensionDeclarer); ok {
+		return declarer.ContainerExtensions()
+	}
+	return DefaultContainerExtensions()
+}
+
 // ServiceBinaryDirProvider is implemented by platforms whose DataDir sits on
 // a filesystem that cannot execute files, such as a FAT share mounted without
 // exec bits. The background service runs from a copy of the binary in the

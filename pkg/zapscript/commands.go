@@ -626,13 +626,12 @@ func findFile(
 	statPath := lookupPath
 	var virtualParts []string
 
-	// if the file is inside an archive, a disk image or a virtual list, we just check
-	// that file exists
-	// TODO: these container formats are specific to MiSTer; other platforms
-	//       need a generic way to declare them.
+	// If the file is inside an archive, a disk image or a virtual list the
+	// platform declares as a container, only the container is checked.
+	containerExts := platforms.ContainerExtensions(pl)
 	for i, p := range ps {
 		ext := filepath.Ext(strings.ToLower(p))
-		if ext == ".zip" || ext == ".7z" || ext == ".txt" || ext == ".vhd" {
+		if slices.Contains(containerExts, ext) {
 			statPath = virtualStatPath(lookupPath, ps, i+1)
 			virtualParts = ps[i+1:]
 			log.Debug().Msgf("found archive/txt, setting stat path: %s", statPath)
