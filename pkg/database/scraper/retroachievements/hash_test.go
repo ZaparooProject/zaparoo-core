@@ -25,6 +25,7 @@ import (
 	"crypto/md5" //nolint:gosec // RetroAchievements identifies files by MD5
 	"encoding/binary"
 	"encoding/hex"
+	"os"
 	"testing"
 	"time"
 
@@ -305,4 +306,56 @@ func TestHashRowMRAUsesSetName(t *testing.T) {
 
 	bad := &run{fs: afero.NewMemMapFs(), setNames: func(string) (string, bool) { return "../x", true }}
 	assert.Empty(t, bad.hashRow(t.Context(), "/media/fat/_Arcade/Odd.mra", nil, con).md5, "no valid set name, no hash")
+}
+
+// openRecorder records every file opened through it.
+type openRecorder struct {
+	afero.Fs
+	opened []string
+}
+
+func (o *openRecorder) Open(name string) (afero.File, error) {
+	o.opened = append(o.opened, name)
+	return o.Fs.Open(name) //nolint:wrapcheck // a test wrapper
+}
+
+func (o *openRecorder) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	o.opened = append(o.opened, name)
+	return o.Fs.OpenFile(name, flag, perm) //nolint:wrapcheck // a test wrapper
+}
+
+// A resource-constrained platform never reads a game image to hash it.
+func TestHashRowConstrainedNeverOpensImages(t *testing.T) {
+	t.Parallel()
+	mem := afero.NewMemMapFs()
+	image := filled(64 << 10)
+	files := map[string]string{
+		"/roms/pce/game.cue":  "FILE \"game.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n",
+		"/roms/pce/game.bin":  "",
+		"/roms/3do/game.iso":  "",
+		"/roms/dc/game.gdi":   "1\n1 0 4 2048 game.bin 0\n",
+		"/roms/dc/game.bin":   "",
+		"/roms/wii/game.iso":  "",
+		"/roms/ps3/game.iso":  "",
+		"/roms/dos/game.dosz": "",
+		"/roms/3ds/game.3ds":  "",
+	}
+	for p, body := range files {
+		data := []byte(body)
+		if body == "" {
+			data = image
+		}
+		require.NoError(t, afero.WriteFile(mem, p, data, 0o600))
+	}
+	rec := &openRecorder{Fs: mem}
+	r := &run{fs: rec, files: filehash.NewLocator(rec, nil), hashing: false}
+	for p, method := range map[string]hashMethod{
+		"/roms/pce/game.cue": hashPCECD, "/roms/3do/game.iso": hash3DO, "/roms/dc/game.gdi": hashDreamcast,
+		"/roms/wii/game.iso": hashWii, "/roms/ps3/game.iso": hashPS3, "/roms/dos/game.dosz": hashMSDOS,
+		"/roms/3ds/game.3ds": hash3DS,
+	} {
+		h := r.hashRow(t.Context(), p, nil, console{id: 1, hash: method})
+		assert.Empty(t, h.md5, p)
+	}
+	assert.Empty(t, rec.opened, "nothing is read for a game with no stored hash")
 }

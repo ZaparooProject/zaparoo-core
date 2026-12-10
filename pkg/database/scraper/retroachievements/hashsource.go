@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
+	"github.com/spf13/afero"
 )
 
 // locate finds the file a row's path names, and the stat a stored hash is
@@ -38,8 +39,10 @@ func (r *run) locate(ctx context.Context, p string, method hashMethod) (t fileha
 	switch t.Kind {
 	case filehash.KindSource:
 		// Only the start of a served file can be read, so a disc image,
-		// which is read at random offsets, is not hashed.
-		if discMethod(method, strings.ToLower(path.Ext(t.Name)), t.Size) {
+		// which is read at random offsets, is not hashed. Nor is a game
+		// whose hash reads files beside it, which a served file has none of.
+		ext := strings.ToLower(path.Ext(t.Name))
+		if discMethod(method, ext, t.Size) || method == hashMSDOS || (method == hashZeebo && ext != ".zip") {
 			return filehash.Target{}, "", false
 		}
 	case filehash.KindFile:
@@ -57,6 +60,12 @@ func (r *run) locate(ctx context.Context, p string, method hashMethod) (t fileha
 				}
 			}
 			stat = sb.String()
+			break
+		}
+		if companions, ok := companionFiles(r.fs, p, method); ok {
+			// Files beside this one are read too, so a change to one must
+			// not reuse the hash.
+			stat += companionStat(r.fs, companions)
 			break
 		}
 		if !strings.EqualFold(path.Ext(p), ".cue") {
@@ -93,5 +102,21 @@ func discMethod(method hashMethod, ext string, size int64) bool {
 		return ext != ".hdm" && ext != ".d88" && (ext != ".bin" || size < 0 || size >= 2<<20)
 	default:
 		return false
+	}
+}
+
+// companionFiles are the files besides p that a console's hash reads. ok is
+// false when the console's hash reads none.
+func companionFiles(fs afero.Fs, p string, method hashMethod) (paths []string, ok bool) {
+	switch {
+	case method == hashMSDOS:
+		return msDOSCompanions(fs, p), true
+	case method == hashZeebo && !strings.EqualFold(path.Ext(p), ".zip"):
+		if _, manifest := zeeboManifest(p); manifest != "" {
+			return []string{manifest}, true
+		}
+		return nil, true
+	default:
+		return nil, false
 	}
 }

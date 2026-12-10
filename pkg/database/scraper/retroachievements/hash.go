@@ -121,11 +121,13 @@ func (r *run) hashRow(ctx context.Context, p string, props []database.MediaPrope
 		sum := md5Hex(h)
 		return rowHash{md5: sum, fresh: sum != stored}
 	}
-	tgt, stat, ok := r.locate(ctx, p, con.hash)
-	if !ok {
+	if !r.hashing && !validMD5(stored) {
+		// Locating a file can read beside it (a cue sheet, a zip's
+		// directory), which a platform that does not hash should not pay for.
 		return rowHash{}
 	}
-	if !r.hashing && !validMD5(stored) {
+	tgt, stat, ok := r.locate(ctx, p, con.hash)
+	if !ok {
 		return rowHash{}
 	}
 	if stat != "" && validMD5(stored) && filehash.PropText(props, tags.TagPropertyHashRetroAchievementsStat) == stat {
@@ -189,6 +191,12 @@ func hashFile(fs afero.Fs, p string, size int64, method hashMethod) (string, err
 		return hashDisc(fs, p, method)
 	case hashPSX, hashPS2, hashSegaCD, hashNeoGeoCD:
 		return hashDisc(fs, p, method)
+	case hashMSDOS:
+		return hashMSDOSFile(fs, p)
+	case hashZeebo:
+		return hashZeeboFile(fs, p)
+	case hash3DS:
+		return withFile(fs, p, func(f afero.File) (string, error) { return hash3DSFile(f, size) })
 	case hashWhole, hashNES, hash7800, hashLynx, hashPCE, hashSNES, hashSCV, hashN64:
 	}
 	return withFile(fs, p, func(f afero.File) (string, error) {
