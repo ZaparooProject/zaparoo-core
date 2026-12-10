@@ -3968,6 +3968,15 @@ func (m *MockMediaDBI) PutMediaCoverThumb(
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+// PutMediaCoverThumbs succeeds silently unless a test sets an expectation.
+func (m *MockMediaDBI) PutMediaCoverThumbs(ctx context.Context, records []database.MediaCoverThumbRecord) error {
+	if !m.hasExpectedCall("PutMediaCoverThumbs") {
+		return nil
+	}
+	args := m.Called(ctx, records)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 // GetTitleZapScriptsByMediaDBIDs returns no scripts unless a test sets an
 // expectation.
 func (m *MockMediaDBI) GetTitleZapScriptsByMediaDBIDs(
