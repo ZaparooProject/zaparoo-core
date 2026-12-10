@@ -82,6 +82,18 @@ func (s *LaunchSelector) MultiDisc() bool {
 	return multiDisc
 }
 
+// Decided reports that no further row can give the directory a launch
+// target, so a caller reading a large directory can stop. Every rule needs
+// either a lone row, or no row outside a playlist's or cue sheet's set, or
+// every row a disc image of one title; once rows have ruled all three out,
+// more rows cannot bring one back.
+func (s *LaunchSelector) Decided() bool {
+	return s.count >= 2 &&
+		(s.m3uCount > 1 || s.badForM3U > 0) &&
+		(s.cueCount > 1 || s.badForCue > 0) &&
+		!s.discSet
+}
+
 // Count returns how many rows were added.
 func (s *LaunchSelector) Count() int {
 	return s.count

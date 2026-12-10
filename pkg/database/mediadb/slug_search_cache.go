@@ -1288,6 +1288,26 @@ func sortedIntersection(a, b []uint32) []uint32 {
 	return result
 }
 
+// sortedIntersectionNew returns the elements in both sorted slices in a new
+// slice, leaving both inputs untouched.
+func sortedIntersectionNew(a, b []uint32) []uint32 {
+	result := make([]uint32, 0, min(len(a), len(b)))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch {
+		case a[i] == b[j]:
+			result = append(result, a[i])
+			i++
+			j++
+		case a[i] < b[j]:
+			i++
+		default:
+			j++
+		}
+	}
+	return result
+}
+
 // sortedUnion returns all unique elements from both sorted slices.
 func sortedUnion(a, b []uint32) []uint32 {
 	if len(a) == 0 {
@@ -1333,8 +1353,19 @@ func (c *SlugSearchCache) Search(systemDBIDs []int64, variantGroups [][][]byte) 
 		return c.collectEntries(systemDBIDs)
 	}
 
-	// System-filtered path: scan only the contiguous ranges for each system.
+	// System-filtered path: every media.search names its systems, all of
+	// them for a library-wide search, so this is the path the API takes. Let
+	// the trigram index narrow it when it can; scanning the systems' ranges
+	// checked every title in the library, about 330 ms a keystroke on a
+	// MiSTer.
 	if len(systemDBIDs) > 0 && c.systemRanges != nil {
+		// A few systems' ranges are cheaper to scan than posting lists that
+		// span the whole library are to intersect.
+		if len(c.trigramPostings) > 0 && c.rangeEntries(systemDBIDs)*4 >= c.entryCount {
+			if indexes, ok := c.trigramCandidateIndexes(variantGroups); ok {
+				return c.verifyInSystems(indexes, systemDBIDs, variantGroups)
+			}
+		}
 		candidates := make([]int64, 0, min(c.entryCount, 1024))
 		for _, sysID := range systemDBIDs {
 			r, ok := c.systemRanges[sysID]
@@ -1364,6 +1395,72 @@ func (c *SlugSearchCache) Search(systemDBIDs []int64, variantGroups [][][]byte) 
 // produce trigram candidate sets; groups with short variants are verified in
 // the final pass.
 func (c *SlugSearchCache) trigramSearch(variantGroups [][][]byte) []int64 {
+	candidates, ok := c.trigramCandidateIndexes(variantGroups)
+	if !ok {
+		return c.linearSearch(variantGroups)
+	}
+
+	result := make([]int64, 0, len(candidates))
+	for _, idx := range candidates {
+		if c.entryDropped(int(idx)) {
+			continue
+		}
+		if c.matchesVariantGroups(int(idx), variantGroups) {
+			result = append(result, c.titleDBIDs[idx])
+		}
+	}
+	return result
+}
+
+func (c *SlugSearchCache) rangeEntries(systemDBIDs []int64) int {
+	n := 0
+	for _, sysID := range systemDBIDs {
+		if r, ok := c.systemRanges[sysID]; ok {
+			n += r[1] - r[0]
+		}
+	}
+	return n
+}
+
+// verifyInSystems keeps the trigram candidates that lie in one of the
+// systems' entry ranges and match the query. Candidates and ranges are both
+// walked in entry order.
+func (c *SlugSearchCache) verifyInSystems(
+	indexes []uint32, systemDBIDs []int64, variantGroups [][][]byte,
+) []int64 {
+	ranges := make([][2]int, 0, len(systemDBIDs))
+	for _, sysID := range systemDBIDs {
+		if r, ok := c.systemRanges[sysID]; ok && r[1] > r[0] {
+			ranges = append(ranges, r)
+		}
+	}
+	slices.SortFunc(ranges, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+
+	result := make([]int64, 0, min(len(indexes), 1024))
+	r := 0
+	for _, idx := range indexes {
+		i := int(idx)
+		for r < len(ranges) && ranges[r][1] <= i {
+			r++
+		}
+		if r == len(ranges) {
+			break
+		}
+		if i < ranges[r][0] || c.entryDropped(i) {
+			continue
+		}
+		if c.matchesVariantGroups(i, variantGroups) {
+			result = append(result, c.titleDBIDs[i])
+		}
+	}
+	return result
+}
+
+// trigramCandidateIndexes returns the sorted entry indexes the trigram index
+// admits for the query, a superset of the matches. It reports false when no
+// group can be narrowed, because every group has a variant too short or too
+// common to index.
+func (c *SlugSearchCache) trigramCandidateIndexes(variantGroups [][][]byte) ([]uint32, bool) {
 	var candidates []uint32
 	hasTrigramGroup := false
 
@@ -1380,24 +1477,10 @@ func (c *SlugSearchCache) trigramSearch(variantGroups [][][]byte) []int64 {
 			candidates = sortedIntersection(candidates, groupCandidates)
 		}
 		if hasTrigramGroup && len(candidates) == 0 {
-			return nil
+			return []uint32{}, true
 		}
 	}
-
-	if !hasTrigramGroup {
-		return c.linearSearch(variantGroups)
-	}
-
-	result := make([]int64, 0, len(candidates))
-	for _, idx := range candidates {
-		if c.entryDropped(int(idx)) {
-			continue
-		}
-		if c.matchesVariantGroups(int(idx), variantGroups) {
-			result = append(result, c.titleDBIDs[idx])
-		}
-	}
-	return result
+	return candidates, hasTrigramGroup
 }
 
 // trigramCandidatesForGroup returns the union of trigram candidates across all
@@ -1451,17 +1534,31 @@ func (c *SlugSearchCache) trigramCandidatesForVariant(variant []byte) []uint32 {
 	})
 
 	limit := min(len(filtered), trigramMaxIntersect)
-	result := c.combinedPostingList(filtered[0])
-	if len(result) == 0 {
-		return result // empty non-nil = no candidates (distinct from nil = can't filter)
+	if limit == 1 {
+		// Empty non-nil means no candidates, distinct from nil: can't filter.
+		return c.combinedPostingList(filtered[0])
 	}
-	for _, t := range filtered[1:limit] {
-		result = sortedIntersection(result, c.combinedPostingList(t))
+	// The first intersection reads both lists in place and allocates only for
+	// the rarer one; cloning the first list cost a full posting list per
+	// search, over a megabyte for a common trigram.
+	result := sortedIntersectionNew(c.postingListView(filtered[0]), c.postingListView(filtered[1]))
+	for _, t := range filtered[2:limit] {
 		if len(result) == 0 {
 			return result
 		}
+		result = sortedIntersection(result, c.postingListView(t))
 	}
 	return result
+}
+
+// postingListView returns a trigram's entries across the CSR index and the
+// delta layers without copying when there are no layers. The caller must not
+// modify it.
+func (c *SlugSearchCache) postingListView(trigramID uint32) []uint32 {
+	if len(c.trigramDeltas) == 0 {
+		return c.postingList(trigramID)
+	}
+	return c.combinedPostingList(trigramID)
 }
 
 // linearSearch does a full scan of all live entries, matching variant groups.
