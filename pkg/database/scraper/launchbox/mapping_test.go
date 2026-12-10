@@ -221,10 +221,13 @@ func TestMameSetTags(t *testing.T) {
 func TestMameControllers(t *testing.T) {
 	t.Parallel()
 	w := build(t, &gameRec{}, &mameRec{
-		FileName: "x", controllers: []string{"Double 8-Way Joysticks", "Generic Trackball", "Generic Mouse"},
+		FileName: "x", controllers: []string{
+			"Double 8-Way Joysticks", "Generic Trackball", "Generic Mouse", "Half 4-Way Joystick",
+		},
 	}, true)
 	assert.ElementsMatch(t, []string{
 		string(tags.TagInputJoystickDouble), string(tags.TagInputJoystick8), string(tags.TagInputTrackball),
+		string(tags.TagInputJoystick3),
 	}, tagsOf(w.TitleTags, tags.TagTypeInput))
 }
 

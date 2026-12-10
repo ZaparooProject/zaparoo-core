@@ -49,7 +49,11 @@ func TestSystemPlatformsAreUniqueAndKnown(t *testing.T) {
 func TestPlatformsFor(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{"Nintendo 64", "Nintendo 64DD"}, platformsFor(systemdefs.SystemNintendo64))
-	assert.Equal(t, []string{"Arcade"}, platformsFor(systemdefs.SystemArcade))
+	assert.Equal(t, []string{"Arcade", "Sega System 32", "ZiNc"}, platformsFor(systemdefs.SystemArcade))
+	assert.Equal(t, []string{"Super Nintendo Entertainment System", "Nintendo Satellaview"},
+		platformsFor(systemdefs.SystemSNES))
+	assert.Equal(t, []string{"Sega SG-1000", "Sega SC-3000"}, platformsFor(systemdefs.SystemSG1000))
+	assert.Equal(t, []string{"Windows", "Windows 3.X"}, platformsFor(systemdefs.SystemWindows))
 	assert.Empty(t, platformsFor("NotASystem"))
 }
 

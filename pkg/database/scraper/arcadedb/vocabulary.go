@@ -326,8 +326,8 @@ var genreTable = map[string][]tags.TagValue{
 	"puzzle / solved game": {tags.TagGameGenreBoard},
 	"puzzle / toss":        {tags.TagGameGenrePuzzle},
 
-	// TODO: the language a quiz asks its questions in is not written as a
-	// lang tag; ArcadeDB's languages field already gives it.
+	// The language a quiz asks its questions in is not written as a lang tag
+	// here; ArcadeDB's languages field already gives it.
 	"quiz / hangman game":           {tags.TagGameGenreQuiz},
 	"quiz / questions in asian":     {tags.TagGameGenreQuiz},
 	"quiz / questions in chinese":   {tags.TagGameGenreQuiz},

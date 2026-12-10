@@ -200,6 +200,16 @@ func TestAlbumArtSlots(t *testing.T) {
 	assert.Equal(t, jellyfin.ImageRef(id(4), "Disc", 0, "cd"), got[tags.TagPropertyImagePhysical])
 }
 
+func TestMovieBoxAndScreenshotSlots(t *testing.T) {
+	t.Parallel()
+	_, art := movieWrite(&jellyfin.LibraryItem{
+		ID: id(7), ImageTags: map[string]string{"Primary": "p", "Box": "case", "Screenshot": "shot"},
+	}, &scraper.UnmappedValues{})
+	got := artByProperty(art)
+	assert.Equal(t, jellyfin.ImageRef(id(7), "Box", 0, "case"), got[tags.TagPropertyImageBoxart])
+	assert.Equal(t, jellyfin.ImageRef(id(7), "Screenshot", 0, "shot"), got[tags.TagPropertyImageScreenshot])
+}
+
 func FuzzItemWrites(f *testing.F) {
 	movie, err := json.Marshal(richMovie())
 	require.NoError(f, err)

@@ -115,24 +115,23 @@ var systemPlatforms = map[string]string{
 	systemdefs.SystemXboxOne:  "Microsoft Xbox One",
 	systemdefs.SystemSeriesXS: "Microsoft Xbox Series X/S",
 	// TODO: "MUGEN" has no Core system.
-	systemdefs.SystemNamco22:        "Namco System 22",
-	systemdefs.SystemPC88:           "NEC PC-8801",
-	systemdefs.SystemPC98:           "NEC PC-9801",
-	systemdefs.SystemPCFX:           "NEC PC-FX",
-	systemdefs.SystemTurboGrafx16:   "NEC TurboGrafx-16",
-	systemdefs.SystemTurboGrafx16CD: "NEC TurboGrafx-CD",
-	systemdefs.System3DS:            "Nintendo 3DS",
-	systemdefs.SystemNintendo64:     "Nintendo 64",
-	systemdefs.SystemNDS:            "Nintendo DS",
-	systemdefs.SystemNES:            "Nintendo Entertainment System",
-	systemdefs.SystemFDS:            "Nintendo Famicom Disk System",
-	systemdefs.SystemGameboy:        "Nintendo Game Boy",
-	systemdefs.SystemGBA:            "Nintendo Game Boy Advance",
-	systemdefs.SystemGameboyColor:   "Nintendo Game Boy Color",
-	systemdefs.SystemGameNWatch:     "Nintendo Game & Watch",
-	systemdefs.SystemGameCube:       "Nintendo GameCube",
-	systemdefs.SystemPokemonMini:    "Nintendo Pokemon Mini",
-	// TODO: "Nintendo Satellaview" has no Core system.
+	systemdefs.SystemNamco22:         "Namco System 22",
+	systemdefs.SystemPC88:            "NEC PC-8801",
+	systemdefs.SystemPC98:            "NEC PC-9801",
+	systemdefs.SystemPCFX:            "NEC PC-FX",
+	systemdefs.SystemTurboGrafx16:    "NEC TurboGrafx-16",
+	systemdefs.SystemTurboGrafx16CD:  "NEC TurboGrafx-CD",
+	systemdefs.System3DS:             "Nintendo 3DS",
+	systemdefs.SystemNintendo64:      "Nintendo 64",
+	systemdefs.SystemNDS:             "Nintendo DS",
+	systemdefs.SystemNES:             "Nintendo Entertainment System",
+	systemdefs.SystemFDS:             "Nintendo Famicom Disk System",
+	systemdefs.SystemGameboy:         "Nintendo Game Boy",
+	systemdefs.SystemGBA:             "Nintendo Game Boy Advance",
+	systemdefs.SystemGameboyColor:    "Nintendo Game Boy Color",
+	systemdefs.SystemGameNWatch:      "Nintendo Game & Watch",
+	systemdefs.SystemGameCube:        "Nintendo GameCube",
+	systemdefs.SystemPokemonMini:     "Nintendo Pokemon Mini",
 	systemdefs.SystemSwitch:          "Nintendo Switch",
 	systemdefs.SystemNintendoSwitch2: "Nintendo Switch 2",
 	systemdefs.SystemVirtualBoy:      "Nintendo Virtual Boy",
@@ -171,13 +170,11 @@ var systemPlatforms = map[string]string{
 	systemdefs.SystemNAOMI2:          "Sega Naomi 2",
 	systemdefs.SystemSegaPico:        "Sega Pico",
 	systemdefs.SystemSaturn:          "Sega Saturn",
-	// TODO: "Sega SC-3000" has no Core system.
-	systemdefs.SystemSG1000:       "Sega SG-1000",
-	systemdefs.SystemSegaSTV:      "Sega ST-V",
-	systemdefs.SystemSegaSystem16: "Sega System 16",
-	// TODO: "Sega System 32" has no Core system.
-	systemdefs.SystemTriforce: "Sega Triforce",
-	systemdefs.SystemX1:       "Sharp X1",
+	systemdefs.SystemSG1000:          "Sega SG-1000",
+	systemdefs.SystemSegaSTV:         "Sega ST-V",
+	systemdefs.SystemSegaSystem16:    "Sega System 16",
+	systemdefs.SystemTriforce:        "Sega Triforce",
+	systemdefs.SystemX1:              "Sharp X1",
 	// TODO: "Sharp MZ-2500" has no Core system.
 	systemdefs.SystemX68000:            "Sharp X68000",
 	systemdefs.SystemZX81:              "Sinclair ZX-81",
@@ -211,15 +208,13 @@ var systemPlatforms = map[string]string{
 	systemdefs.SystemSocrates:      "VTech Socrates",
 	systemdefs.SystemVSmile:        "VTech V.Smile",
 	// TODO: "WASM-4" has no Core system.
-	systemdefs.SystemSuperVision: "Watara Supervision",
-	systemdefs.SystemWebBrowser:  "Web Browser",
-	systemdefs.SystemPC:          "Windows",
-	// TODO: "Windows 3.X" has no Core system.
+	systemdefs.SystemSuperVision:     "Watara Supervision",
+	systemdefs.SystemWebBrowser:      "Web Browser",
+	systemdefs.SystemPC:              "Windows",
 	systemdefs.SystemWonderSwan:      "WonderSwan",
 	systemdefs.SystemWonderSwanColor: "WonderSwan Color",
 	// TODO: "WoW Action Max" has no Core system.
 	// TODO: "XaviXPORT" has no Core system.
-	// TODO: "ZiNc" has no Core system.
 }
 
 // extraPlatforms lists further LaunchBox platforms whose games a system's
@@ -230,6 +225,12 @@ var extraPlatforms = map[string][]string{
 	systemdefs.SystemNintendo64: {"Nintendo 64DD"},
 	systemdefs.SystemPSP:        {"Sony PSP Minis"},
 	systemdefs.SystemCoCo3:      {"TRS-80 Color Computer"},
+	systemdefs.SystemSNES:       {"Nintendo Satellaview"},
+	systemdefs.SystemSG1000:     {"Sega SC-3000"},
+	systemdefs.SystemPC:         {"Windows 3.X"},
+	systemdefs.SystemWindows:    {"Windows", "Windows 3.X"},
+	// MAME runs both boards, so their sets sit with the other arcade games.
+	systemdefs.SystemArcade: {"Sega System 32", "ZiNc"},
 }
 
 // SystemPlatforms returns a copy of the map from Core system to LaunchBox

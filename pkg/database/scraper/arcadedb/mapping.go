@@ -84,13 +84,14 @@ var controlValues = map[string]tags.TagValue{
 	"pedal":      tags.TagInputPedals1,
 	"positional": tags.TagInputPositional,
 	"mahjong":    tags.TagInputKeyboardMahjong,
+	"keyboard":   tags.TagInputKeyboard,
 }
 
 // ignoredControls write nothing. "only buttons" says the machine has no
 // stick, which the button count already covers.
 //
-// TODO: hanafuda and gambling panels, keyboards, keypads and the mouse have
-// no input value.
+// TODO: hanafuda and gambling panels, keypads and the mouse have no input
+// value.
 //
 //nolint:gochecknoglobals // Static lookup set.
 var ignoredControls = map[string]struct{}{
@@ -100,7 +101,6 @@ var ignoredControls = map[string]struct{}{
 	"hanafuda":     {},
 	"gambling":     {},
 	"mouse":        {},
-	"keyboard":     {},
 	"keypad":       {},
 }
 

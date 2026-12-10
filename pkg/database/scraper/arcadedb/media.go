@@ -55,8 +55,8 @@ type asset struct {
 
 // assets lists the files a reply offers, in download order.
 //
-// TODO: the service has no logo, box, bezel or manual images, and its
-// YouTube video ID is not used.
+// The service has no logo, box, bezel or manual images. Its YouTube video ID
+// is not used because the video property holds a downloaded file.
 func assets(g *game) []asset {
 	return []asset{
 		{

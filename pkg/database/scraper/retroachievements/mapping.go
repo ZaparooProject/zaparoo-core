@@ -266,10 +266,15 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 	}
 	_, labels := splitTitle(string(entry.Title))
 	for _, label := range labels {
+		if label == "test kit" {
+			// A test kit exercises hardware rather than being a game.
+			title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGame, "")
+			title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGameTest, "")
+			continue
+		}
 		t, ok := prefixTags[label]
 		if !ok {
-			// TODO: other tilde labels, such as ~Test Kit~ and ~Z~, have no
-			// tag.
+			// TODO: other tilde labels, such as ~Z~, have no tag.
 			note(tags.TagTypeRelease, "~"+label+"~")
 			continue
 		}
@@ -303,7 +308,7 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 					continue
 				}
 			}
-			// TODO: genres not in the table are dropped.
+			// Genres not in the table are dropped.
 			note(tags.TagTypeGenre, g)
 		}
 		if m := yearPattern.FindString(cleanText(game.Released)); m != "" &&

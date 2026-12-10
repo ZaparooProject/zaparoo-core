@@ -43,6 +43,8 @@ const (
 	artArt            = "art"
 	artDisc           = "disc"
 	artBoxRear        = "boxrear"
+	artBox            = "box"
+	artScreenshot     = "screenshot"
 	artParentBackdrop = "parent.backdrop"
 	artParentLogo     = "parent.logo"
 	artParentArt      = "parent.art"
@@ -52,7 +54,7 @@ const (
 
 // Art slots per item kind, in download order.
 //
-// TODO: Thumb (landscape), Box, Screenshot and Menu images are not stored.
+// TODO: Thumb (landscape) and Menu images are not stored.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (
@@ -63,6 +65,8 @@ var (
 		{Key: artBanner, Kind: config.ScraperMediaBanner, Property: tags.TagPropertyImageBanner},
 		{Key: artArt, Kind: config.ScraperMediaClearart, Property: tags.TagPropertyImageClearart},
 		{Key: artDisc, Kind: config.ScraperMediaPhysical, Property: tags.TagPropertyImagePhysical},
+		{Key: artBox, Kind: config.ScraperMediaBoxart, Property: tags.TagPropertyImageBoxart},
+		{Key: artScreenshot, Kind: config.ScraperMediaScreenshot, Property: tags.TagPropertyImageScreenshot},
 	}
 	// episodeArt is an episode's own still and the series art it shares.
 	episodeArt = []libraryserver.Slot{

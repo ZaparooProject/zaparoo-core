@@ -241,6 +241,8 @@ type SongDetails struct {
 	Duration           int               `json:"duration"`
 	AlbumID            int               `json:"albumid"`
 	ID                 int               `json:"songid"`
+	Track              int               `json:"track"`
+	Disc               int               `json:"disc"`
 }
 
 // AlbumDetails is a library album with the fields a scrape reads.
@@ -291,7 +293,7 @@ var (
 	}
 	songFields = []string{
 		"title", "artist", "albumartist", "genre", "year", "album", "duration", "mood",
-		"musicbrainztrackid", "art", "comment", "albumid",
+		"musicbrainztrackid", "art", "comment", "albumid", "track", "disc",
 	}
 	albumFields = []string{
 		"title", "description", "artist", "genre", "theme", "mood", "style", "albumlabel", "rating",
