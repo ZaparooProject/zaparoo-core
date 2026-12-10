@@ -61,7 +61,7 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 	}
 
 	last := env.State.GetLastScanned()
-	if last.ScanTime.IsZero() {
+	if last == nil {
 		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "no token has been read")
 	}
 	if params.ReaderID != nil && *params.ReaderID != "" && *params.ReaderID != last.ReaderID {
@@ -83,7 +83,7 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 		Redacted: text != last.Text || data != last.Data,
 	}
 
-	script, mapping := resolveTokenScript(&env, &last)
+	script, mapping := resolveTokenScript(&env, last)
 	resp.Mapping = mapping
 	resp.Script = zapscript.RedactScript(script)
 	if resp.Script != script {

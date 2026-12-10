@@ -58,7 +58,7 @@ func TestHandleRunRestReturnsWhenServiceContextCancelled(t *testing.T) {
 	st, _ := state.NewState(platform, "test-boot-uuid")
 	st.StopService()
 
-	tokenQueue := make(chan tokens.Token)
+	tokenQueue := make(chan *tokens.Token)
 	router := chi.NewRouter()
 	router.Get("/run/*", HandleRunRest(cfg, st, tokenQueue))
 
@@ -132,7 +132,7 @@ func TestHandleRunRestDecodesPath(t *testing.T) {
 			st, _ := state.NewState(platform, "test-boot-uuid")
 			t.Cleanup(st.StopService)
 
-			tokenQueue := make(chan tokens.Token, 1)
+			tokenQueue := make(chan *tokens.Token, 1)
 			router := chi.NewRouter()
 			router.Get("/run/*", HandleRunRest(cfg, st, tokenQueue))
 
@@ -167,7 +167,7 @@ func TestHandleRunRestRejectsMalformedEscapedPath(t *testing.T) {
 	st, _ := state.NewState(platform, "test-boot-uuid")
 	t.Cleanup(st.StopService)
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	handler := HandleRunRest(&config.Instance{}, st, tokenQueue)
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/run/invalid", http.NoBody)
 	req.URL.RawPath = "/run/%ZZ"
@@ -197,7 +197,7 @@ func TestHandleRunRestRejectsOversizedScript(t *testing.T) {
 	st, notifCh := state.NewState(platform, "test-boot-uuid")
 	t.Cleanup(st.StopService)
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	router := chi.NewRouter()
 	router.Get("/run/*", HandleRunRest(&config.Instance{}, st, tokenQueue))
 
@@ -233,7 +233,7 @@ func TestHandleRunReturnsWhenRequestContextCancelled(t *testing.T) {
 	env := requests.RequestEnv{
 		Context:    ctx,
 		State:      st,
-		TokenQueue: make(chan tokens.Token),
+		TokenQueue: make(chan *tokens.Token),
 		Params:     []byte(`"SNES/Super Metroid.sfc"`),
 	}
 

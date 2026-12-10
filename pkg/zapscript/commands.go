@@ -755,7 +755,15 @@ func GetExprEnv(
 		log.Debug().Err(err).Msgf("error getting hostname, continuing")
 	}
 
-	lastScanned := st.GetLastScanned()
+	var lastScanned zapscript.ExprEnvLastScanned
+	if last := st.GetLastScanned(); last != nil {
+		lastScanned = zapscript.ExprEnvLastScanned{
+			ID:     last.UID,
+			Value:  last.Text,
+			Data:   last.Data,
+			Traits: last.ReaderTraits,
+		}
+	}
 	activeMedia := st.ActiveMedia()
 
 	env := zapscript.ArgExprEnv{
@@ -767,12 +775,7 @@ func GetExprEnv(
 			OS:       runtime.GOOS,
 			Arch:     runtime.GOARCH,
 		},
-		LastScanned: zapscript.ExprEnvLastScanned{
-			ID:     lastScanned.UID,
-			Value:  lastScanned.Text,
-			Data:   lastScanned.Data,
-			Traits: lastScanned.ReaderTraits,
-		},
+		LastScanned:  lastScanned,
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),
 		ActiveMedia:  zapscript.ExprEnvActiveMedia{},

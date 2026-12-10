@@ -132,7 +132,7 @@ func TestApplicationStateTransitions(t *testing.T) {
 			},
 			expectedResult: func(st *state.State) bool {
 				lastScanned := st.GetLastScanned()
-				return lastScanned.UID == fixtures.SampleTokens()[0].UID
+				return lastScanned != nil && lastScanned.UID == fixtures.SampleTokens()[0].UID
 			},
 			description: "Active card token should be stored",
 		},
@@ -200,6 +200,7 @@ func TestConcurrentStateAccess(t *testing.T) {
 		assert.Len(t, readers, 3)
 
 		lastToken := st.GetLastScanned()
+		require.NotNil(t, lastToken)
 		assert.NotEmpty(t, lastToken.UID)
 	})
 
@@ -390,9 +391,8 @@ func TestStateValidationAndErrorHandling(t *testing.T) {
 		var emptyToken tokens.Token
 		st.SetActiveCard(emptyToken)
 
-		// Should handle gracefully
-		lastScanned := st.GetLastScanned()
-		assert.Empty(t, lastScanned.UID) // Empty token should have empty UID
+		// A removal is not a scan, so nothing has been scanned yet.
+		assert.Nil(t, st.GetLastScanned())
 	})
 }
 
@@ -443,6 +443,7 @@ func TestStateIntegrationWithServices(t *testing.T) {
 
 		// 3. Verify state was updated
 		lastToken := st.GetLastScanned()
+		require.NotNil(t, lastToken)
 		assert.Equal(t, token.UID, lastToken.UID)
 
 		// 4. Simulate successful media launch
@@ -498,6 +499,7 @@ func TestStateIntegrationWithServices(t *testing.T) {
 		_, exists := st.GetReader(readerID)
 		assert.True(t, exists)
 		lastToken := st.GetLastScanned()
+		require.NotNil(t, lastToken)
 		assert.Equal(t, token.UID, lastToken.UID)
 
 		// Simulate reader disconnection
@@ -509,6 +511,7 @@ func TestStateIntegrationWithServices(t *testing.T) {
 
 		// Token should still be in last scanned (implementation dependent)
 		lastToken = st.GetLastScanned()
+		require.NotNil(t, lastToken)
 		assert.Equal(t, token.UID, lastToken.UID)
 	})
 }
