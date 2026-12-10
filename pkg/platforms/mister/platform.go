@@ -188,6 +188,12 @@ func NewPlatform() *Platform {
 	return p
 }
 
+// ContainerExtensions are the files MiSTer opens as folders in a launch
+// path: zip and 7z archives, .txt game lists and .vhd disk images.
+func (*Platform) ContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
+}
+
 func (p *Platform) setLastLauncher(l *platforms.Launcher) {
 	p.platformMu.Lock()
 	defer p.platformMu.Unlock()
