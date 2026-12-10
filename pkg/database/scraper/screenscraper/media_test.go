@@ -22,6 +22,7 @@ package screenscraper
 import (
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,4 +78,18 @@ func TestIsHex(t *testing.T) {
 	assert.False(t, isHex(""))
 	assert.False(t, isHex("../x"))
 	assert.False(t, isHex(string(make([]byte, 65))))
+}
+
+func TestMarqueeFallsBackToSmallMarquee(t *testing.T) {
+	t.Parallel()
+	var types []string
+	for i := range mediaKinds {
+		if mediaKinds[i].name == config.ScraperMediaMarquee {
+			types = mediaKinds[i].types
+		}
+	}
+	small := []apiMedia{{Type: "screenmarqueesmall", Region: "wor", URL: "small"}}
+	assert.Equal(t, "small", pickMedia(small, types, []string{"us"}).URL)
+	both := append([]apiMedia{{Type: "screenmarquee", Region: "wor", URL: "full"}}, small...)
+	assert.Equal(t, "full", pickMedia(both, types, []string{"us"}).URL, "the full marquee wins")
 }

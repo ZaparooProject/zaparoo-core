@@ -20,6 +20,7 @@
 package screenscraper
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/scrapertest"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newUnmapped() *scraper.UnmappedValues { return &scraper.UnmappedValues{} }
@@ -152,6 +154,24 @@ func TestBuildMetadataFileFieldsOnlyFromFileMatch(t *testing.T) {
 	write := r.buildMetadata(matched{game: g}, &p)
 	assert.Empty(t, write.MediaTags, "a title match says nothing about the file's region")
 	assert.Equal(t, []string{"search:" + string(tags.TagSearchTateCW)}, tagStrings(write.TitleTags))
+}
+
+func TestBuildMetadataRomFlags(t *testing.T) {
+	t.Parallel()
+	var g apiGame
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"1","rom":{"romregions":"us","beta":"0","proto":"1",`+
+		`"trad":1,"hack":"1","unl":"0","demo":"","retroachievement":"1"}}`), &g))
+	r := &run{unmapped: newUnmapped()}
+	p := prefs{langs: []string{"en"}}
+
+	media := tagStrings(r.buildMetadata(matched{game: &g, byFile: true}, &p).MediaTags)
+	assert.ElementsMatch(t, []string{
+		"region:us", "unfinished:proto", "unlicensed:translation", "unlicensed:hack",
+		"achievements:" + string(tags.TagAchievementsRetroAchievements),
+	}, media)
+
+	media = tagStrings(r.buildMetadata(matched{game: &g}, &p).MediaTags)
+	assert.Empty(t, media, "a title match says nothing about the file")
 }
 
 func TestBuildMetadataBounds(t *testing.T) {

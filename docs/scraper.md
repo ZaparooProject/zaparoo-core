@@ -835,6 +835,7 @@ A row with no match is marked done, so later runs do not spend the daily unrecog
 | `familles` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted families are dropped |
 | `rotation` 90 / 270 | `search:tate:cw` / `search:tate:ccw` | |
 | `rom.romregions`, `rom.romlangues` | media `region`, `lang` | Only when the file itself matched |
+| `rom` `beta`, `demo`, `proto`, `trad`, `hack`, `unl`, `retroachievement` | media `unfinished:beta`, `unfinished:demo`, `unfinished:proto`, `unlicensed:translation`, `unlicensed:hack`, `unlicensed`, `achievements:retroachievements` | Only when the file itself matched, for each flag that is set |
 | `synopsis` | `property:description` | Preferred language, 4000 characters at most |
 | `id` | `property:screenscraper-id` | Media level |
 
@@ -853,7 +854,7 @@ Region and language preference is the file name's own tags, then `[media] defaul
 | `screenshot` | `ss` | `image-screenshot` |
 | `titleshot` | `sstitle` | `image-titleshot` |
 | `wheel` | `wheel-hd`, `wheel` | `image-wheel` |
-| `marquee` | `screenmarquee` | `image-marquee` |
+| `marquee` | `screenmarquee`, else `screenmarqueesmall` | `image-marquee` |
 | `fanart` | `fanart` | `image-fanart` |
 | `map` | `maps` | `image-map` |
 | `physical` | `support-2D` | `image-physical` |
@@ -945,7 +946,7 @@ A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it,
 | Set name | `MediaProperties: mame-setname` | |
 | `year` | `MediaTitleTags: year` | A plain four-digit year only; `19xx` is dropped |
 | `manufacturer` | `MediaTitleTags: developer` | The first maker named, without MAME's licence note (`Capcom (Romstar license)` is Capcom); bootleg and unknown makers are dropped. `NormalizeCompanyName` |
-| `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`. Unlisted categories are reported as unmapped |
+| `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`, and the plug-and-play dressing and fashion categories write `theme:fashion`. Unlisted categories are reported as unmapped |
 | `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`; series the list lacks are dropped |
 | `nplayers`, `players` | `MediaTitleTags: players` | Each count and its play mode (`alt`, `simultaneous`) from the nplayers modes, else the plain player count |
 | `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, as for `mame`, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional, keyboard, keypad, mouse and mahjong, hanafuda and gambling panels have values of their own |
@@ -1019,15 +1020,15 @@ Videos, DOSBox settings, MAME list items and platform details are not used.
 
 | Kind | LaunchBox image type | Property |
 |---|---|---|
-| `boxart` | `Box - Front`, else `Box - Front - Reconstructed` | `image-boxart` |
+| `boxart` | `Box - Front`, else `Box - Front - Reconstructed`, else `Fanart - Box - Front` | `image-boxart` |
 | `boxart3d` | `Box - 3D` | `image-boxart3d` |
-| `boxartback` | `Box - Back`, else `Box - Back - Reconstructed` | `image-boxartback` |
+| `boxartback` | `Box - Back`, else `Box - Back - Reconstructed`, else `Fanart - Box - Back` | `image-boxartback` |
 | `boxartside` | `Box - Spine` | `image-boxartside` |
 | `screenshot` | `Screenshot - Gameplay` | `image-screenshot` |
 | `titleshot` | `Screenshot - Game Title` | `image-titleshot` |
 | `wheel` | `Clear Logo` | `image-wheel` |
 | `fanart` | `Fanart - Background` | `image-fanart` |
-| `physical` | `Disc`, else `Cart - Front` | `image-physical` |
+| `physical` | `Disc`, else `Cart - Front`, else `Fanart - Disc`, else `Fanart - Cart - Front` | `image-physical` |
 | `banner` | `Banner` | `image-banner` |
 | `flyer` | `Advertisement Flyer - Front` | `image-flyer` |
 | `marquee` | `Arcade - Marquee` | `image-marquee` |

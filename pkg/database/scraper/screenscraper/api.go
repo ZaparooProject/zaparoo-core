@@ -130,6 +130,31 @@ type apiRom struct {
 	// Regions and Langues are comma-separated codes ("eu,us,wor", "en").
 	Regions string `json:"romregions"`
 	Langues string `json:"romlangues"`
+	// The release flags say what the file is: a beta, demo, prototype,
+	// fan translation, hack or unlicensed release, and whether
+	// RetroAchievements has a set for it.
+	Beta             apiFlag `json:"beta"`
+	Demo             apiFlag `json:"demo"`
+	Proto            apiFlag `json:"proto"`
+	Trad             apiFlag `json:"trad"`
+	Hack             apiFlag `json:"hack"`
+	Unl              apiFlag `json:"unl"`
+	RetroAchievement apiFlag `json:"retroachievement"`
+}
+
+// apiFlag is a "0" or "1" field, which the server may send as a string or a
+// number.
+type apiFlag bool
+
+// UnmarshalJSON reads "1", 1 or true as set and anything else as unset.
+func (f *apiFlag) UnmarshalJSON(data []byte) error {
+	switch strings.Trim(strings.TrimSpace(string(data)), `"`) {
+	case "1", "true":
+		*f = true
+	default:
+		*f = false
+	}
+	return nil
 }
 
 // UnmarshalJSON accepts rotation as a string or a number; replies differ.
