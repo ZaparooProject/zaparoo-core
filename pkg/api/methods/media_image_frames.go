@@ -21,6 +21,7 @@ package methods
 
 import (
 	"image"
+	"slices"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -95,7 +96,9 @@ func (m *decodedFrameMemo) put(key string, img image.Image) {
 	}
 	for m.bytes+size > decodedFramesMaxBytes && len(m.frames) > 0 {
 		m.bytes -= m.frames[0].bytes
-		m.frames = m.frames[1:]
+		// Delete clears the vacated slot, so the evicted image is not kept
+		// alive by the backing array.
+		m.frames = slices.Delete(m.frames, 0, 1)
 	}
 	m.frames = append(m.frames, decodedFrame{key: key, img: img, bytes: size, expires: m.clock().Add(decodedFrameTTL)})
 	m.bytes += size

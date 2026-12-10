@@ -24,6 +24,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"runtime"
 	"testing"
 	"time"
 
@@ -90,4 +91,32 @@ func TestResizeSourceImage_ReusesDecodedFrame(t *testing.T) {
 	assert.Equal(t, fresh, reused)
 	require.NotNil(t, color32)
 	require.NotNil(t, color128)
+}
+
+// An evicted frame is not kept alive by the memo: once evicted, its image can
+// be collected.
+func TestDecodedFrameMemo_EvictionReleasesFrame(t *testing.T) {
+	t.Parallel()
+	m := &decodedFrameMemo{}
+	collected := make(chan struct{})
+	func() {
+		first := image.NewRGBA(image.Rect(0, 0, 1000, 1000)) // 4 MB each
+		runtime.SetFinalizer(first, func(*image.RGBA) { close(collected) })
+		m.put("b1", first)
+	}()
+	m.put("b2", image.NewRGBA(image.Rect(0, 0, 1000, 1000)))
+	m.put("b3", image.NewRGBA(image.Rect(0, 0, 1000, 1000)))
+	_, held := m.get("b1")
+	require.False(t, held, "b1 was evicted")
+
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		select {
+		case <-collected:
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, 10*time.Millisecond, "the evicted image is still referenced")
+	runtime.KeepAlive(m)
 }

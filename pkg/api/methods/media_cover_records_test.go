@@ -21,7 +21,6 @@ package methods
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -35,7 +34,22 @@ import (
 // same image, as the database upsert does.
 func TestCoverThumbRecorder_BatchesAndMerges(t *testing.T) {
 	t.Parallel()
-	r := &coverThumbRecorder{delay: 20 * time.Millisecond}
+	release := make(chan struct{})
+	r := &coverThumbRecorder{gather: func() { <-release }}
+	// settle lets the writer collect its batch, then keeps releasing it until
+	// it finds nothing more and stops.
+	settle := func() {
+		r.mu.Lock()
+		done := r.done
+		r.mu.Unlock()
+		for {
+			select {
+			case release <- struct{}{}:
+			case <-done:
+				return
+			}
+		}
+	}
 	db := testhelpers.NewMockMediaDBI()
 	var written [][]database.MediaCoverThumbRecord
 	db.On("PutMediaCoverThumbs", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
@@ -49,7 +63,7 @@ func TestCoverThumbRecorder_BatchesAndMerges(t *testing.T) {
 	r.add(db, database.MediaCoverThumbRecord{MediaDBID: 1, TypeTag: "box", SourceKey: "a"})
 	r.add(db, database.MediaCoverThumbRecord{MediaDBID: 2, TypeTag: "box", SourceKey: "b", Color: &blue})
 	r.add(db, database.MediaCoverThumbRecord{MediaDBID: 2, TypeTag: "shot", SourceKey: "c"})
-	r.flush()
+	settle()
 
 	require.Len(t, written, 1, "one batch")
 	byID := map[int64]database.MediaCoverThumbRecord{}
@@ -64,7 +78,7 @@ func TestCoverThumbRecorder_BatchesAndMerges(t *testing.T) {
 
 	// The writer stops when idle and starts again for the next record.
 	r.add(db, database.MediaCoverThumbRecord{MediaDBID: 3, TypeTag: "box"})
-	r.flush()
+	settle()
 	require.Len(t, written, 2)
 	assert.Equal(t, int64(3), written[1][0].MediaDBID)
 }

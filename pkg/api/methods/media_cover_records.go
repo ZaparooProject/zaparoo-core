@@ -44,6 +44,9 @@ var coverRecorder = &coverThumbRecorder{delay: coverRecordDelay}
 type coverThumbRecorder struct {
 	pending map[database.MediaDBI]map[int64]database.MediaCoverThumbRecord
 	done    chan struct{}
+	// gather waits for a batch to collect; nil sleeps for delay. Tests
+	// release it themselves.
+	gather  func()
 	delay   time.Duration
 	mu      syncutil.Mutex
 	running bool
@@ -80,7 +83,11 @@ func (r *coverThumbRecorder) add(db database.MediaDBI, rec database.MediaCoverTh
 func (r *coverThumbRecorder) run(done chan struct{}) {
 	defer close(done)
 	for {
-		time.Sleep(r.delay)
+		if r.gather != nil {
+			r.gather()
+		} else {
+			time.Sleep(r.delay)
+		}
 		r.mu.Lock()
 		batch := r.pending
 		r.pending = nil
