@@ -2250,6 +2250,7 @@ const (
 	TagPropertyImageClearart    TagValue = "image-clearart"    // Transparent character art (filesystem path)
 	TagPropertyImageSquare      TagValue = "image-square"      // Square art for square tiles (filesystem path)
 	TagPropertyImageIcon        TagValue = "image-icon"        // Small square icon (filesystem path)
+	TagPropertyImageLandscape   TagValue = "image-landscape"   // Wide art with the title on it (filesystem path)
 	TagPropertyTagline          TagValue = "tagline"           // One-line tagline of a film or show
 	TagPropertyRuntime          TagValue = "runtime"           // Running time in whole minutes
 	TagPropertyCast             TagValue = "cast"              // Full billed cast, one name per line
@@ -2302,6 +2303,8 @@ const (
 	TagPropertyTVDBID                  TagValue = "tvdb-id"        // TheTVDB show or episode ID
 	TagPropertyAniDBID                 TagValue = "anidb-id"       // AniDB anime ID
 	TagPropertyTVmazeID                TagValue = "tvmaze-id"      // TVmaze show or episode ID
+	TagPropertyOriginalTitle           TagValue = "original-title" // Title in its original language
+	TagPropertyTrailer                 TagValue = "trailer"        // Trailer web address (https)
 	TagPropertyMusicBrainzID           TagValue = "musicbrainz-id" // MusicBrainz recording, release or artist ID
 )
 
@@ -2476,4 +2479,34 @@ const (
 	TagPinballMechanical        TagValue = "mechanical"
 	TagPinballDigitalOnly       TagValue = "digitalonly"
 	TagPinballFlipperless       TagValue = "flipperless"
+)
+
+// Show status values: whether a TV show is still being made.
+const (
+	TagShowStatusContinuing TagValue = "continuing"
+	TagShowStatusEnded      TagValue = "ended"
+	TagShowStatusCancelled  TagValue = "cancelled"
+	TagShowStatusUpcoming   TagValue = "upcoming"
+)
+
+// Album type values: MusicBrainz's release group types, primary and
+// secondary.
+const (
+	TagAlbumTypeAlbum          TagValue = "album"
+	TagAlbumTypeSingle         TagValue = "single"
+	TagAlbumTypeEP             TagValue = "ep"
+	TagAlbumTypeBroadcast      TagValue = "broadcast"
+	TagAlbumTypeOther          TagValue = "other"
+	TagAlbumTypeCompilation    TagValue = "compilation"
+	TagAlbumTypeSoundtrack     TagValue = "soundtrack"
+	TagAlbumTypeSpokenWord     TagValue = "spokenword"
+	TagAlbumTypeInterview      TagValue = "interview"
+	TagAlbumTypeAudiobook      TagValue = "audiobook"
+	TagAlbumTypeAudioDrama     TagValue = "audio-drama"
+	TagAlbumTypeLive           TagValue = "live"
+	TagAlbumTypeRemix          TagValue = "remix"
+	TagAlbumTypeDJMix          TagValue = "dj-mix"
+	TagAlbumTypeMixtape        TagValue = "mixtape"
+	TagAlbumTypeDemo           TagValue = "demo"
+	TagAlbumTypeFieldRecording TagValue = "field-recording"
 )

@@ -141,6 +141,13 @@ type LibraryItem struct {
 	Country               []Tag  `json:"Country"`
 	Mood                  []Tag  `json:"Mood"`
 	Style                 []Tag  `json:"Style"`
+	Collection            []Tag  `json:"Collection"`
+	Producer              []Tag  `json:"Producer"`
+	// Format and Subformat are an album's release group types: Album, EP or
+	// Single, then Compilation, Live, Soundtrack and the like.
+	Format    []Tag  `json:"Format"`
+	Subformat []Tag  `json:"Subformat"`
+	Network   string `json:"network"`
 	// GUID and Ratings are not read, but decoding needs them: Plex sends
 	// "guid" beside "Guid" and "Rating" beside "rating", and without an
 	// exact match Go's case-insensitive key matching would decode one into

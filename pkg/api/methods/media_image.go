@@ -930,6 +930,7 @@ var imageTypeTags = map[string]string{
 	"clearart":   tags.PropertyTypeTag(tags.TagPropertyImageClearart),
 	"square":     tags.PropertyTypeTag(tags.TagPropertyImageSquare),
 	"icon":       tags.PropertyTypeTag(tags.TagPropertyImageIcon),
+	"landscape":  tags.PropertyTypeTag(tags.TagPropertyImageLandscape),
 }
 
 // rawMediaImage carries raw image bytes and metadata before base64-encoding.

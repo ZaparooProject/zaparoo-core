@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -170,6 +171,9 @@ type MovieDetails struct {
 	UniqueIDs     map[string]string `json:"uniqueid"`
 	Ratings       map[string]Rating `json:"ratings"`
 	Title         string            `json:"title"`
+	OriginalTitle string            `json:"originaltitle"`
+	Set           string            `json:"set"`
+	Trailer       string            `json:"trailer"`
 	Plot          string            `json:"plot"`
 	Tagline       string            `json:"tagline"`
 	Premiered     string            `json:"premiered"`
@@ -193,16 +197,21 @@ type TVShowDetails struct {
 	UniqueIDs map[string]string `json:"uniqueid"`
 	Ratings   map[string]Rating `json:"ratings"`
 	Title     string            `json:"title"`
-	Plot      string            `json:"plot"`
-	Premiered string            `json:"premiered"`
-	MPAA      string            `json:"mpaa"`
-	Genre     StringList        `json:"genre"`
-	Studio    StringList        `json:"studio"`
-	Cast      []CastMember      `json:"cast"`
-	Rating    float64           `json:"rating"`
-	Runtime   int               `json:"runtime"`
-	Year      int               `json:"year"`
-	ID        int               `json:"tvshowid"`
+	// OriginalTitle is sent by every version; Status and Trailer only by
+	// JSON-RPC 14 (Kodi 22) and later.
+	OriginalTitle string       `json:"originaltitle"`
+	Status        string       `json:"status"`
+	Trailer       string       `json:"trailer"`
+	Plot          string       `json:"plot"`
+	Premiered     string       `json:"premiered"`
+	MPAA          string       `json:"mpaa"`
+	Genre         StringList   `json:"genre"`
+	Studio        StringList   `json:"studio"`
+	Cast          []CastMember `json:"cast"`
+	Rating        float64      `json:"rating"`
+	Runtime       int          `json:"runtime"`
+	Year          int          `json:"year"`
+	ID            int          `json:"tvshowid"`
 }
 
 // EpisodeDetails is a library episode with the fields a scrape reads.
@@ -231,7 +240,7 @@ type SongDetails struct {
 	Art                map[string]string `json:"art"`
 	Title              string            `json:"title"`
 	Album              string            `json:"album"`
-	Comment            string            `json:"comment"`
+	DisplayComposer    string            `json:"displaycomposer"`
 	MusicBrainzTrackID string            `json:"musicbrainztrackid"`
 	Artist             StringList        `json:"artist"`
 	AlbumArtist        StringList        `json:"albumartist"`
@@ -253,14 +262,18 @@ type AlbumDetails struct {
 	AlbumLabel         string            `json:"albumlabel"`
 	MusicBrainzAlbumID string            `json:"musicbrainzalbumid"`
 	ReleaseType        string            `json:"releasetype"`
-	Artist             StringList        `json:"artist"`
-	Genre              StringList        `json:"genre"`
-	Theme              StringList        `json:"theme"`
-	Mood               StringList        `json:"mood"`
-	Style              StringList        `json:"style"`
-	Rating             float64           `json:"rating"`
-	Year               int               `json:"year"`
-	ID                 int               `json:"albumid"`
+	// Type is the album's MusicBrainz release group types as its files tag
+	// them, such as "album; compilation".
+	Type        string     `json:"type"`
+	Artist      StringList `json:"artist"`
+	Genre       StringList `json:"genre"`
+	Theme       StringList `json:"theme"`
+	Mood        StringList `json:"mood"`
+	Style       StringList `json:"style"`
+	Rating      float64    `json:"rating"`
+	Year        int        `json:"year"`
+	ID          int        `json:"albumid"`
+	Compilation bool       `json:"compilation"`
 }
 
 // ArtistDetails is a library artist with the fields a scrape reads.
@@ -282,22 +295,26 @@ var (
 	movieFields = []string{
 		"title", "plot", "tagline", "runtime", "year", "premiered", "genre", "director", "writer",
 		"cast", "studio", "country", "mpaa", "rating", "ratings", "uniqueid", "art", "streamdetails",
+		"originaltitle", "set", "trailer",
 	}
 	tvShowFields = []string{
 		"title", "plot", "genre", "studio", "mpaa", "rating", "ratings", "year", "premiered", "cast",
-		"art", "uniqueid", "runtime",
+		"art", "uniqueid", "runtime", "originaltitle",
 	}
-	episodeFields = []string{
+	// tvShowFieldsV14 are the show fields JSON-RPC 14 (Kodi 22) added. An
+	// older server refuses a request that names them.
+	tvShowFieldsV14 = []string{"status", "trailer"}
+	episodeFields   = []string{
 		"title", "plot", "rating", "ratings", "writer", "director", "firstaired", "runtime", "season",
 		"episode", "showtitle", "cast", "streamdetails", "tvshowid", "uniqueid", "art",
 	}
 	songFields = []string{
 		"title", "artist", "albumartist", "genre", "year", "album", "duration", "mood",
-		"musicbrainztrackid", "art", "comment", "albumid", "track", "disc",
+		"musicbrainztrackid", "art", "displaycomposer", "albumid", "track", "disc",
 	}
 	albumFields = []string{
 		"title", "description", "artist", "genre", "theme", "mood", "style", "albumlabel", "rating",
-		"year", "musicbrainzalbumid", "art", "releasetype",
+		"year", "musicbrainzalbumid", "art", "releasetype", "type", "compilation",
 	}
 	artistFields = []string{
 		"description", "genre", "style", "mood", "musicbrainzartistid", "art", "born", "formed",
@@ -359,9 +376,37 @@ func (c *Client) LibraryMovies(ctx context.Context) ([]MovieDetails, error) {
 	return libraryPage[MovieDetails](ctx, c, APIMethodVideoLibraryGetMovies, movieFields, "movies")
 }
 
-// LibraryTVShows lists every library show with its details.
+// LibraryTVShows lists every library show with its details. The fields
+// JSON-RPC 14 added are asked for only when the server speaks it.
 func (c *Client) LibraryTVShows(ctx context.Context) ([]TVShowDetails, error) {
-	return libraryPage[TVShowDetails](ctx, c, APIMethodVideoLibraryGetTVShows, tvShowFields, "tvshows")
+	fields := tvShowFields
+	if major, err := c.apiMajorVersion(ctx); err == nil && major >= 14 {
+		fields = append(slices.Clone(tvShowFields), tvShowFieldsV14...)
+	}
+	return libraryPage[TVShowDetails](ctx, c, APIMethodVideoLibraryGetTVShows, fields, "tvshows")
+}
+
+// versionReply is JSONRPC.Version's reply.
+type versionReply struct {
+	Version apiVersion `json:"version"`
+}
+
+// apiVersion is a JSON-RPC version.
+type apiVersion struct {
+	Major int `json:"major"`
+}
+
+// apiMajorVersion asks the server for its JSON-RPC major version.
+func (c *Client) apiMajorVersion(ctx context.Context) (int, error) {
+	raw, err := c.APIRequest(ctx, APIMethodJSONRPCVersion, nil)
+	if err != nil {
+		return 0, err
+	}
+	var reply versionReply
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return 0, fmt.Errorf("kodi: read %s reply: %w", APIMethodJSONRPCVersion, err)
+	}
+	return reply.Version.Major, nil
 }
 
 // LibraryEpisodes lists every library episode, of every show, with its

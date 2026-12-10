@@ -94,7 +94,7 @@ func NormalizeTagValue(tagType, raw string) string {
 	case TagTypeDeveloper, TagTypePublisher, TagTypeCredit:
 		return string(NormalizeCompanyName(raw))
 	case TagTypeDirector, TagTypeWriter, TagTypeCast, TagTypeArtist, TagTypeAlbumArtist,
-		TagTypeAlbum, TagTypeMusicStyle, TagTypeDesigner:
+		TagTypeAlbum, TagTypeMusicStyle, TagTypeDesigner, TagTypeCollection, TagTypeComposer, TagTypeProducer:
 		return string(NormalizePersonName(raw))
 	default:
 		return NormalizeTag(raw)

@@ -35,22 +35,25 @@ import (
 // first. Every Kodi rating is out of 10.
 var criticSources = []string{"metacritic", "tomatometerallcritics", "tomatometertopcritics"}
 
-// Art keys per item kind, in download order.
-//
-// TODO: landscape, keyart and characterart (films and shows) and season
-// posters are not stored.
+// Art keys per item kind, in download order. Key art is a poster without
+// text, so it stands in for a missing poster. An episode takes its season's
+// poster before its show's. Character art is obsolete in Kodi and not read.
 var (
 	videoArt = []libraryserver.Slot{
 		{Key: "poster", Kind: config.ScraperMediaPoster, Property: tags.TagPropertyImagePoster},
+		{Key: "keyart", Kind: config.ScraperMediaPoster, Property: tags.TagPropertyImagePoster},
 		{Key: "fanart", Kind: config.ScraperMediaFanart, Property: tags.TagPropertyImageFanart},
 		{Key: "clearlogo", Kind: config.ScraperMediaWheel, Property: tags.TagPropertyImageWheel},
 		{Key: "banner", Kind: config.ScraperMediaBanner, Property: tags.TagPropertyImageBanner},
 		{Key: "clearart", Kind: config.ScraperMediaClearart, Property: tags.TagPropertyImageClearart},
 		{Key: "discart", Kind: config.ScraperMediaPhysical, Property: tags.TagPropertyImagePhysical},
+		{Key: "landscape", Kind: config.ScraperMediaLandscape, Property: tags.TagPropertyImageLandscape},
 	}
-	// episodeArt is an episode's own still and the show art it shares.
+	// episodeArt is an episode's own still and the season and show art it
+	// shares.
 	episodeArt = []libraryserver.Slot{
 		{Key: "thumb", Kind: config.ScraperMediaThumbnail, Property: tags.TagPropertyImageThumbnail},
+		{Key: "season.poster", Kind: config.ScraperMediaPoster, Property: tags.TagPropertyImagePoster},
 		{Key: "tvshow.poster", Kind: config.ScraperMediaPoster, Property: tags.TagPropertyImagePoster},
 		{Key: "tvshow.fanart", Kind: config.ScraperMediaFanart, Property: tags.TagPropertyImageFanart},
 		{Key: "tvshow.clearlogo", Kind: config.ScraperMediaWheel, Property: tags.TagPropertyImageWheel},
@@ -84,9 +87,7 @@ func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 }
 
 // ratings writes the audience rating, Kodi's default rating, and a critics'
-// score when a critic source rated the item.
-//
-// TODO: vote counts are not stored.
+// score when a critic source rated the item. Vote counts are not stored.
 func ratings(b *libraryserver.Builder, rating float64, all map[string]kodi.Rating) {
 	if rating <= 0 {
 		for _, r := range all {
@@ -139,13 +140,14 @@ func streams(b *libraryserver.Builder, s *kodi.StreamDetails) {
 	b.Streams(&out)
 }
 
-// movieWrite maps a library movie.
-//
-// TODO: sets (collections), tags, the trailer and the original title are
-// not stored.
+// movieWrite maps a library movie. Kodi's tags are left out: they are
+// a user's own labels or keyword lists.
 func movieWrite(m *kodi.MovieDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(m.Plot)
+	b.OriginalTitle(m.OriginalTitle, m.Title)
+	b.Collection(m.Set)
+	b.Trailer(m.Trailer)
 	b.TitleProp(tags.TagPropertyTagline, m.Tagline)
 	b.Runtime(m.Runtime)
 	if m.Year > 0 {
@@ -177,12 +179,14 @@ func showFacts(b *libraryserver.Builder, s *kodi.TVShowDetails) {
 	b.Certification(s.MPAA)
 }
 
-// tvShowWrite maps a library show.
-//
-// TODO: the show's status, episode guide and tags are not stored.
+// tvShowWrite maps a library show. Its episode guide (the IDs uniqueid
+// already gives) and tags are left out.
 func tvShowWrite(s *kodi.TVShowDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(s.Plot)
+	b.OriginalTitle(s.OriginalTitle, s.Title)
+	b.ShowStatus(s.Status)
+	b.Trailer(s.Trailer)
 	b.Runtime(s.Runtime)
 	if s.Year > 0 {
 		b.Year(s.Year)
@@ -235,10 +239,10 @@ func episodeWrite(
 // songWrite maps a library song.
 //
 // The song's length is not stored; whole minutes are too coarse for a song.
-//
-// TODO: the song's comment is not stored.
+// Its comment tag holds rip notes rather than a description and is not read.
 func songWrite(s *kodi.SongDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
+	b.Names(tags.TagTypeComposer, splitDisplay(s.DisplayComposer))
 	b.Sequence(tags.TagTypeTrack, s.Track)
 	b.Sequence(tags.TagTypeDisc, s.Disc)
 	b.Year(s.Year)
@@ -251,12 +255,19 @@ func songWrite(s *kodi.SongDetails, unmapped *scraper.UnmappedValues) (*database
 	return b.Write(), libraryserver.ArtRefs(s.Art, songArt)
 }
 
-// albumWrite maps a library album.
-//
-// TODO: the release type (album or single) is not stored.
+// albumWrite maps a library album. Its type comes from the release group
+// types its files are tagged with, else Kodi's album or single.
 func albumWrite(a *kodi.AlbumDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Description)
+	if strings.TrimSpace(a.Type) != "" {
+		b.AlbumTypes(a.Type)
+	} else {
+		b.AlbumTypes(a.ReleaseType)
+	}
+	if a.Compilation {
+		b.AlbumTypes(string(tags.TagAlbumTypeCompilation))
+	}
 	b.Year(a.Year)
 	b.MusicGenres(a.Genre)
 	for _, style := range a.Style {
@@ -272,9 +283,8 @@ func albumWrite(a *kodi.AlbumDetails, unmapped *scraper.UnmappedValues) (*databa
 	return b.Write(), libraryserver.ArtRefs(a.Art, albumArt)
 }
 
-// artistWrite maps a library artist.
-//
-// TODO: birth, formation, death and disbandment dates are not stored.
+// artistWrite maps a library artist. Birth, formation, death and
+// disbandment dates are not stored; they are not release years.
 func artistWrite(a *kodi.ArtistDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(a.Description)
@@ -288,4 +298,16 @@ func artistWrite(a *kodi.ArtistDetails, unmapped *scraper.UnmappedValues) (*data
 		b.MusicBrainz(a.MusicBrainzArtistID[0])
 	}
 	return b.Write(), libraryserver.ArtRefs(a.Art, artistArt)
+}
+
+// splitDisplay splits a Kodi display string that joins several names with
+// " / ", as in "Lennon / McCartney". A name with a bare slash, such as
+// "AC/DC", stays whole.
+func splitDisplay(s string) []string {
+	parts := strings.Split(s, " / ")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		out = append(out, strings.Split(part, ";")...)
+	}
+	return out
 }
