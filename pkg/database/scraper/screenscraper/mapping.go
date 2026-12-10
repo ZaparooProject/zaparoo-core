@@ -255,8 +255,8 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		if len(values) == 0 && len(unmapped) == 0 {
 			// ssgenre drops names that are themes (Horror, Sandbox,
 			// Stealth, Adults) or say nothing about play.
-			// TODO: Family, Casual Game, Demo and Various have no home here
-			// yet.
+			// Family, Casual Game and Various name an audience or nothing,
+			// and ssgenre drops them on purpose.
 			if extra, ok := genreExtras[strings.ToLower(strings.TrimSpace(name))]; ok {
 				title.add(extra.Type, extra.Value, "")
 			} else if !addTheme(name) {

@@ -227,8 +227,24 @@ func TestMameControllers(t *testing.T) {
 	}, true)
 	assert.ElementsMatch(t, []string{
 		string(tags.TagInputJoystickDouble), string(tags.TagInputJoystick8), string(tags.TagInputTrackball),
-		string(tags.TagInputJoystick3),
+		string(tags.TagInputMouse), string(tags.TagInputJoystick3),
 	}, tagsOf(w.TitleTags, tags.TagTypeInput))
+
+	w = build(t, &gameRec{}, &mameRec{
+		FileName: "x", controllers: []string{
+			"Triple 16-Way Joysticks", "Half 8-Way Joystick", "Generic Flight Stick", "Generic Keypad",
+		},
+	}, true)
+	assert.ElementsMatch(t, []string{
+		string(tags.TagInputJoystickTriple), string(tags.TagInputJoystick16), string(tags.TagInputJoystick5),
+		string(tags.TagInputStick), string(tags.TagInputKeypad),
+	}, tagsOf(w.TitleTags, tags.TagTypeInput))
+}
+
+func TestRegionOfContinents(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, tags.TagRegionAU, regionOf("Oceania"))
+	assert.Equal(t, tags.TagRegionBR, regionOf("South America"))
 }
 
 func TestMameUnknownSeriesWritesNothing(t *testing.T) {

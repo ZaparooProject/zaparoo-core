@@ -236,9 +236,17 @@ func TestControlTags(t *testing.T) {
 
 	got, unknown = controlTags("joystick (16-way), joystick (vertical2), stick, pedal, positional, mahjong")
 	assert.Equal(t, []tags.TagValue{
-		tags.TagInputJoystick, tags.TagInputJoystick2V, tags.TagInputStick, tags.TagInputPedals1,
+		tags.TagInputJoystick16, tags.TagInputJoystick2V, tags.TagInputStick, tags.TagInputPedals1,
 		tags.TagInputPositional, tags.TagInputKeyboardMahjong,
 	}, got)
+	assert.Empty(t, unknown)
+
+	got, unknown = controlTags(
+		"joystick (5 (half8)), joystick (1-way), joystick (strange2), mouse, keypad, hanafuda, gambling")
+	assert.Equal(t, []tags.TagValue{
+		tags.TagInputJoystick5, tags.TagInputJoystick, tags.TagInputMouse, tags.TagInputKeypad,
+		tags.TagInputKeyboardHanafuda, tags.TagInputKeyboardGambling,
+	}, got, "1-way writes no joystick; strange2 writes a plain one")
 	assert.Empty(t, unknown)
 }
 

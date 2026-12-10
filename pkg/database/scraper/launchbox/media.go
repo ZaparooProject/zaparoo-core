@@ -107,9 +107,9 @@ var kinds = []kind{
 	{name: config.ScraperMediaPoster, property: tags.TagPropertyImagePoster, types: []string{"Poster"}},
 }
 
-// regionValues maps LaunchBox's region names onto region values.
-//
-// TODO: Oceania and South America have no region value.
+// regionValues maps LaunchBox's region names onto region values. Oceania's
+// art is Australia's and South America's is mostly Brazil's, so those pick
+// that country's images.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var regionValues = map[string]tags.TagValue{
@@ -123,6 +123,8 @@ var regionValues = map[string]tags.TagValue{
 	"spain":           tags.TagRegionES,
 	"france":          tags.TagRegionFR,
 	"australia":       tags.TagRegionAU,
+	"oceania":         tags.TagRegionAU,
+	"south america":   tags.TagRegionBR,
 	"italy":           tags.TagRegionIT,
 	"china":           tags.TagRegionCN,
 	"korea":           tags.TagRegionKR,

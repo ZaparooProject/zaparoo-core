@@ -65,8 +65,8 @@ const (
 	igdbPerspectiveIso  = 3
 )
 
-// genreTags maps IGDB genre IDs onto genre values, parent first.
-// TODO: MOBA (36) has no genre value.
+// genreTags maps IGDB genre IDs onto genre values, parent first. MOBA came out
+// of real-time strategy, and the vocabulary files strategy under sim.
 var genreTags = map[int64][]tags.TagValue{
 	2:  {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
 	4:  {tags.TagGameGenreFighting},
@@ -87,11 +87,12 @@ var genreTags = map[int64][]tags.TagValue{
 	33: {tags.TagGameGenreArcade},
 	34: {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
 	35: {tags.TagGameGenreBoard},
+	36: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
 }
 
 // genreNames are IGDB's genre names, for the unmapped report.
 var genreNames = map[int64]string{
-	24: "Tactical", 36: "MOBA",
+	24: "Tactical",
 }
 
 // themeNames are IGDB's theme names, looked up in the theme vocabulary.

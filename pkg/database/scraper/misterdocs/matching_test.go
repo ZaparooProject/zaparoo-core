@@ -500,7 +500,7 @@ func TestBuildPendingWrites_GenreTable(t *testing.T) {
 		{genre: "Action/Platform / Run & Jump/Platform", want: []string{"action", "action:platformer"}},
 		{genre: "Casino/Casino / Slot machine", want: []string{"parlor", "parlor:jackpot"}},
 		{genre: "Educational", want: []string{"notagame", "notagame:educational"}},
-		{genre: "Demo"},
+		{genre: "Demo", want: []string{"notagame", "notagame:demoscene"}},
 		{genre: "Various/Compilation"},
 	}
 	for _, tt := range tests {
