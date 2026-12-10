@@ -644,3 +644,9 @@ func TestScrapeMatchDropsOnlyCheckedKinds(t *testing.T) {
 	assert.Equal(t, []string{tags.PropertyTypeTag(tags.TagPropertyImageBoxart)}, w.DropOwnArtTypes,
 		"art of kinds no longer asked for is kept")
 }
+
+func TestWASM4Console(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, console{72, hashWhole}, consoles[systemdefs.SystemWASM4],
+		"rcheevos hashes a WASM-4 cart as the whole file")
+}

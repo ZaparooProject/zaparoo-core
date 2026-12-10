@@ -150,6 +150,11 @@ var systemIDs = map[string]int{
 	systemdefs.SystemColecoAdam:     89,
 	systemdefs.SystemCommodorePlus4: 99,
 	systemdefs.SystemDOS:            135,
+	systemdefs.SystemPC:             138,
+	systemdefs.SystemPCXT:           135,
+	systemdefs.SystemMZ2200:         314,
+	systemdefs.SystemMZ2500:         314,
+	systemdefs.SystemAamberPegasus:  83,
 	systemdefs.SystemDoom:           135,
 	systemdefs.SystemDragon32:       91,
 	systemdefs.SystemEG2000:         92,
@@ -216,6 +221,8 @@ var systemIDs = map[string]int{
 	systemdefs.SystemNeoGeoAES:         142,
 	systemdefs.SystemNeoGeoMVS:         68,
 	systemdefs.SystemSegaSTV:           69,
+	systemdefs.SystemTaitoTypeX:        112,
+	systemdefs.SystemSinge:             170,
 
 	// Other
 	systemdefs.SystemAndroid:    63,
@@ -228,37 +235,35 @@ var systemIDs = map[string]int{
 	systemdefs.SystemSolarus:    223,
 	systemdefs.SystemTamagotchi: 293,
 	systemdefs.SystemTIC80:      222,
+	systemdefs.SystemWASM4:      262,
+	systemdefs.SystemPinball:    198,
 	systemdefs.SystemZMachine:   215,
 }
 
-// TODO: unsure:
-//   - PC: 135 (PC Dos, which lists "PC") or 138 (PC Windows).
-//   - PCXT: 135 (PC Dos) is likely but the core is a generic XT machine.
-//   - TSConf: 76 (ZX Spectrum); TS-Config is a Spectrum clone with its own
-//     software.
-//   - MZ2200: 314 (Sharp MZ) covers the MZ family, not clearly the MZ-2200.
-//   - Pinball: 197 (Flipper), 198 (Visual Pinball) or 199 (Future Pinball).
-//   - Singe: 170 (American Laser Games) holds most Singe titles, but it is a
-//     publisher bucket; 49 (Daphne) is the other candidate.
+// TSConf is left out: its launcher takes a whole SD-card image, which no
+// per-game lookup can match. Singe uses 170 (American Laser Games), which
+// holds most Singe games, and Pinball uses 198 (Visual Pinball), which holds
+// .vpx and .vpt tables.
 
 // TODO: no ScreenScraper system: 1292APVS, AdvancedPICOBeena, AirConsole,
-// Altair8800, AmstradNC, AmstradPCW, Apogee, AppleI, AppleIII, AppleLisa,
+// Altair8800, AmstradNC, AmstradPCW, APF, Apogee, AppleI, AppleIII, AppleLisa,
 // ApplePippin, Aquarius, BBCBridgeCompanion, BennuGD, BlackBerryOS,
 // BluRayPlayer, C128, CasioPV2000, CBMII, Chip8, CommanderX16, DataRover840,
 // Daydream, DigiBlast, DVDPlayer, EDSAC, ElektorTVGamesComputer, Enterprise,
-// Evercade, FireTV, Galaksija, GameKing, GameTank, GearVR, GoogleStadia,
-// HandheldElectronicLCD, Homelab, HyperScan, IntellivisionAmico, Interact,
-// iOS, IQ151, JR100, LaserActive, Leapster, LeapsterExplorer, LeapTV,
-// LegacyComputer, LegacyMobileDevice, MagnavoxOdyssey, MetaQuest2, MetaQuest3,
-// MicroBee, Microvision, MultiComp, ND120, NESMusic, NeXT, Nuon, OculusGo,
-// OculusQuest, OculusRift, OculusVR, Orao, Ouya, PanasonicJungle, PanasonicM2,
-// PC50XFamily, PC6000, PCjr, PDP1, PDP10, PLATO, Playdate, Playdia,
-// PlayStationVR, PlayStationVR2, PlugNPlay, PMD85, PocketStation, Polymega,
-// QL, RX78, RZone, SBC7, SegaCD32X, SeriesXS, SGIIndy, SNESMusic, Socrates,
-// SparcStation, Specialist, SteamVR, StudioII, SuperVision8000, Tandy1000,
-// TapwaveZodiac, TatungEinstein, Terebikko, TI89, TK2000, TRS80, TVC, UK101,
-// Vector06C, VideoBrain, visionOS, VMU, WebBrowser, WindowsMixedReality,
-// WindowsMobile, WindowsPhone, Zeebo, ZXNext.
+// Evercade, ExidySorcerer, FireTV, Galaksija, GameKing, GameTank, GameWave,
+// GearVR, GoogleStadia, HandheldElectronicLCD, Hector, Homelab, HyperScan,
+// IntellivisionAmico, Interact, iOS, IQ151, JR100, LaserActive, Leapster,
+// LeapsterExplorer, LeapTV, LegacyComputer, LegacyMobileDevice,
+// MagnavoxOdyssey, MemotechMTX, MetaQuest2, MetaQuest3, MicroBee, Microvision,
+// MUGEN, MultiComp, ND120, NESMusic, NeXT, Nuon, OculusGo, OculusQuest,
+// OculusRift, OculusVR, Orao, Ouya, PanasonicJungle, PanasonicM2, PC50XFamily,
+// PC6000, PCjr, PDP1, PDP10, PLATO, Playdate, Playdia, PlayStationVR,
+// PlayStationVR2, PlugNPlay, PMD85, PocketStation, Polymega, QL, RX78, RZone,
+// SBC7, SegaCD32X, SeriesXS, SGIIndy, SNESMusic, Socrates, SparcStation,
+// Specialist, SteamVR, StudioII, SuperVision8000, Tandy1000, TapwaveZodiac,
+// TatungEinstein, Terebikko, TI89, TK2000, TRS80, TVC, UK101, Vector06C,
+// VideoBrain, visionOS, VMU, WebBrowser, WindowsMixedReality, WindowsMobile,
+// WindowsPhone, Zeebo, ZXNext.
 // Arcade boards with no entry of their own (only 75, MAME, would fit):
 // Chihiro, HyperNeoGeo64, Lindbergh, Model1, Namco2X6, Triforce.
 // Not games: Application, Audio, Audiobook, DevErr, Groovy, Image, Movie,

@@ -225,6 +225,8 @@ const (
 	SystemDataRover840        = "DataRover840"
 	SystemAtariLynx2P         = "AtariLynx2P"
 	SystemTI89                = "TI89"
+	SystemAPF                 = "APF"
+	SystemGameWave            = "GameWave"
 )
 
 // Computers
@@ -341,6 +343,11 @@ const (
 	SystemSparcStation           = "SparcStation"
 	SystemND120                  = "ND120"
 	SystemSBC7                   = "SBC7"
+	SystemAamberPegasus          = "AamberPegasus"
+	SystemExidySorcerer          = "ExidySorcerer"
+	SystemHector                 = "Hector"
+	SystemMemotechMTX            = "MemotechMTX"
+	SystemMZ2500                 = "MZ2500"
 )
 
 // Other
@@ -424,6 +431,9 @@ const (
 	SystemSolarus             = "Solarus"
 	SystemBennuGD             = "BennuGD"
 	SystemScript              = "Script"
+	SystemTaitoTypeX          = "TaitoTypeX"
+	SystemMUGEN               = "MUGEN"
+	SystemWASM4               = "WASM4"
 )
 
 // GetMediaType returns the media type for this system, defaulting to MediaTypeGame if not set.
@@ -1198,6 +1208,14 @@ var Systems = map[string]System{
 	SystemZeebo: {
 		ID: SystemZeebo,
 	},
+	SystemAPF: {
+		ID:      SystemAPF,
+		Aliases: []string{"APF MP1000", "APF MP-1000", "APF M-1000", "APF Imagination Machine", "APFM1000"},
+	},
+	SystemGameWave: {
+		ID:      SystemGameWave,
+		Aliases: []string{"Game Wave Family Entertainment System"},
+	},
 	// Computers
 	SystemAcornAtom: {
 		ID: SystemAcornAtom,
@@ -1516,6 +1534,25 @@ var Systems = map[string]System{
 	SystemPLATO: {
 		ID:      SystemPLATO,
 		Aliases: []string{"Project PLATO"},
+	},
+	SystemAamberPegasus: {
+		ID: SystemAamberPegasus,
+	},
+	SystemExidySorcerer: {
+		ID:      SystemExidySorcerer,
+		Aliases: []string{"Sorcerer"},
+	},
+	SystemHector: {
+		ID:      SystemHector,
+		Aliases: []string{"Micronique Hector", "Hector HRX", "Hector 2HR", "Hector 2HR+", "Victor Lambda"},
+	},
+	SystemMemotechMTX: {
+		ID:      SystemMemotechMTX,
+		Aliases: []string{"Memotech MTX512", "MTX512", "MTX500", "Memotech RS128"},
+	},
+	SystemMZ2500: {
+		ID:      SystemMZ2500,
+		Aliases: []string{"Sharp MZ-2500", "MZ-2500", "Super MZ", "MZ-2520"},
 	},
 	// Other
 	SystemAndroid: {
@@ -2046,5 +2083,17 @@ var Systems = map[string]System{
 	},
 	SystemDevErr: {
 		ID: SystemDevErr,
+	},
+	SystemTaitoTypeX: {
+		ID:      SystemTaitoTypeX,
+		Aliases: []string{"Type X", "Taito Type X2", "Taito Type X3", "Taito Type X Zero"},
+	},
+	SystemMUGEN: {
+		ID:      SystemMUGEN,
+		Aliases: []string{"M.U.G.E.N"},
+	},
+	SystemWASM4: {
+		ID:      SystemWASM4,
+		Aliases: []string{"WASM-4"},
 	},
 }
