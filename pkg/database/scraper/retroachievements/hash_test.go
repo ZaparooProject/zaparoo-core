@@ -161,14 +161,16 @@ func TestHashZippedCartridge(t *testing.T) {
 	require.ErrorIs(t, err, errNoHash)
 }
 
-func TestHashFMTownsOnlyFloppies(t *testing.T) {
+func TestHashFMTownsFloppies(t *testing.T) {
 	t.Parallel()
 	data := filled(4096)
-	got, err := hashBytes(t, "/roms/game.hdm", data, hashFMTowns)
-	require.NoError(t, err)
-	assert.Equal(t, sumOf(data), got)
-	_, err = hashBytes(t, "/roms/game.cue", data, hashFMTowns)
-	require.ErrorIs(t, err, errNoHash)
+	for _, name := range []string{"/roms/game.hdm", "/roms/game.d88", "/roms/game.bin"} {
+		got, err := hashBytes(t, name, data, hashFMTowns)
+		require.NoError(t, err)
+		assert.Equal(t, sumOf(data), got, name)
+	}
+	_, err := hashBytes(t, "/roms/game.cue", data, hashFMTowns)
+	require.ErrorIs(t, err, errNoHash, "a CD image that is not one has no hash")
 }
 
 func TestHashNeo(t *testing.T) {

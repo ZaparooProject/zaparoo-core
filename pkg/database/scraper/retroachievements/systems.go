@@ -50,6 +50,13 @@ const (
 	hashPSP
 	hashNeoGeoCD
 	hashGameCube
+	hashPCECD
+	hashPCFX
+	hash3DO
+	hashDreamcast
+	hashJaguarCD
+	hashPS3
+	hashWii
 )
 
 // console is one RetroAchievements console and how its files are hashed.
@@ -64,9 +71,9 @@ type console struct {
 // FinalBurn Neo arcade board's games under one Arcade console, so the boards
 // FinalBurn Neo emulates share it.
 //
-// TODO: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii, 3DS, PS3, MS-DOS
-// and Zeebo files are matched by title only; their hashes read disc
-// structures or archive directories not implemented here.
+// TODO: 3DS, MS-DOS and Zeebo files are matched by title only. A 3DS hash
+// needs the console's keys to decrypt the game, and MS-DOS and Zeebo hashes
+// read a zip's directory, which is not implemented here.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var consoles = map[string]console{
@@ -98,7 +105,7 @@ var consoles = map[string]console{
 	systemdefs.SystemGameCube:               {16, hashGameCube},
 	systemdefs.SystemJaguar:                 {17, hashWhole},
 	systemdefs.SystemNDS:                    {18, hashNDS},
-	systemdefs.SystemWii:                    {19, hashNone},
+	systemdefs.SystemWii:                    {19, hashWii},
 	systemdefs.SystemPS2:                    {21, hashPS2},
 	systemdefs.SystemOdyssey2:               {23, hashWhole},
 	systemdefs.SystemPokemonMini:            {24, hashWhole},
@@ -130,14 +137,14 @@ var consoles = map[string]console{
 	systemdefs.SystemAmstrad:                {37, hashWhole},
 	systemdefs.SystemAppleII:                {38, hashWhole},
 	systemdefs.SystemSaturn:                 {39, hashSegaCD},
-	systemdefs.SystemDreamcast:              {40, hashNone},
+	systemdefs.SystemDreamcast:              {40, hashDreamcast},
 	systemdefs.SystemPSP:                    {41, hashPSP},
-	systemdefs.System3DO:                    {43, hashNone},
+	systemdefs.System3DO:                    {43, hash3DO},
 	systemdefs.SystemColecoVision:           {44, hashWhole},
 	systemdefs.SystemIntellivision:          {45, hashWhole},
 	systemdefs.SystemVectrex:                {46, hashWhole},
 	systemdefs.SystemPC88:                   {47, hashWhole},
-	systemdefs.SystemPCFX:                   {49, hashNone},
+	systemdefs.SystemPCFX:                   {49, hashPCFX},
 	systemdefs.SystemAtari5200:              {50, hashWhole},
 	systemdefs.SystemAtari7800:              {51, hash7800},
 	systemdefs.SystemWonderSwan:             {53, hashWhole},
@@ -157,11 +164,11 @@ var consoles = map[string]console{
 	systemdefs.SystemArcadia:                {73, hashWhole},
 	systemdefs.SystemVC4000:                 {74, hashWhole},
 	systemdefs.SystemElektorTVGamesComputer: {75, hashWhole},
-	systemdefs.SystemTurboGrafx16CD:         {76, hashNone},
-	systemdefs.SystemJaguarCD:               {77, hashNone},
+	systemdefs.SystemTurboGrafx16CD:         {76, hashPCECD},
+	systemdefs.SystemJaguarCD:               {77, hashJaguarCD},
 	systemdefs.SystemUzebox:                 {80, hashWhole},
 	systemdefs.SystemFDS:                    {81, hashNES},
-	systemdefs.SystemPS3:                    {82, hashNone},
+	systemdefs.SystemPS3:                    {82, hashPS3},
 }
 
 // consoleFor returns the console a Core system's games are listed under.

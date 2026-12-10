@@ -1058,12 +1058,27 @@ Each system's game list, with every game's hashes (`API_GetGameList` with `h=1`)
 
 ### Matching
 
-1. The file's RetroAchievements hash, computed the way the rcheevos library RetroAchievements emulators use computes it: header skipping, N64 byte order, NDS code sections, the boot executable of a PlayStation, PlayStation 2, PSP, Sega CD, Saturn or Neo Geo CD disc, and so on. Arcade sets are hashed by file name. Files are hashed during the scrape, never during indexing, reading at most 64 MB. The hash is stored as `property:hash-retroachievements`, with `hash-retroachievements-stat` recording the size and modification time it was computed for, and reused while they match. Resource-constrained platforms (MiSTer) skip hashing except for arcade sets.
+1. The file's RetroAchievements hash, computed the way the rcheevos library RetroAchievements emulators use computes it: header skipping, N64 byte order, NDS code sections, the boot executable of a PlayStation, PlayStation 2, PSP, Sega CD, Saturn or Neo Geo CD disc, and so on. Arcade sets are hashed by file name. Files are hashed during the scrape, never during indexing, reading at most 64 MB of any one file. The hash is stored as `property:hash-retroachievements`, with `hash-retroachievements-stat` recording the size and modification time it was computed for, and reused while they match. A file whose hash reads other files (a playlist's disc, a cue sheet's or GDI file's tracks, a PS3 executable's `PARAM.SFO`) records theirs too. Resource-constrained platforms (MiSTer) skip hashing except for arcade sets.
+
+Disc images are read through the track rcheevos reads for the console, from a cue sheet (any track, across one file or several, with its sessions), a GDI file, a CHD or a bare `.iso`, `.bin` or `.img` image, which has only track 1:
+
+| Console | What is hashed | Formats |
+|---|---|---|
+| PC Engine CD | The first data track's boot header and program, or a GameExpress disc's `BOOT.BIN` | `.cue`, `.chd`, `.m3u` |
+| PC-FX | The boot header and program on the largest data track, else track 2, else as a PC Engine CD | `.cue`, `.chd`, `.m3u` |
+| 3DO | The Opera volume header and `LaunchMe` | track 1 of any image, `.m3u` |
+| Dreamcast | `IP.BIN` and the boot file it names, from track 3 or the first data track, the boot file perhaps on the last track | `.gdi`, `.cue`, `.m3u` |
+| FM Towns | CDs: the `.EXP` and `.EXE` files and `AUTOEXEC.BAT` in path order, else the first megabyte of an `IPL4` boot disc. Floppies (`.hdm`, `.d88`, a `.bin` under 2 MB): the whole file | track 1 of any image, `.m3u` |
+| Jaguar CD | The boot code named by the header on the first track of the second session; homebrew's game on track 2 | `.cue` with `REM SESSION` lines |
+| PlayStation 3 | `PS3_GAME/PARAM.SFO` and `PS3_GAME/USRDIR/EBOOT.BIN` on the disc, or an `EBOOT.BIN` and the `PARAM.SFO` of its folder, each read whole up to 256 MB | `.iso`, `.chd`, `.m3u`, executables |
+| Wii | The disc header, region and each non-update partition's title metadata and first 1024 encrypted clusters, or its boot executable on a decrypted image; a WiiWare `.wad`'s title metadata and contents | plain `.iso` and `.wad` images |
+
+A CHD's tracks are placed the way MAME lays them out, with each track padded to a multiple of four frames and a pregap counted as stored only when its `PGTYPE` starts with `V`. As in RetroArch, the first data track of a CHD is its largest data track. A CHD has no sessions, so a Jaguar CD CHD has no hash, and a GD-ROM CHD's track metadata is not read, so a Dreamcast GD-ROM CHD has none either. A PC Engine CD, PC-FX, 3DO, Dreamcast, FM Towns or PlayStation 3 `.m3u` playlist is hashed by the first disc it names, as rcheevos does, when that disc is beside or below it.
 2. When the hash matches nothing, or there is none, the exact title on the system, slugged the way the indexer slugs filenames. A title with no tilde label wins; a labelled title (`~Hack~ Title`) matches when it is the only one with that title. Two games with one title match neither. A subset (`Title [Subset - Bonus]`) is a separate achievement set and is never matched by title.
 
 A file matched by title has the game's achievement set only when Core has no hash for it. A hashed file the game does not list is a dump the set does not support: it gets the game's facts and images but no `achievements` tag, count or points.
 
-Some files have no hash here and match by title only: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii, 3DS, PlayStation 3, DOS, Zeebo, FM Towns CDs, `.arduboy` archives, NDS, GameCube and disc images inside zips, CHD images on a filesystem that is not the host's own, cue sheets whose first track is audio, and `.m3u` playlists.
+Some files have no hash here and match by title only: 3DS, DOS, Zeebo, `.arduboy` archives, NDS, GameCube and disc images inside zips, CHD images on a filesystem that is not the host's own, Jaguar CD and Dreamcast GD-ROM CHDs, compressed Wii images (`.wbfs`, `.rvz`, `.ciso`), PlayStation, PlayStation 2, PSP, Sega CD, Saturn and Neo Geo CD cue sheets whose first track is audio, and `.m3u` playlists of other consoles.
 
 A row with no match is marked done and keeps its hash; a forced run tries again, and a row that matched before loses the RetroAchievements art that match stored. A match drops earlier RetroAchievements art only of the kinds it checked, so art of a kind taken off the media list, or whose download failed, stays. A row whose game details could not be read keeps its hash and stays pending.
 

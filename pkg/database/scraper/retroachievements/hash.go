@@ -152,6 +152,9 @@ func (r *run) hashRow(ctx context.Context, p string, props []database.MediaPrope
 // hashFile hashes one file by its console's rule.
 func hashFile(fs afero.Fs, p string, size int64, method hashMethod) (string, error) {
 	ext := strings.ToLower(path.Ext(p))
+	if ext == ".m3u" && followsPlaylist(method) {
+		return hashPlaylist(fs, p, method)
+	}
 	switch method {
 	case hashNone:
 		return "", errNoHash
@@ -170,12 +173,15 @@ func hashFile(fs afero.Fs, p string, size int64, method hashMethod) (string, err
 		}
 		return withFile(fs, p, func(f afero.File) (string, error) { return hashCart(f, size, method) })
 	case hashFMTowns:
+		// A .bin under 2 MB is a floppy image; anything larger is a CD.
 		if ext != ".hdm" && ext != ".d88" && (ext != ".bin" || size >= 2<<20) {
-			// TODO: FM Towns CDs hash their executables; they match by
-			// title only.
-			return "", errNoHash
+			return hashCD(fs, p, method)
 		}
 		return withFile(fs, p, func(f afero.File) (string, error) { return hashCart(f, size, hashWhole) })
+	case hashPCECD, hashPCFX, hash3DO, hashDreamcast, hashJaguarCD, hashPS3:
+		return hashCD(fs, p, method)
+	case hashWii:
+		return withFile(fs, p, func(f afero.File) (string, error) { return hashWiiFile(f, size) })
 	case hashPSP:
 		if ext == ".pbp" {
 			return withFile(fs, p, func(f afero.File) (string, error) { return hashCart(f, size, hashWhole) })
@@ -191,6 +197,26 @@ func hashFile(fs afero.Fs, p string, size int64, method hashMethod) (string, err
 		}
 		return hashZipped(f, size, method)
 	})
+}
+
+// hashPlaylist hashes an .m3u playlist by the first disc it names. A
+// playlist naming another is not followed.
+func hashPlaylist(fs afero.Fs, p string, method hashMethod) (string, error) {
+	disc, err := playlistDisc(fs, p)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(path.Ext(disc), ".m3u") {
+		return "", errNoHash
+	}
+	st, err := fs.Stat(disc)
+	if err != nil {
+		return "", fmt.Errorf("stat: %w", err)
+	}
+	if st.IsDir() {
+		return "", errNoHash
+	}
+	return hashFile(fs, disc, st.Size(), method)
 }
 
 func withFile(fs afero.Fs, p string, fn func(afero.File) (string, error)) (string, error) {
@@ -506,35 +532,9 @@ func hashGameCubeFile(r io.ReaderAt, size int64) (string, error) {
 	if err := readFull(r, magic, 0x1C); err != nil || !bytes.Equal(magic, []byte{0xC2, 0x33, 0x9F, 0x3D}) {
 		return "", errNoHash
 	}
-	be := binary.BigEndian
-	sizes := make([]byte, 8)
-	if err := readFull(r, sizes, 0x2440+0x14); err != nil {
-		return "", errNoHash
-	}
-	headerSize := uint64(0x2440+0x20) + uint64(be.Uint32(sizes)) + uint64(be.Uint32(sizes[4:]))
-	headerSize = min(headerSize, 1<<20)
-	header := make([]byte, headerSize)
-	if err := readFull(r, header, 0); err != nil {
-		return "", errNoHash
-	}
 	h := md5.New() //nolint:gosec // RetroAchievements identifies files by MD5
-	_, _ = h.Write(header)
-	dol := make([]byte, 0xD8)
-	if err := readFull(r, dol, int64(be.Uint32(header[0x420:]))); err != nil {
-		return "", errNoHash
-	}
-	for i := range 18 {
-		// The segment offsets are file offsets, as rcheevos reads them.
-		off, n := int64(be.Uint32(dol[4*i:])), int64(be.Uint32(dol[0x90+4*i:]))
-		if n == 0 {
-			continue
-		}
-		if off+n > size {
-			return "", errNoHash
-		}
-		if _, err := io.CopyN(h, io.NewSectionReader(r, off, n), n); err != nil {
-			return "", fmt.Errorf("read: %w", err)
-		}
+	if err := hashDiscPartition(h, r, size, 0, 0); err != nil {
+		return "", err
 	}
 	return md5Hex(h), nil
 }

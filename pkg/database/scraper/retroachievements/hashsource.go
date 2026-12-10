@@ -39,10 +39,26 @@ func (r *run) locate(ctx context.Context, p string, method hashMethod) (t fileha
 	case filehash.KindSource:
 		// Only the start of a served file can be read, so a disc image,
 		// which is read at random offsets, is not hashed.
-		if discMethod(method, strings.ToLower(path.Ext(t.Name))) {
+		if discMethod(method, strings.ToLower(path.Ext(t.Name)), t.Size) {
 			return filehash.Target{}, "", false
 		}
 	case filehash.KindFile:
+		if readsBeside(method) {
+			// The hash can read the files a playlist, cue sheet or GDI file
+			// names, so a change to any of them must not reuse it.
+			var sb strings.Builder
+			sb.WriteString(stat)
+			for _, dep := range discFiles(r.fs, p, method) {
+				sb.WriteString("|")
+				if st, err := r.fs.Stat(dep); err == nil && !st.IsDir() {
+					sb.WriteString(filehash.StatText(st))
+				} else {
+					sb.WriteString("-")
+				}
+			}
+			stat = sb.String()
+			break
+		}
 		if !strings.EqualFold(path.Ext(p), ".cue") {
 			break
 		}
@@ -65,13 +81,16 @@ func (r *run) locate(ctx context.Context, p string, method hashMethod) (t fileha
 }
 
 // discMethod reports whether a file is hashed as a disc, which reads it
-// at random offsets.
-func discMethod(method hashMethod, ext string) bool {
+// at random offsets or reads the files beside it.
+func discMethod(method hashMethod, ext string, size int64) bool {
 	switch method {
-	case hashPSX, hashPS2, hashSegaCD, hashNeoGeoCD:
+	case hashPSX, hashPS2, hashSegaCD, hashNeoGeoCD, hashPCECD, hashPCFX, hash3DO, hashDreamcast,
+		hashJaguarCD, hashPS3, hashWii:
 		return true
 	case hashPSP:
 		return ext != ".pbp"
+	case hashFMTowns:
+		return ext != ".hdm" && ext != ".d88" && (ext != ".bin" || size < 0 || size >= 2<<20)
 	default:
 		return false
 	}
