@@ -51,6 +51,7 @@ var controlValues = map[string]tags.TagValue{ //nolint:gochecknoglobals // Stati
 	"pedal":      tags.TagInputPedals1,
 	"positional": tags.TagInputPositional,
 	"mahjong":    tags.TagInputKeyboardMahjong,
+	"keyboard":   tags.TagInputKeyboard,
 }
 
 // ignoredControls are MAME control types that deliberately write nothing.

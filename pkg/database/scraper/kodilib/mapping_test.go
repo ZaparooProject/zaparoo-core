@@ -50,6 +50,15 @@ func TestArtRefsFirstKeyWins(t *testing.T) {
 	assert.Equal(t, "image://own/", refs[0].Ref)
 }
 
+func TestAlbumArtIncludes3DCase(t *testing.T) {
+	t.Parallel()
+	refs := libraryserver.ArtRefs(map[string]string{"3dcase": "image://case/"}, albumArt)
+	require.Len(t, refs, 1)
+	assert.Equal(t, libraryserver.Art{
+		Kind: config.ScraperMediaBoxart3D, Property: tags.TagPropertyImageBoxart3D, Ref: "image://case/",
+	}, refs[0])
+}
+
 func TestRatingsPreferAudienceThenDefault(t *testing.T) {
 	t.Parallel()
 	b := newBuilder(&scraper.UnmappedValues{})
@@ -133,6 +142,32 @@ func TestEpisodeWithoutShow(t *testing.T) {
 	assert.Empty(t, scrapertest.TitleTags(w, tags.TagTypeYear))
 	require.Len(t, art, 1)
 	assert.Equal(t, tags.TagPropertyImageThumbnail, art[0].Property)
+}
+
+func TestEpisodeWritesSeasonAndEpisode(t *testing.T) {
+	t.Parallel()
+	w, _ := episodeWrite(&kodi.EpisodeDetails{Season: 2, Episode: 15}, nil, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"2"}, scrapertest.MediaTags(w, tags.TagTypeSeason))
+	assert.Equal(t, []string{"15"}, scrapertest.MediaTags(w, tags.TagTypeEpisode))
+
+	unmapped := &scraper.UnmappedValues{}
+	w, _ = episodeWrite(&kodi.EpisodeDetails{Season: 0, Episode: 3}, nil, unmapped)
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeSeason), "season 0 is specials")
+	assert.Equal(t, []string{"3"}, scrapertest.MediaTags(w, tags.TagTypeEpisode))
+	assert.Zero(t, unmapped.Count(tags.TagTypeSeason))
+}
+
+func TestSongWritesTrackAndDisc(t *testing.T) {
+	t.Parallel()
+	w, _ := songWrite(&kodi.SongDetails{Track: 7, Disc: 2}, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"7"}, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Equal(t, []string{"2"}, scrapertest.MediaTags(w, tags.TagTypeDisc))
+
+	w, _ = songWrite(&kodi.SongDetails{}, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeDisc))
 }
 
 func TestTVShowWrite(t *testing.T) {

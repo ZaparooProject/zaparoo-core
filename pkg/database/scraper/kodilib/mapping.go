@@ -21,6 +21,7 @@ package kodilib
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -37,8 +38,8 @@ var criticSources = []string{"metacritic", "tomatometerallcritics", "tomatometer
 
 // Art keys per item kind, in download order.
 //
-// TODO: landscape, keyart and characterart (films and shows), season
-// posters, and an album's 3D case art are not stored.
+// TODO: landscape, keyart and characterart (films and shows) and season
+// posters are not stored.
 var (
 	videoArt = []libraryserver.Slot{
 		{Key: "poster", Kind: config.ScraperMediaPoster, Property: tags.TagPropertyImagePoster},
@@ -65,6 +66,7 @@ var (
 		{Key: "thumb", Kind: config.ScraperMediaBoxart, Property: tags.TagPropertyImageBoxart},
 		{Key: "back", Kind: config.ScraperMediaBoxartBack, Property: tags.TagPropertyImageBoxartBack},
 		{Key: "spine", Kind: config.ScraperMediaBoxartSide, Property: tags.TagPropertyImageBoxartSide},
+		{Key: "3dcase", Kind: config.ScraperMediaBoxart3D, Property: tags.TagPropertyImageBoxart3D},
 		{Key: "discart", Kind: config.ScraperMediaPhysical, Property: tags.TagPropertyImagePhysical},
 		{Key: "fanart", Kind: config.ScraperMediaFanart, Property: tags.TagPropertyImageFanart},
 		{Key: "artist.fanart", Kind: config.ScraperMediaFanart, Property: tags.TagPropertyImageFanart},
@@ -80,6 +82,14 @@ var (
 
 func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 	return libraryserver.NewBuilder(ScraperID, unmapped)
+}
+
+// sequence writes a numbering tag such as a track or season. Kodi writes 0
+// for unknown, and season 0 holds specials, which have no season number.
+func sequence(b *libraryserver.Builder, tagType tags.TagType, n int) {
+	if n > 0 {
+		b.Media(tagType, tags.TagValue(strconv.Itoa(n)))
+	}
 }
 
 // ratings writes the audience rating, Kodi's default rating, and a critics'
@@ -194,9 +204,6 @@ func tvShowWrite(s *kodi.TVShowDetails, unmapped *scraper.UnmappedValues) (*data
 
 // episodeWrite maps a library episode, with its show's genres, studios,
 // rating and artwork. show is nil when the show is not in the library.
-//
-// TODO: the season and episode numbers are not stored as tags; they are in
-// the path.
 func episodeWrite(
 	e *kodi.EpisodeDetails, show *kodi.TVShowDetails, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -204,6 +211,9 @@ func episodeWrite(
 	b.Description(e.Plot)
 	b.Runtime(e.Runtime)
 	b.DateYear(e.FirstAired)
+	// Kodi's episode labels carry no SxxEyy for the indexer to read.
+	sequence(b, tags.TagTypeSeason, e.Season)
+	sequence(b, tags.TagTypeEpisode, e.Episode)
 	ratings(b, e.Rating, e.Ratings)
 	b.Names(tags.TagTypeDirector, e.Director)
 	b.Names(tags.TagTypeWriter, e.Writer)
@@ -230,10 +240,13 @@ func episodeWrite(
 
 // songWrite maps a library song.
 //
-// TODO: the song's comment, track and disc numbers and its length are not
-// stored; whole minutes are too coarse for a song.
+// The song's length is not stored; whole minutes are too coarse for a song.
+//
+// TODO: the song's comment is not stored.
 func songWrite(s *kodi.SongDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
+	sequence(b, tags.TagTypeTrack, s.Track)
+	sequence(b, tags.TagTypeDisc, s.Disc)
 	b.Year(s.Year)
 	b.MusicGenres(s.Genre)
 	b.MusicMoods(s.Mood)

@@ -200,6 +200,16 @@ var modePlayers = map[string]tags.TagValue{
 	"mmo":                      tags.TagPlayersMMO,
 }
 
+// genreExtras maps ScreenScraper genres that ssgenre drops onto values of
+// other tag types.
+var genreExtras = map[string]struct {
+	Type  tags.TagType
+	Value tags.TagValue
+}{
+	"mmo":         {tags.TagTypePlayers, tags.TagPlayersMMO},
+	"compilation": {tags.TagTypeMultigame, tags.TagMultigameCompilation},
+}
+
 // buildMetadata maps a game's metadata onto title and media tags and
 // properties. Images are added separately.
 func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
@@ -245,9 +255,11 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		if len(values) == 0 && len(unmapped) == 0 {
 			// ssgenre drops names that are themes (Horror, Sandbox,
 			// Stealth, Adults) or say nothing about play.
-			// TODO: MMO (players:mmo), Family, Casual Game, Demo,
-			// Compilation and Various have no home here yet.
-			if !addTheme(name) {
+			// TODO: Family, Casual Game, Demo and Various have no home here
+			// yet.
+			if extra, ok := genreExtras[strings.ToLower(strings.TrimSpace(name))]; ok {
+				title.add(extra.Type, extra.Value, "")
+			} else if !addTheme(name) {
 				note(tags.TagTypeGenre, name)
 			}
 		} else {
@@ -289,7 +301,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		} else if name != "" && !strings.HasPrefix(strings.ToLower(name), "single-player") &&
 			!strings.HasPrefix(strings.ToLower(name), "multiplayer") {
 			// Single-player and plain multiplayer modes add nothing the
-			// player count does not. TODO: other modes.
+			// player count does not. Other modes are noted as unmapped.
 			note(tags.TagTypePlayers, name)
 		}
 	}
@@ -337,7 +349,10 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		title.add(tags.TagTypeSearch, tags.TagSearchTateCCW, "")
 	default:
 	}
-	// TODO: notgame, cloneof, the rom block's hack/beta/demo flags and
+	if v := strings.TrimSpace(g.NotGame); strings.EqualFold(v, "true") || v == "1" {
+		title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGame, "")
+	}
+	// TODO: cloneof, the rom block's hack/beta/demo flags and
 	// RetroAchievements marker, actions, tips and staff are not mapped.
 
 	if !m.byFile || g.Rom == nil {
@@ -378,8 +393,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 			TypeTag: tags.PropertyTypeTag(tags.TagPropertyDescription), Text: d,
 		})
 	}
-	// TODO: noms (localized titles) are not stored; titles come from the
-	// file name.
+	// noms (localized titles) are not stored; titles come from the file name.
 	if isDigits(g.ID) {
 		write.MediaProps = append(write.MediaProps, database.MediaProperty{
 			TypeTag: tags.PropertyTypeTag(tags.TagPropertyScreenScraperID), Text: g.ID,

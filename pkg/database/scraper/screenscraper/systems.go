@@ -55,6 +55,8 @@ var systemIDs = map[string]int{
 	systemdefs.SystemFDS:                 106,
 	systemdefs.SystemGamate:              266,
 	systemdefs.SystemGameboy:             9,
+	systemdefs.SystemSuperGameboy:        9,
+	systemdefs.SystemSGBMSU1:             9,
 	systemdefs.SystemGameboy2P:           9,
 	systemdefs.SystemGameboyColor:        10,
 	systemdefs.SystemGameCom:             121,
@@ -67,6 +69,7 @@ var systemIDs = map[string]int{
 	systemdefs.SystemGBA:                 12,
 	systemdefs.SystemGBA2P:               12,
 	systemdefs.SystemGenesis:             1,
+	systemdefs.SystemGenesisPlus:         1,
 	systemdefs.SystemGenesisMSU:          301,
 	systemdefs.SystemGP32:                101,
 	systemdefs.SystemIntellivision:       115,
@@ -130,6 +133,7 @@ var systemIDs = map[string]int{
 	systemdefs.SystemAcornElectron:  85,
 	systemdefs.SystemAliceMC10:      311,
 	systemdefs.SystemAmiga:          64,
+	systemdefs.SystemAmiga1200:      64,
 	systemdefs.SystemAmiga500:       64,
 	systemdefs.SystemAmstrad:        65,
 	systemdefs.SystemAppleII:        86,
@@ -146,6 +150,7 @@ var systemIDs = map[string]int{
 	systemdefs.SystemColecoAdam:     89,
 	systemdefs.SystemCommodorePlus4: 99,
 	systemdefs.SystemDOS:            135,
+	systemdefs.SystemDoom:           135,
 	systemdefs.SystemDragon32:       91,
 	systemdefs.SystemEG2000:         92,
 	systemdefs.SystemEXL100:         96,
@@ -182,24 +187,35 @@ var systemIDs = map[string]int{
 	systemdefs.SystemZXSpectrum:     76,
 
 	// Arcade
-	systemdefs.SystemArcade:     75,
-	systemdefs.SystemAtomiswave: 53,
-	systemdefs.SystemCave68000:  47,
-	systemdefs.SystemCPS1:       6,
-	systemdefs.SystemCPS2:       7,
-	systemdefs.SystemCPS3:       8,
-	systemdefs.SystemDAPHNE:     49,
-	systemdefs.SystemGaelco:     194,
-	systemdefs.SystemHikaru:     258,
-	systemdefs.SystemModel2:     54,
-	systemdefs.SystemModel3:     55,
-	systemdefs.SystemNAOMI:      56,
-	systemdefs.SystemNAOMI2:     230,
-	systemdefs.SystemNamco22:    156,
-	systemdefs.SystemNeoGeo:     142,
-	systemdefs.SystemNeoGeoAES:  142,
-	systemdefs.SystemNeoGeoMVS:  68,
-	systemdefs.SystemSegaSTV:    69,
+	systemdefs.SystemArcade: 75,
+	// Boards with no entry of their own are MAME sets, as Arcade is.
+	systemdefs.SystemDICE:              75,
+	systemdefs.SystemIremM72:           75,
+	systemdefs.SystemIremM92:           75,
+	systemdefs.SystemJalecoMegaSystem1: 75,
+	systemdefs.SystemNamcoSystem1:      75,
+	systemdefs.SystemPGM:               75,
+	systemdefs.SystemPGM2:              75,
+	systemdefs.SystemSegaSystem16:      75,
+	systemdefs.SystemSegaSystem18:      75,
+	systemdefs.SystemTaitoF2:           75,
+	systemdefs.SystemAtomiswave:        53,
+	systemdefs.SystemCave68000:         47,
+	systemdefs.SystemCPS1:              6,
+	systemdefs.SystemCPS2:              7,
+	systemdefs.SystemCPS3:              8,
+	systemdefs.SystemDAPHNE:            49,
+	systemdefs.SystemGaelco:            194,
+	systemdefs.SystemHikaru:            258,
+	systemdefs.SystemModel2:            54,
+	systemdefs.SystemModel3:            55,
+	systemdefs.SystemNAOMI:             56,
+	systemdefs.SystemNAOMI2:            230,
+	systemdefs.SystemNamco22:           156,
+	systemdefs.SystemNeoGeo:            142,
+	systemdefs.SystemNeoGeoAES:         142,
+	systemdefs.SystemNeoGeoMVS:         68,
+	systemdefs.SystemSegaSTV:           69,
 
 	// Other
 	systemdefs.SystemAndroid:    63,
@@ -216,27 +232,14 @@ var systemIDs = map[string]int{
 }
 
 // TODO: unsure:
-//   - SuperGameboy: 127 (Super Game Boy, an accessory entry) or 9 (Game Boy,
-//     where the cartridges are listed).
-//   - SGBMSU1: 127 or 9 as above; SS has no Super Game Boy MSU-1 entry.
-//   - GenesisPlus: MD+ CD-audio hacks; 1 (Megadrive) or 301 (MSU-MD).
-//   - Amiga1200: 111 (Amiga AGA) or 64 (Amiga, which also names the A1200).
 //   - PC: 135 (PC Dos, which lists "PC") or 138 (PC Windows).
 //   - PCXT: 135 (PC Dos) is likely but the core is a generic XT machine.
-//   - Doom: 290 (PrBoom, under PC Dos) or 135, which also lists PrBoom.
 //   - TSConf: 76 (ZX Spectrum); TS-Config is a Spectrum clone with its own
 //     software.
 //   - MZ2200: 314 (Sharp MZ) covers the MZ family, not clearly the MZ-2200.
 //   - Pinball: 197 (Flipper), 198 (Visual Pinball) or 199 (Future Pinball).
 //   - Singe: 170 (American Laser Games) holds most Singe titles, but it is a
 //     publisher bucket; 49 (Daphne) is the other candidate.
-//   - DICE: 75 (MAME), whose names include dice; no discrete-logic entry.
-//   - PGM: 176 (IGS) is a manufacturer bucket, not the board.
-//   - IremM72, IremM92: 148 (Irem Classics) is a manufacturer bucket.
-//   - JalecoMegaSystem1: 159 (Jaleco) is a manufacturer bucket.
-//   - NamcoSystem1: 155 (Namco Classics) is a manufacturer bucket.
-//   - SegaSystem16, SegaSystem18: 147 (Sega Classics) is a manufacturer bucket.
-//   - TaitoF2: 157 (Taito Classics) is a manufacturer bucket.
 
 // TODO: no ScreenScraper system: 1292APVS, AdvancedPICOBeena, AirConsole,
 // Altair8800, AmstradNC, AmstradPCW, Apogee, AppleI, AppleIII, AppleLisa,

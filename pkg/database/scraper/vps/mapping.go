@@ -55,7 +55,7 @@ var pinballTypes = map[string]tags.TagValue{
 }
 
 // boards maps VPS's MPU names, folded by boardKey, onto arcade boards.
-// TODO: "Intel Celeron" names a PC, not a pinball board, and has no value.
+// "Intel Celeron" names a PC, not a pinball board, so it is left out.
 var boards = map[string]tags.TagValue{
 	"atari generation/system 1":        tags.TagArcadeBoardAtariPinballGen1,
 	"atari generation/system 2":        tags.TagArcadeBoardAtariPinballGen2,
@@ -330,7 +330,7 @@ func (r *run) addTheme(title *tagSet, theme string) {
 		}
 		return
 	}
-	// TODO: themes in neither table nor the vocabulary are dropped.
+	// Themes in neither table nor the vocabulary are dropped.
 	r.unmapped.Note(ScraperID, tags.TagTypeTheme, theme)
 }
 

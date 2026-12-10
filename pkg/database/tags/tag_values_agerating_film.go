@@ -34,7 +34,7 @@ type filmRatingCountry struct {
 
 // filmRatingCountries is built from Jellyfin's per-country rating lists,
 // with each distinct rating kept apart where Jellyfin groups ratings of the
-// same age. Not mapped (TODO): Jellyfin's TV-only and pre-1970 ratings that
+// same age. Not mapped: Jellyfin's TV-only and pre-1970 ratings that
 // no current source writes (US Approved, TV-X, TV-AO; Australian 7+, 16+,
 // 18+; New Zealand GY, GA, MA; Japanese A-D and Z, which are CERO's game
 // ratings), and "exempt" and "not rated" anywhere.

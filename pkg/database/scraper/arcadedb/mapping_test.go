@@ -230,6 +230,7 @@ func TestControlTags(t *testing.T) {
 	got, unknown := controlTags("Joystick (4-way), double joystick (2-way), trackball, only buttons, keyboard, jetpack")
 	assert.Equal(t, []tags.TagValue{
 		tags.TagInputJoystick4, tags.TagInputJoystickDouble, tags.TagInputJoystick2H, tags.TagInputTrackball,
+		tags.TagInputKeyboard,
 	}, got)
 	assert.Equal(t, []string{"jetpack"}, unknown)
 

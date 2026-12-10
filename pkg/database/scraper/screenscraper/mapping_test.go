@@ -121,6 +121,29 @@ func TestBuildMetadataCompoundGenreKeepsTheme(t *testing.T) {
 	}
 }
 
+func TestBuildMetadataMapsGenresOutsideTheGenreVocabulary(t *testing.T) {
+	t.Parallel()
+	g := &apiGame{ID: "1", NotGame: "true", Genres: []apiCategory{cat("MMO"), cat("Compilation"), cat("Family")}}
+	unmapped := newUnmapped()
+	r := &run{unmapped: unmapped}
+	p := prefs{langs: []string{"en"}}
+	title := tagStrings(r.buildMetadata(matched{game: g}, &p).TitleTags)
+	assert.Contains(t, title, "players:mmo")
+	assert.Contains(t, title, "multigame:compilation")
+	assert.Contains(t, title, "genre:notagame")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeGenre), "only Family is unmapped")
+}
+
+func TestBuildMetadataPlayableGameIsNotTaggedNotAGame(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"", "false", "0"} {
+		r := &run{unmapped: newUnmapped()}
+		p := prefs{langs: []string{"en"}}
+		title := tagStrings(r.buildMetadata(matched{game: &apiGame{ID: "1", NotGame: v}}, &p).TitleTags)
+		assert.NotContains(t, title, "genre:notagame", v)
+	}
+}
+
 func TestBuildMetadataFileFieldsOnlyFromFileMatch(t *testing.T) {
 	t.Parallel()
 	g := &apiGame{ID: "1", Rom: &apiRom{Regions: "us", Langues: "en"}, Rotation: "90"}
