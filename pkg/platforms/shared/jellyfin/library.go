@@ -92,6 +92,8 @@ type LibraryItem struct {
 	ProviderIDs             map[string]string `json:"ProviderIds"`
 	CommunityRating         *float64          `json:"CommunityRating"`
 	CriticRating            *float64          `json:"CriticRating"`
+	IndexNumber             *int              `json:"IndexNumber"`
+	ParentIndexNumber       *int              `json:"ParentIndexNumber"`
 	ParentBackdropItemID    string            `json:"ParentBackdropItemId"`
 	SeriesPrimaryImageTag   string            `json:"SeriesPrimaryImageTag"`
 	ID                      string            `json:"Id"`

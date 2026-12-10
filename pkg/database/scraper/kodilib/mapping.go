@@ -21,7 +21,6 @@ package kodilib
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -82,14 +81,6 @@ var (
 
 func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 	return libraryserver.NewBuilder(ScraperID, unmapped)
-}
-
-// sequence writes a numbering tag such as a track or season. Kodi writes 0
-// for unknown, and season 0 holds specials, which have no season number.
-func sequence(b *libraryserver.Builder, tagType tags.TagType, n int) {
-	if n > 0 {
-		b.Media(tagType, tags.TagValue(strconv.Itoa(n)))
-	}
 }
 
 // ratings writes the audience rating, Kodi's default rating, and a critics'
@@ -212,8 +203,8 @@ func episodeWrite(
 	b.Runtime(e.Runtime)
 	b.DateYear(e.FirstAired)
 	// Kodi's episode labels carry no SxxEyy for the indexer to read.
-	sequence(b, tags.TagTypeSeason, e.Season)
-	sequence(b, tags.TagTypeEpisode, e.Episode)
+	b.Sequence(tags.TagTypeSeason, e.Season)
+	b.Sequence(tags.TagTypeEpisode, e.Episode)
 	ratings(b, e.Rating, e.Ratings)
 	b.Names(tags.TagTypeDirector, e.Director)
 	b.Names(tags.TagTypeWriter, e.Writer)
@@ -245,8 +236,8 @@ func episodeWrite(
 // TODO: the song's comment is not stored.
 func songWrite(s *kodi.SongDetails, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
-	sequence(b, tags.TagTypeTrack, s.Track)
-	sequence(b, tags.TagTypeDisc, s.Disc)
+	b.Sequence(tags.TagTypeTrack, s.Track)
+	b.Sequence(tags.TagTypeDisc, s.Disc)
 	b.Year(s.Year)
 	b.MusicGenres(s.Genre)
 	b.MusicMoods(s.Mood)

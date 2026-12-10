@@ -120,6 +120,7 @@ type LibraryItem struct {
 	Summary               string `json:"summary"`
 	Tagline               string `json:"tagline"`
 	ContentRating         string `json:"contentRating"`
+	EditionTitle          string `json:"editionTitle"`
 	Studio                string `json:"studio"`
 	OriginallyAvailableAt string `json:"originallyAvailableAt"`
 	RatingImage           string `json:"ratingImage"`
@@ -151,6 +152,10 @@ type LibraryItem struct {
 	AudienceRating FlexFloat       `json:"audienceRating"`
 	Year           FlexInt         `json:"year"`
 	Duration       FlexInt         `json:"duration"`
+	// Index and ParentIndex number a track and its disc, or an episode and
+	// its season.
+	Index       FlexInt `json:"index"`
+	ParentIndex FlexInt `json:"parentIndex"`
 }
 
 // ImageURL returns the path of the item's image of one type from its image

@@ -367,3 +367,52 @@ func FuzzItemWrites(f *testing.F) {
 		}
 	})
 }
+
+func TestTrackNumbers(t *testing.T) {
+	t.Parallel()
+	track := decodeItem(t, map[string]any{"title": "Song", "index": 7, "parentIndex": "2"})
+	w, _ := trackWrite(track, nil, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"7"}, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Equal(t, []string{"2"}, scrapertest.MediaTags(w, tags.TagTypeDisc))
+
+	w, _ = trackWrite(&plex.LibraryItem{Title: "Song"}, nil, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeDisc))
+}
+
+func TestArtistCountry(t *testing.T) {
+	t.Parallel()
+	want, ok := tags.LookupCountry("Australia")
+	require.True(t, ok)
+	artist := decodeItem(t, map[string]any{"title": "Band", "Country": []map[string]any{{"tag": "Australia"}}})
+	w, _ := artistWrite(artist, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{string(want)}, scrapertest.TitleTags(w, tags.TagTypeCountry))
+}
+
+func TestMovieEdition(t *testing.T) {
+	t.Parallel()
+	for title, want := range map[string]tags.TagValue{
+		"Director's Cut":              tags.TagEditionDirectorsCut,
+		"25th Anniversary Edition":    tags.TagEditionAnniversary,
+		"Collector's Edition":         tags.TagEditionCollectors,
+		"Remastered":                  tags.TagEditionRemaster,
+		"Ultimate Edition":            tags.TagEditionUltimate,
+		"Special Edition":             tags.TagEditionSpecial,
+		"Director's Cut (Remastered)": tags.TagEditionDirectorsCut,
+	} {
+		movie := decodeItem(t, map[string]any{"title": "Film", "editionTitle": title})
+		w, _ := movieWrite(movie, &scraper.UnmappedValues{})
+		assert.Equal(t, []string{string(want)}, scrapertest.MediaTags(w, tags.TagTypeEdition), title)
+	}
+
+	for _, title := range []string{"Extended Cut", "Despecialized Edition", "Unlimited Edition"} {
+		unmapped := &scraper.UnmappedValues{}
+		w, _ := movieWrite(&plex.LibraryItem{Title: "Film", EditionTitle: title}, unmapped)
+		assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition), title)
+		assert.Equal(t, 1, unmapped.Count(tags.TagTypeEdition), "%s: an edition with no value is noted", title)
+	}
+
+	w, _ := movieWrite(&plex.LibraryItem{Title: "Film"}, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition))
+}

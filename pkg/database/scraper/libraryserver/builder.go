@@ -155,6 +155,15 @@ func (b *Builder) Year(year int) bool {
 	return tags.IsValidTagValue(tags.TagTypeYear, value)
 }
 
+// Sequence adds a numbering tag that describes the file, such as a track,
+// disc or season number. Sources write 0 for unknown, and season 0 holds
+// specials, which have no season number, so only positive numbers are kept.
+func (b *Builder) Sequence(tagType tags.TagType, n int) {
+	if n > 0 {
+		b.Media(tagType, tags.TagValue(strconv.Itoa(n)))
+	}
+}
+
 // DateYear adds the year of a date that starts "YYYY" and reports whether
 // it was usable.
 func (b *Builder) DateYear(date string) bool {
