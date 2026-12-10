@@ -468,13 +468,6 @@ func TestValidateWriteParameters(t *testing.T) {
 	})
 }
 
-// TODO: Add mock-based tests for error scenarios:
-// - IO errors with active token → sends ReaderError: true
-// - Device disconnect scenarios
-// - Write operations with context cancellation
-// These require mocking libnfc C library
-// Consider refactoring to use dependency injection for nfc.Device
-
 // TestOpenConnectionStringTranslation verifies that legacy connection strings
 // are correctly translated to libnfc format by validating the reader mode
 func TestOpenConnectionStringTranslation(t *testing.T) {

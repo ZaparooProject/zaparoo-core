@@ -4519,60 +4519,6 @@ func (db *MediaDB) InvalidateSystemTagsCache(ctx context.Context, systems []syst
 	return sqlInvalidateSystemTagsCache(ctx, db.sql.Load(), systems)
 }
 
-func (db *MediaDB) SearchMediaPathGlob(systems []systemdefs.System, query string) ([]database.SearchResult, error) {
-	// TODO: glob pattern matching unclear on some patterns
-	// query == path like with possible *
-	var nullResults []database.SearchResult
-	if db.sql.Load() == nil {
-		return nullResults, ErrNullSQL
-	}
-
-	// Collect unique MediaTypes from the systems being searched
-	uniqueMediaTypes := make(map[slugs.MediaType]struct{})
-	for _, system := range systems {
-		uniqueMediaTypes[system.GetMediaType()] = struct{}{}
-	}
-
-	// Generate slug variants for each glob part based on MediaTypes present
-	var variantGroups [][]string
-	for _, part := range strings.Split(query, "*") {
-		if part == "" {
-			continue
-		}
-
-		seenVariants := make(map[string]struct{})
-		variants := make([]string, 0, len(uniqueMediaTypes))
-
-		// Generate a slug variant for each MediaType present
-		for mediaType := range uniqueMediaTypes {
-			slugVariant := slugs.Slugify(mediaType, part)
-			if slugVariant != "" {
-				if _, exists := seenVariants[slugVariant]; !exists {
-					variants = append(variants, slugVariant)
-					seenVariants[slugVariant] = struct{}{}
-				}
-			}
-		}
-
-		if len(variants) > 0 {
-			variantGroups = append(variantGroups, variants)
-		}
-	}
-
-	if len(variantGroups) == 0 {
-		// return random instead
-		rnd, err := db.RandomGame(db.ctx, systems)
-		if err != nil {
-			return nullResults, err
-		}
-		return []database.SearchResult{rnd}, nil
-	}
-
-	// TODO: since we approximated a glob, we should actually check
-	//       result paths against base glob to confirm
-	return sqlSearchMediaPathParts(db.ctx, db.sql.Load(), systems, variantGroups)
-}
-
 // SystemIndexed returns true if a specific system is indexed in the media database.
 func (db *MediaDB) SystemIndexed(system *systemdefs.System) bool {
 	if db.sql.Load() == nil {

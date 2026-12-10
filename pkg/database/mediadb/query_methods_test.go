@@ -93,50 +93,6 @@ func TestMediaDB_GetAllSystems(t *testing.T) {
 	assert.Equal(t, "SNES", systems[0].SystemID)
 }
 
-// TestMediaDB_SearchMediaPathGlob_MultiSystemVariants exercises the public
-// wrapper's slug-variant generation (one variant per distinct MediaType
-// across the queried systems, deduplicated) rather than the already-tested
-// internal sqlSearchMediaPathParts it delegates to.
-func TestMediaDB_SearchMediaPathGlob_MultiSystemVariants(t *testing.T) {
-	t.Parallel()
-	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
-	t.Cleanup(cleanup)
-
-	gamePath := filepath.ToSlash(filepath.Join(
-		string(filepath.Separator), "roms", "SNES", "Super Mario World.sfc",
-	))
-	scantest.IndexMediaPaths(t, mediaDB, "SNES", gamePath)
-
-	snes, err := systemdefs.GetSystem("SNES")
-	require.NoError(t, err)
-
-	results, err := mediaDB.SearchMediaPathGlob([]systemdefs.System{*snes}, "*mario*")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, gamePath, results[0].Path)
-}
-
-// TestMediaDB_SearchMediaPathGlob_NoGlobPartsReturnsRandomGame pins the
-// wrapper's fallback branch: a query with no non-empty parts between "*"s
-// (nothing to build a slug variant from) returns a single random game rather
-// than an empty result or error.
-func TestMediaDB_SearchMediaPathGlob_NoGlobPartsReturnsRandomGame(t *testing.T) {
-	t.Parallel()
-	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
-	t.Cleanup(cleanup)
-
-	gamePath := filepath.ToSlash(filepath.Join(string(filepath.Separator), "roms", "SNES", "Only Game.sfc"))
-	scantest.IndexMediaPaths(t, mediaDB, "SNES", gamePath)
-
-	snes, err := systemdefs.GetSystem("SNES")
-	require.NoError(t, err)
-
-	results, err := mediaDB.SearchMediaPathGlob([]systemdefs.System{*snes}, "*")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, gamePath, results[0].Path)
-}
-
 // TestMediaDB_BrowseDirCount_FromMediaFallback exercises the public wrapper
 // on a fresh database, where the browse cache is never populated so it must
 // fall back to computing the count directly from Media.

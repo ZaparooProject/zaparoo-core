@@ -21,6 +21,7 @@ package config
 
 import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 )
 
@@ -124,9 +125,8 @@ func (c *Instance) DefaultRegions() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if len(c.vals.Media.DefaultRegions) == 0 {
-		// TODO: raw strings for now to avoid import cycle
 		// TODO: should this auto-detect the locale?
-		return []string{"us", "world"}
+		return []string{string(tags.TagRegionUS), string(tags.TagRegionWorld)}
 	}
 	return c.vals.Media.DefaultRegions
 }
@@ -136,9 +136,8 @@ func (c *Instance) DefaultLangs() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if len(c.vals.Media.DefaultLangs) == 0 {
-		// TODO: raw strings for now to avoid import cycle
 		// TODO: should this auto-detect the locale?
-		return []string{"en"}
+		return []string{string(tags.TagLangEN)}
 	}
 	return c.vals.Media.DefaultLangs
 }

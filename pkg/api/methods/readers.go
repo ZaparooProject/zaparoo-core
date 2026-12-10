@@ -87,7 +87,6 @@ func HandleReaderWrite(
 		r, err = readers.SelectWriterStrict(allReaders, *p.ReaderID)
 	} else {
 		var prefs []string
-		// TODO: remove IsZero check when lastScanned is token pointer in state
 		if lastScanned != nil && !lastScanned.ScanTime.IsZero() && lastScanned.ReaderID != "" {
 			prefs = []string{lastScanned.ReaderID}
 		}

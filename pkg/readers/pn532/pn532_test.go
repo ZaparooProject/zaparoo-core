@@ -434,10 +434,6 @@ func TestClose_DeviceError(t *testing.T) {
 	probeStateMu.RUnlock()
 }
 
-// TODO: Detect() integration with failed probe tracking is untested because
-// detection.DetectAll and helpers.GetSerialDeviceList aren't injectable.
-// Making those dependencies injectable would allow testing the full flow.
-
 // TestRefreshFailedProbes verifies device file fingerprinting used by the
 // failed probe tracking system. Not parallel because it modifies package-level state.
 func TestRefreshFailedProbes(t *testing.T) {

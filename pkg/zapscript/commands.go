@@ -628,9 +628,8 @@ func findFile(
 
 	// if the file is inside an archive, a disk image or a virtual list, we just check
 	// that file exists
-	// TODO: both of these things are very specific to mister, it would be good to
-	//       have a more generic way of handling this for other platforms, or
-	//       implement them from zaparoo(?)
+	// TODO: these container formats are specific to MiSTer; other platforms
+	//       need a generic way to declare them.
 	for i, p := range ps {
 		ext := filepath.Ext(strings.ToLower(p))
 		if ext == ".zip" || ext == ".7z" || ext == ".txt" || ext == ".vhd" {

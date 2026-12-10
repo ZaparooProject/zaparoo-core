@@ -233,8 +233,6 @@ func GetSerialDeviceList() ([]string, error) {
 				continue
 			}
 
-			// TODO: check against ignore list
-
 			devices = append(devices, v)
 		}
 
