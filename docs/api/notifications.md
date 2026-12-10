@@ -436,6 +436,11 @@ Sent during media database generation to indicate indexing progress and completi
 | totalFiles         | number  | No       | Total number of media files discovered during indexing.                                          |
 | totalMedia         | number  | No       | Total number of media entries in the database. Only included when database exists and is ready.  |
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
+| paused             | boolean | Yes      | True if indexing is paused.                                                                      |
+| throttled          | boolean | No       | True if indexing is running at reduced speed while media plays.                                  |
+| missingMedia       | number  | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove.        |
+| systemsCompleted   | number  | No       | Number of systems indexed so far, so clients can serve partial results during a scan.            |
+| systemsTotal       | number  | No       | Number of systems the current scan covers.                                                       |
 | error              | string  | No       | Why indexing failed. Only included on the final notification of a failed run.                    |
 
 **Indexing Progress:** Track using `currentStep` out of `totalSteps` systems processed. A system's folder scan can run for many minutes on a large library; while it does, `scan` updates every few seconds.

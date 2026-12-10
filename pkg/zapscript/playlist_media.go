@@ -105,7 +105,8 @@ func playlistChoiceMedia(env *platforms.CmdEnv, items []playlists.PlaylistItem) 
 }
 
 // playlistItemLabel names a picker item: its own name, then the indexed game
-// it launches, then the game or file its launch command names.
+// it launches, then the game or file its launch command names, and otherwise
+// the script itself.
 func playlistItemLabel(item *playlists.PlaylistItem, media *apimodels.UIChoiceMedia) string {
 	if strings.TrimSpace(item.Name) != "" {
 		return item.Name
