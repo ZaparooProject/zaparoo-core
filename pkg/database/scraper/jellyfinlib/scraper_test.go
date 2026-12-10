@@ -134,6 +134,10 @@ func (f *fakeJellyfin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.listErr)
 			return
 		}
+		if s := f.status["list:"+key]; s != 0 {
+			w.WriteHeader(s)
+			return
+		}
 		items := f.items[key]
 		if items == nil {
 			items = []map[string]any{}
@@ -518,6 +522,18 @@ func TestScrapeUnreachableServer(t *testing.T) {
 	updates := h.scrape(t, db, scraper.ScrapeOptions{})
 	require.NoError(t, updates[len(updates)-1].FatalErr, "a server that is down is a warning")
 	assert.Empty(t, db.Writes)
+}
+
+func TestScrapeCollectionListFailureWritesNoMovies(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.jf.list("Movie", richMovie())
+	h.jf.status["list:BoxSet"] = http.StatusServiceUnavailable
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeJellyfinMovie, id(12), "Big Film (2001)"))
+	updates := h.scrape(t, db, scraper.ScrapeOptions{Force: true})
+	require.NoError(t, updates[len(updates)-1].FatalErr, "a server that fails a read is a warning")
+	assert.Empty(t, db.Writes, "films written without their collections would lose them")
 }
 
 func TestScrapeRejectedTokenIsAFault(t *testing.T) {

@@ -2009,3 +2009,30 @@ func TestLibraryTVShowsAsksNewFieldsOnlyOfNewServers(t *testing.T) {
 		}
 	}
 }
+
+// A failed version check fails the show listing rather than listing shows
+// without the fields JSON-RPC 14 added, which would withdraw them.
+func TestLibraryTVShowsFailsWhenVersionCheckFails(t *testing.T) {
+	t.Parallel()
+	listed := false
+	server := createMockKodiServer(t, func(payload map[string]any) map[string]any {
+		if payload["method"] == "JSONRPC.Version" {
+			return map[string]any{
+				"jsonrpc": "2.0", "id": payload["id"],
+				"error": map[string]any{"code": -32603, "message": "Internal error."},
+			}
+		}
+		listed = true
+		return map[string]any{
+			"jsonrpc": "2.0", "id": payload["id"],
+			"result": map[string]any{"tvshows": []any{}, "limits": map[string]any{"total": 0}},
+		}
+	})
+	defer server.Close()
+	client := kodi.NewLibraryClient(nil, "", nil)
+	client.SetURL(server.URL + "/jsonrpc")
+	shows, err := client.LibraryTVShows(context.Background())
+	require.Error(t, err)
+	assert.Nil(t, shows)
+	assert.False(t, listed, "shows are not listed without knowing which fields to ask for")
+}

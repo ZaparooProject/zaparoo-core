@@ -38,7 +38,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/jonboulle/clockwork"
-	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -157,7 +156,8 @@ var (
 
 // loadMovies reads every movie and the library's TMDb collections, which
 // name the collection a film carries only by ID. A failed collection list
-// leaves the films without a collection.
+// fails the load: writing the films without it would withdraw their
+// collections.
 func loadMovies(ctx context.Context, c *jellyfin.HTTPClient, server string) (*libraryserver.Source, error) {
 	items, err := c.LibraryMovies(ctx)
 	if err != nil {
@@ -165,8 +165,7 @@ func loadMovies(ctx context.Context, c *jellyfin.HTTPClient, server string) (*li
 	}
 	collections, err := c.LibraryCollections(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("jellyfin: collections not read")
-		collections = nil
+		return nil, err //nolint:wrapcheck // the client labels its errors
 	}
 	var sum uint64
 	for id, name := range collections {

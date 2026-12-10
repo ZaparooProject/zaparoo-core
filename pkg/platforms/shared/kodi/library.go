@@ -377,10 +377,16 @@ func (c *Client) LibraryMovies(ctx context.Context) ([]MovieDetails, error) {
 }
 
 // LibraryTVShows lists every library show with its details. The fields
-// JSON-RPC 14 added are asked for only when the server speaks it.
+// JSON-RPC 14 added are asked for only when the server speaks it. A failed
+// version check fails the listing, since shows listed without those fields
+// would lose them.
 func (c *Client) LibraryTVShows(ctx context.Context) ([]TVShowDetails, error) {
+	major, err := c.apiMajorVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
 	fields := tvShowFields
-	if major, err := c.apiMajorVersion(ctx); err == nil && major >= 14 {
+	if major >= 14 {
 		fields = append(slices.Clone(tvShowFields), tvShowFieldsV14...)
 	}
 	return libraryPage[TVShowDetails](ctx, c, APIMethodVideoLibraryGetTVShows, fields, "tvshows")
