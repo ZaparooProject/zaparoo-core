@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/stretchr/testify/assert"
@@ -322,4 +323,43 @@ func FuzzIGDBGame(f *testing.F) {
 		var img igdbImage
 		_ = g.Cover.decode(&img)
 	})
+}
+
+func TestAddExpandedReadsCollectionsAndReleases(t *testing.T) {
+	t.Parallel()
+	var g igdbGame
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"collections": {"9": {"id": 9, "name": "Raiden"}, "10": 10},
+		"release_dates": {"1": {"id": 1, "platform": 18, "region": 5, "y": 1985}, "2": 2}
+	}`), &g))
+	d := &igdbDetails{game: g, franchises: []string{"Raiden"}}
+	addExpanded(d)
+	assert.Equal(t, []string{"Raiden"}, d.franchises, "a collection named like a franchise is kept once")
+	assert.Equal(t, []igdbRelease{{Platform: 18, Region: 5, Year: 1985}}, d.releases,
+		"a reference the reply did not expand is skipped")
+}
+
+func TestReleaseYear(t *testing.T) {
+	t.Parallel()
+	d := &igdbDetails{platform: 18, releases: []igdbRelease{
+		{Platform: 18, Region: 5, Year: 1985},
+		{Platform: 18, Region: 2, Year: 1987},
+		{Platform: 99, Region: 2, Year: 1984},
+	}}
+	us := []database.TagInfo{{Type: string(tags.TagTypeRegion), Tag: string(tags.TagRegionUS)}}
+	assert.Equal(t, "1987", releaseYear(d, us, "1983"), "the release in the file's region on its platform")
+	assert.Equal(t, "1985", releaseYear(d, nil, "1983"), "else the earliest on its platform")
+	assert.Equal(t, "1983", releaseYear(&igdbDetails{platform: 18}, us, "1983"), "else IGDB's first release")
+}
+
+func TestStorylineStandsInForMissingSummary(t *testing.T) {
+	t.Parallel()
+	r := &run{unmapped: &scraper.UnmappedValues{}}
+	w := r.buildMetadata(nil, &igdbDetails{game: igdbGame{ID: 1, Storyline: "The plot."}})
+	require.Len(t, w.TitleProps, 1)
+	assert.Equal(t, "The plot.", w.TitleProps[0].Text)
+
+	w = r.buildMetadata(nil, &igdbDetails{game: igdbGame{ID: 1, Summary: "Summary.", Storyline: "The plot."}})
+	require.Len(t, w.TitleProps, 1)
+	assert.Equal(t, "Summary.", w.TitleProps[0].Text, "the summary comes first")
 }

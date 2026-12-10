@@ -59,9 +59,8 @@ const (
 )
 
 // Art slots per item kind, in download order. Square art is the image
-// list's backgroundSquare, which Plex shows on square tiles.
-//
-// TODO: theme music is not stored.
+// list's backgroundSquare, which Plex shows on square tiles. Theme music is
+// not stored: no Zaparoo client plays it, and a media centre already does.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (

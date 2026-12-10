@@ -127,10 +127,22 @@ type igdbGame struct {
 	Screenshots        refList  `json:"screenshots"`
 	Artworks           refList  `json:"artworks"`
 	Franchises         refList  `json:"franchises"`
+	Collections        refList  `json:"collections"`
+	ReleaseDates       refList  `json:"release_dates"`
+	Storyline          string   `json:"storyline"`
 	Cover              ref      `json:"cover"`
 	Franchise          ref      `json:"franchise"`
 	ID                 flexInt  `json:"id"`
 	GameType           flexInt  `json:"game_type"`
+}
+
+// igdbRelease is one of a game's release dates: its platform, its region
+// (IGDB's enum: 1 Europe, 2 North America, 3 Australia, 4 New Zealand, 5
+// Japan, 6 China, 7 Asia, 8 worldwide, 9 Korea, 10 Brazil) and its year.
+type igdbRelease struct {
+	Platform flexInt `json:"platform"`
+	Region   flexInt `json:"region"`
+	Year     flexInt `json:"y"`
 }
 
 // gameTypeMod is IGDB's game type for a mod, which on consoles is mostly a

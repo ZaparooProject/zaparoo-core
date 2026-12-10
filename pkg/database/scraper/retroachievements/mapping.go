@@ -163,6 +163,16 @@ var titleLabel = regexp.MustCompile(`~([^~]{1,32})~`)
 // listed as its own entry: "Game [Subset - Bonus]".
 var subsetPattern = regexp.MustCompile(`(?i)\[\s*subset\b[^\]]*\]`)
 
+// homebrewConsoles are the consoles RetroAchievements counts every game of
+// as homebrew: Arduboy, WASM-4 and Uzebox.
+//
+//nolint:gochecknoglobals // Static lookup set.
+var homebrewConsoles = map[int]struct{}{71: {}, 72: {}, 80: {}}
+
+// retiredLabel is the tilde label RetroAchievements gives a retired game
+// page, to sort it last.
+const retiredLabel = "z"
+
 // prefixTags maps the tilde labels onto file tags.
 //
 //nolint:gochecknoglobals // Static mapping table.
@@ -264,6 +274,9 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 				prop(tags.TagPropertyRetroAchievementsPoints, strconv.FormatInt(int64(entry.Points), 10)))
 		}
 	}
+	if _, ok := homebrewConsoles[int(entry.ConsoleID)]; ok {
+		media.add(tags.TagTypeRelease, tags.TagReleaseHomebrew, "")
+	}
 	_, labels := splitTitle(string(entry.Title))
 	for _, label := range labels {
 		if label == "test kit" {
@@ -274,7 +287,11 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 		}
 		t, ok := prefixTags[label]
 		if !ok {
-			// TODO: other tilde labels, such as ~Z~, have no tag.
+			// "~Z~" marks a retired game page, which says nothing about the
+			// game; RetroAchievements has no other labels.
+			if label == retiredLabel {
+				continue
+			}
 			note(tags.TagTypeRelease, "~"+label+"~")
 			continue
 		}

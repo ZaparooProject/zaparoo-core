@@ -67,7 +67,7 @@ type kind struct {
 // earlier ones: a reconstructed box follows the scanned boxes, and fan-made
 // box, cart and disc art follows both.
 //
-// TODO: Fanart - Cart - Back, Square, Icon, Cart - Back, Cart - 3D,
+// TODO: Fanart - Cart - Back, Cart - Back, Cart - 3D,
 // Advertisement Flyer - Back, Screenshot - Game Select, Screenshot - Game
 // Over, Screenshot - High Scores, Arcade - Controls Information, Arcade -
 // Control Panel and Arcade - Circuit Board have no media kind.
@@ -106,6 +106,8 @@ var kinds = []kind{
 	{name: config.ScraperMediaMarquee, property: tags.TagPropertyImageMarquee, types: []string{"Arcade - Marquee"}},
 	{name: config.ScraperMediaCabinet, property: tags.TagPropertyImageCabinet, types: []string{"Arcade - Cabinet"}},
 	{name: config.ScraperMediaPoster, property: tags.TagPropertyImagePoster, types: []string{"Poster"}},
+	{name: config.ScraperMediaSquare, property: tags.TagPropertyImageSquare, types: []string{"Square"}},
+	{name: config.ScraperMediaIcon, property: tags.TagPropertyImageIcon, types: []string{"Icon"}},
 }
 
 // regionValues maps LaunchBox's region names onto region values. Oceania's
