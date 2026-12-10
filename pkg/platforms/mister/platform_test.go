@@ -681,7 +681,7 @@ var (
 
 func gameAndWatchAvailability(t *testing.T) error {
 	t.Helper()
-	launchAggGnw()
+	launchAggGnw(NewPlatform())
 	launchers := []platforms.Launcher{{ID: gameAndWatchLauncherID, SystemID: systemdefs.SystemGameNWatch}}
 	setCoreAvailability(launchers)
 	require.NotNil(t, launchers[0].Availability)
@@ -710,7 +710,7 @@ func TestGameAndWatchAvailability_OnlyStockCoreInstalled(t *testing.T) {
 
 func TestGameAndWatchCore_ResolvesOwnRBF(t *testing.T) {
 	cache := withRBFCache(t, []cores.RBFInfo{gnwRBFInfo, gameAndWatchRBFInfo})
-	launchAggGnw()
+	launchAggGnw(NewPlatform())
 
 	core, err := gameAndWatchCore()
 	require.NoError(t, err)
@@ -736,7 +736,7 @@ func TestGameAndWatchCore_SlotMatchesCoreMenu(t *testing.T) {
 // is built, before anything is written to the SD card or command interface.
 func TestLaunchAggGnw_RefusesNonGnwMedia(t *testing.T) {
 	withRBFCache(t, []cores.RBFInfo{nesRBFInfo, gameAndWatchRBFInfo})
-	launch := launchAggGnw()
+	launch := launchAggGnw(NewPlatform())
 
 	rom := filepath.Join(string(filepath.Separator), "media", "fat", "games", "Game and Watch", "Octopus.nes")
 	proc, err := launch(nil, rom, nil)

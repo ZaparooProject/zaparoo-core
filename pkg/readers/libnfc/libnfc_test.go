@@ -513,10 +513,10 @@ func TestOpenConnectionStringTranslation(t *testing.T) {
 
 func TestDetectACR122Device(t *testing.T) {
 	tests := []struct {
-		name      string
-		expected  string
-		devices   []string
-		connected []string
+		name        string
+		expected    string
+		devices     []string
+		ignorePaths []string
 	}{
 		{
 			name:     "returns first concrete acr122 usb device",
@@ -524,22 +524,16 @@ func TestDetectACR122Device(t *testing.T) {
 			expected: "acr122_usb:003:004",
 		},
 		{
-			name:      "skips connected path from libnfcacr122 driver",
-			devices:   []string{"acr122_usb:003:004", "acr122_usb:003:005"},
-			connected: []string{"libnfcacr122:003:004"},
-			expected:  "acr122_usb:003:005",
+			name:        "skips a connected path",
+			devices:     []string{"acr122_usb:003:004", "acr122_usb:003:005"},
+			ignorePaths: []string{"003:004"},
+			expected:    "acr122_usb:003:005",
 		},
 		{
-			name:      "skips connected path from concrete driver",
-			devices:   []string{"acr122_usb:003:004", "acr122_usb:003:005"},
-			connected: []string{"acr122_usb:003:004"},
-			expected:  "acr122_usb:003:005",
-		},
-		{
-			name:      "does not fall back when all concrete acr122 paths are connected",
-			devices:   []string{"acr122_usb:003:004", "acr122_usb:003:005"},
-			connected: []string{"acr122_usb:003:004", "acr122_usb:003:005"},
-			expected:  "",
+			name:        "does not fall back when all concrete acr122 paths are connected",
+			devices:     []string{"acr122_usb:003:004", "acr122_usb:003:005"},
+			ignorePaths: []string{"003:004", "003:005"},
+			expected:    "",
 		},
 		{
 			name:     "ignores non acr122 devices",
@@ -557,16 +551,16 @@ func TestDetectACR122Device(t *testing.T) {
 			expected: autoConnStr,
 		},
 		{
-			name:      "does not return auto fallback when auto reader path is connected",
-			devices:   []string{"pn532_uart:/dev/ttyUSB0"},
-			connected: []string{"libnfcacr122:"},
-			expected:  "",
+			name:        "does not return auto fallback when a pathless reader is connected",
+			devices:     []string{"pn532_uart:/dev/ttyUSB0"},
+			ignorePaths: []string{""},
+			expected:    "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := detectACR122Device(tt.connected, tt.devices)
+			result := detectACR122Device(tt.ignorePaths, tt.devices)
 			assert.Equal(t, tt.expected, result)
 		})
 	}

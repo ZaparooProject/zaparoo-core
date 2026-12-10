@@ -45,7 +45,7 @@ const (
 	intvCFGIndex     = 2
 )
 
-func hookIntellivision(_ *config.Instance, system *Core, mediaPath string) (string, error) {
+func hookIntellivision(_ *config.Instance, _ RootDirLister, system *Core, mediaPath string) (string, error) {
 	return hookIntellivisionWithFS(afero.NewOsFs(), system, mediaPath)
 }
 

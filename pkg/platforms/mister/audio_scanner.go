@@ -22,7 +22,7 @@ import (
 
 const misterAudioScannerLauncherID = "mister-audio-scanner"
 
-func createAudioScannerLauncher() platforms.Launcher {
+func createAudioScannerLauncher(pl platforms.Platform) platforms.Launcher {
 	return platforms.Launcher{
 		ID:                 misterAudioScannerLauncherID,
 		SystemID:           systemdefs.SystemAudio,
@@ -31,13 +31,13 @@ func createAudioScannerLauncher() platforms.Launcher {
 			[]platforms.ScanResult,
 			error,
 		) {
-			return scanMiSTerAudioPaths(ctx, misterAudioScanRoots(cfg))
+			return scanMiSTerAudioPaths(ctx, misterAudioScanRoots(cfg, pl))
 		},
 	}
 }
 
-func misterAudioScanRoots(cfg *config.Instance) []string {
-	platformRoots := misterconfig.RootDirs(cfg)
+func misterAudioScanRoots(cfg *config.Instance, pl platforms.Platform) []string {
+	platformRoots := pl.RootDirs(cfg)
 	roots := make([]string, 0, len(platformRoots)+1)
 	roots = append(roots, filepath.Join(misterconfig.SDRootDir, "music"))
 	for _, root := range platformRoots {

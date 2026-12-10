@@ -597,7 +597,7 @@ func (p *Platform) ScanHook(token *tokens.Token) error {
 }
 
 func (*Platform) RootDirs(cfg *config.Instance) []string {
-	// don't change this, only update misterconfig.RootDirs
+	// Shared with MiSTeX, so the list itself lives in misterconfig.
 	return misterconfig.RootDirs(cfg)
 }
 
@@ -2102,7 +2102,7 @@ func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoG
 	ls = append(
 		ls,
 		createMediaCenterLauncher(p), createVideoLauncher(p), createScummVMLauncher(p),
-		createMoonlightLauncher(p), createAudioScannerLauncher(),
+		createMoonlightLauncher(p), createAudioScannerLauncher(p),
 		createScriptsLauncher(p),
 	)
 	ls = append(ls, createDiscLaunchers(p)...)

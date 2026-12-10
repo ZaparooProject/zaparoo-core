@@ -40,16 +40,7 @@ import (
 func stubGuard(t *testing.T, ports []serialport.USBPort, busy ...string) *[][]string {
 	t.Helper()
 	origList, origGuard := listProbePorts, guardProbes
-	probeStateMu.Lock()
-	origUnprobed := unprobedPaths
-	unprobedPaths = make(map[string]unprobedEntry)
-	probeStateMu.Unlock()
-	t.Cleanup(func() {
-		listProbePorts, guardProbes = origList, origGuard
-		probeStateMu.Lock()
-		unprobedPaths = origUnprobed
-		probeStateMu.Unlock()
-	})
+	t.Cleanup(func() { listProbePorts, guardProbes = origList, origGuard })
 
 	var guarded [][]string
 	listProbePorts = func() []serialport.USBPort { return ports }
@@ -63,8 +54,7 @@ func stubGuard(t *testing.T, ports []serialport.USBPort, busy ...string) *[][]st
 func TestDetect_LeavesPortsOpenInAnotherProgramAlone(t *testing.T) {
 	// A MIDI adapter another program is driving must not be opened: the
 	// probe would change its baud rate and write to it.
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "a", "/dev/ttyUSB1": "b"})
 	guarded := stubGuard(t, []serialport.USBPort{
 		{Path: "/dev/ttyUSB0", VIDPID: "0403:6001"},
@@ -82,18 +72,18 @@ func TestDetect_LeavesPortsOpenInAnotherProgramAlone(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	assert.Empty(t, (&Reader{}).Detect([]string{"simple_serial:/dev/ttyACM1"}))
+	assert.Empty(t, (&Reader{probes: s}).Detect([]string{"/dev/ttyACM1"}))
 
 	assert.Equal(t, [][]string{{"/dev/ttyUSB0", "/dev/ttyUSB1"}}, *guarded,
 		"connected and blocklisted ports are not guarded, which would open them")
 	assert.Contains(t, ignored, "/dev/ttyUSB0", "detection must be told to skip the busy port")
 	assert.NotContains(t, ignored, "/dev/ttyUSB1")
 
-	probeStateMu.RLock()
-	defer probeStateMu.RUnlock()
-	assert.NotContains(t, failedProbePaths, "/dev/ttyUSB0",
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	assert.NotContains(t, s.failed, "/dev/ttyUSB0",
 		"a busy port is checked again once the other program lets go of it")
-	assert.Contains(t, failedProbePaths, "/dev/ttyUSB1")
+	assert.Contains(t, s.failed, "/dev/ttyUSB1")
 }
 
 func TestDetect_DefersAPortDetectionPassesOverThenOffersItAgain(t *testing.T) {
@@ -103,8 +93,7 @@ func TestDetect_DefersAPortDetectionPassesOverThenOffersItAgain(t *testing.T) {
 	// also stay out of detection until it is guarded again: once the cache
 	// expires it would otherwise be probed with no settings saved and no
 	// check for another program holding it.
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "a"})
 	guarded := stubGuard(t, []serialport.USBPort{{Path: "/dev/ttyUSB0"}})
 	clock := clockwork.NewFakeClock()
@@ -124,7 +113,7 @@ func TestDetect_DefersAPortDetectionPassesOverThenOffersItAgain(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	reader := &Reader{}
+	reader := &Reader{probes: s}
 	assert.Empty(t, reader.Detect(nil))
 	assert.Empty(t, reader.Detect(nil))
 	assert.Equal(t, [][]string{{"/dev/ttyUSB0"}, {}}, *guarded, "a passed-over port is not opened again next tick")
@@ -142,15 +131,14 @@ func TestDetect_DefersAPortDetectionPassesOverThenOffersItAgain(t *testing.T) {
 	assert.Equal(t, []string{"/dev/ttyUSB0"}, (*guarded)[3], "the port is guarded again and offered to detection")
 	assert.NotContains(t, ignored[3], "/dev/ttyUSB0")
 
-	probeStateMu.RLock()
-	defer probeStateMu.RUnlock()
-	assert.Contains(t, failedProbePaths, "/dev/ttyUSB0", "this time it was probed, and did not answer")
-	assert.Empty(t, unprobedPaths)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	assert.Contains(t, s.failed, "/dev/ttyUSB0", "this time it was probed, and did not answer")
+	assert.Empty(t, s.unprobed)
 }
 
 func TestDetect_OffersAReplacedPortStraightAway(t *testing.T) {
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	ids := map[string]string{"/dev/ttyUSB0": "a"}
 	stubProbeNodeID(t, ids)
 	guarded := stubGuard(t, []serialport.USBPort{{Path: "/dev/ttyUSB0"}})
@@ -161,7 +149,7 @@ func TestDetect_OffersAReplacedPortStraightAway(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	reader := &Reader{}
+	reader := &Reader{probes: s}
 	assert.Empty(t, reader.Detect(nil))
 	ids["/dev/ttyUSB0"] = "b"
 	assert.Empty(t, reader.Detect(nil))
@@ -172,8 +160,7 @@ func TestDetect_OffersAReplacedPortStraightAway(t *testing.T) {
 func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
 	// On macOS, opening a Bluetooth serial port makes the system connect to
 	// the paired headset or controller behind it.
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	stubGuard(t, nil)
 	origNonUSB := listNonUSBPorts
 	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
@@ -189,7 +176,7 @@ func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.Empty(t, (&Reader{probes: s}).Detect(nil))
 	assert.Contains(t, ignored, "/dev/cu.Headphones")
 	assert.Contains(t, ignored, "/dev/tty.Headphones")
 }
@@ -197,8 +184,7 @@ func TestDetect_NeverProbesNonUSBPorts(t *testing.T) {
 func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
 	// A port listing that failed cannot say which ports are Bluetooth, and
 	// go-pn532's own fallback listing would then probe them.
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	stubGuard(t, nil)
 	origNonUSB := listNonUSBPorts
 	t.Cleanup(func() { listNonUSBPorts = origNonUSB })
@@ -214,7 +200,7 @@ func TestDetect_SkipsProbingWhenNonUSBPortsUnknown(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.Empty(t, (&Reader{probes: s}).Detect(nil))
 	assert.False(t, called, "nothing is probed while the non-USB ports are unknown")
 }
 
@@ -223,8 +209,7 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 	// writes PN532 frames at it. A USB serial device that is not a reader
 	// gets two probes per plug, then is left alone until it is plugged in
 	// again (seen on a MiSTer: a PL2303 that was probed every 30 s forever).
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	nodes := map[string]string{"/dev/ttyUSB0": "a"}
 	stubProbeNodeID(t, nodes)
 	stubGuard(t, []serialport.USBPort{{Path: "/dev/ttyUSB0", VIDPID: "1A86:7523"}})
@@ -248,7 +233,7 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	reader := &Reader{}
+	reader := &Reader{probes: s}
 	for range 20 * 60 {
 		assert.Empty(t, reader.Detect(nil))
 		clock.Advance(time.Second)
@@ -268,7 +253,7 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 		assert.Empty(t, reader.Detect(nil))
 		clock.Advance(time.Second)
 	}
-	ClearFailedProbe("/dev/ttyUSB0")
+	s.clearFailedProbe("/dev/ttyUSB0")
 	probedAt = nil
 	start = clock.Now()
 	assert.Empty(t, reader.Detect(nil))
@@ -280,8 +265,7 @@ func TestDetect_StopsProbingAPortThatNeverAnswers(t *testing.T) {
 // stay the same, or each probe looks like a replug and it is probed every
 // 30 s for as long as it is plugged in.
 func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 	stubGuard(t, nil)
 	clock := clockwork.NewFakeClock()
 	origClock := probeClock
@@ -313,7 +297,7 @@ func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	reader := &Reader{}
+	reader := &Reader{probes: s}
 	for range 10 * 60 {
 		assert.Empty(t, reader.Detect(nil))
 		clock.Advance(time.Second)

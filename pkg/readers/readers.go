@@ -163,8 +163,10 @@ type Reader interface {
 	Close() error
 	// Detect attempts to search for a connected device and returns the device
 	// connection string. If no device is found, an empty string is returned.
-	// Takes a list of currently connected device strings.
-	Detect([]string) string
+	// Takes the device paths to leave alone: the Path of every connected
+	// reader, whatever its driver, and paths whose open recently failed. A
+	// pathless connected reader contributes an empty path.
+	Detect(ignorePaths []string) string
 	// Path returns the connection path used to open this reader.
 	// This is the physical resource identifier (e.g., "/dev/ttyUSB0", PCSC
 	// reader name, MQTT broker URL) used to prevent multiple drivers from

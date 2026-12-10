@@ -440,7 +440,7 @@ func (r *Reader) usbSerialPorts() []string {
 	return paths
 }
 
-func (r *Reader) Detect(connected []string) string {
+func (r *Reader) Detect(ignorePaths []string) string {
 	listSerial := r.listSerialPorts
 	if listSerial == nil {
 		listSerial = helpers.GetSerialDeviceList
@@ -462,28 +462,10 @@ func (r *Reader) Detect(connected []string) string {
 
 		log.Trace().Str("port", name).Str("device", device).Msg("tty2oled: checking port")
 
-		if helpers.Contains(connected, device) {
-			log.Trace().Str("device", device).Msg("tty2oled: skipping already connected device")
-			continue
-		}
-
-		// Check if this port is in use by ANY connected reader (not just tty2oled)
-		portInUse := false
-		for _, connectedDevice := range connected {
-			// Parse connected device string (format: "driver:path")
-			parts := strings.SplitN(connectedDevice, ":", 2)
-			if len(parts) == 2 && parts[1] == name {
-				log.Trace().
-					Str("port", name).
-					Str("connected_as", connectedDevice).
-					Str("attempted_as", device).
-					Msg("tty2oled: skipping port, already in use by another reader")
-				portInUse = true
-				break
-			}
-		}
-
-		if portInUse {
+		// Skip a port any connected reader holds, not just a tty2oled.
+		if helpers.Contains(ignorePaths, name) {
+			log.Trace().Str("port", name).Str("device", device).
+				Msg("tty2oled: skipping port, already in use by a reader")
 			continue
 		}
 		if failed[name] {

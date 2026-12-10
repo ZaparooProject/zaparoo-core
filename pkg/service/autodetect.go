@@ -182,23 +182,16 @@ func (ad *AutoDetector) DetectReaders(
 
 		failedPaths := ad.suppressedPaths()
 
-		// Build exclude list from connected reader paths and failed paths.
-		// The exclude list uses "driver:path" format for compatibility with Detect()
-		// implementations that parse connection strings.
-		// TODO: refactor Detect() interface to accept just paths instead of connection strings.
-		excludeList := make([]string, 0, len(connectedReaders)+len(failedPaths))
+		// Detection leaves alone every path a connected reader holds and
+		// every path still backing off after a failed open.
+		ignorePaths := make([]string, 0, len(connectedReaders)+len(failedPaths))
 		for _, r := range connectedReaders {
 			if r != nil {
-				excludeList = append(excludeList, r.Metadata().ID+":"+r.Path())
+				ignorePaths = append(ignorePaths, r.Path())
 			}
 		}
-		// Failed paths are stored as just paths, but Detect() implementations
-		// extract the path portion, so we need to format them as "driver:path".
-		// We use the current reader's ID since we're building an exclude list for it.
-		for _, path := range failedPaths {
-			excludeList = append(excludeList, metadata.ID+":"+path)
-		}
-		detect := reader.Detect(excludeList)
+		ignorePaths = append(ignorePaths, failedPaths...)
+		detect := reader.Detect(ignorePaths)
 		if detect == "" {
 			closeUnused()
 			continue
