@@ -597,7 +597,6 @@ func (p *Platform) shouldKeepRunningInstance(cfg *config.Instance, newLauncher *
 	}
 
 	// Find the current launcher to check if it shares the same running instance
-	// TODO: This performs an O(N) linear scan over all launchers on every media launch.
 	launchers := p.Launchers(cfg)
 	for i := range launchers {
 		if launchers[i].ID == activeMedia.LauncherID {
@@ -626,19 +625,13 @@ func isRemoteServerLauncher(launcherID string) bool {
 	}, launcherID)
 }
 
-// isKodiLauncher checks if the given launcher ID is a Kodi launcher
-// TODO: shouldn't be hardcoding this list
+// isKodiLauncher reports a launcher that plays through a running Kodi.
 func isKodiLauncher(launcherID string) bool {
-	kodiLaunchers := []string{
-		"KodiLocalVideo", "KodiMovie", "KodiTVEpisode", "KodiLocalAudio",
-		"KodiSong", "KodiAlbum", "KodiArtist", "KodiTVShow",
-	}
-	for _, id := range kodiLaunchers {
-		if launcherID == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains([]string{
+		shared.LauncherKodiLocalVideo, shared.LauncherKodiMovie, shared.LauncherKodiTVEpisode,
+		shared.LauncherKodiTVShow, shared.LauncherKodiLocalAudio, shared.LauncherKodiSong,
+		shared.LauncherKodiAlbum, shared.LauncherKodiArtist,
+	}, launcherID)
 }
 
 // stopKodi stops Kodi based on the stop intent:

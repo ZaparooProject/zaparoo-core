@@ -1909,11 +1909,8 @@ install_batocera() {
 # ============================================================================
 
 install_macos() {
-    # TODO: Implement macOS installation
-    # - Download macOS binary
-    # - Install to /usr/local/bin or ~/Applications
-    # - Handle launchd service (instead of systemd)
-    # - Install to /Applications for GUI apps
+    # TODO: Implement macOS installation: download the Zaparoo Core.app
+    # bundle, copy it to /Applications and clear the quarantine attribute.
 
     abort "macOS installation not yet implemented. Please download manually from https://zaparoo.org/download"
 }

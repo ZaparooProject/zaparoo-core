@@ -19,11 +19,10 @@
 
 package playtime
 
-// TODO: Time Zone Manipulation (time crimes)
-//    A user could change the system clock backward (e.g., set time to yesterday)
-//    to bypass daily limits or extend session time.
-//    Fix: If online, verify time against NTP server. If offline, detect large
-//    backward time jumps using monotonic uptime and invalidate suspicious sessions.
+// TODO: clock tampering between sessions. A clock moved backward during a
+// session is caught by comparing wall and monotonic time, but setting the clock
+// to another day before starting a session still resets daily usage. Fix: when
+// online, verify the time against an NTP server.
 
 import (
 	"context"

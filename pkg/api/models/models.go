@@ -34,7 +34,7 @@ const (
 	NotificationTokensModifiers      = "tokens.modifiers" //nolint:gosec // not a credential
 	NotificationStopped              = "media.stopped"
 	NotificationStarted              = "media.started"
-	NotificationMediaIndexing        = "media.indexing" // TODO: rename to generating
+	NotificationMediaIndexing        = "media.indexing"
 	NotificationMediaScraping        = "media.scraping"
 	NotificationMediaVisibility      = "media.visibility"
 	NotificationMediaHistoryChanged  = "media.history.changed"

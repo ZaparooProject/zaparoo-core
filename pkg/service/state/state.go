@@ -1644,13 +1644,9 @@ func (s *State) notifyDisplayReaders(media *models.ActiveMedia) {
 	}
 }
 
-// safeNotifyReader calls OnMediaChange on a reader with panic recovery.
-// This handles the case where a reader is closed concurrently by RemoveReader.
-//
-// TODO: The proper fix is to make all Reader.OnMediaChange implementations
-// close-safe (return ErrReaderClosed instead of panicking). Then we can remove
-// the panic recovery entirely. The Connected() check narrows the race window
-// but doesn't eliminate it.
+// safeNotifyReader calls OnMediaChange on a reader with panic recovery, in
+// case the reader is closed concurrently by RemoveReader. The built-in readers
+// are close-safe; the recover guards against one that is not.
 func (*State) safeNotifyReader(reader readers.Reader, media *models.ActiveMedia) {
 	// Skip readers that are already disconnected (fast path)
 	if !reader.Connected() {

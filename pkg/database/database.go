@@ -1928,7 +1928,6 @@ type MediaDBI interface {
 	RefreshSlugSearchCacheForSystems(ctx context.Context, systemIDs []string) error
 	GetSystemTagsCached(ctx context.Context, systems []systemdefs.System) ([]TagInfo, error)
 	InvalidateSystemTagsCache(ctx context.Context, systems []systemdefs.System) error
-	SearchMediaPathGlob(systems []systemdefs.System, query string) ([]SearchResult, error)
 
 	// Browse methods for directory-style navigation of indexed content
 	BrowseDirectories(ctx context.Context, opts BrowseDirectoriesOptions) ([]BrowseDirectoryResult, error)

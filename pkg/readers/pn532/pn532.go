@@ -994,9 +994,6 @@ func (*Reader) Detect(connected []string) string {
 	ignorePaths = append(ignorePaths, guard.BusyPaths()...)
 	ignorePaths = append(ignorePaths, deferred...)
 
-	// TODO: The error branches for detection.DetectAll are not unit-tested
-	// because it depends on hardware enumeration which is not injectable.
-	// Consider extracting a DeviceDetector interface to allow mock-based testing.
 	log.Trace().Msgf("PN532: ignoring paths: %v", ignorePaths)
 
 	// go-pn532 reports each port it probes, so the failed-probe bookkeeping

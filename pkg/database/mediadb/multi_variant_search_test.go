@@ -197,59 +197,6 @@ func TestSearchMediaWithFilters_MultipleWordsMultipleSystems(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestSearchMediaPathGlob_Deduplication verifies that PathGlob searches
-// properly deduplicate slug variants when multiple systems have the same MediaType.
-func TestSearchMediaPathGlob_Deduplication(t *testing.T) {
-	t.Parallel()
-	db, mock, err := testsqlmock.NewSQLMock()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	// Multiple game systems
-	nes, err := systemdefs.GetSystem("NES")
-	require.NoError(t, err)
-	snes, err := systemdefs.GetSystem("SNES")
-	require.NoError(t, err)
-
-	systems := []systemdefs.System{*nes, *snes}
-
-	// PathGlob pattern: "*mario*bros*"
-	// Should generate variants for "mario" and "bros"
-	variantGroups := [][]string{
-		{"mario"},
-		{"bros"},
-	}
-
-	// Expected SQL with deduplication:
-	// System IDs: NES, SNES (2)
-	// Part 1 (mario): %mario%, %mario% (Slug + SecondarySlug) (2)
-	// Part 2 (bros): %bros%, %bros% (Slug + SecondarySlug) (2)
-	// Total: 6 args
-	// Note: sqlSearchMediaPathParts returns different columns than sqlSearchMediaWithFilters
-
-	mediaPath := filepath.Join("games", "mario.nes")
-	mock.ExpectPrepare("select Systems.SystemID, Media.Path, Media.DBID from Systems.*").
-		ExpectQuery().
-		WithArgs(
-			"NES", "SNES", // System IDs
-			"%mario%", "%mario%", // Part 1: Slug LIKE, SecondarySlug LIKE
-			"%bros%", "%bros%", // Part 2: Slug LIKE, SecondarySlug LIKE
-		).
-		WillReturnRows(sqlmock.NewRows([]string{"SystemID", "Path", "DBID"}).
-			AddRow("NES", mediaPath, int64(42)))
-
-	// sqlSearchMediaPathParts doesn't fetch tags, returns different struct
-	results, err := sqlSearchMediaPathParts(
-		context.Background(), db, systems, variantGroups,
-	)
-
-	require.NoError(t, err)
-	assert.Len(t, results, 1)
-	assert.Equal(t, mediaPath, results[0].Path)
-	assert.Equal(t, int64(42), results[0].MediaID)
-	assert.NoError(t, mock.ExpectationsWereMet())
-}
-
 // TestBuildMediaQueryWhereClause_PathGlobDeduplication verifies that
 // buildMediaQueryWhereClause properly deduplicates variants when building
 // WHERE clauses for PathGlob queries (used by RandomGameWithQuery).

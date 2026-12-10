@@ -896,7 +896,8 @@ func cmdRandomWithFS(fs afero.Fs, pl platforms.Platform, env *platforms.CmdEnv) 
 
 	// perform a search similar to launch.search and pick randomly
 	// looking for <system>/<query> format
-	// TODO: use parser for launch command
+	// TODO: parse with cutSystemPath like cmdLaunch does. It also splits on a
+	// backslash on Windows, so switching changes how such queries parse there.
 	ps := strings.SplitN(query, "/", 2)
 	if len(ps) == 2 {
 		systemID, searchQuery := ps[0], ps[1]
@@ -1684,7 +1685,6 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		return cmdTitle(pl, env)
 	}
 
-	// TODO: create central function for parsing the <system>/<path> format
 	// attempt to parse the <system>/<path> format
 	systemID, lookupPath, ok := cutSystemPath(path)
 	if !ok {

@@ -967,33 +967,9 @@ func TestSetState_Failure(t *testing.T) {
 	assert.Equal(t, StateDisconnected, reader.getState())
 }
 
-// TODO: Add comprehensive mock-based tests for picture manager:
-// - Mock HTTP client for picture downloads
-// - Test picture format selection
-// - Test caching behavior
-// - Test error handling for download failures
-// - Test picture file validation
-
-// TODO: Add comprehensive mock-based tests for serial operations:
-// - Mock serial.Port for Open/Close operations
-// - Test handshake sequence
-// - Test initialization sequence
-// - Test command sending
-// - Test picture data transmission
-// - Test device detection
-// - Test health check (when re-enabled)
-// - Test operation worker goroutine
-// - Test panic recovery in operation worker
-// - Test queue overflow handling
-// - Test disconnection detection during operations
-//
-// These require creating mocks for:
-// - serial.Port interface
-// - http.Client for picture downloads
-// - Context cancellation behavior
-//
-// Consider using dependency injection pattern (like MQTT reader) to allow
-// factory methods for creating serial ports and HTTP clients in tests.
+// TODO: the handshake, initialization sequence, picture data transmission and
+// operation worker panic recovery are not tested yet. probePort in
+// usbserial_test.go is a fake serial.Port that can drive them.
 
 func TestProtocolCommands_Defined(t *testing.T) {
 	t.Parallel()

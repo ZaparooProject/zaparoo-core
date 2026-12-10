@@ -75,8 +75,6 @@ func DownloadSMBFile(opts DownloaderArgs) error {
 			log.Warn().Err(logoffErr).Msg("error logging off SMB session")
 		}
 	}(session)
-	// TODO: on mister if this fails it the loader may get stuck
-
 	fs, err := session.Mount(shareName)
 	if err != nil {
 		return fmt.Errorf("error mounting SMB share: %w", err)

@@ -1970,20 +1970,6 @@ func (m *MockMediaDBI) InvalidateSystemTagsCache(
 	return nil
 }
 
-func (m *MockMediaDBI) SearchMediaPathGlob(systems []systemdefs.System, query string) ([]database.SearchResult, error) {
-	args := m.Called(systems, query)
-	if results, ok := args.Get(0).([]database.SearchResult); ok {
-		if err := args.Error(1); err != nil {
-			return results, fmt.Errorf("mock operation failed: %w", err)
-		}
-		return results, nil
-	}
-	if err := args.Error(1); err != nil {
-		return nil, fmt.Errorf("mock operation failed: %w", err)
-	}
-	return nil, nil
-}
-
 func (m *MockMediaDBI) IndexedSystems() ([]string, error) {
 	args := m.Called()
 	if systems, ok := args.Get(0).([]string); ok {
