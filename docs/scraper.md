@@ -1218,7 +1218,7 @@ Text goes on the title; streams and artwork go on the file.
 | `streamdetails.audio` | `MediaTags: audiochannels`, `audiolang` | Layouts for 1, 2, 3, 6, 7 and 8 channels; other counts are dropped and counted. `und` is not a language |
 | `streamdetails.subtitle` | `MediaTags: subtitle` | |
 
-An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kodi's own tags, trailers, original titles, vote counts, a show's status, a song's comment and track number, album release types, artists' dates and video and audio codecs are not stored.
+An episode also gets its show's `filmgenre`, `credit` and `agerating`. An episode's season and episode numbers and a song's track and disc numbers are `season`, `episode`, `track` and `disc` media tags; Kodi's episode labels have no SxxEyy for the indexer to read them from, and a 0 (unknown, or a special's season) writes nothing. Sets, Kodi's own tags, trailers, original titles, vote counts, a show's status, a song's comment and length, album release types, artists' dates and video and audio codecs are not stored.
 
 ### Media
 
@@ -1235,6 +1235,7 @@ An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kod
 | `thumbnail` | an episode's still, an artist's photo | `image-thumbnail` |
 | `boxart` | album cover; songs `thumb`, else `album.thumb` | `image-boxart` |
 | `boxartback`, `boxartside` | album `back`, `spine` | `image-boxartback`, `image-boxartside` |
+| `boxart3d` | album `3dcase` | `image-boxart3d` |
 
 Images come from the server's `/image/` endpoint at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`. Each art reference is stored once per server as `kodi/<server>/<xx>/<digest>-<size>.<ext>`, where `<server>` is a digest of the server URL and `<digest>` one of the art reference, and recorded as `images://kodi/...`; every episode of a show and every song of an album shares one file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
 
@@ -1274,7 +1275,7 @@ Text goes on the title; streams and artwork go on the file.
 | `MediaStreams` audio | `MediaTags: audiochannels`, `audiolang` | As Kodi's audio streams |
 | `MediaStreams` subtitle | `MediaTags: subtitle` | |
 
-An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collections, user tags, original titles, vote counts, a series' status and air days, season, episode, track and disc numbers, a song's length, producers and other crew, IDs from other providers and video and audio codecs are not stored.
+An episode also gets its series' `filmgenre`, `credit` and `agerating`; its season and episode numbers come from the SxxEyy in its indexed name. A song's `IndexNumber` and `ParentIndexNumber` are its `track` and `disc` media tags. Collections, user tags, original titles, vote counts, a series' status and air days, a song's length, producers and other crew, IDs from other providers and video and audio codecs are not stored.
 
 ### Media
 
@@ -1289,10 +1290,11 @@ An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collecti
 | `clearart` | `Art`; episodes fall back to the series' | `image-clearart` |
 | `physical` | `Disc` | `image-physical` |
 | `thumbnail` | an episode's `Primary`, an artist's `Primary` | `image-thumbnail` |
-| `boxart` | an album's `Primary`; songs their own `Primary`, else the album's | `image-boxart` |
+| `boxart` | an album's `Primary`; songs their own `Primary`, else the album's; a film's `Box` | `image-boxart` |
+| `screenshot` | a film's `Screenshot` | `image-screenshot` |
 | `boxartback` | an album's `BoxRear` | `image-boxartback` |
 
-`Thumb`, `Box`, `Screenshot` and `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
+`Thumb` and `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
 
 ## Plex Behavior
 
@@ -1332,7 +1334,7 @@ Text goes on the title; streams and artwork go on the file.
 | audio `Stream`s | `MediaTags: audiochannels`, `audiolang` | `languageCode`, else `languageTag`; as Kodi's audio streams. Films and episodes only, from the first part of the first version |
 | subtitle `Stream`s | `MediaTags: subtitle` | Films and episodes only, from the first part of the first version |
 
-When its show is in the library, an episode also gets the show's `filmgenre`, `credit`, `agerating` and `country`, and its own `contentRating` only when the show has none; otherwise it keeps its own `contentRating`. When its album is in the library, a song also gets the album's `musicgenre`, `musicstyle`, `musicmood`, `year` and `credit`, and its own `year` only when the album has none; otherwise it keeps its own `year`. Collections, Plex labels, film and show original titles (a song's `originalTitle` is its artist), editions, networks, vote counts, season, episode, track and disc numbers, a song's length and its own genres and moods, character names, producers and other crew, an artist's country and similar artists, an album's release type, IDs from other providers, other versions and files of an item, video and audio codecs and viewing state are not stored.
+When its show is in the library, an episode also gets the show's `filmgenre`, `credit`, `agerating` and `country`, and its own `contentRating` only when the show has none; otherwise it keeps its own `contentRating`. When its album is in the library, a song also gets the album's `musicgenre`, `musicstyle`, `musicmood`, `year` and `credit`, and its own `year` only when the album has none; otherwise it keeps its own `year`. A track's `index` and `parentIndex` are its `track` and `disc` media tags, and an episode's season and episode numbers come from the SxxEyy in its indexed name. A film's `editionTitle` is an `edition` media tag when it names a known edition (Director's Cut, Anniversary, Collector's, Remastered, Ultimate, Special, Limited, Deluxe, Complete); any other edition is reported as unmapped. An artist's `Country` is its `country`. Collections, Plex labels, film and show original titles (a song's `originalTitle` is its artist), networks, vote counts, a song's length and its own genres and moods, character names, producers and other crew, similar artists, an album's release type, IDs from other providers, other versions and files of an item, video and audio codecs and viewing state are not stored.
 
 ### Media
 
