@@ -22,6 +22,7 @@ package retroachievements
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,4 +115,67 @@ func TestHashWiiWare(t *testing.T) {
 
 	_, err = hashWiiFile(bytes.NewReader(make([]byte, 0x100)), 0x100)
 	require.ErrorIs(t, err, errNoHash, "not a Wii file")
+}
+
+func TestHashGameCubeWrappedHeaderSize(t *testing.T) {
+	t.Parallel()
+	be := binary.BigEndian
+	img := make([]byte, 0x3000)
+	copy(img[0x1C:], []byte{0xC2, 0x33, 0x9F, 0x3D})
+	be.PutUint32(img[0x2454:], 0xFFFFDBA0)
+	be.PutUint32(img[0x2458:], 0)
+	_, err := hashGameCubeFile(bytes.NewReader(img), int64(len(img)))
+	require.ErrorIs(t, err, errNoHash)
+}
+
+// sparseWAD serves a WAD's header and zeros up to its size. Reading more
+// bytes in total than the file holds fails and sets over.
+type sparseWAD struct {
+	head []byte
+	size int64
+	read int64
+	over bool
+}
+
+func (s *sparseWAD) ReadAt(b []byte, off int64) (int, error) {
+	if off >= s.size {
+		return 0, io.EOF
+	}
+	n := len(b)
+	if int64(n) > s.size-off {
+		n = int(s.size - off)
+	}
+	if s.read+int64(n) > s.size {
+		s.over = true
+		return 0, io.ErrUnexpectedEOF
+	}
+	clear(b[:n])
+	if off < int64(len(s.head)) {
+		copy(b[:n], s.head[off:])
+	}
+	s.read += int64(n)
+	if n < len(b) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestHashWiiWareWrappedContentAddress(t *testing.T) {
+	t.Parallel()
+	be := binary.BigEndian
+	const tmd = 0x40
+	const tmdSize = 0x400000
+	head := make([]byte, tmd+0x1E4+8+0xFFFF*0x24)
+	copy(head[4:], "Is\x00\x00")
+	be.PutUint32(head[0x14:], tmdSize)
+	be.PutUint16(head[tmd+0x1DE:], 0xFFFF)
+	for i := range 0xFFFF {
+		entry := head[tmd+0x1E4+8+i*0x24:]
+		be.PutUint32(entry, 0)
+		be.PutUint32(entry[4:], 0xFFFFFFC0)
+	}
+	r := &sparseWAD{head: head, size: tmd + tmdSize + hashMaxBytes + 0x1000}
+	_, err := hashWiiFile(r, r.size)
+	require.ErrorIs(t, err, errNoHash)
+	assert.False(t, r.over, "each byte is read at most once")
 }

@@ -49,9 +49,13 @@ func (r *run) locate(ctx context.Context, p string, method hashMethod) (t fileha
 		if readsBeside(method) {
 			// The hash can read the files a playlist, cue sheet or GDI file
 			// names, so a change to any of them must not reuse it.
+			deps, err := discFiles(r.fs, p, method)
+			if err != nil {
+				return filehash.Target{}, "", false
+			}
 			var sb strings.Builder
 			sb.WriteString(stat)
-			for _, dep := range discFiles(r.fs, p, method) {
+			for _, dep := range deps {
 				sb.WriteString("|")
 				if st, err := r.fs.Stat(dep); err == nil && !st.IsDir() {
 					sb.WriteString(filehash.StatText(st))

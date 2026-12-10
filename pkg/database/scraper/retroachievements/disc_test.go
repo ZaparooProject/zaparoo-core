@@ -278,6 +278,8 @@ func FuzzHashDisc(f *testing.F) {
 		"  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\nREM SESSION 02\n"+
 		"  TRACK 03 MODE1/2048\n    INDEX 01 00:00:10\n"), []byte("SEGA SEGAKATANA PC-FX:Hu_CD-ROM"))
 	f.Add([]byte("3\n1 0 4 2048 g.bin 0\n3 45000 4 2352 \"g.bin\" 0\n"), []byte("PC Engine CD-ROM SYSTEM"))
+	f.Add(cue1("g.bin"), rcPCECD(4))
+	f.Add(cue1("g.bin"), rcPCFX(4))
 	f.Fuzz(func(t *testing.T, cue, data []byte) {
 		fs := afero.NewMemMapFs()
 		if err := afero.WriteFile(fs, "/d/g.cue", cue, 0o600); err != nil {
@@ -285,7 +287,7 @@ func FuzzHashDisc(f *testing.F) {
 		}
 		img := make([]byte, 20*sectorData)
 		copy(img[16*sectorData:], "\x01CD001")
-		copy(img[20*sectorData-len(data)%sectorData:], data)
+		copy(img, data)
 		if err := afero.WriteFile(fs, "/d/g.bin", img, 0o600); err != nil {
 			t.Skip()
 		}

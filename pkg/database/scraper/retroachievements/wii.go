@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 )
 
 const (
@@ -48,6 +49,11 @@ func hashDiscPartition(h hash.Hash, r io.ReaderAt, size int64, part uint32, shif
 		return errNoHash
 	}
 	headerSize := min(uint32(0x2440+0x20)+be.Uint32(sizes)+be.Uint32(sizes[4:]), 1<<20)
+	if headerSize < 0x424 {
+		// The sum wrapped past the boot executable's offset, which
+		// rcheevos then reads past its buffer.
+		return errNoHash
+	}
 	header := make([]byte, headerSize)
 	if err := readFull(r, header, int64(part)); err != nil {
 		return errNoHash
@@ -197,10 +203,15 @@ func hashWiiWare(h hash.Hash, r io.ReaderAt) error {
 			size = align(w.u32(entry+4), 0x10)
 		}
 		_, _ = h.Write(w.bytes(uint64(addr), min(size, hashMaxBytes)))
-		addr = align(addr+size, 0x40)
 		if w.err != nil {
 			return w.err
 		}
+		if i+1 < count && uint64(addr)+uint64(size)+0x3F > math.MaxUint32 {
+			// rcheevos's 32-bit address would wrap back over contents
+			// already read, hashing up to 64 MiB again for each content.
+			return errNoHash
+		}
+		addr = align(addr+size, 0x40)
 	}
 	return w.err
 }

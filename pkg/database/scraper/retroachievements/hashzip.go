@@ -23,10 +23,12 @@ import (
 	"bytes"
 	"crypto/md5" //nolint:gosec // RetroAchievements identifies files by MD5
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash"
 	"hash/crc32"
 	"io"
+	iofs "io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -43,6 +45,10 @@ const (
 	zipEOCDSize = 22
 	// zipEntrySize is the fixed size of a central directory entry.
 	zipEntrySize = 46
+	// zipEOCDScan is how far from a zip's end rcheevos looks for the end of
+	// central directory record: 2048-byte reads overlapping by 3 bytes, until
+	// one starts 0xFFFF+22 bytes or more from the end.
+	zipEOCDScan = 2048 + 32*(2048-3)
 	// zipDirMaxBytes is the largest central directory read. rcheevos allows
 	// 256 MiB; no game's comes near this.
 	zipDirMaxBytes = 16 << 20
@@ -84,40 +90,42 @@ func zipFiles(r io.ReaderAt, size int64) ([]zipEntry, error) {
 		return nil, errNoHash
 	}
 	le := binary.LittleEndian
-	buf := make([]byte, 2048)
-	var eocd int64
-	for eocd = size - int64(len(buf)); ; eocd -= int64(len(buf)) - 3 {
-		eocd = max(eocd, 0)
-		n := int(min(int64(len(buf)), size))
-		if err := readFull(r, buf[:n], eocd); err != nil {
-			return nil, err
+	// The tail is read once, as a compressed member read again from its
+	// start costs as much as all of it.
+	tailAt := size - min(size, zipEOCDScan)
+	tail := make([]byte, size-tailAt)
+	if err := readFull(r, tail, tailAt); err != nil {
+		return nil, err
+	}
+	readAt := func(b []byte, off int64) error {
+		if off >= tailAt && off <= size-int64(len(b)) {
+			copy(b, tail[off-tailAt:])
+			return nil
 		}
-		i := n - 4
-		for ; i >= 0; i-- {
-			if buf[i] == 'P' && le.Uint32(buf[i:]) == 0x06054b50 {
-				break
-			}
-		}
-		if i >= 0 {
-			eocd += int64(i)
+		return readFull(r, b, off)
+	}
+	i := len(tail) - 4
+	for ; i >= 0; i-- {
+		if tail[i] == 'P' && le.Uint32(tail[i:]) == 0x06054b50 {
 			break
 		}
-		if eocd == 0 || size-eocd >= 0xFFFF+zipEOCDSize {
-			return nil, errNoHash
-		}
 	}
+	if i < 0 {
+		return nil, errNoHash
+	}
+	eocd := tailAt + int64(i)
 	usize := uint64(size) //nolint:gosec // checked positive above
 	rec := make([]byte, 56)
-	if err := readFull(r, rec[:zipEOCDSize], eocd); err != nil {
+	if err := readAt(rec[:zipEOCDSize], eocd); err != nil {
 		return nil, errNoHash
 	}
 	total := uint64(le.Uint16(rec[0x0A:]))
 	dirSize := uint64(le.Uint32(rec[0x0C:]))
 	dirOff := uint64(le.Uint32(rec[0x10:]))
 	if (dirOff == 0xFFFFFFFF || dirSize == 0xFFFFFFFF || total == 0xFFFF) && eocd >= 20+56 {
-		if readFull(r, rec[:20], eocd-20) == nil && le.Uint32(rec) == 0x07064b50 {
+		if readAt(rec[:20], eocd-20) == nil && le.Uint32(rec) == 0x07064b50 {
 			off := le.Uint64(rec[0x08:])
-			ok := off <= usize-56 && readFull(r, rec, int64(off)) == nil //nolint:gosec // bounded by size
+			ok := off <= usize-56 && readAt(rec, int64(off)) == nil //nolint:gosec // bounded by size
 			if ok && le.Uint32(rec) == 0x06064b50 {
 				total, dirSize, dirOff = le.Uint64(rec[0x20:]), le.Uint64(rec[0x28:]), le.Uint64(rec[0x30:])
 			}
@@ -130,7 +138,7 @@ func zipFiles(r io.ReaderAt, size int64) ([]zipEntry, error) {
 		return nil, errNoHash
 	}
 	dir := make([]byte, dirSize)
-	if err := readFull(r, dir, int64(dirOff)); err != nil { //nolint:gosec // bounded above
+	if err := readAt(dir, int64(dirOff)); err != nil { //nolint:gosec // bounded above
 		return nil, err
 	}
 	var files []zipEntry
@@ -262,28 +270,40 @@ func hashDOSZ(fs afero.Fs, h hash.Hash, g *msDOSGame) error {
 		if isDOSParentLink(f) {
 			n := len(f.name)
 			g.nparents++
-			if g.nparents > 1 {
+			if g.nparents > 1 || !msDOSNamesParent(g.path) {
 				return errNoHash
 			}
-			if err := hashDOSParent(fs, h, g, string(f.name[:n-7])); err != nil {
-				return err
+			if perr := hashDOSParent(fs, h, g, string(f.name[:n-7])); perr != nil {
+				return perr
 			}
 			continue
 		}
 		recs = append(recs, zipRecord(f.name, f.crc, f.size))
 	}
 	hashZipRecords(h, recs)
-	if dosc := doscPath(g.path); dosc != "" && isFile(fs, dosc) {
-		files, err := openZipFiles(fs, dosc)
-		if err != nil {
-			return err
-		}
-		recs = recs[:0]
-		for _, f := range files {
-			recs = append(recs, zipRecord(f.name, f.crc, f.size))
-		}
-		hashZipRecords(h, recs)
+	dosc := doscPath(g.path)
+	if dosc == "" {
+		return nil
 	}
+	st, err := fs.Stat(dosc)
+	if errors.Is(err, iofs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat overlay: %w", err)
+	}
+	if st.IsDir() {
+		return nil
+	}
+	files, err = openZipFiles(fs, dosc)
+	if err != nil {
+		return err
+	}
+	recs = recs[:0]
+	for _, f := range files {
+		recs = append(recs, zipRecord(f.name, f.crc, f.size))
+	}
+	hashZipRecords(h, recs)
 	return nil
 }
 
@@ -328,16 +348,22 @@ func isFile(fs afero.Fs, p string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// msDOSNamesParent reports whether a game's zip at p is read for the parent
+// it names. Only a .dosz or .zip is, so disk images are not read on every
+// run; a zip of another name that names a parent is not hashed.
+func msDOSNamesParent(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	return ext == ".dosz" || ext == ".zip"
+}
+
 // msDOSCompanions are the files besides p that an MS-DOS game's hash reads:
 // the .dosc overlay, and the parent named inside the zip with its overlay.
-// Only a .dosz or .zip is read for its parent, so disk images are not read
-// on every run.
 func msDOSCompanions(fs afero.Fs, p string) []string {
 	var out []string
 	if dosc := doscPath(p); dosc != "" {
 		out = append(out, dosc)
 	}
-	if ext := strings.ToLower(path.Ext(p)); ext != ".dosz" && ext != ".zip" {
+	if !msDOSNamesParent(p) {
 		return out
 	}
 	files, err := openZipFiles(fs, p)
@@ -519,20 +545,24 @@ func hashZeeboZip(fs afero.Fs, p string) (string, error) {
 		zf.crc, zf.size = e.crc, e.size
 		files = append(files, zf)
 	}
+	manifests := make(map[string]*zeeboFile)
+	for i := range files {
+		if id := string(files[i].id()); !files[i].module && manifests[id] == nil {
+			manifests[id] = &files[i]
+		}
+	}
 	var module, manifest *zeeboFile
 	for i := range files {
 		if !files[i].module {
 			continue
 		}
-		for j := range files {
-			if files[j].module || !bytes.Equal(files[j].id(), files[i].id()) {
-				continue
-			}
-			if module == nil || files[j].size > manifest.size ||
-				(files[j].size == manifest.size && bytes.Compare(files[i].path, module.path) < 0) {
-				module, manifest = &files[i], &files[j]
-			}
-			break
+		m := manifests[string(files[i].id())]
+		if m == nil {
+			continue
+		}
+		if module == nil || m.size > manifest.size ||
+			(m.size == manifest.size && bytes.Compare(files[i].path, module.path) < 0) {
+			module, manifest = &files[i], m
 		}
 	}
 	if module == nil {

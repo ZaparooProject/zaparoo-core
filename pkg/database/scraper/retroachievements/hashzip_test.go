@@ -21,7 +21,10 @@ package retroachievements
 
 import (
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -390,6 +393,81 @@ func TestHashRowMSDOSInZipFolder(t *testing.T) {
 	assert.Equal(t, "dd0c0b0c170c30722784e5e962764c35", h.md5, "the overlay beside it in the archive")
 }
 
+func TestHashRowMSDOSDeflatedLongComment(t *testing.T) {
+	t.Parallel()
+	z := &mockZip{}
+	z.add("FOLDER/", 0, 0)
+	z.add("FOLDER/SUB.TXT", 0x4AD0CF31, 1)
+	z.add("ROOT.TXT", 0xD3D99E8B, 1)
+	dosz := z.finalize(strings.Repeat("c", 10_000))
+	fs := memFiles(t, map[string][]byte{"/dos/pack.zip": zipMembers(t, zipMember{name: "game.dosz", data: dosz})})
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
+	t.Cleanup(r.files.Close)
+	h := r.hashRow(t.Context(), "/dos/pack.zip/game.dosz", nil, console{id: 26, hash: hashMSDOS})
+	assert.Equal(t, "59a255662262f5ada32791b8c36e8ea7", h.md5, "a compressed member is not read back for its comment")
+}
+
+// statErrFs fails to stat one path with an error other than its absence.
+type statErrFs struct {
+	afero.Fs
+	path string
+}
+
+func (f statErrFs) Stat(name string) (os.FileInfo, error) {
+	if name == f.path {
+		return nil, &os.PathError{Op: "stat", Path: name, Err: os.ErrPermission}
+	}
+	return f.Fs.Stat(name) //nolint:wrapcheck // passes the wrapped file system's error through
+}
+
+func TestHashMSDOSOverlayStatError(t *testing.T) {
+	t.Parallel()
+	fs := statErrFs{Fs: memFiles(t, map[string][]byte{"/dos/game.dosz": dosGameZip()}), path: "/dos/game.dosc"}
+	sum, err := hashMSDOSFile(fs, "/dos/game.dosz")
+	require.Error(t, err, "an overlay that cannot be checked is not taken for an absent one")
+	assert.Empty(t, sum)
+}
+
+func TestHashMSDOSParentOnlyFromDOSZOrZip(t *testing.T) {
+	t.Parallel()
+	child := &mockZip{}
+	child.add("base.dosz.parent", 0, 0)
+	child.add("CHILD.TXT", 0x22B35429, 5)
+	childZip := child.finalize("")
+	fs := memFiles(t, map[string][]byte{
+		"/dos/base.dosz":  dosGameZip(),
+		"/dos/child.zip":  childZip,
+		"/dos/child.dos":  childZip,
+		"/dos/plain.dos":  dosGameZip(),
+		"/dos/child.DOSZ": childZip,
+	})
+	for _, p := range []string{"/dos/child.zip", "/dos/child.DOSZ"} {
+		sum, err := hashIn(t, fs, p, hashMSDOS)
+		require.NoError(t, err, p)
+		assert.Equal(t, "623c759476b8b5adb46362f8f0b60769", sum, p)
+	}
+	sum, err := hashIn(t, fs, "/dos/plain.dos", hashMSDOS)
+	require.NoError(t, err, "a zip of another name is hashed")
+	assert.Equal(t, "59a255662262f5ada32791b8c36e8ea7", sum)
+	_, err = hashIn(t, fs, "/dos/child.dos", hashMSDOS)
+	require.ErrorIs(t, err, errNoHash, "its parent is not among the files its stored hash is checked against")
+}
+
+func TestHashZeeboZipFirstManifest(t *testing.T) {
+	t.Parallel()
+	z := &mockZip{}
+	z.add("a/mif/279159.mif", zeeboManifestCRC, uint32(len(zeeboPetecaMif)))
+	z.add("b/mif/279159.mif", 0x11111111, 999)
+	z.add("mod/279159/peteca.mod", zeeboModCRC, uint32(len(zeeboPetecaMod)))
+	for i := range 2000 {
+		z.add(fmt.Sprintf("mod/x%d/m.mod", i), uint32(i), 10) //nolint:gosec // a small test count
+		z.add(fmt.Sprintf("mif/y%d.mif", i), uint32(i), 1000)
+	}
+	sum, err := hashBytes(t, "/zeebo/game.zip", z.finalize(""), hashZeebo)
+	require.NoError(t, err)
+	assert.Equal(t, zeeboPetecaMD5, sum, "a module pairs with the first manifest of its id")
+}
+
 func TestHashRowSourceZipGames(t *testing.T) {
 	t.Parallel()
 	dosz := dosGameZip()
@@ -415,4 +493,48 @@ func TestHashRowSourceZipGames(t *testing.T) {
 	assert.Zero(t, pl.readCount())
 	assert.Equal(t, zeeboPetecaMD5, r.hashRow(t.Context(), zeebo, nil, console{id: 70, hash: hashZeebo}).md5,
 		"a served zip holds the whole game")
+}
+
+func FuzzZipFiles(f *testing.F) {
+	f.Add(dosGameZip())
+	z64 := &mockZip{zip64: true}
+	z64.add("README", 0x69FFE77E, 36)
+	f.Add(z64.finalize(""))
+	z := &mockZip{}
+	z.add("mod/279159/peteca.mod", zeeboModCRC, uint32(len(zeeboPetecaMod)))
+	z.add("mif/279159.mif", zeeboManifestCRC, uint32(len(zeeboPetecaMif)))
+	f.Add(z.finalize("comment"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		fs := afero.NewMemMapFs()
+		if err := afero.WriteFile(fs, "/g/game.dosz", data, 0o600); err != nil {
+			t.Skip()
+		}
+		_ = afero.WriteFile(fs, "/g/game.zip", data, 0o600)
+		_, _ = hashMSDOSFile(fs, "/g/game.dosz")
+		_, _ = hashZeeboFile(fs, "/g/game.zip")
+	})
+}
+
+// openErrFs fails to open one path while still stating it.
+type openErrFs struct {
+	afero.Fs
+	path string
+}
+
+func (f openErrFs) Open(name string) (afero.File, error) {
+	if name == f.path {
+		return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+	}
+	return f.Fs.Open(name) //nolint:wrapcheck // passes the wrapped file system's error through
+}
+
+func TestLocateUnreadableCueHasNoStat(t *testing.T) {
+	t.Parallel()
+	files := memFiles(t, map[string][]byte{"/pce/game.cue": []byte("FILE \"game.bin\" BINARY\n")})
+	fs := openErrFs{Fs: files, path: "/pce/game.cue"}
+	r := &run{fs: fs, files: filehash.NewLocator(fs, nil), hashing: true}
+	t.Cleanup(r.files.Close)
+	_, stat, ok := r.locate(t.Context(), "/pce/game.cue", hashPCECD)
+	assert.False(t, ok, "a cue sheet that cannot be read has no known tracks to reuse a hash against")
+	assert.Empty(t, stat)
 }

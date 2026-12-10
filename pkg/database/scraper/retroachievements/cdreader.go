@@ -836,23 +836,31 @@ func readsBeside(method hashMethod) bool {
 
 // discFiles lists the files besides p that its hash can read: a
 // playlist's disc, the files a cue sheet or GDI file names, and a PS3
-// executable's PARAM.SFO.
-func discFiles(fs afero.Fs, p string, method hashMethod) []string {
+// executable's PARAM.SFO. An error means a playlist, cue sheet or GDI file
+// could not be read, so the list is unknown.
+func discFiles(fs afero.Fs, p string, method hashMethod) ([]string, error) {
 	var names []string
 	switch strings.ToLower(path.Ext(p)) {
 	case ".m3u":
 		if !followsPlaylist(method) {
-			return nil
+			return nil, nil
 		}
 		disc, err := playlistDisc(fs, p)
-		if err != nil || strings.EqualFold(path.Ext(disc), ".m3u") {
-			return nil
+		if err != nil {
+			return nil, err
 		}
-		return append([]string{disc}, discFiles(fs, disc, method)...)
+		if strings.EqualFold(path.Ext(disc), ".m3u") {
+			return nil, nil
+		}
+		deps, err := discFiles(fs, disc, method)
+		if err != nil {
+			return nil, err
+		}
+		return append([]string{disc}, deps...), nil
 	case ".cue":
 		text, err := readSmall(fs, p, cueMaxBytes)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		for _, line := range sheetLines(text) {
 			if line = strings.TrimLeft(line, " "); hasPrefixFold(line, "FILE ") {
@@ -862,7 +870,7 @@ func discFiles(fs afero.Fs, p string, method hashMethod) []string {
 	case ".gdi":
 		text, err := readSmall(fs, p, cueMaxBytes)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		for _, line := range strings.Split(string(text), "\n")[1:] {
 			if l, ok := parseGDILine(line); ok && l.file != "" {
@@ -872,7 +880,7 @@ func discFiles(fs afero.Fs, p string, method hashMethod) []string {
 	case ".iso", ".chd":
 	default:
 		if method == hashPS3 {
-			return []string{ps3ParamPath(p)}
+			return []string{ps3ParamPath(p)}, nil
 		}
 	}
 	out := make([]string, 0, len(names))
@@ -881,5 +889,5 @@ func discFiles(fs afero.Fs, p string, method hashMethod) []string {
 			out = append(out, bp)
 		}
 	}
-	return out
+	return out, nil
 }
