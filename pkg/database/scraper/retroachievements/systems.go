@@ -50,6 +50,9 @@ const (
 	hashPSP
 	hashNeoGeoCD
 	hashGameCube
+	hashMSDOS
+	hashZeebo
+	hash3DS
 )
 
 // console is one RetroAchievements console and how its files are hashed.
@@ -64,9 +67,9 @@ type console struct {
 // FinalBurn Neo arcade board's games under one Arcade console, so the boards
 // FinalBurn Neo emulates share it.
 //
-// TODO: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii, 3DS, PS3, MS-DOS
-// and Zeebo files are matched by title only; their hashes read disc
-// structures or archive directories not implemented here.
+// TODO: Dreamcast, PC Engine CD, PC-FX, 3DO, Jaguar CD, Wii and PS3 files
+// are matched by title only; their hashes read disc structures not
+// implemented here.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var consoles = map[string]console{
@@ -103,7 +106,7 @@ var consoles = map[string]console{
 	systemdefs.SystemOdyssey2:               {23, hashWhole},
 	systemdefs.SystemPokemonMini:            {24, hashWhole},
 	systemdefs.SystemAtari2600:              {25, hashWhole},
-	systemdefs.SystemDOS:                    {26, hashNone},
+	systemdefs.SystemDOS:                    {26, hashMSDOS},
 	systemdefs.SystemArcade:                 {27, hashArcade},
 	systemdefs.SystemNeoGeo:                 {27, hashArcade},
 	systemdefs.SystemNeoGeoMVS:              {27, hashArcade},
@@ -147,11 +150,11 @@ var consoles = map[string]console{
 	systemdefs.SystemChannelF:               {57, hashWhole},
 	systemdefs.SystemFMTowns:                {58, hashFMTowns},
 	systemdefs.SystemZXSpectrum:             {59, hashWhole},
-	systemdefs.System3DS:                    {62, hashNone},
+	systemdefs.System3DS:                    {62, hash3DS},
 	systemdefs.SystemSuperVision:            {63, hashWhole},
 	systemdefs.SystemTIC80:                  {65, hashWhole},
 	systemdefs.SystemMegaDuck:               {69, hashWhole},
-	systemdefs.SystemZeebo:                  {70, hashNone},
+	systemdefs.SystemZeebo:                  {70, hashZeebo},
 	systemdefs.SystemArduboy:                {71, hashArduboy},
 	systemdefs.SystemWASM4:                  {72, hashWhole},
 	systemdefs.SystemArcadia:                {73, hashWhole},

@@ -183,6 +183,12 @@ func hashFile(fs afero.Fs, p string, size int64, method hashMethod) (string, err
 		return hashDisc(fs, p, method)
 	case hashPSX, hashPS2, hashSegaCD, hashNeoGeoCD:
 		return hashDisc(fs, p, method)
+	case hashMSDOS:
+		return hashMSDOSFile(fs, p)
+	case hashZeebo:
+		return hashZeeboFile(fs, p)
+	case hash3DS:
+		return withFile(fs, p, func(f afero.File) (string, error) { return hash3DSFile(f, size) })
 	case hashWhole, hashNES, hash7800, hashLynx, hashPCE, hashSNES, hashSCV, hashN64:
 	}
 	return withFile(fs, p, func(f afero.File) (string, error) {
