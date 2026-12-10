@@ -191,8 +191,8 @@ func streams(b *libraryserver.Builder, media []plex.Media) {
 				out.HDR = hdrFormats(s)
 			case plex.StreamAudio:
 				out.Audio = append(out.Audio, libraryserver.AudioStream{
-					Language: streamLanguage(s), Codec: s.Codec, Layout: s.AudioChannelLayout,
-					Channels: int(s.Channels),
+					Language: streamLanguage(s), Codec: s.Codec, Profile: s.Profile,
+					Layout: s.AudioChannelLayout, Channels: int(s.Channels),
 				})
 			case plex.StreamSubtitle:
 				out.Subtitles = append(out.Subtitles, streamLanguage(s))

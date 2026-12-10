@@ -166,7 +166,7 @@ func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 			out.HDR = hdrFormats(s.VideoRangeType)
 		case "Audio":
 			out.Audio = append(out.Audio, libraryserver.AudioStream{
-				Language: s.Language, Codec: s.Codec, Layout: s.ChannelLayout, Channels: s.Channels,
+				Language: s.Language, Codec: s.Codec, Profile: s.Profile, Layout: s.ChannelLayout, Channels: s.Channels,
 			})
 		case "Subtitle":
 			out.Subtitles = append(out.Subtitles, s.Language)

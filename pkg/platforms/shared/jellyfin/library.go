@@ -78,6 +78,7 @@ type Person struct {
 type MediaStream struct {
 	Type           string `json:"Type"`
 	Codec          string `json:"Codec"`
+	Profile        string `json:"Profile"`
 	ChannelLayout  string `json:"ChannelLayout"`
 	Language       string `json:"Language"`
 	VideoRangeType string `json:"VideoRangeType"`

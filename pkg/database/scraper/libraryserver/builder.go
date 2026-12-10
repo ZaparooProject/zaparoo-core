@@ -344,6 +344,9 @@ type Streams struct {
 type AudioStream struct {
 	Language string
 	Codec    string
+	// Profile is the codec's profile, such as "DTS-HD MA" or "ma" for a
+	// DTS-HD track reported as DTS.
+	Profile  string
 	Layout   string
 	Channels int
 }
@@ -368,7 +371,10 @@ func (b *Builder) Streams(s *Streams) {
 	}
 	for _, a := range s.Audio {
 		b.audioChannels(&a)
-		b.codec(tags.TagTypeAudioCodec, a.Codec, tags.LookupAudioCodec)
+		b.codec(tags.TagTypeAudioCodec, a.Codec, func(raw string) (tags.TagValue, bool) {
+			value, ok := tags.LookupAudioCodec(raw)
+			return tags.AudioCodecForProfile(value, a.Profile), ok
+		})
 		b.Language(tags.TagTypeAudioLang, a.Language)
 	}
 	for _, sub := range s.Subtitles {

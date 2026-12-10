@@ -350,6 +350,21 @@ func LookupAudioCodec(raw string) (value TagValue, ok bool) {
 	return value, ok
 }
 
+// AudioCodecForProfile refines an audio codec by the stream's profile.
+// Jellyfin and Plex report DTS-HD as plain DTS ("dts", "dca") with the HD
+// part in the profile ("DTS-HD MA", "ma"), so without the profile those
+// tracks would be tagged dts.
+func AudioCodecForProfile(value TagValue, profile string) TagValue {
+	if value != TagAudioCodecDTS {
+		return value
+	}
+	key := codecKey(profile)
+	if key == "ma" || key == "hra" || strings.HasPrefix(key, "dtshd") {
+		return TagAudioCodecDTSHD
+	}
+	return value
+}
+
 // ResolutionFor classes a picture size. Either side counts, so a cropped
 // widescreen film (1920x800) is still 1080p. ok is false for a missing size.
 func ResolutionFor(width, height int) (value TagValue, ok bool) {

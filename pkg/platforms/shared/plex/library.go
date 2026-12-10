@@ -62,6 +62,7 @@ type Tag struct {
 //nolint:tagliatelle // Plex's JSON names these fields.
 type Stream struct {
 	Codec                string   `json:"codec"`
+	Profile              string   `json:"profile"`
 	AudioChannelLayout   string   `json:"audioChannelLayout"`
 	LanguageCode         string   `json:"languageCode"`
 	LanguageTag          string   `json:"languageTag"`
