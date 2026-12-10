@@ -182,6 +182,8 @@ const (
 	TagTypeResolution    TagType = "resolution"    // Video resolution class of a file (1080p, 4k)
 	TagTypeHDR           TagType = "hdr"           // HDR format of a file's video (hdr10, dolbyvision)
 	TagTypeAudioChannels TagType = "audiochannels" // Channel layout of a file's audio tracks (5-1)
+	TagTypeVideoCodec    TagType = "videocodec"    // Codec of a file's video (h264, hevc)
+	TagTypeAudioCodec    TagType = "audiocodec"    // Codec of a file's audio tracks (aac, truehd)
 	TagTypeAudioLang     TagType = "audiolang"     // Language of a file's audio tracks, as lang values
 	TagTypeSubtitle      TagType = "subtitle"      // Subtitle language of a file, as lang values
 	TagTypeAchievements  TagType = "achievements"  // Achievement service with a set for the file
@@ -1439,11 +1441,11 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyCast,
 		TagPropertyTMDBID,
 		TagPropertyIMDBID,
-		TagPropertyTVDBID,
+		TagPropertyTVDBID, TagPropertyAniDBID, TagPropertyTVmazeID,
 		TagPropertyMusicBrainzID,
 		TagPropertyImagePoster,
 		TagPropertyImageBanner,
-		TagPropertyImageClearart,
+		TagPropertyImageClearart, TagPropertyImageSquare, TagPropertyImageIcon,
 	},
 
 	// Age ratings: board:level, no parent value. A source's newer rating from
@@ -1461,6 +1463,8 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 	TagTypeResolution:    resolutionValues,
 	TagTypeHDR:           hdrValues,
 	TagTypeAudioChannels: audioChannelValues,
+	TagTypeVideoCodec:    videoCodecValues,
+	TagTypeAudioCodec:    audioCodecValues,
 	// Audio track and subtitle languages share lang's values.
 	TagTypeAudioLang: langValues,
 	TagTypeSubtitle:  langValues,

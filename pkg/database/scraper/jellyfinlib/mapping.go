@@ -151,8 +151,6 @@ func hdrFormats(rangeType string) []string {
 
 // streams writes what Jellyfin read from the file. Only the first picture is
 // read.
-//
-// TODO: video and audio codecs are not stored.
 func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 	var out libraryserver.Streams
 	video := false
@@ -164,9 +162,12 @@ func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 			}
 			video = true
 			out.Width, out.Height = s.Width, s.Height
+			out.VideoCodec = s.Codec
 			out.HDR = hdrFormats(s.VideoRangeType)
 		case "Audio":
-			out.Audio = append(out.Audio, libraryserver.AudioStream{Language: s.Language, Channels: s.Channels})
+			out.Audio = append(out.Audio, libraryserver.AudioStream{
+				Language: s.Language, Codec: s.Codec, Profile: s.Profile, Layout: s.ChannelLayout, Channels: s.Channels,
+			})
 		case "Subtitle":
 			out.Subtitles = append(out.Subtitles, s.Language)
 		}
@@ -204,10 +205,9 @@ func ratings(b *libraryserver.Builder, item *jellyfin.LibraryItem) {
 	}
 }
 
-// ids writes the TMDB, IMDb and TVDB IDs. Jellyfin capitalises provider
-// names, and some plugins write them in other cases.
-//
-// TODO: IDs from other providers (anidb, tvmaze, tvrage) are not stored.
+// ids writes the TMDB, IMDb, TVDB, AniDB and TVmaze IDs. Jellyfin capitalises
+// provider names, and some plugins write them in other cases. TVRage IDs are
+// left out: the service shut down in 2015, so they lead nowhere.
 func ids(b *libraryserver.Builder, providers map[string]string) {
 	lower := make(map[string]string, len(providers))
 	for k, v := range providers {

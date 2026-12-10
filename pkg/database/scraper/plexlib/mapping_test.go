@@ -221,6 +221,7 @@ func TestMovieArtSlots(t *testing.T) {
 		tags.TagPropertyImageFanart: ref("12", "art", "101"),
 		tags.TagPropertyImageWheel:  ref("12", "clearLogo", "103"),
 		tags.TagPropertyImageBanner: ref("12", "banner", "102"),
+		tags.TagPropertyImageSquare: ref("12", "squareArt", "104"),
 	}, artByProperty(art))
 }
 

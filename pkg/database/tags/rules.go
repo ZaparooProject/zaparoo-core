@@ -157,6 +157,8 @@ var TagRules = map[TagType]TagRule{
 	TagTypeResolution:    {Kind: KindClosed},
 	TagTypeHDR:           {Kind: KindClosed},
 	TagTypeAudioChannels: {Kind: KindClosed},
+	TagTypeVideoCodec:    {Kind: KindClosed},
+	TagTypeAudioCodec:    {Kind: KindClosed},
 	TagTypeAudioLang:     {Kind: KindClosed},
 	TagTypeSubtitle:      {Kind: KindClosed},
 	TagTypeAchievements:  {Kind: KindClosed},

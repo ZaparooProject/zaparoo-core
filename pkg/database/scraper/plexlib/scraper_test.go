@@ -293,6 +293,7 @@ func richMovie() map[string]any {
 		"Image": []map[string]any{
 			{"type": "coverPoster", "url": ref("12", "thumb", "100")},
 			{"type": "clearLogo", "url": ref("12", "clearLogo", "103")},
+			{"type": "backgroundSquare", "url": ref("12", "squareArt", "104")},
 		},
 		"Media": []map[string]any{{"width": 3840, "height": 1600, "Part": []map[string]any{{"Stream": []map[string]any{
 			{
@@ -300,7 +301,7 @@ func richMovie() map[string]any {
 				"DOVIPresent": true, "DOVIBLCompatID": 1,
 			},
 			{"streamType": 1, "width": 640, "height": 480},
-			{"streamType": 2, "channels": 8, "languageCode": "eng"},
+			{"streamType": 2, "channels": 8, "languageCode": "eng", "codec": "dca", "profile": "ma"},
 			{"streamType": 2, "channels": 6, "languageCode": "ger"},
 			{"streamType": 3, "languageCode": "eng"},
 			{"streamType": 3, "languageCode": "fre"},
@@ -375,6 +376,7 @@ func TestScrapeMovie(t *testing.T) {
 	assert.Equal(t, []string{"4k"}, scrapertest.MediaTags(w, tags.TagTypeResolution), "the first picture only")
 	assert.Equal(t, []string{"dolbyvision", "hdr10"}, scrapertest.MediaTags(w, tags.TagTypeHDR))
 	assert.Equal(t, []string{"7-1", "5-1"}, scrapertest.MediaTags(w, tags.TagTypeAudioChannels))
+	assert.Equal(t, []string{"dtshd"}, scrapertest.MediaTags(w, tags.TagTypeAudioCodec))
 	assert.Equal(t, []string{"en", "de"}, scrapertest.MediaTags(w, tags.TagTypeAudioLang))
 	assert.Equal(t, []string{"en", "fr"}, scrapertest.MediaTags(w, tags.TagTypeSubtitle))
 

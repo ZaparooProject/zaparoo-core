@@ -38,6 +38,7 @@ const (
 	artArt              = "art"
 	artBanner           = "banner"
 	artClearLogo        = "clearlogo"
+	artSquare           = "square"
 	artParentThumb      = "parent.thumb"
 	artGrandparentThumb = "grandparent.thumb"
 	artGrandparentArt   = "grandparent.art"
@@ -57,9 +58,10 @@ const (
 	doviCompatBlurayHDR10 = 6
 )
 
-// Art slots per item kind, in download order.
+// Art slots per item kind, in download order. Square art is the image
+// list's backgroundSquare, which Plex shows on square tiles.
 //
-// TODO: square art and theme music from the image list are not stored.
+// TODO: theme music is not stored.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (
@@ -68,6 +70,7 @@ var (
 		{Key: artArt, Kind: config.ScraperMediaFanart, Property: tags.TagPropertyImageFanart},
 		{Key: artClearLogo, Kind: config.ScraperMediaWheel, Property: tags.TagPropertyImageWheel},
 		{Key: artBanner, Kind: config.ScraperMediaBanner, Property: tags.TagPropertyImageBanner},
+		{Key: artSquare, Kind: config.ScraperMediaSquare, Property: tags.TagPropertyImageSquare},
 	}
 	// episodeArt is an episode's own still and the show art it shares. An
 	// episode's clear logo in the image list is its show's.
@@ -106,6 +109,7 @@ func artMap(item *plex.LibraryItem) map[string]string {
 		artArt:              item.Art,
 		artBanner:           item.Banner,
 		artClearLogo:        item.ImageURL("clearLogo"),
+		artSquare:           item.ImageURL("backgroundSquare"),
 		artParentThumb:      item.ParentThumb,
 		artGrandparentThumb: item.GrandparentThumb,
 		artGrandparentArt:   item.GrandparentArt,
@@ -163,10 +167,7 @@ func streamLanguage(s *plex.Stream) string {
 
 // streams writes what Plex read from the item's first file. Only the first
 // picture is read; a file Plex has not analysed falls back to the version's
-// own size.
-//
-// TODO: other versions and files of an item, and video and audio codecs, are
-// not stored.
+// own size. Other versions and files of an item are not read.
 func streams(b *libraryserver.Builder, media []plex.Media) {
 	if len(media) == 0 {
 		return
@@ -186,10 +187,12 @@ func streams(b *libraryserver.Builder, media []plex.Media) {
 				if s.Width > 0 && s.Height > 0 {
 					out.Width, out.Height = int(s.Width), int(s.Height)
 				}
+				out.VideoCodec = s.Codec
 				out.HDR = hdrFormats(s)
 			case plex.StreamAudio:
 				out.Audio = append(out.Audio, libraryserver.AudioStream{
-					Language: streamLanguage(s), Channels: int(s.Channels),
+					Language: streamLanguage(s), Codec: s.Codec, Profile: s.Profile,
+					Layout: s.AudioChannelLayout, Channels: int(s.Channels),
 				})
 			case plex.StreamSubtitle:
 				out.Subtitles = append(out.Subtitles, streamLanguage(s))
@@ -230,8 +233,6 @@ func ratings(b *libraryserver.Builder, item *plex.LibraryItem) {
 
 // guidIDs splits an item's external identities, such as tmdb://603, by
 // provider.
-//
-// TODO: IDs from other providers, such as anidb, are not stored.
 func guidIDs(item *plex.LibraryItem) map[string]string {
 	out := make(map[string]string, len(item.GUIDs))
 	for _, g := range item.GUIDs {

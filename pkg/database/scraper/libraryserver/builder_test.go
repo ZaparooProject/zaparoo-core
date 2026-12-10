@@ -55,6 +55,16 @@ func TestIDValidation(t *testing.T) {
 	assert.Empty(t, scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyIMDBID))
 	assert.Empty(t, scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyTMDBID))
 	assert.Equal(t, "81189", scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyTVDBID))
+
+	b = NewBuilder("test", &scraper.UnmappedValues{})
+	b.IDs(map[string]string{"anidb": "69", "tvmaze": "83", "tvrage": "3628"})
+	assert.Equal(t, "69", scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyAniDBID))
+	assert.Equal(t, "83", scrapertest.PropText(b.Write().TitleProps, tags.TagPropertyTVmazeID))
+	assert.Len(t, b.Write().TitleProps, 2, "TVRage IDs are not stored")
+
+	b = NewBuilder("test", &scraper.UnmappedValues{})
+	b.IDs(map[string]string{"anidb": "a1", "tvmaze": ""})
+	assert.Empty(t, b.Write().TitleProps)
 }
 
 func TestBuilderNamesAndCompanies(t *testing.T) {
@@ -177,4 +187,48 @@ func TestBuilderStreams(t *testing.T) {
 	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioChannels), "a count with no common layout")
 	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioLang), "und is skipped, an unknown language noted")
 	assert.Zero(t, unmapped.Count(tags.TagTypeSubtitle))
+}
+
+func TestBuilderStreamsCodecsAndLayouts(t *testing.T) {
+	t.Parallel()
+	unmapped := &scraper.UnmappedValues{}
+	b := NewBuilder("test", unmapped)
+	b.Streams(&Streams{
+		VideoCodec: "HEVC",
+		Audio: []AudioStream{
+			{Codec: "truehd", Layout: "7.1", Channels: 8},
+			{Codec: "ac3", Layout: "2.1", Channels: 3},
+			{Codec: "dca", Channels: 3},
+			{Codec: "wmapro", Layout: "downmix", Channels: 2},
+		},
+	})
+	w := b.Write()
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"hevc"}, scrapertest.MediaTags(w, tags.TagTypeVideoCodec))
+	assert.Equal(t, []string{"truehd", "ac3", "dts"}, scrapertest.MediaTags(w, tags.TagTypeAudioCodec))
+	assert.Equal(t, []string{"7-1", "2-1", "2-0"}, scrapertest.MediaTags(w, tags.TagTypeAudioChannels),
+		"a layout name tells 2.1 from 3.0; an unknown name falls back to the count")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioChannels), "3 channels with no layout name")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeAudioCodec))
+}
+
+func TestBuilderStreamsDTSHDProfile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		codec, profile, want string
+	}{
+		{"dts", "DTS-HD MA", "dtshd"},  // Jellyfin
+		{"dts", "DTS-HD HRA", "dtshd"}, // Jellyfin
+		{"dts", "DTS-HD MA + DTS:X", "dtshd"},
+		{"dca", "ma", "dtshd"},  // Plex
+		{"dca", "hra", "dtshd"}, // Plex
+		{"dts", "DTS", "dts"},
+		{"dca", "", "dts"},
+		{"eac3", "ma", "eac3"},
+	} {
+		b := NewBuilder("test", &scraper.UnmappedValues{})
+		b.Streams(&Streams{Audio: []AudioStream{{Codec: tc.codec, Profile: tc.profile}}})
+		assert.Equal(t, []string{tc.want}, scrapertest.MediaTags(b.Write(), tags.TagTypeAudioCodec),
+			"%s %q", tc.codec, tc.profile)
+	}
 }
