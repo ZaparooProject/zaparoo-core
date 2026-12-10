@@ -46,24 +46,57 @@ const (
 	dirMaxSectors = 1 << 14
 )
 
-// track reads the 2048-byte user data of a disc's first data track, which
-// starts at sector 0.
+// track reads the user data of one track of a disc image the way rcheevos's
+// CD reader does: sectors are numbered across the disc, and the track's
+// first sector in the image is sector first.
 type track struct {
 	r      io.ReaderAt
 	closer io.Closer
-	// start is the byte offset of sector 0, stride a sector's size in the
-	// image and header the bytes before its user data.
+	// start is the byte offset of the track's first sector in the image,
+	// stride a sector's size in the image and header the bytes before its
+	// user data.
 	start, stride, header int64
+	// first is the disc sector the track's first sector is, and pregap how
+	// many sectors come before its data. rawSize is how much of a sector
+	// one read takes, 2048 unless set; an audio track's is 2352. sectors,
+	// when set, is how many sectors the track has.
+	first, pregap, rawSize, sectors int64
 }
 
-// read reads up to len(b) bytes of one sector's user data and returns how
-// many it got.
-func (t *track) read(lba uint32, b []byte) int {
-	if len(b) > sectorData {
-		b = b[:sectorData]
+// read reads len(b) bytes of user data from sector on, continuing into
+// the sectors after it, and returns how many it got. A sector before the
+// track reads nothing.
+func (t *track) read(sector uint32, b []byte) int {
+	//nolint:gosec // rcheevos compares and subtracts the track's first sector as uint32
+	first := uint32(t.first)
+	if sector < first {
+		return 0
 	}
-	n, _ := t.r.ReadAt(b, t.start+int64(lba)*t.stride+t.header)
-	return n
+	rel := int64(sector - first)
+	if t.sectors > 0 && rel >= t.sectors {
+		return 0
+	}
+	raw := t.rawSize
+	if raw == 0 {
+		raw = sectorData
+	}
+	off := t.start + rel*t.stride + t.header
+	total := 0
+	for int64(len(b)) > raw {
+		n := readAt(t.r, b[:raw], off)
+		total += n
+		if int64(n) < raw {
+			return total
+		}
+		b = b[raw:]
+		off += t.stride
+	}
+	return total + readAt(t.r, b, off)
+}
+
+// firstSector is the sector the track's data starts at.
+func (t *track) firstSector() uint32 {
+	return uint32(t.first + t.pregap) //nolint:gosec // rcheevos returns it as uint32
 }
 
 func (t *track) close() {
@@ -169,12 +202,22 @@ func cueData(fs afero.Fs, p string) (ct cueTrack, dataPath string, err error) {
 	if strings.EqualFold(ct.mode, "AUDIO") {
 		return ct, "", errNoHash
 	}
-	name := strings.ReplaceAll(ct.file, `\`, "/")
-	if name == "" || path.IsAbs(name) || filepath.IsAbs(name) || filepath.VolumeName(name) != "" ||
-		strings.Contains(name, ":") || slicesContainsDotDot(name) {
+	dataPath, ok := besidePath(p, ct.file)
+	if !ok {
 		return ct, "", errNoHash
 	}
-	return ct, path.Join(path.Dir(p), name), nil
+	return ct, dataPath, nil
+}
+
+// besidePath is the path of a file a sheet or playlist at p names, when
+// the name is relative and stays beside or below it.
+func besidePath(p, name string) (string, bool) {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if name == "" || path.IsAbs(name) || filepath.IsAbs(name) || filepath.VolumeName(name) != "" ||
+		strings.Contains(name, ":") || slicesContainsDotDot(name) {
+		return "", false
+	}
+	return path.Join(path.Dir(p), name), true
 }
 
 // openCue opens the data file a cue sheet names for track 1.
@@ -361,7 +404,7 @@ func (w *dirWalk) entry() (lba, size uint32) {
 // case. A sector of 0 is not found.
 func (t *track) find(p string) (lba, size uint32, ok bool) {
 	pvd := make([]byte, 256)
-	if t.read(16, pvd) < len(pvd) || !bytes.HasPrefix(pvd, []byte("\x01CD001")) {
+	if t.read(t.firstSector()+16, pvd) < len(pvd) || !bytes.HasPrefix(pvd, []byte("\x01CD001")) {
 		return 0, 0, false
 	}
 	w := &dirWalk{

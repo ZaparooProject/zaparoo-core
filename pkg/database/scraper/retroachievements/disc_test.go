@@ -274,6 +274,12 @@ func TestHashDiscCHDNeedsRealFiles(t *testing.T) {
 
 func FuzzHashDisc(f *testing.F) {
 	f.Add([]byte("FILE \"g.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"), []byte("BOOT = cdrom:\\A;1"))
+	f.Add([]byte("REM SESSION 01\nFILE \"g.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 05:00:00\n"+
+		"  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\nREM SESSION 02\n"+
+		"  TRACK 03 MODE1/2048\n    INDEX 01 00:00:10\n"), []byte("SEGA SEGAKATANA PC-FX:Hu_CD-ROM"))
+	f.Add([]byte("3\n1 0 4 2048 g.bin 0\n3 45000 4 2352 \"g.bin\" 0\n"), []byte("PC Engine CD-ROM SYSTEM"))
+	f.Add(cue1("g.bin"), rcPCECD(4))
+	f.Add(cue1("g.bin"), rcPCFX(4))
 	f.Fuzz(func(t *testing.T, cue, data []byte) {
 		fs := afero.NewMemMapFs()
 		if err := afero.WriteFile(fs, "/d/g.cue", cue, 0o600); err != nil {
@@ -281,7 +287,7 @@ func FuzzHashDisc(f *testing.F) {
 		}
 		img := make([]byte, 20*sectorData)
 		copy(img[16*sectorData:], "\x01CD001")
-		copy(img[20*sectorData-len(data)%sectorData:], data)
+		copy(img, data)
 		if err := afero.WriteFile(fs, "/d/g.bin", img, 0o600); err != nil {
 			t.Skip()
 		}
@@ -289,5 +295,14 @@ func FuzzHashDisc(f *testing.F) {
 			_, _ = hashDisc(fs, "/d/g.cue", m)
 			_, _ = hashDisc(fs, "/d/g.bin", m)
 		}
+		_ = afero.WriteFile(fs, "/d/g.gdi", cue, 0o600)
+		_ = afero.WriteFile(fs, "/d/g.m3u", cue, 0o600)
+		cds := []hashMethod{hashPCECD, hashPCFX, hash3DO, hashDreamcast, hashFMTowns, hashJaguarCD, hashPS3}
+		for _, m := range cds {
+			for _, p := range []string{"/d/g.cue", "/d/g.bin", "/d/g.gdi", "/d/g.m3u"} {
+				_, _ = hashFile(fs, p, int64(len(img)), m)
+			}
+		}
+		_, _ = hashFile(fs, "/d/g.bin", int64(len(img)), hashWii)
 	})
 }
