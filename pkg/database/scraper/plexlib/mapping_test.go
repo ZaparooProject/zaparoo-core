@@ -406,11 +406,13 @@ func TestMovieEdition(t *testing.T) {
 		assert.Equal(t, []string{string(want)}, scrapertest.MediaTags(w, tags.TagTypeEdition), title)
 	}
 
-	unmapped := &scraper.UnmappedValues{}
-	w, _ := movieWrite(&plex.LibraryItem{Title: "Film", EditionTitle: "Extended Cut"}, unmapped)
-	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition))
-	assert.Equal(t, 1, unmapped.Count(tags.TagTypeEdition), "an edition with no value is noted")
+	for _, title := range []string{"Extended Cut", "Despecialized Edition", "Unlimited Edition"} {
+		unmapped := &scraper.UnmappedValues{}
+		w, _ := movieWrite(&plex.LibraryItem{Title: "Film", EditionTitle: title}, unmapped)
+		assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition), title)
+		assert.Equal(t, 1, unmapped.Count(tags.TagTypeEdition), "%s: an edition with no value is noted", title)
+	}
 
-	w, _ = movieWrite(&plex.LibraryItem{Title: "Film"}, unmapped)
+	w, _ := movieWrite(&plex.LibraryItem{Title: "Film"}, &scraper.UnmappedValues{})
 	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition))
 }
