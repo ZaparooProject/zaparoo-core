@@ -102,7 +102,7 @@ var SystemMap = map[string]SystemInfo{
 		LauncherID: "AmstradCPC",
 	},
 	"apfm1000": {
-		SystemID:   systemdefs.SystemArcade,
+		SystemID:   systemdefs.SystemAPF,
 		Extensions: []string{".bin", ".zip", ".7z"},
 		LauncherID: "APFM1000",
 	},
@@ -745,7 +745,7 @@ var SystemMap = map[string]SystemInfo{
 		LauncherID: "MSXTurboR",
 	},
 	"mugen": {
-		SystemID:   systemdefs.SystemArcade,
+		SystemID:   systemdefs.SystemMUGEN,
 		Extensions: []string{".mugen"},
 		LauncherID: "MUGEN",
 	},
@@ -1250,7 +1250,7 @@ var SystemMap = map[string]SystemInfo{
 		LauncherID: "VSmile",
 	},
 	"wasm4": {
-		SystemID:   systemdefs.SystemPC,
+		SystemID:   systemdefs.SystemWASM4,
 		Extensions: []string{".wasm"},
 		LauncherID: "Wasm4",
 	},

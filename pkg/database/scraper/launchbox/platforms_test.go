@@ -54,6 +54,20 @@ func TestPlatformsFor(t *testing.T) {
 		platformsFor(systemdefs.SystemSNES))
 	assert.Equal(t, []string{"Sega SG-1000", "Sega SC-3000"}, platformsFor(systemdefs.SystemSG1000))
 	assert.Equal(t, []string{"Windows", "Windows 3.X"}, platformsFor(systemdefs.SystemWindows))
+	assert.Equal(t, []string{"Commodore 64", "Commodore MAX Machine"}, platformsFor(systemdefs.SystemC64))
+	assert.Equal(t, []string{"Game Wave Family Entertainment System", "GameWave"},
+		platformsFor(systemdefs.SystemGameWave))
+	assert.Equal(t, []string{"WoW Action Max"}, platformsFor(systemdefs.SystemSinge))
+	assert.Equal(t, []string{"XaviXPORT"}, platformsFor(systemdefs.SystemPlugNPlay))
+	for systemID, platform := range map[string]string{
+		systemdefs.SystemAPF: "APF Imagination Machine", systemdefs.SystemAamberPegasus: "Aamber Pegasus",
+		systemdefs.SystemExidySorcerer: "Exidy Sorcerer", systemdefs.SystemHector: "Hector HRX",
+		systemdefs.SystemMemotechMTX: "Memotech MTX512", systemdefs.SystemMUGEN: "MUGEN",
+		systemdefs.SystemMZ2500: "Sharp MZ-2500", systemdefs.SystemTaitoTypeX: "Taito Type X",
+		systemdefs.SystemWASM4: "WASM-4",
+	} {
+		assert.Equal(t, []string{platform}, platformsFor(systemID), systemID)
+	}
 	assert.Empty(t, platformsFor("NotASystem"))
 }
 

@@ -153,6 +153,7 @@ var consoles = map[string]console{
 	systemdefs.SystemMegaDuck:               {69, hashWhole},
 	systemdefs.SystemZeebo:                  {70, hashNone},
 	systemdefs.SystemArduboy:                {71, hashArduboy},
+	systemdefs.SystemWASM4:                  {72, hashWhole},
 	systemdefs.SystemArcadia:                {73, hashWhole},
 	systemdefs.SystemVC4000:                 {74, hashWhole},
 	systemdefs.SystemElektorTVGamesComputer: {75, hashWhole},

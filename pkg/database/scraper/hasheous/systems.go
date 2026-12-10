@@ -93,6 +93,7 @@ var platformIDs = map[string]int{
 	systemdefs.SystemNDS:                 20,
 	systemdefs.SystemNeoGeoCD:            136,
 	systemdefs.SystemNeoGeoPocket:        119,
+	systemdefs.SystemSufami:              58,
 	systemdefs.SystemNeoGeoPocketColor:   120,
 	systemdefs.SystemNES:                 18,
 	systemdefs.SystemNGage:               42,
@@ -179,6 +180,10 @@ var platformIDs = map[string]int{
 	systemdefs.SystemCoCo3:                  151,
 	systemdefs.SystemCommodorePlus4:         94,
 	systemdefs.SystemDOS:                    13,
+	systemdefs.SystemPC:                     6,
+	systemdefs.SystemPCXT:                   13,
+	systemdefs.SystemThomson:                156,
+	systemdefs.SystemExidySorcerer:          236,
 	systemdefs.SystemDoom:                   13,
 	systemdefs.SystemDragon32:               153,
 	systemdefs.SystemEDSAC:                  102,
@@ -238,8 +243,10 @@ var platformIDs = map[string]int{
 	systemdefs.SystemNamcoSystem1:      52,
 	systemdefs.SystemNAOMI:             52,
 	systemdefs.SystemNAOMI2:            52,
+	systemdefs.SystemNeoGeo:            80,
 	systemdefs.SystemNeoGeoAES:         80,
-	systemdefs.SystemNeoGeoMVS:         79,
+	systemdefs.SystemNeoGeoMVS:         80,
+	systemdefs.SystemTaitoTypeX:        52,
 	systemdefs.SystemPGM:               52,
 	systemdefs.SystemPGM2:              52,
 	systemdefs.SystemSegaSTV:           52,
@@ -261,6 +268,7 @@ var platformIDs = map[string]int{
 	systemdefs.SystemGoogleStadia:        170,
 	systemdefs.SystemIOS:                 39,
 	systemdefs.SystemLegacyMobile:        55,
+	systemdefs.SystemJ2ME:                55,
 	systemdefs.SystemOculusVR:            162,
 	systemdefs.SystemPalmOS:              417,
 	systemdefs.SystemPlugNPlay:           377,
@@ -271,31 +279,26 @@ var platformIDs = map[string]int{
 	systemdefs.SystemWindowsMobile:       405,
 	systemdefs.SystemWindowsPhone:        74,
 
-	// TODO: unsure:
-	//   - NeoGeo: 80 (Neo Geo AES) or 79 (Neo Geo MVS); IGDB has no
-	//     combined Neo Geo platform.
-	//   - Sufami: IGDB has no Sufami Turbo platform; its Japan-only games
-	//     may sit under 58 (Super Famicom) or 19 (SNES).
-	//   - PC: 13 (DOS) or 6 (Windows).
-	//   - PCXT: 13 (DOS) is likely but the core is a generic XT machine.
-	//   - TSConf: 26 (ZX Spectrum); TS-Config is a Spectrum clone with its own
-	//     software.
-	//   - Thomson: 156 (Thomson MO5) covers only the MO5, not the TO range.
-	//   - J2ME: 55 (Legacy Mobile Device) holds old phone games but is not
-	//     Java-specific.
-	//   - Pinball: IGDB has no pinball platform; 52 (Arcade) is the only fit.
+	// Neo Geo games sit under 80 (Neo Geo AES) and Arcade on IGDB, which
+	// files Neo Geo MVS only as an engine tag, so every Neo Geo system uses 80.
+	// IGDB has no Sufami Turbo platform; its games are under 58 (Super
+	// Famicom). 156 (Thomson MO5) is IGDB's only Thomson platform, and 55
+	// (Legacy Mobile Device) holds old phone games. TSConf is left out: its
+	// launcher takes a whole SD-card image, which no per-game lookup can
+	// match. Pinball is left out: IGDB has no pinball platform.
 	//
-	// TODO: no IGDB platform: AcornAtom, AdventureVision, AliceMC10,
-	// Altair8800, AmstradNC, Apogee, AppleI, AppleIII, AppleLisa, Aquarius,
-	// BBCBridgeCompanion, BennuGD, BK0011M, CasioPV1000, CasioPV2000, CBMII,
-	// Chip8, ColecoAdam, CommanderX16, CreatiVision, DataRover840, EG2000,
-	// Enterprise, EXL100, Galaksija, GameKing, GameMaster, GamePocket,
-	// GameTank, GP32, Homelab, Interact, IQ151, JR100, Jupiter, Laser, Lynx48,
-	// MicroBee, MultiComp, MyVision, ND120, NeXT, OpenBOR, Orao, Oric, P2000T,
-	// PCjr, Pico8, PMD85, PocketChallengeV2, RX78, SAMCoupe, SBC7, ScummVM,
-	// SGIIndy, Socrates, Solarus, SordM5, SparcStation, Specialist,
-	// Spectravideo, StudioII, SuperVision8000, SVI328, Tamagotchi, Tandy1000,
-	// TI89, TIC80, TK2000, TVC, UK101, Vector06C, VG5000, VideoBrain, ZMachine,
+	// TODO: no IGDB platform: AamberPegasus, AcornAtom, AdventureVision,
+	// AliceMC10, Altair8800, AmstradNC, APF, Apogee, AppleI, AppleIII,
+	// AppleLisa, Aquarius, BBCBridgeCompanion, BennuGD, BK0011M, CasioPV1000,
+	// CasioPV2000, CBMII, Chip8, ColecoAdam, CommanderX16, CreatiVision,
+	// DataRover840, EG2000, Enterprise, EXL100, Galaksija, GameKing, GameMaster,
+	// GamePocket, GameTank, GameWave, GP32, Hector, Homelab, Interact, IQ151,
+	// JR100, Jupiter, Laser, Lynx48, MemotechMTX, MicroBee, MUGEN, MultiComp,
+	// MyVision, MZ2500, ND120, NeXT, OpenBOR, Orao, Oric, P2000T, PCjr, Pico8,
+	// PMD85, PocketChallengeV2, RX78, SAMCoupe, SBC7, ScummVM, SGIIndy,
+	// Socrates, Solarus, SordM5, SparcStation, Specialist, Spectravideo,
+	// StudioII, SuperVision8000, SVI328, Tamagotchi, Tandy1000, TI89, TIC80,
+	// TK2000, TVC, UK101, Vector06C, VG5000, VideoBrain, WASM4, ZMachine,
 	// ZXNext.
 	// Not games: Application, Audio, Audiobook, DevErr, Groovy, Image, Movie,
 	// MusicAlbum, MusicArtist, MusicTrack, MusicVideo, NESMusic, PodcastEpisode,

@@ -66,6 +66,15 @@ func TestSystemSSSystemID(t *testing.T) {
 		{systemdefs.SystemDoom, 135},
 		{systemdefs.SystemPGM2, 75},
 		{systemdefs.SystemTaitoF2, 75},
+		{systemdefs.SystemPC, 138},
+		{systemdefs.SystemPCXT, 135},
+		{systemdefs.SystemMZ2200, 314},
+		{systemdefs.SystemMZ2500, 314},
+		{systemdefs.SystemAamberPegasus, 83},
+		{systemdefs.SystemTaitoTypeX, 112},
+		{systemdefs.SystemSinge, 170},
+		{systemdefs.SystemPinball, 198},
+		{systemdefs.SystemWASM4, 262},
 	}
 	for _, tt := range tests {
 		t.Run(tt.coreID, func(t *testing.T) {
