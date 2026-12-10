@@ -45,19 +45,32 @@ import (
 // Subsequent Refresh calls use directory mtimes as a cheap runtime check.
 type RBFCache struct {
 	fs            afero.Fs
-	persistPath   string
-	sdRoot        string
-	bySystemID    map[string]RBFInfo
-	byShortName   map[string][]RBFInfo
-	byLauncherID  map[string][]string
 	lastDirMtimes map[string]int64
-	lastRootRBFs  []string
-	mu            syncutil.RWMutex
+	// globs memoizes wildcard core lookups for one generation (globsGen).
+	// Resolving a wildcard reads every installed core, and the launchers
+	// list resolves every alt-core launcher on each request: 1.45 s of CPU
+	// across 25 requests on a MiSTer. Lookups hold only mu's read lock, so
+	// the memo has its own lock, globsMu.
+	globs        map[string]globMatch
+	bySystemID   map[string]RBFInfo
+	byShortName  map[string][]RBFInfo
+	byLauncherID map[string][]string
+	persistPath  string
+	sdRoot       string
+	lastRootRBFs []string
 	// generation counts rebuilds of the core index, so a launcher list built
 	// from it can tell when it is out of date.
 	generation  uint64
-	initialized bool
+	globsGen    uint64
+	mu          syncutil.RWMutex
+	globsMu     syncutil.Mutex
 	needsRescan bool
+	initialized bool
+}
+
+type globMatch struct {
+	info  RBFInfo
+	found bool
 }
 
 // Generation identifies the current core index. It changes whenever the
@@ -447,6 +460,29 @@ func (c *RBFCache) getByMglPathLocked(mglPath string) (RBFInfo, bool) {
 }
 
 func (c *RBFCache) getByMglGlobLocked(canonicalDir, shortNamePattern string) (RBFInfo, bool) {
+	// The directory as given: lower-casing could merge two the matcher's
+	// EqualFold keeps apart (ToLower("İ") is "i", EqualFold is false).
+	key := canonicalDir + "\x00" + shortNamePattern
+	c.globsMu.Lock()
+	if c.globsGen != c.generation || c.globs == nil {
+		c.globs = make(map[string]globMatch)
+		c.globsGen = c.generation
+	}
+	m, ok := c.globs[key]
+	c.globsMu.Unlock()
+	if ok {
+		return m.info, m.found
+	}
+	info, found := c.matchMglGlobLocked(canonicalDir, shortNamePattern)
+	c.globsMu.Lock()
+	if c.globsGen == c.generation {
+		c.globs[key] = globMatch{info: info, found: found}
+	}
+	c.globsMu.Unlock()
+	return info, found
+}
+
+func (c *RBFCache) matchMglGlobLocked(canonicalDir, shortNamePattern string) (RBFInfo, bool) {
 	matches := make([]RBFInfo, 0)
 	for _, candidates := range c.byShortName {
 		for _, candidate := range candidates {

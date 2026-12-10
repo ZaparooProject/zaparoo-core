@@ -110,6 +110,13 @@ type indexingNotificationState struct {
 // then tag asc within each group. Long-tail types (credit, publisher, etc.)
 // are capped at limit; taxonomy types (region, year, lang, etc.) are returned
 // in full.
+func compareTagsByUse(a, b database.TagInfo) int {
+	if c := cmp.Compare(b.Count, a.Count); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Tag, b.Tag)
+}
+
 func capTagsByCategory(tagList []database.TagInfo, limit int) []database.TagInfo {
 	grouped := make(map[string][]database.TagInfo)
 	typeOrder := make([]string, 0, 8)
@@ -123,12 +130,10 @@ func capTagsByCategory(tagList []database.TagInfo, limit int) []database.TagInfo
 	result := make([]database.TagInfo, 0, len(tagList))
 	for _, typ := range typeOrder {
 		group := grouped[typ]
-		slices.SortFunc(group, func(a, b database.TagInfo) int {
-			if c := cmp.Compare(b.Count, a.Count); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.Tag, b.Tag)
-		})
+		// The cached lists arrive in this order already; checking is linear.
+		if !slices.IsSortedFunc(group, compareTagsByUse) {
+			slices.SortFunc(group, compareTagsByUse)
+		}
 		if isCappedTagType(typ) && len(group) > limit {
 			group = group[:limit]
 		}
