@@ -31,6 +31,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -146,7 +147,7 @@ func TestHookAmiga_WritesBootFileToActiveInstall(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(stalePath, "listings", "games.txt", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(stalePath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -186,14 +187,14 @@ func TestHookAmiga_LeavesMatchingBootFileAlone(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	override, err := hookAmiga(cfg, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
+	override, err := hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 	assert.Equal(t, "\t<setname>Amiga</setname>\n", override)
 	info, err := os.Stat(bootPath)
 	require.NoError(t, err)
 	assert.True(t, info.ModTime().Equal(old), "an unchanged boot file must not be rewritten")
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 }
 
@@ -211,7 +212,7 @@ func TestHookAmiga_WritesBootFileForVirtualBrowsePath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "Games", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "Games", "Valid Game"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -234,7 +235,7 @@ func TestHookAmiga_WritesBootFileForDemosVirtualBrowsePath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "Demos", "Valid Demo"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "Demos", "Valid Demo"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -255,7 +256,7 @@ func TestHookAmiga_IgnoresNonAmigaVisionVirtualPath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	override, err := hookAmiga(cfg, nil, path)
+	override, err := hookAmiga(cfg, misterRoots{}, nil, path)
 	require.NoError(t, err)
 	assert.Empty(t, override)
 	assert.NoFileExists(t, filepath.Join(root, "games", "Amiga", "shared", "ags_boot"))
@@ -706,7 +707,7 @@ func TestHookNeoGeo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := hookNeoGeo(nil, nil, tt.path)
+			got, err := hookNeoGeo(nil, nil, nil, tt.path)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -727,14 +728,43 @@ func TestHookFDSCopiesBiosOnlyForOwnSetNameFolder(t *testing.T) {
 	require.NoError(t, err)
 
 	// Without same_dir, Main loads the BIOS from games/<set name>.
-	_, err = hookFDS(cfg, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
+	_, err = hookFDS(cfg, misterRoots{}, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
 	require.NoError(t, err)
 	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
 	require.NoError(t, err)
 	assert.Equal(t, []byte("bios"), copied)
 
 	// With same_dir, Main stays in games/NES, so no folder is created.
-	_, err = hookFDS(cfg, &Core{ID: systemdefs.SystemFDS, SetName: "RA_FDS", SetNameSameDir: true}, "")
+	_, err = hookFDS(cfg, misterRoots{}, &Core{ID: systemdefs.SystemFDS, SetName: "RA_FDS", SetNameSameDir: true}, "")
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(root, "RA_FDS"))
+}
+
+// misterRoots lists root dirs the way the MiSTer platform does.
+type misterRoots struct{}
+
+func (misterRoots) RootDirs(cfg *config.Instance) []string {
+	return misterconfig.RootDirs(cfg)
+}
+
+// staticRoots is a fixed root dir list.
+type staticRoots []string
+
+func (r staticRoots) RootDirs(*config.Instance) []string {
+	return r
+}
+
+func TestHookFDSSearchesThePlatformRootDirs(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	nesDir := filepath.Join(root, "NES")
+	require.NoError(t, os.MkdirAll(nesDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(nesDir, "boot0.rom"), []byte("bios"), 0o600))
+
+	_, err := RunSystemHook(nil, staticRoots{root}, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
+	require.NoError(t, err)
+	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bios"), copied)
 }

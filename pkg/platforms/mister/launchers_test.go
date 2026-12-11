@@ -848,6 +848,7 @@ func TestLaunchAltCoreCandidatesUsesAvailableFallback(t *testing.T) {
 	})
 
 	_ = launchAltCoreCandidates(
+		NewPlatform(),
 		systemdefs.SystemOpenBOR,
 		systemdefs.SystemOpenBOR,
 		filepath.Join("_Other", "OpenBOR_4086"),

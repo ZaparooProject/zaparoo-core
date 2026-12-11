@@ -135,3 +135,28 @@ func TestBuildMetadataNoSetNoAchievementsTag(t *testing.T) {
 	require.Len(t, w.MediaProps, 1)
 	assert.Equal(t, tags.PropertyTypeTag(tags.TagPropertyRetroAchievementsID), w.MediaProps[0].TypeTag)
 }
+
+func TestBuildMetadataRetiredPageAndHomebrewConsoles(t *testing.T) {
+	t.Parallel()
+	unmapped := &scraper.UnmappedValues{}
+	r := &run{unmapped: unmapped}
+	w := r.buildMetadata(&listEntry{ID: 9, Title: "~Z~ Old Page"}, nil)
+	assert.Empty(t, w.MediaTags)
+	assert.Zero(t, unmapped.Count(tags.TagTypeRelease), "~Z~ is not an unmapped label")
+
+	w = r.buildMetadata(&listEntry{ID: 10, Title: "Cart", ConsoleID: 72}, nil)
+	assert.Contains(t, tagStrings(w.MediaTags), string(tags.TagTypeRelease)+":"+string(tags.TagReleaseHomebrew),
+		"every WASM-4 game is homebrew")
+}
+
+func TestListIndexMatchesRetiredPagesByHashOnly(t *testing.T) {
+	t.Parallel()
+	idx := newListIndex([]listEntry{
+		{ID: 1, Title: "~Z~ Mario", Hashes: []string{"0123456789abcdef0123456789abcdef"}},
+	}, "")
+	assert.Nil(t, idx.byTitle("mario"), "a retired page never wins a title match")
+	assert.NotNil(t, idx.byHash["0123456789abcdef0123456789abcdef"])
+
+	other := newListIndex([]listEntry{{ID: 2, Title: "~Hack~ Mario"}}, "")
+	assert.NotNil(t, other.byTitle("mario"), "another labelled page still matches by title")
+}

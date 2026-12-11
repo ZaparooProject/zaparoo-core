@@ -56,8 +56,9 @@ type scrapeTagClaims struct {
 // applyWithScrapeTagClaims runs apply, the batch's tag writes, between taking
 // back what each claiming source asserted before and recording what it
 // asserts now. A link a source no longer asserts is deleted once no source
-// claims it. It returns the titles that lost a media tag, whose
-// disambiguation has to be worked out again.
+// claims it, and so is a title property (see titlePropClaims). It returns
+// the titles that lost a media tag, whose disambiguation has to be worked
+// out again.
 //
 // A link nobody claims stays unclaimed when a source writes it again: it came
 // from the scanner, a manual edit or a scrape before ownership was recorded,
@@ -84,11 +85,16 @@ func applyWithScrapeTagClaims(
 		claims.claimers = append(claims.claimers, targets[i])
 		claims.mediaTitle[targets[i].MediaDBID] = targets[i].MediaTitleDBID
 	}
+	var props *titlePropClaims
 	if len(claims.claimers) > 0 {
+		props = newTitlePropClaims(claims)
 		if err := claims.release(ctx, writeCtx.tx); err != nil {
 			return nil, err
 		}
 		if err := claims.findUnowned(ctx, writeCtx.tx); err != nil {
+			return nil, err
+		}
+		if err := props.read(ctx, writeCtx); err != nil {
 			return nil, err
 		}
 	}
@@ -106,6 +112,13 @@ func applyWithScrapeTagClaims(
 		return nil, nil
 	}
 	if err := claims.claim(ctx, writeCtx); err != nil {
+		return nil, err
+	}
+	lost, claimErr := props.claim(ctx, writeCtx.tx)
+	if claimErr != nil {
+		return nil, claimErr
+	}
+	if err := withdrawTitleProps(ctx, writeCtx.tx, lost); err != nil {
 		return nil, err
 	}
 	return claims.withdraw(ctx, writeCtx.tx)

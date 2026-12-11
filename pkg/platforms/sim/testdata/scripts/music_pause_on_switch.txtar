@@ -16,6 +16,7 @@ mark
 tap -uid 02 $ROMS/snes/Alpha.sfc
 notification -peek media.playback slot=background playbackState=paused
 notification media.started systemId=SNES
+launch-idle
 
 mark
 tap -uid 03 $ROMS/nes/Beta.nes
@@ -33,6 +34,7 @@ mark
 tap -uid 04 $ROMS/snes/Alpha.sfc
 notification -peek media.playback slot=background playbackState=paused
 notification media.started systemId=SNES
+launch-idle
 fault {"launcher":"SimNES","failLaunches":1}
 mark
 tap -uid 05 $ROMS/nes/Beta.nes
@@ -46,6 +48,7 @@ mark
 tap -uid 06 $ROMS/snes/Alpha.sfc
 notification -peek media.playback slot=background playbackState=paused
 notification media.started systemId=SNES
+launch-idle
 fault {"launcher":"SimBlocking","crashAfterMs":200}
 mark
 tap -uid 07 $ROMS/simblocking/Crash.sim

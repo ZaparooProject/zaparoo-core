@@ -844,7 +844,7 @@ func TestGenerateMgl_NeoGeoNeoMatchesZip(t *testing.T) {
 	}
 
 	for _, path := range paths {
-		override, err := cores.RunSystemHook(nil, &core, path)
+		override, err := cores.RunSystemHook(nil, nil, &core, path)
 		require.NoError(t, err, path)
 
 		mgl, err := GenerateMgl(&core, core.RBF, path, override)
@@ -901,7 +901,7 @@ func TestBuildLaunchMglNamesExactReleaseRBF(t *testing.T) {
 
 	system, err := cores.GetCore("PSX")
 	require.NoError(t, err)
-	mgl, err := buildLaunchMgl(nil, cache, system, "/media/fat/games/PSX/game.cue", nil)
+	mgl, err := buildLaunchMgl(nil, nil, cache, system, "/media/fat/games/PSX/game.cue", nil)
 	require.NoError(t, err)
 	assert.Contains(t, mgl, "<rbf>_Console/PSX_20241010</rbf>")
 }
@@ -914,7 +914,7 @@ func TestBuildLaunchMglErrors(t *testing.T) {
 
 	t.Run("core not installed", func(t *testing.T) {
 		t.Parallel()
-		_, err := buildLaunchMgl(nil, &cores.RBFCache{}, nes, "/media/fat/games/NES/game.nes", nil)
+		_, err := buildLaunchMgl(nil, nil, &cores.RBFCache{}, nes, "/media/fat/games/NES/game.nes", nil)
 		require.ErrorContains(t, err, "resolving core RBF")
 	})
 
@@ -927,7 +927,7 @@ func TestBuildLaunchMglErrors(t *testing.T) {
 			ShortName: "NES",
 			MglName:   "_Console/NES",
 		}})
-		_, err := buildLaunchMgl(nil, cache, nes, "/media/fat/games/NES/game.sfc", nil)
+		_, err := buildLaunchMgl(nil, nil, cache, nes, "/media/fat/games/NES/game.sfc", nil)
 		require.ErrorContains(t, err, "failed to generate MGL")
 	})
 }
@@ -945,7 +945,7 @@ func TestBuildLaunchMglAppliesSystemHook(t *testing.T) {
 		MglName:   "_Console/NeoGeo",
 	}})
 
-	mgl, err := buildLaunchMgl(nil, cache, neoGeo, "/media/fat/games/NeoGeo/mslug.zip", nil)
+	mgl, err := buildLaunchMgl(nil, nil, cache, neoGeo, "/media/fat/games/NeoGeo/mslug.zip", nil)
 	require.NoError(t, err)
 	assert.Contains(t, mgl, "<rbf>_Console/NeoGeo_20241010</rbf>")
 	assert.Contains(t, mgl, `path="../../../../../media/fat/games/NeoGeo/mslug.zip"`)
@@ -954,6 +954,6 @@ func TestBuildLaunchMglAppliesSystemHook(t *testing.T) {
 func TestLaunchTempMglReportsMissingCore(t *testing.T) {
 	t.Parallel()
 
-	err := launchTempMgl(nil, &cores.Core{ID: "NotInstalled", RBF: "_Console/NotInstalled"}, "", nil)
+	err := launchTempMgl(nil, nil, &cores.Core{ID: "NotInstalled", RBF: "_Console/NotInstalled"}, "", nil)
 	require.ErrorContains(t, err, "resolving core RBF")
 }

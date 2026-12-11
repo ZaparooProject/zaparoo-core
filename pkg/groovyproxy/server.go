@@ -37,7 +37,7 @@ import (
 func Start(
 	cfg *config.Instance,
 	st *state.State,
-	itq chan<- tokens.Token,
+	itq chan<- *tokens.Token,
 ) {
 	// Get from server later
 	ctx := st.GetContext()
@@ -198,7 +198,7 @@ func Start(
 				}
 				st.SetActiveCard(t)
 				select {
-				case itq <- t:
+				case itq <- &t:
 				case <-ctx.Done():
 					return
 				}

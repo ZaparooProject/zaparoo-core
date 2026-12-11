@@ -89,6 +89,7 @@ func TestSetActiveCard_DuplicateTokenRefreshesLastScanned(t *testing.T) {
 	})
 
 	lastScanned := state.GetLastScanned()
+	require.NotNil(t, lastScanned)
 	activeToken := state.GetActiveCard()
 	assert.Equal(t, secondScan, lastScanned.ScanTime)
 	assert.Equal(t, secondScan, activeToken.ScanTime)
@@ -122,7 +123,7 @@ func TestSetActiveCard_DuplicateEmptyRemovalDoesNotNotify(t *testing.T) {
 	state.SetActiveCard(tokens.Token{})
 
 	assert.Equal(t, tokens.Token{}, state.GetActiveCard())
-	assert.Equal(t, seedToken, state.GetLastScanned())
+	assert.Equal(t, &seedToken, state.GetLastScanned())
 
 	select {
 	case notification := <-notifications:
@@ -699,4 +700,45 @@ func TestReplacingForLaunch(t *testing.T) {
 	assert.True(t, st.ReplacingForLaunch(), "a new launch starts replacing again")
 	end()
 	assert.False(t, st.ReplacingForLaunch())
+}
+
+func TestGetLastScanned_NilUntilScannedAndReturnsCopy(t *testing.T) {
+	t.Parallel()
+	mockPlatform := mocks.NewMockPlatform()
+	state, _ := NewState(mockPlatform, "test-boot-uuid")
+
+	assert.Nil(t, state.GetLastScanned())
+
+	state.SetActiveCard(tokens.Token{})
+	assert.Nil(t, state.GetLastScanned(), "a removal is not a scan")
+
+	scanTime := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	state.SetActiveCard(tokens.Token{UID: "id", Text: "text", ScanTime: scanTime})
+
+	first := state.GetLastScanned()
+	require.NotNil(t, first)
+	first.UID = "changed"
+	first.Text = "changed"
+
+	second := state.GetLastScanned()
+	require.NotNil(t, second)
+	assert.Equal(t, "id", second.UID)
+	assert.Equal(t, "text", second.Text)
+	assert.Equal(t, scanTime, second.ScanTime)
+}
+
+func TestNewStateWithNotifications_SendsToCallerQueue(t *testing.T) {
+	t.Parallel()
+	ns := make(chan models.Notification, NotificationQueueSize)
+	state := NewStateWithNotifications(mocks.NewMockPlatform(), "test-boot-uuid", ns)
+	t.Cleanup(state.StopService)
+
+	state.SetActiveCard(tokens.Token{UID: "id", ScanTime: time.Now()})
+
+	select {
+	case notification := <-ns:
+		assert.Equal(t, models.NotificationTokensAdded, notification.Method)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for tokens added notification")
+	}
 }

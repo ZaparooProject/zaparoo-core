@@ -316,27 +316,14 @@ func TestCancelWrite_WithActiveWrite(t *testing.T) {
 
 // TestClose_ClearsFailedProbe verifies that closing a reader removes its
 // path from the failed probe cache, allowing re-probing on next detection
-// cycle. Not parallel because it modifies package-level state.
+// cycle.
 func TestClose_ClearsFailedProbe(t *testing.T) {
-	// Save and restore package state
-	probeStateMu.Lock()
-	origFailed := failedProbePaths
-	defer func() {
-		probeStateMu.Lock()
-		failedProbePaths = origFailed
-		probeStateMu.Unlock()
-	}()
-	probeStateMu.Unlock()
-
-	// Pre-populate failed probes for two paths
-	probeStateMu.Lock()
-	failedProbePaths = map[string]failedProbeEntry{
-		"/dev/ttyUSB0": {nodeID: "node"},
-		"/dev/ttyUSB1": {nodeID: "node"},
-	}
-	probeStateMu.Unlock()
+	s := newProbeState()
+	s.failed["/dev/ttyUSB0"] = failedProbeEntry{nodeID: "node"}
+	s.failed["/dev/ttyUSB1"] = failedProbeEntry{nodeID: "node"}
 
 	reader := &Reader{
+		probes:  s,
 		session: &mockPollingSession{},
 		device:  &mockPN532Device{},
 		deviceInfo: config.ReadersConnect{
@@ -348,32 +335,22 @@ func TestClose_ClearsFailedProbe(t *testing.T) {
 	err := reader.Close()
 	require.NoError(t, err)
 
-	probeStateMu.RLock()
-	assert.NotContains(t, failedProbePaths, "/dev/ttyUSB0",
+	s.mu.RLock()
+	assert.NotContains(t, s.failed, "/dev/ttyUSB0",
 		"closed reader's path should be removed from failed probes")
-	assert.Contains(t, failedProbePaths, "/dev/ttyUSB1",
+	assert.Contains(t, s.failed, "/dev/ttyUSB1",
 		"other failed probe paths should be preserved")
-	probeStateMu.RUnlock()
+	s.mu.RUnlock()
 }
 
 // TestClose_SessionError verifies that Close returns an error when the
 // session fails to close, but still clears the failed probe cache.
-// Not parallel because it modifies package-level state.
 func TestClose_SessionError(t *testing.T) {
-	// Save and restore package state
-	probeStateMu.Lock()
-	origFailed := failedProbePaths
-	defer func() {
-		probeStateMu.Lock()
-		failedProbePaths = origFailed
-		probeStateMu.Unlock()
-	}()
-	failedProbePaths = map[string]failedProbeEntry{
-		"/dev/ttyUSB0": {nodeID: "node"},
-	}
-	probeStateMu.Unlock()
+	s := newProbeState()
+	s.failed["/dev/ttyUSB0"] = failedProbeEntry{nodeID: "node"}
 
 	reader := &Reader{
+		probes: s,
 		session: &mockPollingSession{
 			closeFunc: func() error {
 				return errors.New("session close failed")
@@ -391,30 +368,20 @@ func TestClose_SessionError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to close PN532 session")
 
 	// Probe cache should still be cleared despite the error
-	probeStateMu.RLock()
-	assert.NotContains(t, failedProbePaths, "/dev/ttyUSB0",
+	s.mu.RLock()
+	assert.NotContains(t, s.failed, "/dev/ttyUSB0",
 		"failed probe should be cleared even when session close fails")
-	probeStateMu.RUnlock()
+	s.mu.RUnlock()
 }
 
 // TestClose_DeviceError verifies that Close returns an error when the
 // device fails to close, but still clears the failed probe cache.
-// Not parallel because it modifies package-level state.
 func TestClose_DeviceError(t *testing.T) {
-	// Save and restore package state
-	probeStateMu.Lock()
-	origFailed := failedProbePaths
-	defer func() {
-		probeStateMu.Lock()
-		failedProbePaths = origFailed
-		probeStateMu.Unlock()
-	}()
-	failedProbePaths = map[string]failedProbeEntry{
-		"/dev/ttyUSB0": {nodeID: "node"},
-	}
-	probeStateMu.Unlock()
+	s := newProbeState()
+	s.failed["/dev/ttyUSB0"] = failedProbeEntry{nodeID: "node"}
 
 	reader := &Reader{
+		probes:  s,
 		session: &mockPollingSession{},
 		device:  &mockPN532Device{closeErr: errors.New("device close failed")},
 		deviceInfo: config.ReadersConnect{
@@ -428,47 +395,40 @@ func TestClose_DeviceError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to close PN532 device")
 
 	// Probe cache should still be cleared despite the error
-	probeStateMu.RLock()
-	assert.NotContains(t, failedProbePaths, "/dev/ttyUSB0",
+	s.mu.RLock()
+	assert.NotContains(t, s.failed, "/dev/ttyUSB0",
 		"failed probe should be cleared even when device close fails")
-	probeStateMu.RUnlock()
+	s.mu.RUnlock()
 }
 
 // TestRefreshFailedProbes verifies device file fingerprinting used by the
-// failed probe tracking system. Not parallel because it modifies package-level state.
+// failed probe tracking system. Not parallel because it stubs package-level
+// clock and device identity lookups.
 func TestRefreshFailedProbes(t *testing.T) {
-	// Save and restore package state
-	probeStateMu.Lock()
-	origFailed := failedProbePaths
-	defer func() {
-		probeStateMu.Lock()
-		failedProbePaths = origFailed
-		probeStateMu.Unlock()
-	}()
-	probeStateMu.Unlock()
+	s := newProbeState()
 
 	t.Run("device gone", func(t *testing.T) {
-		probeStateMu.Lock()
-		defer probeStateMu.Unlock()
-		failedProbePaths = map[string]failedProbeEntry{
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.failed = map[string]failedProbeEntry{
 			"/dev/nonexistent_device_xyz": {nodeID: "node"},
 		}
-		refreshFailedProbes()
-		assert.Empty(t, failedProbePaths, "entry should be removed when device file is gone")
+		s.refreshFailedProbes()
+		assert.Empty(t, s.failed, "entry should be removed when device file is gone")
 	})
 
 	t.Run("device unchanged", func(t *testing.T) {
 		stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "node-a"})
 		clock := stubProbeClock(t)
 
-		probeStateMu.Lock()
-		defer probeStateMu.Unlock()
-		failedProbePaths = map[string]failedProbeEntry{
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.failed = map[string]failedProbeEntry{
 			"/dev/ttyUSB0": {nodeID: "node-a", retryAt: clock.Now().Add(failedProbeRetry)},
 		}
 		clock.Advance(failedProbeRetry - time.Second)
-		refreshFailedProbes()
-		assert.Contains(t, failedProbePaths, "/dev/ttyUSB0",
+		s.refreshFailedProbes()
+		assert.Contains(t, s.failed, "/dev/ttyUSB0",
 			"entry should persist while the device file is the same one")
 	})
 
@@ -476,27 +436,27 @@ func TestRefreshFailedProbes(t *testing.T) {
 		stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "node-a"})
 		clock := stubProbeClock(t)
 
-		probeStateMu.Lock()
-		defer probeStateMu.Unlock()
-		failedProbePaths = map[string]failedProbeEntry{
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.failed = map[string]failedProbeEntry{
 			"/dev/ttyUSB0": {nodeID: "node-a", retryAt: clock.Now().Add(failedProbeRetry)},
 		}
 		clock.Advance(failedProbeRetry)
-		refreshFailedProbes()
-		assert.Empty(t, failedProbePaths,
+		s.refreshFailedProbes()
+		assert.Empty(t, s.failed,
 			"a PN532 that missed one probe is probed again once the retry is due")
 	})
 
 	t.Run("device changed", func(t *testing.T) {
 		stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "node-b"})
 
-		probeStateMu.Lock()
-		defer probeStateMu.Unlock()
-		failedProbePaths = map[string]failedProbeEntry{
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.failed = map[string]failedProbeEntry{
 			"/dev/ttyUSB0": {nodeID: "node-a"},
 		}
-		refreshFailedProbes()
-		assert.Empty(t, failedProbePaths,
+		s.refreshFailedProbes()
+		assert.Empty(t, s.failed,
 			"entry should be removed when the device file was recreated (device was swapped)")
 	})
 }
@@ -526,33 +486,21 @@ func stubProbeNodeID(t *testing.T, ids map[string]string) {
 	}
 }
 
-// TestClearFailedProbe verifies that ClearFailedProbe removes only the
-// specified path. Not parallel because it modifies package-level state.
+// TestClearFailedProbe verifies that clearFailedProbe removes only the
+// specified path.
 func TestClearFailedProbe(t *testing.T) {
-	probeStateMu.Lock()
-	origFailed := failedProbePaths
-	defer func() {
-		probeStateMu.Lock()
-		failedProbePaths = origFailed
-		probeStateMu.Unlock()
-	}()
-	probeStateMu.Unlock()
+	s := newProbeState()
+	s.failed["/dev/ttyUSB0"] = failedProbeEntry{nodeID: "node"}
+	s.failed["/dev/ttyUSB1"] = failedProbeEntry{nodeID: "node"}
 
-	probeStateMu.Lock()
-	failedProbePaths = map[string]failedProbeEntry{
-		"/dev/ttyUSB0": {nodeID: "node"},
-		"/dev/ttyUSB1": {nodeID: "node"},
-	}
-	probeStateMu.Unlock()
+	s.clearFailedProbe("/dev/ttyUSB0")
 
-	ClearFailedProbe("/dev/ttyUSB0")
-
-	probeStateMu.RLock()
-	assert.NotContains(t, failedProbePaths, "/dev/ttyUSB0",
+	s.mu.RLock()
+	assert.NotContains(t, s.failed, "/dev/ttyUSB0",
 		"cleared path should be removed")
-	assert.Contains(t, failedProbePaths, "/dev/ttyUSB1",
+	assert.Contains(t, s.failed, "/dev/ttyUSB1",
 		"other paths should be preserved")
-	probeStateMu.RUnlock()
+	s.mu.RUnlock()
 }
 
 func TestCreateVIDPIDBlocklist(t *testing.T) {

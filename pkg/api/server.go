@@ -532,11 +532,10 @@ func NewMethodMap() *MethodMap {
 			return methods.HandleReaders(env.Config, env.State, env.State.ListReaders())
 		},
 		models.MethodReadersWrite: func(env requests.RequestEnv) (any, error) {
-			ls := env.State.GetLastScanned()
 			return methods.HandleReaderWrite(
 				env.Params,
 				env.State.ListReaders(),
-				&ls,
+				env.State.GetLastScanned(),
 				func(t *tokens.Token) { methods.RecordWrittenToken(env.Config, env.State, t) },
 				func(readerID string, active bool) { env.State.SetReaderWriteActive(active, readerID) },
 			)
@@ -1727,7 +1726,7 @@ func handleWSMessage(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2191,7 +2190,7 @@ func handlePostRequest(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2350,7 +2349,7 @@ func Start(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2380,7 +2379,7 @@ func StartWithReady(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2458,7 +2457,7 @@ func StartWithListener(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,

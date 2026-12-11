@@ -570,8 +570,8 @@ func startServiceWithOptions(
 	})
 	playbackManager.SetNormalizeSource(cfg.AudioNormalize)
 
-	// TODO: define the notifications chan here instead of in state
-	st, ns := state.NewState(pl, bootUUID) // global state, notification queue (source)
+	ns := make(chan models.Notification, state.NotificationQueueSize) // notification queue (source)
+	st := state.NewStateWithNotifications(pl, bootUUID, ns)           // global state
 	st.SetTokenRedactor(zapscript.RedactToken)
 	if opts != nil {
 		stopParentWatch := context.AfterFunc(opts.Context, st.StopService)
@@ -660,8 +660,7 @@ func startServiceWithOptions(
 		return newStartupFailure(pl, st, startupServer, stopPlatform, headline, detail, cause)
 	}
 
-	// TODO: convert this to a *token channel
-	itq := make(chan tokens.Token)        // input token queue
+	itq := make(chan *tokens.Token)       // input token queue
 	lsq := make(chan softwareTokenUpdate) // launch software queue
 	plq := make(chan *playlists.Playlist) // playlist event queue
 	cfq := make(chan chan error)          // launch guard confirm queue

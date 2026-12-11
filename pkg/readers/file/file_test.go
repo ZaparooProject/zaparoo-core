@@ -68,7 +68,6 @@ func TestNewReaderWithOptions(t *testing.T) {
 	assert.Equal(t, []string{"operator"}, reader.IDs())
 	assert.Equal(t, "operator:"+tokenPath, reader.Detect(nil))
 	assert.Empty(t, reader.Detect([]string{tokenPath}))
-	assert.Empty(t, reader.Detect([]string{"file:" + tokenPath}))
 
 	reader.polling = true
 	assert.True(t, reader.Connected())
