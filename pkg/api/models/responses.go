@@ -404,13 +404,19 @@ type SystemsResponse struct {
 	Systems []System `json:"systems"`
 }
 
+// HistoryResponseEntry is one recorded token run. Source, ReaderID and the
+// failure fields are absent on entries recorded before Core stored them.
 type HistoryResponseEntry struct {
-	Time    time.Time `json:"time"`
-	Type    string    `json:"type"`
-	UID     string    `json:"uid"`
-	Text    string    `json:"text"`
-	Data    string    `json:"data"`
-	Success bool      `json:"success"`
+	Time            time.Time `json:"time"`
+	Type            string    `json:"type"`
+	UID             string    `json:"uid"`
+	Text            string    `json:"text"`
+	Data            string    `json:"data"`
+	Source          string    `json:"source,omitempty"`
+	ReaderID        string    `json:"readerId,omitempty"`
+	FailureCategory string    `json:"failureCategory,omitempty"`
+	FailureMessage  string    `json:"failureMessage,omitempty"`
+	Success         bool      `json:"success"`
 }
 
 type HistoryResponse struct {

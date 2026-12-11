@@ -127,8 +127,9 @@ func sqlAddHistory(ctx context.Context, db *sql.DB, entry database.HistoryEntry)
 	stmt, err := db.PrepareContext(ctx, `
 		insert into History(
 			ID, Time, Type, TokenID, TokenValue, TokenData, Success,
-			ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID
-		) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID,
+			Source, ReaderID, FailureCategory, FailureMessage
+		) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare history insert statement: %w", err)
@@ -157,6 +158,10 @@ func sqlAddHistory(ctx context.Context, db *sql.DB, entry database.HistoryEntry)
 		entry.MonotonicStart,
 		entry.CreatedAt.Unix(),
 		deviceID,
+		entry.Source,
+		entry.ReaderID,
+		entry.FailureCategory,
+		entry.FailureMessage,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to execute history insert: %w", err)
@@ -174,7 +179,8 @@ func sqlGetHistoryWithOffset(ctx context.Context, db *sql.DB, lastID int64) ([]d
 	q, err := db.PrepareContext(ctx, `
 		select
 		DBID, ID, Time, Type, TokenID, TokenValue, TokenData, Success,
-		ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID
+		ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID,
+		Source, ReaderID, FailureCategory, FailureMessage
 		from History
 		where DBID < ?
 		order by DBID DESC
@@ -218,6 +224,10 @@ func sqlGetHistoryWithOffset(ctx context.Context, db *sql.DB, lastID int64) ([]d
 			&row.MonotonicStart,
 			&createdAtInt,
 			&deviceID,
+			&row.Source,
+			&row.ReaderID,
+			&row.FailureCategory,
+			&row.FailureMessage,
 		)
 		if scanErr != nil {
 			return list, fmt.Errorf("failed to scan history row: %w", scanErr)

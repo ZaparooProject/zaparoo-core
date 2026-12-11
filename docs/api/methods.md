@@ -579,14 +579,18 @@ None.
 
 ##### Launch entry object
 
-| Key     | Type    | Required | Description                                     |
-| :------ | :------ | :------- | :---------------------------------------------- |
-| data    | string  | Yes      | Raw data of the token as hexadecimal string.    |
-| success | boolean | Yes      | True if the launch was successful.              |
-| text    | string  | Yes      | Text content of the token.                      |
-| time    | string  | Yes      | Timestamp of the launch time in RFC3339 format. |
-| type    | string  | Yes      | Type of token.                                  |
-| uid     | string  | Yes      | UID of the token.                               |
+| Key             | Type    | Required | Description                                                                                                         |
+| :-------------- | :------ | :------- | :------------------------------------------------------------------------------------------------------------------ |
+| data            | string  | Yes      | Raw data of the token as hexadecimal string.                                                                        |
+| success         | boolean | Yes      | True if the launch was successful.                                                                                  |
+| text            | string  | Yes      | Text content of the token.                                                                                          |
+| time            | string  | Yes      | Timestamp of the launch time in RFC3339 format.                                                                     |
+| type            | string  | Yes      | Type of token.                                                                                                      |
+| uid             | string  | Yes      | UID of the token.                                                                                                   |
+| source          | string  | No       | What started the run: `Reader`, `API`, `Playlist`, `Hook`, `Control`, `Remote` or `GMC`. Absent on older entries.   |
+| readerId        | string  | No       | ID of the reader the token was scanned on.                                                                          |
+| failureCategory | string  | No       | Error category of a failed run, the same value `run.failed` reports. Absent when the run succeeded or on older entries. |
+| failureMessage  | string  | No       | Short description of why a failed run failed, the same text `run.failed` reports; never contains a path or token contents. |
 
 #### Example
 
@@ -614,7 +618,20 @@ None.
         "text": "**launch.system:snes",
         "time": "2024-09-24T17:49:42.938167429+08:00",
         "type": "",
-        "uid": ""
+        "uid": "",
+        "source": "API"
+      },
+      {
+        "data": "",
+        "success": false,
+        "text": "@SNES/Missing Game",
+        "time": "2024-09-24T17:48:10.112233445+08:00",
+        "type": "NTAG",
+        "uid": "04a2b3c4d5e680",
+        "source": "Reader",
+        "readerId": "pn532-1",
+        "failureCategory": "media_not_found",
+        "failureMessage": "no matching game found"
       }
     ]
   }
