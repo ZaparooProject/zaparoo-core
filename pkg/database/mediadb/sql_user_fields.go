@@ -281,7 +281,19 @@ func (s *userFieldsSync) syncDescription(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.result.Changed = s.result.Changed || changed
+	// The user's description is the user's: no scraper may withdraw it.
+	released, err := s.tx.ExecContext(ctx,
+		`DELETE FROM MediaTitlePropertyWriters WHERE MediaTitleDBID = ? AND TypeTagDBID = ?`,
+		s.want.TitleDBID, typeTagDBID,
+	)
+	if err != nil {
+		return fmt.Errorf("release scraper claims on the user description: %w", err)
+	}
+	n, err := released.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count released claims on the user description: %w", err)
+	}
+	s.result.Changed = s.result.Changed || changed || n > 0
 	return nil
 }
 

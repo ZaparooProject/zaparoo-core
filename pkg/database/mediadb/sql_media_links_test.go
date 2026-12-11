@@ -301,6 +301,58 @@ func TestMediaLinks_SyncKeepsRowOwnData(t *testing.T) {
 		"the indexer's single value is not replaced by the target's")
 }
 
+// Art the user set on an alias is the alias's own: the target's art does not
+// replace it, and the alias keeps it when it stops being a link.
+func TestMediaLinks_AliasKeepsUserImage(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	targetPath := arcadeLinkPath("ASO.mra")
+	aliasPath := arcadeLinkPath("_Organized", "_1 A-E", "ASO - Armored Scrum Object.mra")
+	files := []database.ScanStagedMedia{
+		stagedLinkTestMedia(targetPath, "ASO", ""),
+		stagedLinkTestMedia(aliasPath, "ASO - Armored Scrum Object", targetPath),
+	}
+	indexLinkTestMedia(t, db, database.ScanReconcileOpts{}, files...)
+	target := linkTestMedia(t, db, targetPath)
+	alias := linkTestMedia(t, db, aliasPath)
+
+	conn := db.sql.Load()
+	setProperty := func(value tags.TagValue, text string) {
+		t.Helper()
+		_, err := conn.ExecContext(ctx, `
+			INSERT INTO Tags (TypeDBID, Tag)
+			SELECT tt.DBID, ? FROM TagTypes tt WHERE tt.Type = ?
+			  AND NOT EXISTS (SELECT 1 FROM Tags t WHERE t.TypeDBID = tt.DBID AND t.Tag = ?)`,
+			string(value), string(tags.TagTypeProperty), string(value))
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, `
+			INSERT INTO MediaProperties (MediaDBID, TypeTagDBID, Text)
+			SELECT ?, t.DBID, ? FROM Tags t JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+			WHERE tt.Type = ? AND t.Tag = ?`,
+			alias.DBID, text, string(tags.TagTypeProperty), string(value))
+		require.NoError(t, err)
+	}
+	setProperty(tags.TagPropertyImageBoxart, "/user/cover.png")
+	setProperty(tags.TagPropertyUserFields, `{"fields":["image:boxart"]}`)
+
+	scrapeLinkTestTarget(t, db, target)
+	require.NoError(t, db.SyncLinkedMedia(ctx, nil, nil))
+	props := linkTestProperties(t, db, alias.DBID)
+	assert.Contains(t, props, string(tags.TagPropertyImageBoxart)+"=/user/cover.png",
+		"the target's box art does not replace it")
+	assert.Contains(t, props, string(tags.TagPropertyImageScreenshot)+"="+linkTestScreenshot,
+		"art the user did not set still comes from the target")
+
+	files[1].LinkTarget = ""
+	indexLinkTestMedia(t, db, database.ScanReconcileOpts{}, files...)
+	props = linkTestProperties(t, db, alias.DBID)
+	assert.Contains(t, props, string(tags.TagPropertyImageBoxart)+"=/user/cover.png", "unlinking keeps it")
+	assert.NotContains(t, props, string(tags.TagPropertyImageScreenshot)+"="+linkTestScreenshot)
+}
+
 // A file that stops being an alias is its own media again: it loses the link
 // and every value copied from its former target, and keeps its own data.
 func TestMediaLinks_UnlinkedRowLosesCopies(t *testing.T) {
