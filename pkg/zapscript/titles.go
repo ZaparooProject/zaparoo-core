@@ -231,21 +231,8 @@ func MightBeTitle(input string) bool {
 // This is a lenient validation - just ensures basic SystemID/GameName format.
 // The command itself handles all parsing complexity.
 func isValidTitleFormat(input string) (valid bool, systemID, gameName string) {
-	// Must contain at least one slash
-	if !strings.Contains(input, "/") {
-		return false, "", ""
-	}
-
-	// Split into system and game parts (only on first slash)
-	parts := strings.SplitN(input, "/", 2)
-	if len(parts) != 2 {
-		return false, "", ""
-	}
-
-	system, game := parts[0], parts[1]
-
-	// Both parts must be non-empty
-	if system == "" || game == "" {
+	system, game, ok := helpers.CutSystemPath(input)
+	if !ok || system == "" || game == "" {
 		return false, "", ""
 	}
 

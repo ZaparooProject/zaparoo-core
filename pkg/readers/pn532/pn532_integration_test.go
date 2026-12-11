@@ -1263,12 +1263,12 @@ func countLogEntries(entries []debugLogEntry, level, message string) int {
 func TestOpen_RepeatedSessionFailureIsReportedOnce(t *testing.T) {
 	// Not parallel: captures the global logger.
 	const path = "/dev/test-session-failure"
-	clearSessionFailure(path)
-	t.Cleanup(func() { clearSessionFailure(path) })
+	state := newProbeState()
 	buf := captureDebugLog(t)
 
 	for range 3 {
 		reader := NewReader(&config.Instance{})
+		reader.probes = state
 		scanQueue := testutils.CreateTestScanChannel(t)
 		session := &mockPollingSession{
 			startFunc: func(context.Context) error {
@@ -1288,9 +1288,13 @@ func TestOpen_RepeatedSessionFailureIsReportedOnce(t *testing.T) {
 
 	// A tag read at the path shows the reader works again, so its next
 	// failure is reported.
-	reader := &Reader{deviceInfo: config.ReadersConnect{Path: path}, suppressScansUntilRemoval: true}
+	reader := &Reader{
+		probes:                    state,
+		deviceInfo:                config.ReadersConnect{Path: path},
+		suppressScansUntilRemoval: true,
+	}
 	require.NoError(t, reader.handleTagDetected(context.Background(), &pn532.DetectedTag{UID: "01"}, nil))
-	assert.True(t, recordSessionFailure(path))
+	assert.True(t, state.recordSessionFailure(path))
 }
 
 func TestClose_CancelsInFlightWrite(t *testing.T) {

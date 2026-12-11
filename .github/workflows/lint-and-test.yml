@@ -162,20 +162,25 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
 
-          unexpected="$(jq -s '[.[] | select(type == "object" and has("finding")) | .finding.osv | select(. != "GO-2026-5932")] | unique' "$report")"
-          known="$(jq -s '[.[] | select(type == "object" and has("finding")) | .finding.osv | select(. == "GO-2026-5932")] | length > 0' "$report")"
+          # JSON output exits 0 whatever it finds, so the findings decide. A
+          # finding whose trace starts at a function is one the code calls,
+          # which is what the text output fails on.
+          called='[.[] | select(type == "object" and has("finding")) | .finding | select(.trace[0].function != null) | .osv]'
+          unexpected="$(jq -s "$called | map(select(. != \"GO-2026-5932\")) | unique" "$report")"
+          known="$(jq -s "$called | any(. == \"GO-2026-5932\")" "$report")"
           rm "$report"
 
-          if [ "$status" -eq 0 ]; then
-            exit 0
+          if [ "$status" -ne 0 ]; then
+            echo "govulncheck failed to run (exit $status)" >&2
+            exit "$status"
           fi
-          if [ "$known" = "true" ] && [ "$unexpected" = "[]" ]; then
+          if [ "$unexpected" != "[]" ]; then
+            echo "Unexpected govulncheck findings: $unexpected" >&2
+            exit 1
+          fi
+          if [ "$known" = "true" ]; then
             echo "Accepted GO-2026-5932: go-selfupdate requires unmaintained OpenPGP; no upstream fix exists."
-            exit 0
           fi
-
-          echo "Unexpected govulncheck findings: $unexpected" >&2
-          exit "$status"
 
       - name: Upload govulncheck SARIF
         # Not on a release gate: code scanning rejects an upload for a tag ref,

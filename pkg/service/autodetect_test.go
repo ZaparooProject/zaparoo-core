@@ -664,12 +664,10 @@ func TestAutoDetector_DetectReaders_ExcludesConnectedReaderPaths(t *testing.T) {
 		DefaultAutoDetect: true,
 	})
 	newReader.On("IDs").Return([]string{"simpleserial"}).Maybe()
-	// Detect is called with exclude list containing existing reader's connection string.
-	// IMPORTANT: The format MUST be "driver:path" because Detect() implementations parse
-	// this format to extract the path. Using just the path would break detection.
-	newReader.On("Detect", mock.MatchedBy(func(exclude []string) bool {
-		for _, e := range exclude {
-			if e == "simpleserial:/dev/ttyUSB0" {
+	// Detect is told to leave the existing reader's path alone.
+	newReader.On("Detect", mock.MatchedBy(func(ignorePaths []string) bool {
+		for _, e := range ignorePaths {
+			if e == "/dev/ttyUSB0" {
 				return true
 			}
 		}
@@ -921,14 +919,11 @@ func TestAutoDetector_ReconnectAfterUnplugReplug(t *testing.T) {
 	}
 }
 
-// TestAutoDetector_ExcludeListFormat_Regression is a regression test that verifies
-// the exclude list passed to Detect() uses the "driver:path" format.
-//
-// CRITICAL: Detect() implementations parse this format with strings.SplitN(":", 2)
-// to extract the path. If the exclude list contains just paths (e.g., "/dev/ttyUSB0"
-// instead of "simpleserial:/dev/ttyUSB0"), the parsing will fail and connected
-// devices will be repeatedly "detected" as new, causing reconnection loops.
-func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
+// TestAutoDetector_DetectGetsPlainPaths verifies that Detect is given the
+// plain device path of every connected reader and every path backing off
+// after a failed open, so a driver can match them against its own device
+// paths whatever driver holds them.
+func TestAutoDetector_DetectGetsPlainPaths(t *testing.T) {
 	t.Parallel()
 
 	ad := NewAutoDetector(nil)
@@ -942,8 +937,10 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	existingReader.On("IDs").Return([]string{"pn532_uart"}).Maybe()
 	existingReader.On("ReaderID").Return("pn532-abc123")
 
-	// Create a new reader for detection that captures the exclude list
-	var capturedExcludeList []string
+	ad.setFailed("/dev/ttyUSB1")
+
+	// Create a new reader for detection that captures the ignored paths
+	var capturedIgnorePaths []string
 	newReader := mocks.NewMockReader()
 	newReader.On("Metadata").Return(readers.DriverMetadata{
 		ID:                "pn532_uart",
@@ -953,7 +950,7 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	newReader.On("IDs").Return([]string{"pn532_uart"}).Maybe()
 	newReader.On("Detect", mock.Anything).Run(func(args mock.Arguments) {
 		if list, ok := args.Get(0).([]string); ok {
-			capturedExcludeList = list
+			capturedIgnorePaths = list
 		}
 	}).Return("")
 
@@ -975,26 +972,7 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	err := ad.DetectReaders(mockPlatform, cfg, st, scanChan)
 	require.NoError(t, err)
 
-	// CRITICAL CHECK: Verify exclude list uses "driver:path" format
-	require.NotEmpty(t, capturedExcludeList, "exclude list should not be empty")
-
-	foundCorrectFormat := false
-	for _, entry := range capturedExcludeList {
-		// Each entry MUST contain a colon separating driver from path
-		if entry == "pn532_uart:/dev/ttyUSB0" {
-			foundCorrectFormat = true
-			break
-		}
-		// REGRESSION: If we find just the path without driver prefix, fail immediately
-		if entry == "/dev/ttyUSB0" {
-			t.Fatal("REGRESSION: exclude list contains path without driver prefix - " +
-				"this will break Detect() implementations that parse 'driver:path' format, " +
-				"causing connected devices to be repeatedly detected as new")
-		}
-	}
-
-	assert.True(t, foundCorrectFormat,
-		"exclude list should contain 'pn532_uart:/dev/ttyUSB0', got: %v", capturedExcludeList)
+	assert.Equal(t, []string{"/dev/ttyUSB0", "/dev/ttyUSB1"}, capturedIgnorePaths)
 
 	st.StopService()
 	close(st.Notifications)

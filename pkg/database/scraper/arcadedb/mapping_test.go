@@ -88,6 +88,7 @@ func TestBuildMetadataSamples(t *testing.T) {
 				"players:2", tag(tags.TagTypePlayers, tags.TagPlayersAlt),
 				tag(tags.TagTypeInput, tags.TagInputJoystick8), "input:buttons:2",
 				tag(tags.TagTypeSearch, tags.TagSearchTateCCW), "rating:100",
+				tag(tags.TagTypeSearch, tags.TagSearchFranchise19XX),
 			},
 			media: []string{tag(tags.TagTypeLang, tags.TagLangEN), tag(tags.TagTypeMameStatus, tags.TagMameStatusGood)},
 		},
@@ -152,7 +153,9 @@ func TestBuildMetadataSamples(t *testing.T) {
 func TestBuildMetadataUnknownSeriesNoted(t *testing.T) {
 	t.Parallel()
 	unmapped := &scraper.UnmappedValues{}
-	w := buildMetadata(sample(t, "1942"), "1942", true, unmapped)
+	g := sample(t, "1942")
+	g.Serie = "Not A Real Series"
+	w := buildMetadata(g, "1942", true, unmapped)
 	for _, s := range tagStrings(w.TitleTags) {
 		assert.NotContains(t, s, "franchise:")
 	}

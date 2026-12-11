@@ -39,7 +39,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
-	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -51,7 +50,13 @@ type amigaVisionLaunchTarget struct {
 	Virtual     bool
 }
 
-func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string) error {
+// RootDirLister lists the folders games are kept in. The platform provides
+// it, so hooks search the same folders the platform indexes.
+type RootDirLister interface {
+	RootDirs(cfg *config.Instance) []string
+}
+
+func copySetnameBios(cfg *config.Instance, roots RootDirLister, origCore, newCore *Core, name string) error {
 	// With same_dir, Main keeps the original core's folder, which already
 	// holds the BIOS.
 	if newCore.SetName == "" || newCore.SetNameSameDir {
@@ -63,7 +68,7 @@ func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string)
 	// TODO: this will not work on 100% of cores anymore because some core IDs
 	// don't match to the name of their games folder. will need to be fixed later
 	// with a way to reverse lookup a core back to a system (which has the folder)
-	for _, folder := range misterconfig.RootDirs(cfg) {
+	for _, folder := range roots.RootDirs(cfg) {
 		checkPath := filepath.Join(folder, origCore.ID, name)
 		if _, err := os.Stat(checkPath); err == nil {
 			biosPath = checkPath
@@ -94,30 +99,30 @@ func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string)
 	return nil
 }
 
-func hookFDS(cfg *config.Instance, system *Core, _ string) (string, error) {
+func hookFDS(cfg *config.Instance, roots RootDirLister, system *Core, _ string) (string, error) {
 	nesSystem, err := GetCore("NES")
 	if err != nil {
 		return "", err
 	}
 
-	return "", copySetnameBios(cfg, nesSystem, system, "boot0.rom")
+	return "", copySetnameBios(cfg, roots, nesSystem, system, "boot0.rom")
 }
 
-func hookWSC(cfg *config.Instance, system *Core, _ string) (string, error) {
+func hookWSC(cfg *config.Instance, roots RootDirLister, system *Core, _ string) (string, error) {
 	wsSystem, err := GetCore("WonderSwan")
 	if err != nil {
 		return "", err
 	}
 
-	err = copySetnameBios(cfg, wsSystem, system, "boot.rom")
+	err = copySetnameBios(cfg, roots, wsSystem, system, "boot.rom")
 	if err != nil {
 		return "", err
 	}
 
-	return "", copySetnameBios(cfg, wsSystem, system, "boot1.rom")
+	return "", copySetnameBios(cfg, roots, wsSystem, system, "boot1.rom")
 }
 
-func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
+func hookAo486(_ *config.Instance, _ RootDirLister, system *Core, path string) (string, error) {
 	return hookAo486WithFS(afero.NewOsFs(), system, path)
 }
 
@@ -280,7 +285,7 @@ func amigaVisionLaunchParts(path string) (amigaVisionLaunchTarget, bool) {
 	}
 }
 
-func hookAmiga(cfg *config.Instance, _ *Core, path string) (string, error) {
+func hookAmiga(cfg *config.Instance, roots RootDirLister, _ *Core, path string) (string, error) {
 	target, ok := amigaVisionLaunchParts(path)
 	if !ok {
 		return "", nil
@@ -299,7 +304,7 @@ func hookAmiga(cfg *config.Instance, _ *Core, path string) (string, error) {
 		Bool("candidate_has_boot_image", bootImageFound).
 		Msg("AmigaVision launch hook detected listing entry")
 	if !bootImageFound {
-		activeInstallPath := findAmigaVisionInstallPath(cfg, listingName, gameName)
+		activeInstallPath := findAmigaVisionInstallPath(cfg, roots, listingName, gameName)
 		switch {
 		case activeInstallPath != "":
 			log.Debug().
@@ -375,7 +380,7 @@ func amigaVisionBootImagePath(path string) string {
 	return ""
 }
 
-func findAmigaVisionInstallPath(cfg *config.Instance, listingName, gameName string) string {
+func findAmigaVisionInstallPath(cfg *config.Instance, roots RootDirLister, listingName, gameName string) string {
 	if cfg == nil {
 		log.Debug().Msg("AmigaVision install search skipped: config is nil")
 		return ""
@@ -383,13 +388,13 @@ func findAmigaVisionInstallPath(cfg *config.Instance, listingName, gameName stri
 
 	var preferred []string
 	var other []string
-	roots := misterconfig.RootDirs(cfg)
+	rootDirs := roots.RootDirs(cfg)
 	log.Debug().
-		Strs("roots", roots).
+		Strs("roots", rootDirs).
 		Str("listing", listingName).
 		Str("game", gameName).
 		Msg("searching for AmigaVision install path")
-	for _, root := range roots {
+	for _, root := range rootDirs {
 		candidate := filepath.Join(root, "Amiga")
 		bootImagePath := amigaVisionBootImagePath(candidate)
 		hasBootImage := bootImagePath != ""
@@ -453,7 +458,7 @@ func amigaListingContains(installPath, listingName, gameName string) bool {
 	return false
 }
 
-func hookNeoGeo(_ *config.Instance, _ *Core, path string) (string, error) {
+func hookNeoGeo(_ *config.Instance, _ RootDirLister, _ *Core, path string) (string, error) {
 	// neogeo core allows launching zips and folders
 	if strings.HasSuffix(strings.ToLower(path), ".zip") || filepath.Ext(path) == "" {
 		return fmt.Sprintf(
@@ -468,7 +473,7 @@ func hookNeoGeo(_ *config.Instance, _ *Core, path string) (string, error) {
 	return "", nil
 }
 
-func hookAmigaCD32(_ *config.Instance, _ *Core, path string) (string, error) {
+func hookAmigaCD32(_ *config.Instance, _ RootDirLister, _ *Core, path string) (string, error) {
 	return patchAmigaCD32(afero.NewOsFs(), "/media/fat/config/AmigaCD32.cfg", path)
 }
 
@@ -531,7 +536,7 @@ func patchAmigaCD32(fs afero.Fs, configPath, path string) (string, error) {
 	return "\t<setname>AmigaCD32</setname>\n", nil
 }
 
-var systemHooks = map[string]func(*config.Instance, *Core, string) (string, error){
+var systemHooks = map[string]func(*config.Instance, RootDirLister, *Core, string) (string, error){
 	"FDS":             hookFDS,
 	"WonderSwanColor": hookWSC,
 	"ao486":           hookAo486,
@@ -542,9 +547,11 @@ var systemHooks = map[string]func(*config.Instance, *Core, string) (string, erro
 	"NeoGeo":          hookNeoGeo,
 }
 
-func RunSystemHook(cfg *config.Instance, system *Core, path string) (string, error) {
+// RunSystemHook runs the launch hook of system, if it has one. roots is
+// only asked for its folders by hooks that search them.
+func RunSystemHook(cfg *config.Instance, roots RootDirLister, system *Core, path string) (string, error) {
 	if hook, ok := systemHooks[system.ID]; ok {
-		return hook(cfg, system, path)
+		return hook(cfg, roots, system, path)
 	}
 
 	return "", nil

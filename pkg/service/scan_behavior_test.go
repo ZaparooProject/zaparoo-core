@@ -67,7 +67,7 @@ type scanBehaviorEnv struct {
 	historyHook *historyHook
 	fs          afero.Fs
 	scanQueue   chan readers.Scan
-	itq         chan tokens.Token
+	itq         chan *tokens.Token
 	clock       *clockwork.FakeClock
 	launchCh    chan string
 	stopCh      chan struct{}
@@ -293,7 +293,7 @@ mode = "unrestricted"`))
 	})
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token)
+	itq := make(chan *tokens.Token)
 	plq := make(chan *playlists.Playlist, 10)
 
 	limitsManager := playtime.NewLimitsManager(db, mockPlatform, cfg, nil, mockPlayer)

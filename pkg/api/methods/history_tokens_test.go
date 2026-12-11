@@ -160,3 +160,29 @@ func TestHandleTokens_ListsLastScanFromNoReader(t *testing.T) {
 
 	assert.Equal(t, []string{"card", ""}, activeUIDs(t, st))
 }
+
+// Last is omitted until a token is scanned, and then reports that scan even
+// after the token is removed.
+func TestHandleTokens_LastScanned(t *testing.T) {
+	t.Parallel()
+	st, _ := state.NewState(mocks.NewMockPlatform(), "test-boot-uuid")
+	t.Cleanup(st.StopService)
+
+	lastOf := func() *models.TokenResponse {
+		resp, err := HandleTokens(requests.RequestEnv{State: st})
+		require.NoError(t, err)
+		tokensResp, ok := resp.(models.TokensResponse)
+		require.True(t, ok)
+		return tokensResp.Last
+	}
+
+	assert.Nil(t, lastOf())
+
+	st.SetActiveCard(tokens.Token{UID: "card", Text: "SNES/game.sfc", ScanTime: time.Now()})
+	st.SetActiveCard(tokens.Token{})
+
+	last := lastOf()
+	require.NotNil(t, last)
+	assert.Equal(t, "card", last.UID)
+	assert.Equal(t, "SNES/game.sfc", last.Text)
+}

@@ -34,20 +34,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// resetDetectSummary clears the package-level guard so each test starts from a
-// known state and does not inherit another test's last summary.
-func resetDetectSummary(t *testing.T) {
-	t.Helper()
-	detectSummaryMu.Lock()
-	lastDetectSummary = ""
-	detectSummaryMu.Unlock()
-	t.Cleanup(func() {
-		detectSummaryMu.Lock()
-		lastDetectSummary = ""
-		detectSummaryMu.Unlock()
-	})
-}
-
 func uartProbes(paths ...string) []detection.ProbeResult {
 	probes := make([]detection.ProbeResult, 0, len(paths))
 	for _, path := range paths {
@@ -60,14 +46,14 @@ func TestLogDetectionSummary_LogsOncePerChange(t *testing.T) {
 	// The reader manager calls Detect once a second. Logging every call would
 	// bury the log, so the summary is the thing that makes an info-level
 	// report affordable at all: an unchanged picture must stay silent.
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
 	probes := []detection.ProbeResult{{Transport: detection.TransportUART, Path: "/dev/ttyUSB0", Found: true}}
 	devices := []detection.DeviceInfo{{Transport: "uart", Path: "/dev/ttyUSB0"}}
 
 	for range 5 {
-		logDetectionSummary(probes, nil, devices, nil)
+		s.logDetectionSummary(probes, nil, devices, nil)
 	}
 
 	entries := decodeLogEntries(t, buf)
@@ -77,12 +63,12 @@ func TestLogDetectionSummary_LogsOncePerChange(t *testing.T) {
 
 func TestLogDetectionSummary_LogsAgainWhenProbesChange(t *testing.T) {
 	// Plugging or unplugging a port is exactly what a user needs to see.
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
-	logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, nil)
-	logDetectionSummary(uartProbes("/dev/ttyUSB0", "/dev/ttyUSB1"), nil, nil, nil)
-	logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, nil)
+	s.logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, nil)
+	s.logDetectionSummary(uartProbes("/dev/ttyUSB0", "/dev/ttyUSB1"), nil, nil, nil)
+	s.logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, nil)
 
 	assert.Len(t, decodeLogEntries(t, buf), 3, "each change should be reported")
 }
@@ -91,13 +77,13 @@ func TestLogDetectionSummary_IgnoresOrderingOfProbesAndIgnores(t *testing.T) {
 	// The ignore list is built from map iteration and probes arrive in the
 	// order detectors finished. Without sorting, a stable bus would appear to
 	// change on every tick and the log would fill up again.
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
-	logDetectionSummary(
+	s.logDetectionSummary(
 		uartProbes("/dev/ttyUSB0", "/dev/ttyUSB1"),
 		[]string{"/dev/ttyACM0", "/dev/ttyUSB9"}, nil, nil)
-	logDetectionSummary(
+	s.logDetectionSummary(
 		uartProbes("/dev/ttyUSB1", "/dev/ttyUSB0"),
 		[]string{"/dev/ttyUSB9", "/dev/ttyACM0"}, nil, nil)
 
@@ -107,10 +93,10 @@ func TestLogDetectionSummary_IgnoresOrderingOfProbesAndIgnores(t *testing.T) {
 func TestLogDetectionSummary_OmitsExpectedDetectionMiss(t *testing.T) {
 	// "no devices found" is the steady state on a machine with no reader, not
 	// an error worth showing a user.
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
-	logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, detection.ErrNoDevicesFound)
+	s.logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, detection.ErrNoDevicesFound)
 
 	require.Len(t, decodeLogEntries(t, buf), 1)
 	assert.NotContains(t, buf.String(), "error",
@@ -121,46 +107,30 @@ func TestLogDetectionSummary_ReportsADetectionTimeout(t *testing.T) {
 	// A pass that runs out of time used to be filed with "nothing there" and
 	// vanished at trace level. That hid a controller adapter parking every
 	// probe for months; it now travels in the summary.
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
-	logDetectionSummary(uartProbes("/dev/ttyACM0", "/dev/ttyUSB0"), nil, nil, detection.ErrDetectionTimeout)
+	s.logDetectionSummary(uartProbes("/dev/ttyACM0", "/dev/ttyUSB0"), nil, nil, detection.ErrDetectionTimeout)
 
 	require.Len(t, decodeLogEntries(t, buf), 1)
 	assert.Contains(t, buf.String(), detection.ErrDetectionTimeout.Error())
 }
 
 func TestLogDetectionSummary_ReportsUnexpectedDetectionError(t *testing.T) {
-	resetDetectSummary(t)
+	s := newProbeState()
 	buf := captureDebugLog(t)
 
-	logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, errors.New("bus exploded"))
+	s.logDetectionSummary(uartProbes("/dev/ttyUSB0"), nil, nil, errors.New("bus exploded"))
 
 	require.Len(t, decodeLogEntries(t, buf), 1)
 	assert.Contains(t, buf.String(), "bus exploded")
-}
-
-// resetFailedProbes gives a test an empty failed-probe set and restores the
-// package-level state afterwards.
-func resetFailedProbes(t *testing.T) {
-	t.Helper()
-	probeStateMu.Lock()
-	saved, savedCounts := failedProbePaths, failedProbeCounts
-	failedProbePaths = make(map[string]failedProbeEntry)
-	failedProbeCounts = make(map[string]failedProbeCount)
-	probeStateMu.Unlock()
-	t.Cleanup(func() {
-		probeStateMu.Lock()
-		failedProbePaths, failedProbeCounts = saved, savedCounts
-		probeStateMu.Unlock()
-	})
 }
 
 func TestRecordFailedProbes(t *testing.T) {
 	// Only a probe that ran and got no answer marks a port. One that answered,
 	// one already connected, one detection reported anyway, and one whose
 	// device file has gone must all stay probe-able.
-	resetFailedProbes(t)
+	s := newProbeState()
 
 	dir := t.TempDir()
 	paths := make(map[string]string)
@@ -178,20 +148,19 @@ func TestRecordFailedProbes(t *testing.T) {
 	}
 	devices := []detection.DeviceInfo{{Transport: detection.TransportUART, Path: paths["detected"]}}
 
-	recordFailedProbes(probes, devices, map[string]bool{paths["connected"]: true})
+	s.recordFailedProbes(probes, devices, map[string]bool{paths["connected"]: true})
 
-	probeStateMu.RLock()
-	defer probeStateMu.RUnlock()
-	assert.Len(t, failedProbePaths, 1)
-	assert.Contains(t, failedProbePaths, paths["failed"])
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	assert.Len(t, s.failed, 1)
+	assert.Contains(t, s.failed, paths["failed"])
 }
 
 func TestDetect_RecordsFailedProbesWhenNothingIsFound(t *testing.T) {
 	// DetectAll reports "no devices" whenever every probe went unanswered,
 	// which is exactly when the unanswered ports need recording. Returning
 	// before the bookkeeping left them to be probed again on every tick.
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 
 	port := filepath.Join(t.TempDir(), "ttyUSB0")
 	require.NoError(t, os.WriteFile(port, nil, 0o600))
@@ -203,9 +172,9 @@ func TestDetect_RecordsFailedProbesWhenNothingIsFound(t *testing.T) {
 		return nil, detection.ErrNoDevicesFound
 	}
 
-	assert.Empty(t, (&Reader{}).Detect(nil))
+	assert.Empty(t, (&Reader{probes: s}).Detect(nil))
 
-	probeStateMu.RLock()
-	defer probeStateMu.RUnlock()
-	assert.Contains(t, failedProbePaths, port, "an unanswered probe must be recorded even when nothing was found")
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	assert.Contains(t, s.failed, port, "an unanswered probe must be recorded even when nothing was found")
 }

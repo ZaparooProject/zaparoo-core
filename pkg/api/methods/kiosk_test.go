@@ -546,7 +546,7 @@ func TestProfilesSwitchUnderKiosk(t *testing.T) {
 // runAndCapture calls HandleRun and returns the token it queued.
 func runAndCapture(t *testing.T, env requests.RequestEnv, script string) tokens.Token { //nolint:gocritic // test helper
 	t.Helper()
-	queue := make(chan tokens.Token, 1)
+	queue := make(chan *tokens.Token, 1)
 	env.TokenQueue = queue
 	raw, err := json.Marshal(script)
 	require.NoError(t, err)
@@ -556,7 +556,11 @@ func runAndCapture(t *testing.T, env requests.RequestEnv, script string) tokens.
 	var captured tokens.Token
 	go func() {
 		defer close(done)
-		captured = <-queue
+		queued := <-queue
+		if queued == nil {
+			return
+		}
+		captured = *queued
 		captured.Completion.Complete(nil)
 	}()
 	_, err = HandleRun(env)

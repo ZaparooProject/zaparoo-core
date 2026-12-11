@@ -49,7 +49,7 @@ func TestOperatorReaderDetection(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, operatorEntryPath, nil, 0o644))
 	expectedConnection := operatorReaderID + ":" + operatorTokenPath
 	assert.Equal(t, expectedConnection, reader.Detect(nil))
-	assert.Empty(t, reader.Detect([]string{"file:" + operatorTokenPath}),
+	assert.Empty(t, reader.Detect([]string{operatorTokenPath}),
 		"connected token path must not be detected twice")
 
 	require.NoError(t, fs.Remove(operatorEntryPath))

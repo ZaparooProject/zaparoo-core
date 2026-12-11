@@ -66,11 +66,9 @@ var CustomFolders = []string{
 	"/media/fat/_Homebrew", // Taki homebrew games
 }
 
-// FIXME: splitting this out of the platform so it can be called without
-// passing platform to the launch/test launcher functions. better solution
-// would be to update the platform interface to give launchers methods
-// access to the platform
-
+// RootDirs is the root dir list of the MiSTer and MiSTeX platforms, which
+// both return it from their RootDirs method. Everything else, launchers and
+// core hooks included, asks the platform rather than calling this.
 func RootDirs(cfg *config.Instance) []string {
 	folders := cfg.IndexRoots()
 	folders = append(folders, CustomFolders...)

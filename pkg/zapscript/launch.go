@@ -896,12 +896,7 @@ func cmdRandomWithFS(fs afero.Fs, pl platforms.Platform, env *platforms.CmdEnv) 
 
 	// perform a search similar to launch.search and pick randomly
 	// looking for <system>/<query> format
-	// TODO: parse with cutSystemPath like cmdLaunch does. It also splits on a
-	// backslash on Windows, so switching changes how such queries parse there.
-	ps := strings.SplitN(query, "/", 2)
-	if len(ps) == 2 {
-		systemID, searchQuery := ps[0], ps[1]
-
+	if systemID, searchQuery, ok := helpers.CutSystemPath(query); ok {
 		var systemTiers [][]systemdefs.System
 		if strings.EqualFold(systemID, "all") {
 			allSystems, openErr := openSystems(env)
@@ -1664,7 +1659,7 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	// title format so a path with no extension, or one inside a zip, is not
 	// mistaken for a title. A directory is left to the title check, where a
 	// game's own folder name has always resolved.
-	if systemPart, lookupPath, ok := cutSystemPath(path); ok && lookupPath != "" {
+	if systemPart, lookupPath, ok := helpers.CutSystemPath(path); ok && lookupPath != "" {
 		if system, lookupErr := systemdefs.LookupSystem(systemPart); lookupErr == nil {
 			fp, foundSystemID, found := findSystemFile(fs, pl, &env, system, lookupPath)
 			if found && !isDirectory(fs, fp) {
@@ -1686,7 +1681,7 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	}
 
 	// attempt to parse the <system>/<path> format
-	systemID, lookupPath, ok := cutSystemPath(path)
+	systemID, lookupPath, ok := helpers.CutSystemPath(path)
 	if !ok {
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrInvalidLaunchFormat, path)
 	}
@@ -1796,18 +1791,6 @@ func findSystemFile(
 	return "", "", false
 }
 
-// cutSystemPath splits the <system>/<path> format at its first separator. The
-// host's own separator counts as well as a forward slash, so a path typed with
-// backslashes on Windows names the same file. Elsewhere a backslash is a
-// filename character and only a forward slash splits.
-func cutSystemPath(path string) (systemPart, rest string, ok bool) {
-	i := strings.IndexAny(path, "/"+string(filepath.Separator))
-	if i < 0 {
-		return "", "", false
-	}
-	return path[:i], path[i+1:], true
-}
-
 // isDirectory reports whether path is an existing directory. A path that
 // cannot be read, such as one inside a zip, is not one.
 func isDirectory(fs afero.Fs, path string) bool {
@@ -1844,7 +1827,8 @@ func cmdSearch(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult
 	// unless the search asks for a user tag such as user:hidden.
 	excludeHidden := !filters.IncludesHidden(tagFilters, false)
 
-	if !strings.Contains(query, "/") {
+	systemID, searchQuery, hasSystem := helpers.CutSystemPath(query)
+	if !hasSystem {
 		// search all systems
 		allSystems, openErr := openSystems(&env)
 		if openErr != nil {
@@ -1871,13 +1855,6 @@ func cmdSearch(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult
 		target := launchTarget{path: res[0].Path, systemID: res[0].SystemID, mediaID: res[0].MediaID}
 		return platforms.CmdResult{MediaChanged: true}, launch(target)
 	}
-
-	ps := strings.SplitN(query, "/", 2)
-	if len(ps) < 2 {
-		return platforms.CmdResult{}, fmt.Errorf("invalid search format: %s", query)
-	}
-
-	systemID, searchQuery := ps[0], ps[1]
 
 	if searchQuery == "" {
 		return platforms.CmdResult{}, errors.New("no query specified")
