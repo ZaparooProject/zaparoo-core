@@ -302,13 +302,18 @@ tasks:
     desc: Run all tests
     vars:
       TEST_ARGS: '{{default "./..." .CLI_ARGS}}'
+      # Race-enabled test binaries are large, and go test runs one package per
+      # CPU by default: on a 16-core machine the suite peaked at 7.9 GB, 3.8 GB
+      # with 4 at a time for about 30% more wall time. CI runners have 4 cores,
+      # so this matches what they already do. Set TEST_PARALLEL to override.
+      TEST_P: '{{default "4" .TEST_PARALLEL}}'
     cmds:
       - task: expr:check-profile
       - task: credits:check
-      - go test -race -vet=off -tags=validator_novalidatefn,expr_static_methods {{.TEST_ARGS}}
+      - go test -race -vet=off -p {{.TEST_P}} -tags=validator_novalidatefn,expr_static_methods {{.TEST_ARGS}}
       - |
         if [ '{{.TEST_ARGS}}' = './...' ]; then
-          (cd mister && go test -race -vet=off ./...)
+          (cd mister && go test -race -vet=off -p {{.TEST_P}} ./...)
         fi
 
   fuzz:
@@ -354,12 +359,20 @@ tasks:
 
   lint:
     desc: Run golangci-lint
+    # A run with an empty cache peaked at 7.4 GB; a 4 GiB soft limit keeps it
+    # near 5 GB at the cost of more garbage collection. Set GOMEMLIMIT to
+    # override.
+    env:
+      GOMEMLIMIT: '{{default "4GiB" .GOMEMLIMIT}}'
     cmds:
       - golangci-lint run ./...
       - cd mister && golangci-lint run ./...
 
   lint-fix:
     desc: Run golangci-lint with auto-fixes
+    # See lint for the memory limit.
+    env:
+      GOMEMLIMIT: '{{default "4GiB" .GOMEMLIMIT}}'
     cmds:
       - golangci-lint run --fix ./...
       - cd mister && golangci-lint run --fix ./...
