@@ -588,6 +588,7 @@ func startServiceWithOptions(
 		st.GetContext(), ns,
 		models.NotificationMediaIndexing,
 		models.NotificationUIChanged,
+		models.NotificationUIUpdated,
 		models.NotificationDeviceChanged,
 		models.NotificationDeviceBluetooth,
 		models.NotificationPlaylistsChanged,
@@ -612,6 +613,9 @@ func startServiceWithOptions(
 	uiRenderer := uiRendererFor(pl, opts)
 	uiEvents := uievents.New(clockwork.NewRealClock(), uiRenderer, func(payload models.UIStateResponse) {
 		notifications.UIChanged(notifBroker.Publish, payload)
+	})
+	uiEvents.SetUpdatePublisher(func(event *models.UIEvent) {
+		notifications.UIUpdated(notifBroker.Publish, event)
 	})
 	uiEvents.SetHostLocalizer(hostLocalizer(helpers.ConfigDir(pl), uievents.RendererGlyphs(uiRenderer)))
 	st.SetUIEvents(uiEvents)

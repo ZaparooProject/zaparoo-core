@@ -22,11 +22,20 @@ package models
 import apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 
 type NoticeArgs struct {
-	Text        string `json:"text"`
-	Complete    string `json:"complete"`
+	Text     string `json:"text"`
+	Complete string `json:"complete"`
+	// Progress is a file Core rewrites with a NoticeProgress while the work
+	// behind a loader goes on. Empty for a notice that never changes.
+	Progress    string `json:"progress,omitempty"`
 	EventID     string `json:"eventId,omitempty"`
 	Timeout     int    `json:"timeout"`
 	Dismissible bool   `json:"dismissible,omitempty"`
+}
+
+// NoticeProgress is the contents of a notice's progress file: the text to
+// show in place of the notice's own.
+type NoticeProgress struct {
+	Text string `json:"text"`
 }
 
 type PickerItem struct {

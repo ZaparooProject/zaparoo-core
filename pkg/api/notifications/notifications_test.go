@@ -338,6 +338,48 @@ func TestPlaytimeLimitWarning_Payload(t *testing.T) {
 	assert.Contains(t, string(notification.Params), "5 minutes")
 }
 
+func TestUIUpdated_Payload(t *testing.T) {
+	t.Parallel()
+
+	var notification models.Notification
+	pct := 45
+	UIUpdated(func(published models.Notification) {
+		notification = published
+	}, &models.UIEvent{
+		ID:   "event-1",
+		Kind: models.UIEventKindLoader,
+		Progress: &models.UIProgress{
+			Stage:      models.UIProgressStageDownload,
+			BytesDone:  45,
+			BytesTotal: 100,
+			Percent:    &pct,
+		},
+	})
+
+	assert.Equal(t, models.NotificationUIUpdated, notification.Method)
+	require.NotNil(t, notification.Params)
+	assert.JSONEq(t, `{"event":{"createdAt":"0001-01-01T00:00:00Z","id":"event-1","kind":"loader",`+
+		`"dismissible":false,"progress":{"stage":"download","bytesDone":45,"bytesTotal":100,"percent":45}}}`,
+		string(notification.Params))
+}
+
+func TestUIUpdated_OmitsUnknownTotal(t *testing.T) {
+	t.Parallel()
+
+	var notification models.Notification
+	UIUpdated(func(published models.Notification) {
+		notification = published
+	}, &models.UIEvent{
+		ID:       "event-1",
+		Kind:     models.UIEventKindLoader,
+		Progress: &models.UIProgress{Stage: models.UIProgressStageDownload, BytesDone: 7},
+	})
+
+	var received map[string]map[string]any
+	require.NoError(t, json.Unmarshal(notification.Params, &received))
+	assert.Equal(t, map[string]any{"stage": "download", "bytesDone": float64(7)}, received["event"]["progress"])
+}
+
 func TestUIChanged_Payload(t *testing.T) {
 	t.Parallel()
 

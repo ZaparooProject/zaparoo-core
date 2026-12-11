@@ -190,6 +190,17 @@ func UIChanged(publish func(models.Notification), payload models.UIStateResponse
 	publish(notification)
 }
 
+// UIUpdated publishes the active UI event after a progress update. It goes to
+// the broker directly, like UIChanged, and is latest-wins: only the newest
+// progress matters.
+func UIUpdated(publish func(models.Notification), event *models.UIEvent) {
+	notification, ok := newNotification(models.NotificationUIUpdated, models.UIUpdatedParams{Event: *event})
+	if !ok {
+		return
+	}
+	publish(notification)
+}
+
 // PlaylistsChanged publishes the open playlists of every slot. It goes to the
 // broker directly, like UIChanged, so a full source queue cannot drop the
 // latest state.

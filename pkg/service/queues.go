@@ -37,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/installer"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/autoadvance"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
@@ -600,6 +601,7 @@ func executeTokenZapScript(
 				Library:           zapScriptLibrary(svc),
 				PlaylistMemory:    playlistMemoryFor(svc),
 				ScanCtx:           scanContextFrom(runCtx),
+				InstallCtx:        installContextFrom(runCtx),
 				Expansions:        expansions,
 				CardMemory:        mem,
 				WriteCardMemory:   writeMemory,
@@ -623,6 +625,14 @@ func executeTokenZapScript(
 		if errors.Is(err, zapscript.ErrDelaySuperseded) && !inHookContext {
 			log.Info().Int("command", i+1).Int("of", len(cmds)).
 				Msg("a newer scan cut the delay short, the rest of the script is skipped")
+			return nil
+		}
+		// A download called off by a newer scan, a lifted card, a dismissed
+		// loader or a stop was replaced or abandoned, not failed. What it
+		// fetched is kept for the next tap.
+		if errors.Is(err, installer.ErrCancelled) && !inHookContext {
+			log.Info().Int("command", i+1).Int("of", len(cmds)).
+				Msg("download stopped, the rest of the script is skipped")
 			return nil
 		}
 		if beforeErr != nil {
@@ -1978,7 +1988,13 @@ func launchQueuedToken(
 		Queue:      svc.PlaylistQueue,
 	}
 
-	err := runTokenZapScriptRecovering(runCtx, svc, t, plsc)
+	installParent := scanContextFrom(runCtx)
+	if installParent == nil {
+		installParent = runCtx
+	}
+	installCtx, endRun := svc.runs.start(installParent, &t)
+	err := runTokenZapScriptRecovering(withInstallContext(runCtx, installCtx), svc, t, plsc)
+	endRun()
 
 	// ErrRunZapScriptDisabled already logged its own Warn inside
 	// runTokenZapScriptWithContext; treat it as the prior

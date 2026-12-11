@@ -114,9 +114,18 @@ type arcadeCardLaunchCache struct {
 	mu        syncutil.RWMutex
 }
 
+// shownNotice is the notice or loader widget on screen and the event it
+// shows.
+type shownNotice struct {
+	eventID  string
+	argsPath string
+}
+
 type Platform struct {
-	dbLoadTime       time.Time
-	lastUIHidden     time.Time
+	dbLoadTime   time.Time
+	lastUIHidden time.Time
+	// notice is the notice or loader on screen, guarded by platformMu.
+	notice           shownNotice
 	launcherRBFCache launcherRBFCache
 	// launcherCaches holds the launcher lists kept between Launchers calls.
 	launcherCaches      atomic.Pointer[launcherCaches]
@@ -2178,6 +2187,9 @@ func (p *Platform) PresentUI(
 			p.platformMu.Lock()
 			defer p.platformMu.Unlock()
 			p.lastUIHidden = time.Now()
+			if p.notice.argsPath == argsPath {
+				p.notice = shownNotice{}
+			}
 			return hideNotice(p.filesystem(), argsPath)
 		}
 	}
@@ -2188,7 +2200,7 @@ func (p *Platform) PresentUI(
 		if text == "" {
 			text = event.Title
 		}
-		argsPath, err := showNotice(p, widgetmodels.NoticeArgs{
+		argsPath, err := showNotice(p, &widgetmodels.NoticeArgs{
 			Text:        text,
 			EventID:     event.ID,
 			Timeout:     orphanTimeoutSeconds,
@@ -2196,6 +2208,11 @@ func (p *Platform) PresentUI(
 		}, event.Kind == models.UIEventKindLoader)
 		if err != nil {
 			return nil, err
+		}
+		if event.Kind == models.UIEventKindLoader {
+			p.platformMu.Lock()
+			p.notice = shownNotice{eventID: event.ID, argsPath: argsPath}
+			p.platformMu.Unlock()
 		}
 		return closeEvent(argsPath), nil
 	case models.UIEventKindPicker, models.UIEventKindConfirm:
@@ -2240,6 +2257,23 @@ func (p *Platform) PresentUI(
 	default:
 		return nil, platforms.ErrNotSupported
 	}
+}
+
+// UpdateUI shows new text on the loader on screen, as a download behind it
+// reports progress. The widget runs in its own process and picks the text up
+// from a file beside its arguments. An event that is not the loader on screen
+// is ignored.
+func (p *Platform) UpdateUI(_ context.Context, event *models.UIEvent) error {
+	text := event.Message
+	if text == "" {
+		text = event.Title
+	}
+	p.platformMu.Lock()
+	defer p.platformMu.Unlock()
+	if text == "" || p.notice.eventID == "" || p.notice.eventID != event.ID {
+		return nil
+	}
+	return writeNoticeProgress(p.filesystem(), p.notice.argsPath, text)
 }
 
 func (p *Platform) ConsoleManager() platforms.ConsoleManager {

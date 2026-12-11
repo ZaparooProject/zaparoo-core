@@ -50,9 +50,27 @@ type UIChoice struct {
 	Current bool `json:"-"`
 }
 
+// UIProgress is how far the work behind an event has got, such as a
+// download behind a loader.
+type UIProgress struct {
+	// Percent is omitted when BytesTotal is unknown.
+	Percent *int   `json:"percent,omitempty"`
+	Stage   string `json:"stage"`
+	// BytesTotal is omitted when the size is unknown.
+	BytesTotal int64 `json:"bytesTotal,omitempty"`
+	BytesDone  int64 `json:"bytesDone"`
+}
+
+// UIUpdatedParams is the payload of ui.updated: the active event after a
+// progress update.
+type UIUpdatedParams struct {
+	Event UIEvent `json:"event"`
+}
+
 type UIEvent struct {
 	CreatedAt        time.Time   `json:"createdAt"`
 	ExpiresAt        *time.Time  `json:"expiresAt,omitempty"`
+	Progress         *UIProgress `json:"progress,omitempty"`
 	ID               string      `json:"id"`
 	Kind             UIEventKind `json:"kind"`
 	Title            string      `json:"title,omitempty"`

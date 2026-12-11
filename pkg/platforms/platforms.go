@@ -435,7 +435,12 @@ type CmdEnv struct {
 	// ScanCtx ends when a newer scan that launches media or works a playlist
 	// supersedes the scan running this command. Nil when the command did not
 	// come from a scanned token.
-	ScanCtx            context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download of remote media this command starts
+	// should stop: a newer scan superseded this one, or its card was lifted
+	// in hold mode. It is a child of ScanCtx. Nil when the command did not
+	// come from a scanned token.
+	InstallCtx         context.Context
 	WaitForMediaReady  func(context.Context) error
 	AcquireMediaLaunch func() (MediaLaunchAccess, error)
 	// RecordMediaStop notes a Core-initiated stop of the current primary media

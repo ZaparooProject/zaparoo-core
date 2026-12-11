@@ -82,7 +82,10 @@ type RunCommandOptions struct {
 	PlaylistMemory     platforms.PlaylistMemory
 	// ScanCtx ends when a newer scan supersedes the one running this
 	// command. Nil when the command did not come from a scanned token.
-	ScanCtx         context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download this command starts should stop. Nil
+	// when the command did not come from a scanned token.
+	InstallCtx      context.Context
 	PlaybackManager audio.PlaybackManager
 	UI              *uievents.Service
 	LauncherManager *state.LauncherManager
@@ -1023,6 +1026,7 @@ func executeCommand(
 		Cfg:                cfg,
 		ServiceCtx:         serviceCtx,
 		ScanCtx:            opts.ScanCtx,
+		InstallCtx:         opts.InstallCtx,
 		WaitForMediaReady:  opts.WaitForMediaReady,
 		AcquireMediaLaunch: opts.AcquireMediaLaunch,
 		RecordMediaStop:    opts.RecordMediaStop,

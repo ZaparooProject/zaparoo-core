@@ -120,8 +120,14 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 // extractZip writes the regular files and folders in the zip at zipPath into
 // dest, which must not already hold any of them. At most budget bytes are
 // written; an archive that expands further is stopped as soon as it passes
-// the limit, since its size headers are untrusted.
-func extractZip(ctx context.Context, zipPath, dest string, budget int64) error {
+// the limit, since its size headers are untrusted. progress, when set, gets
+// the bytes written so far against the total the headers claim.
+func extractZip(
+	ctx context.Context,
+	zipPath, dest string,
+	budget int64,
+	progress func(done, total int64),
+) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fmt.Errorf("open archive: %w", err)
@@ -136,6 +142,25 @@ func extractZip(ctx context.Context, zipPath, dest string, budget int64) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return fmt.Errorf("create extraction folder: %w", err)
 	}
+
+	// Only for showing progress: the headers are untrusted, so the copy
+	// itself is bounded by the budget, not by this.
+	var claimed int64
+	for _, f := range r.File {
+		if f.Mode().IsRegular() {
+			claimed = min(claimed+int64(min(f.UncompressedSize64, uint64(maxDownloadSize))), maxDownloadSize)
+		}
+	}
+	x := &extraction{
+		buf:   make([]byte, writeBufferSize),
+		total: claimed,
+		progress: func(done int64) {
+			if progress != nil {
+				progress(done, claimed)
+			}
+		},
+	}
+	x.progress(0)
 
 	remaining := budget
 	for _, f := range r.File {
@@ -169,7 +194,7 @@ func extractZip(ctx context.Context, zipPath, dest string, budget int64) error {
 		if remaining < 0 || f.UncompressedSize64 > uint64(remaining) {
 			return errArchiveTooLarge
 		}
-		written, err := extractZipFile(ctx, f, target, remaining)
+		written, err := x.file(ctx, f, target, remaining)
 		if err != nil {
 			return err
 		}
@@ -178,7 +203,16 @@ func extractZip(ctx context.Context, zipPath, dest string, budget int64) error {
 	return nil
 }
 
-func extractZipFile(ctx context.Context, f *zip.File, target string, limit int64) (int64, error) {
+// extraction is the state shared by the files of one archive: one large
+// write buffer, and the running count for progress.
+type extraction struct {
+	progress func(done int64)
+	buf      []byte
+	total    int64
+	done     int64
+}
+
+func (x *extraction) file(ctx context.Context, f *zip.File, target string, limit int64) (int64, error) {
 	//nolint:gosec // Safe: other processes may see installed media
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return 0, fmt.Errorf("create folder for %q: %w", f.Name, err)
@@ -200,7 +234,11 @@ func extractZipFile(ctx context.Context, f *zip.File, target string, limit int64
 	// Read one byte past the limit so an over-long entry is told apart from
 	// one that fills it exactly.
 	lr := io.LimitReader(&ctxReader{ctx: ctx, r: rc}, limit+1)
-	n, copyErr := io.Copy(out, lr)
+	// Written a large buffer at a time for the same reason as a download:
+	// each write to a sync-mounted card costs the same whatever its size.
+	base := x.done
+	n, copyErr := copyFilled(out, lr, x.buf, func(read int64) { x.progress(base + read) }, nil)
+	x.done = base + n
 	closeErr := out.Close()
 	if copyErr != nil {
 		return 0, fmt.Errorf("extract %q: %w", f.Name, copyErr)

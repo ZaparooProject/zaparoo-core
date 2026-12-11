@@ -20,13 +20,13 @@
 package installer
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"os"
+	"strconv"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -89,72 +89,83 @@ func ConfigureHTTPTransport() {
 	}
 }
 
+// DownloadHTTPFile downloads opts.url over HTTP or HTTPS, resuming a
+// matching partial download with a range request.
 func DownloadHTTPFile(opts DownloaderArgs) error {
-	// TODO: Add progress feedback for large file downloads
-	req, err := http.NewRequestWithContext(opts.ctx, http.MethodGet, opts.url, http.NoBody)
+	return fetch(&opts, &httpSource{url: opts.url})
+}
+
+type httpSource struct {
+	url string
+}
+
+func (s *httpSource) open(ctx context.Context, offset int64, v validator) (*opened, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+	if offset > 0 {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
+		req.Header.Set("If-Range", v.ifRange())
 	}
 
 	resp, err := httpClient.Do(req) //nolint:gosec // G704: URL from installer config
 	if err != nil {
-		return fmt.Errorf("error getting url: %w", err)
+		return nil, transient(ctx, fmt.Errorf("error getting url: %w", err))
 	}
 	if resp == nil {
-		return errors.New("received nil response")
+		return nil, errors.New("received nil response")
 	}
+	keepBody := false
 	defer func() {
+		if keepBody {
+			return
+		}
 		if closeErr := resp.Body.Close(); closeErr != nil {
-			log.Error().Err(closeErr).Msg("error closing response body")
+			log.Debug().Err(closeErr).Msg("error closing response body")
 		}
 	}()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("invalid status code: %d", resp.StatusCode)
-	}
 
-	file, err := os.Create(opts.tempPath)
-	if err != nil {
-		return fmt.Errorf("error creating file: %w", err)
-	}
-
-	written, err := io.Copy(file, resp.Body)
-	if err != nil {
-		closeErr := file.Close()
-		if closeErr != nil {
-			log.Warn().Err(closeErr).Msgf("error closing file: %s", opts.tempPath)
+	switch code := resp.StatusCode; {
+	case code == http.StatusOK:
+		// Either a fresh download, or the file changed since the partial
+		// was fetched and If-Range made the server send all of it.
+		keepBody = true
+		return &opened{body: resp.Body, start: 0, total: resp.ContentLength, v: responseValidator(resp.Header)}, nil
+	case code == http.StatusPartialContent:
+		if offset == 0 {
+			return nil, errors.New("server sent part of a file that was asked for whole")
 		}
-		removeErr := os.Remove(opts.tempPath)
-		if removeErr != nil {
-			log.Warn().Err(removeErr).Msgf("error removing partial download: %s", opts.tempPath)
+		cr, rangeErr := parseContentRange(resp.Header.Get("Content-Range"))
+		if rangeErr != nil || cr.first != offset {
+			return nil, errResumeRejected
 		}
-		return fmt.Errorf("error downloading file: %w", err)
-	}
-
-	expected := resp.ContentLength
-	if expected > 0 && written != expected {
-		closeErr := file.Close()
-		if closeErr != nil {
-			log.Warn().Err(closeErr).Msgf("error closing file: %s", opts.tempPath)
+		if resp.ContentLength >= 0 && resp.ContentLength != cr.last-cr.first+1 {
+			return nil, errResumeRejected
 		}
-		removeErr := os.Remove(opts.tempPath)
-		if removeErr != nil {
-			log.Warn().Err(removeErr).Msgf("error removing partial download: %s", opts.tempPath)
+		got := responseValidator(resp.Header)
+		if got.ETag != "" && v.ETag != "" && got.ETag != v.ETag {
+			return nil, errResumeRejected
 		}
-		return fmt.Errorf("download incomplete: expected %d bytes, got %d", expected, written)
-	}
-
-	err = file.Close()
-	if err != nil {
-		return fmt.Errorf("error closing file: %w", err)
-	}
-
-	if err := os.Rename(opts.tempPath, opts.finalPath); err != nil {
-		err := os.Remove(opts.tempPath)
-		if err != nil {
-			log.Warn().Err(err).Msgf("error removing temp file: %s", opts.tempPath)
+		// Without a strong ETag the date is all that ties these bytes to
+		// the ones on disk, so it has to be there and be the same.
+		if !strongETag(v.ETag) && (got.LastModified == "" || got.LastModified != v.LastModified) {
+			return nil, errResumeRejected
 		}
-		return fmt.Errorf("error renaming temp file: %w", err)
+		if got.ETag == "" && got.LastModified == "" {
+			got = v
+		}
+		keepBody = true
+		return &opened{body: resp.Body, start: cr.first, total: cr.complete, v: got}, nil
+	case code == http.StatusRequestedRangeNotSatisfiable:
+		total, rangeErr := parseUnsatisfiedRange(resp.Header.Get("Content-Range"))
+		if rangeErr != nil {
+			return nil, errResumeRejected
+		}
+		return nil, &rangeNotSatisfiableError{total: total}
+	case code == http.StatusRequestTimeout, code == http.StatusTooManyRequests, code >= 500:
+		return nil, retryable(fmt.Errorf("invalid status code: %d", code))
+	default:
+		return nil, fmt.Errorf("invalid status code: %d", code)
 	}
-
-	return nil
 }

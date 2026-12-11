@@ -246,6 +246,73 @@ func watchCompletion(
 	}()
 }
 
+// progressPollInterval is how often a loader rereads its progress file.
+// Core rewrites it at most once a second.
+const progressPollInterval = 500 * time.Millisecond
+
+// maxProgressFileSize bounds how much of a progress file is read.
+const maxProgressFileSize = 64 * 1024
+
+// progressFile reads a loader's progress file, reporting new text only when
+// the file changed since it was last read.
+type progressFile struct {
+	modTime time.Time
+	fs      afero.Fs
+	path    string
+	size    int64
+}
+
+// read returns the progress text and whether it is new. A missing, oversized
+// or malformed file has nothing new.
+func (f *progressFile) read() (string, bool) {
+	info, err := f.fs.Stat(f.path)
+	if err != nil || info.Size() > maxProgressFileSize {
+		return "", false
+	}
+	if info.ModTime().Equal(f.modTime) && info.Size() == f.size {
+		return "", false
+	}
+	data, err := afero.ReadFile(f.fs, f.path)
+	if err != nil || len(data) > maxProgressFileSize {
+		return "", false
+	}
+	var progress widgetmodels.NoticeProgress
+	if err := json.Unmarshal(data, &progress); err != nil || progress.Text == "" {
+		return "", false
+	}
+	f.modTime = info.ModTime()
+	f.size = info.Size()
+	return progress.Text, true
+}
+
+// watchProgress shows each new text written to a loader's progress file
+// until ctx ends.
+func watchProgress(
+	ctx context.Context,
+	app *tview.Application,
+	file *progressFile,
+	interval time.Duration,
+	show func(string),
+) {
+	if file.path == "" {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if text, changed := file.read(); changed {
+					app.QueueUpdateDraw(func() { show(text) })
+				}
+			}
+		}
+	}()
+}
+
 func NoticeUIBuilder(
 	cfg *config.Instance,
 	pl platforms.Platform,
@@ -299,8 +366,17 @@ func buildNoticeUI(
 		return x, y, w, h
 	})
 
-	handleTimeout(noticeArgs.Timeout, cancelWatch)
+	orphanTimer, orphanTimeout := handleTimeout(noticeArgs.Timeout, cancelWatch)
 	watchCompletion(watchCtx, app, fs, noticeArgs.Complete, stopApp)
+	watchProgress(watchCtx, app, &progressFile{fs: fs, path: noticeArgs.Progress}, progressPollInterval,
+		func(text string) {
+			view.SetText(text)
+			// Progress shows Core is still there, so a long download is
+			// not mistaken for an orphaned widget.
+			if orphanTimer != nil {
+				orphanTimer.Reset(time.Duration(orphanTimeout) * time.Second)
+			}
+		})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() != tcell.KeyEsc && event.Rune() != 'q' && event.Key() != tcell.KeyEnter {
