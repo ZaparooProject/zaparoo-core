@@ -104,10 +104,17 @@ func (g *dayGuard) effectiveDayStartLocked(now time.Time) time.Time {
 	return g.carryStart
 }
 
+// sampleLocked checks for a clock change since the last sample, then expires
+// a carry whose day has passed, so a later rollback onto that day cannot
+// revive it. A carry the sample itself set belongs to today and stays.
 func (g *dayGuard) sampleLocked(now time.Time) {
 	// Round(0) drops the monotonic reading so Sub compares wall clocks.
 	now = now.Round(0)
+	g.detectJumpLocked(now)
+	g.effectiveDayStartLocked(now)
+}
 
+func (g *dayGuard) detectJumpLocked(now time.Time) {
 	up, err := g.uptime()
 	if err != nil {
 		log.Debug().Err(err).Msg("playtime: failed to read system uptime for clock check")

@@ -310,6 +310,30 @@ func TestDayGuard_BackwardJumpDropsCarry(t *testing.T) {
 	mockDB.AssertCalled(t, "SumMediaPlayTimeForDay", guardDay2)
 }
 
+func TestDayGuard_PlayOnALaterDayExpiresTheCarry(t *testing.T) {
+	t.Parallel()
+
+	up := newFakeUptime(3 * time.Hour)
+	g := newDayGuard(up.get)
+	now := guardDay1.Add(20 * time.Hour)
+	g.notePlay(now)
+
+	// Forward to day 2 after play: day 1 still counts.
+	up.advance(time.Minute)
+	now = now.Add(24*time.Hour + time.Minute)
+	require.Equal(t, guardDay1, g.dayStart(now))
+
+	// Day 3 arrives in real time, and play starts there.
+	up.advance(5 * time.Hour)
+	now = now.Add(5 * time.Hour)
+	g.notePlay(now)
+
+	// Rolled back onto day 2, the expired carry must not count day 1 again.
+	up.advance(time.Minute)
+	now = now.Add(-24 * time.Hour)
+	assert.Equal(t, guardDay2, g.dayStart(now))
+}
+
 func TestDayGuard_UptimeFailureReanchors(t *testing.T) {
 	t.Parallel()
 

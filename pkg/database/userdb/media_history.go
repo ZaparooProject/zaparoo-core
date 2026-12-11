@@ -972,12 +972,14 @@ func sqlSumMediaPlayTimeForDay(ctx context.Context, db *sql.DB, dayStart time.Ti
 	dayStartUnix := dayStart.Unix()
 
 	// Sum completed sessions that overlap [dayStart, ∞).
-	// Sessions spanning midnight are pro-rated: only the portion after dayStart counts.
+	// Sessions spanning midnight are pro-rated: only the portion after dayStart
+	// counts, and never more than the session's play time, so a wall clock
+	// moved forward mid-session cannot count more than was played.
 	// The active session (EndTime IS NULL) is excluded; callers add it separately.
 	query := `
 		SELECT COALESCE(SUM(
 		    CASE
-		        WHEN StartTime < ? THEN EndTime - ?
+		        WHEN StartTime < ? THEN MIN(EndTime - ?, PlayTime)
 		        ELSE PlayTime
 		    END
 		), 0)
