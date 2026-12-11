@@ -65,14 +65,20 @@ func copySetnameBios(cfg *config.Instance, roots RootDirLister, origCore, newCor
 
 	var biosPath string
 
-	// TODO: this will not work on 100% of cores anymore because some core IDs
-	// don't match to the name of their games folder. will need to be fixed later
-	// with a way to reverse lookup a core back to a system (which has the folder)
-	for _, folder := range roots.RootDirs(cfg) {
-		checkPath := filepath.Join(folder, origCore.ID, name)
-		if _, err := os.Stat(checkPath); err == nil {
-			biosPath = checkPath
-			break
+	// The BIOS sits in the original core's games folder, which is not always
+	// named after the core: the catalog lists each core's folders.
+	folders := origCore.Folders
+	if len(folders) == 0 {
+		folders = []string{origCore.ID}
+	}
+search:
+	for _, root := range roots.RootDirs(cfg) {
+		for _, folder := range folders {
+			checkPath := filepath.Join(root, folder, name)
+			if _, err := os.Stat(checkPath); err == nil {
+				biosPath = checkPath
+				break search
+			}
 		}
 	}
 
