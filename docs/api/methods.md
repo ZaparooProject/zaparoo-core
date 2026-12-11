@@ -319,7 +319,7 @@ None.
 | bytesTotal | number | No       | Bytes the stage will reach. Omitted when the size is unknown. |
 | percent    | number | No       | Whole percent done, 0 to 100. Omitted when `bytesTotal` is. |
 
-A download's loader is dismissible. Dismissing it stops the download; what was fetched is kept, and the next launch of the same media resumes from it.
+A download's loader is dismissible. Dismissing it stops the download. What was fetched is kept and the next launch of the same media resumes from it, as long as the server can confirm the file has not changed since: an HTTP server has to send an `ETag` or `Last-Modified` header. Otherwise the next launch downloads the file again from the start.
 
 ##### UI choice object
 

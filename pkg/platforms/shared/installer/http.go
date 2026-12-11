@@ -156,10 +156,13 @@ func (s *httpSource) open(ctx context.Context, offset int64, v validator) (*open
 			got = v
 		}
 		keepBody = true
-		return &opened{body: resp.Body, start: cr.first, total: cr.complete, v: got}, nil
+		return &opened{body: resp.Body, start: cr.first, end: cr.last + 1, total: cr.complete, v: got}, nil
 	case code == http.StatusRequestedRangeNotSatisfiable:
 		total, rangeErr := parseUnsatisfiedRange(resp.Header.Get("Content-Range"))
-		if rangeErr != nil {
+		// Many servers send no validator with a 416, and one that honours
+		// If-Range answers a changed file with all of it instead, so only a
+		// validator naming another version of the file rules the partial out.
+		if rangeErr != nil || v.contradictedBy(responseValidator(resp.Header)) {
 			return nil, errResumeRejected
 		}
 		return nil, &rangeNotSatisfiableError{total: total}

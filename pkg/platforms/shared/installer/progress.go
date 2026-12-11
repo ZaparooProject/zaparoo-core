@@ -44,12 +44,20 @@ const (
 // errDismissed is the cause of a download cancelled from its loader.
 var errDismissed = errors.New("download dismissed")
 
+// progressGate is the time of the last progress report for one event, shared
+// by every stage of the work behind it.
+type progressGate struct {
+	last time.Time
+	sent bool
+}
+
 // progressThrottle passes on a stage's progress at most once per
-// progressInterval, and only when the whole percent changed, or for an
-// unknown size, when at least progressUnknownStep more arrived. The first
-// report of a stage always goes through.
+// progressInterval for the whole event, and only when the whole percent
+// changed, or for an unknown size, when at least progressUnknownStep more
+// arrived. A stage's first report needs only the interval, so a new stage
+// shows at the next permitted report.
 type progressThrottle struct {
-	last     time.Time
+	gate     *progressGate
 	clock    clockwork.Clock
 	emit     func(done, total int64)
 	lastDone int64
@@ -58,7 +66,11 @@ type progressThrottle struct {
 }
 
 func newProgressThrottle(clock clockwork.Clock, emit func(done, total int64)) *progressThrottle {
-	return &progressThrottle{clock: clock, emit: emit}
+	return newStageThrottle(&progressGate{}, clock, emit)
+}
+
+func newStageThrottle(gate *progressGate, clock clockwork.Clock, emit func(done, total int64)) *progressThrottle {
+	return &progressThrottle{gate: gate, clock: clock, emit: emit}
 }
 
 func percentOf(done, total int64) int64 {
@@ -74,10 +86,10 @@ func (t *progressThrottle) report(done, total int64) {
 	}
 	now := t.clock.Now()
 	pct := percentOf(done, total)
+	if t.gate.sent && now.Sub(t.gate.last) < progressInterval {
+		return
+	}
 	if t.started {
-		if now.Sub(t.last) < progressInterval {
-			return
-		}
 		if total > 0 && pct == t.lastPct {
 			return
 		}
@@ -86,7 +98,8 @@ func (t *progressThrottle) report(done, total int64) {
 		}
 	}
 	t.started = true
-	t.last = now
+	t.gate.sent = true
+	t.gate.last = now
 	t.lastDone = done
 	t.lastPct = pct
 	t.emit(done, total)
@@ -124,6 +137,7 @@ type loader struct {
 	handle *uievents.Handle
 	done   chan struct{}
 	clock  clockwork.Clock
+	gate   *progressGate
 	name   string
 }
 
@@ -137,7 +151,7 @@ func openLoader(
 	name string,
 	cancel context.CancelCauseFunc,
 ) *loader {
-	l := &loader{name: name, clock: clock, done: make(chan struct{})}
+	l := &loader{name: name, clock: clock, gate: &progressGate{}, done: make(chan struct{})}
 	if ui == nil {
 		return l
 	}
@@ -171,7 +185,7 @@ func (l *loader) stage(stage string) func(done, total int64) {
 	if l == nil || l.handle == nil {
 		return nil
 	}
-	t := newProgressThrottle(l.clock, func(done, total int64) {
+	t := newStageThrottle(l.gate, l.clock, func(done, total int64) {
 		msg, key, params := progressText(l.name, stage, done, total)
 		err := l.handle.Progress(&uievents.ProgressUpdate{
 			Progress:   models.UIProgress{Stage: stage, BytesDone: done, BytesTotal: max(total, 0)},

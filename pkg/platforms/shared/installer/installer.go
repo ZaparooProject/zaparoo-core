@@ -368,7 +368,8 @@ var ErrInsufficientSpace = errors.New("not enough free space for download")
 // InstallRemoteMedia downloads media into the system's game folder, unless it
 // is already there, and returns the local path to launch. A download that is
 // cancelled, by its loader being dismissed or ctx ending, returns an error
-// matching ErrCancelled and keeps what it fetched for the next attempt.
+// matching ErrCancelled and keeps what it fetched for the next attempt when
+// the source can resume it.
 func InstallRemoteMedia(
 	ctx context.Context,
 	cfg *config.Instance,
@@ -474,7 +475,7 @@ func installMedia(
 	ld.close()
 	if err != nil {
 		if dlCtx.Err() != nil && errors.Is(err, context.Canceled) {
-			log.Info().Err(context.Cause(dlCtx)).Msgf("download of %s stopped, partial kept", names.display)
+			log.Info().Err(context.Cause(dlCtx)).Msgf("download of %s stopped", names.display)
 			if errors.Is(err, ErrCancelled) {
 				return "", err
 			}

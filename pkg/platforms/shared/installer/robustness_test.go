@@ -20,6 +20,7 @@
 package installer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -485,4 +487,261 @@ func TestInstallMediaHashMismatchStillLaunches(t *testing.T) {
 	}, DownloadHTTPFile, instantRetries())
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, "Game.chd"), got)
+}
+
+// A download too small to reach the periodic check still keeps the headroom.
+func TestFetchUnknownSizeKeepsHeadroomOnEveryWrite(t *testing.T) {
+	t.Parallel()
+
+	content := testContent(1000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Flushed, so no Content-Length is sent.
+		_, _ = w.Write(content)
+		w.(http.Flusher).Flush()
+	}))
+	defer server.Close()
+
+	tight := instantRetries()
+	tight.freeSpace = func(string) (uint64, error) { return downloadHeadroom + 999, nil }
+	p := newDLPaths(t)
+	err := DownloadHTTPFile(httpArgs(t.Context(), server.URL+"/g", p, tight))
+	require.ErrorIs(t, err, ErrInsufficientSpace)
+	assert.NoFileExists(t, p.final)
+
+	enough := instantRetries()
+	enough.freeSpace = func(string) (uint64, error) { return downloadHeadroom + 1000, nil }
+	p = newDLPaths(t)
+	require.NoError(t, DownloadHTTPFile(httpArgs(t.Context(), server.URL+"/g", p, enough)))
+	assert.Equal(t, content, readFinal(t, p))
+}
+
+// partialServer answers a resume with the 206 respond writes, and anything
+// else with the whole file. It records the Range of every request.
+type partialServer struct {
+	respond func(w http.ResponseWriter)
+	ranges  []string
+	content []byte
+	mu      syncutil.Mutex
+}
+
+func (s *partialServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	first := len(s.ranges) == 0
+	s.ranges = append(s.ranges, r.Header.Get("Range"))
+	s.mu.Unlock()
+	w.Header().Set("ETag", `"v1"`)
+	if first && r.Header.Get("Range") != "" {
+		s.respond(w)
+		return
+	}
+	http.ServeContent(w, r, "g", time.Time{}, bytes.NewReader(s.content))
+}
+
+func (s *partialServer) seen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.ranges...)
+}
+
+func resumeFrom(t *testing.T, p dlPaths, rawURL string, content []byte, offset, total int64) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(p.part, content[:offset], 0o600))
+	require.NoError(t, writeSidecar(sidecarPath(p.part), &sidecar{
+		Version: sidecarVersion, URLHash: urlHash(rawURL), ETag: `"v1"`, Total: total, Updated: time.Now(),
+	}))
+}
+
+func TestFetchRejectsRangeBodyLongerThanItsSpan(t *testing.T) {
+	t.Parallel()
+
+	content := testContent(1000)
+	srv := &partialServer{content: content, respond: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Range", "bytes 500-599/1000")
+		w.WriteHeader(http.StatusPartialContent)
+		// Flushed in pieces so no Content-Length is sent, then past the
+		// span the header declared.
+		for i := 500; i < 1000; i += 100 {
+			_, _ = w.Write(content[i : i+100])
+			w.(http.Flusher).Flush()
+		}
+	}}
+	server := httptest.NewServer(srv)
+	defer server.Close()
+	p := newDLPaths(t)
+	rawURL := server.URL + "/g"
+	resumeFrom(t, p, rawURL, content, 500, 1000)
+
+	err := DownloadHTTPFile(httpArgs(t.Context(), rawURL, p, instantRetries()))
+	require.ErrorIs(t, err, errTooLong)
+	assert.NoFileExists(t, p.final)
+}
+
+// A range of a file of unknown size ending early is not taken for the end of
+// the file the sidecar knows the size of.
+func TestFetchUnknownRangeTotalKeepsKnownTotal(t *testing.T) {
+	t.Parallel()
+
+	content := testContent(1000)
+	srv := &partialServer{content: content, respond: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Range", "bytes 500-599/*")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(content[500:600])
+	}}
+	server := httptest.NewServer(srv)
+	defer server.Close()
+	p := newDLPaths(t)
+	rawURL := server.URL + "/g"
+	resumeFrom(t, p, rawURL, content, 500, 1000)
+
+	require.NoError(t, DownloadHTTPFile(httpArgs(t.Context(), rawURL, p, instantRetries())))
+	assert.Equal(t, content, readFinal(t, p))
+	assert.Equal(t, []string{"bytes=500-", "bytes=600-"}, srv.seen())
+}
+
+// With no size from the sidecar either, nothing can show a resumed file is
+// complete, so it is fetched whole.
+func TestFetchUnknownRangeTotalWithoutKnownTotalRestarts(t *testing.T) {
+	t.Parallel()
+
+	content := testContent(1000)
+	srv := &partialServer{content: content, respond: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Range", "bytes 500-599/*")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(content[500:600])
+	}}
+	server := httptest.NewServer(srv)
+	defer server.Close()
+	p := newDLPaths(t)
+	rawURL := server.URL + "/g"
+	resumeFrom(t, p, rawURL, content, 500, -1)
+
+	require.NoError(t, DownloadHTTPFile(httpArgs(t.Context(), rawURL, p, instantRetries())))
+	assert.Equal(t, content, readFinal(t, p))
+	assert.Equal(t, []string{"bytes=500-", ""}, srv.seen())
+}
+
+// A 416 naming another version of the file does not finish the partial.
+func TestFetch416WithChangedValidatorRefetches(t *testing.T) {
+	t.Parallel()
+
+	old := testContent(1000)
+	current := make([]byte, len(old))
+	copy(current, old)
+	current[0] ^= 0xff
+	var mu syncutil.Mutex
+	var ranges []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ranges = append(ranges, r.Header.Get("Range"))
+		mu.Unlock()
+		w.Header().Set("ETag", `"v2"`)
+		if r.Header.Get("Range") != "" {
+			w.Header().Set("Content-Range", "bytes */1000")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		_, _ = w.Write(current)
+	}))
+	defer server.Close()
+	p := newDLPaths(t)
+	rawURL := server.URL + "/g"
+	resumeFrom(t, p, rawURL, old, 1000, 1000)
+
+	require.NoError(t, DownloadHTTPFile(httpArgs(t.Context(), rawURL, p, instantRetries())))
+	assert.Equal(t, current, readFinal(t, p))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"bytes=1000-", ""}, ranges)
+}
+
+// A link under the partial's name is never followed, inside the folder or
+// out of it.
+func TestOpenPartialFileRefusesLinks(t *testing.T) {
+	t.Parallel()
+
+	outside := filepath.Join(t.TempDir(), "victim")
+	dir := t.TempDir()
+	inside := filepath.Join(dir, "sibling")
+	for _, target := range []string{outside, inside} {
+		require.NoError(t, os.WriteFile(target, []byte("keep me"), 0o600))
+		part := filepath.Join(dir, filepath.Base(target)+".part")
+		if err := os.Symlink(target, part); err != nil {
+			t.Skipf("cannot create symlinks: %v", err)
+		}
+		for _, start := range []int64{0, 3} {
+			f, err := openPartialFile(part, start)
+			if f != nil {
+				_ = f.Close()
+			}
+			require.Error(t, err, "start %d through a link to %s", start, target)
+			got, readErr := os.ReadFile(target) //nolint:gosec // a test file
+			require.NoError(t, readErr)
+			assert.Equal(t, "keep me", string(got))
+		}
+	}
+}
+
+func TestSMBBodyCloseIsBoundedWhenServerGoesSilent(t *testing.T) {
+	t.Parallel()
+
+	clock := clockwork.NewFakeClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	var mu syncutil.Mutex
+	var steps []string
+	silent := func(name string) func() error {
+		return func() error {
+			mu.Lock()
+			steps = append(steps, name)
+			mu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	body := &smbBody{
+		clock: clock, ctx: ctx, cancel: cancel,
+		closeFile: silent("close"), umount: silent("umount"), logoff: silent("logoff"),
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = body.Close()
+		close(done)
+	}()
+	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
+	clock.Advance(smbCleanupTimeout)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("closing the SMB body did not finish after its timeout")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"close", "umount", "logoff"}, steps, "logoff still runs to close the connection")
+}
+
+func TestCleanAbandonedPartialsReleasesWhatItReserved(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	now := time.Now()
+	file := filepath.Join(dir, "Old.iso")
+	archive := filepath.Join(dir, "OldGame")
+	for _, part := range []string{partPathFor(file, false), partPathFor(archive, true)} {
+		sc := goodSidecar()
+		sc.Updated = now.Add(-partialMaxAge - time.Hour)
+		writePartial(t, part, 5, sc)
+	}
+
+	cleanAbandonedPartials(dir, "", now)
+	assert.NoFileExists(t, partPathFor(file, false))
+	assert.NoFileExists(t, partPathFor(archive, true))
+
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, dest := range []string{file, archive, filepath.Join(dir, ".OldGame.zip")} {
+		unlock, err := lockPath(done, dest)
+		require.NoError(t, err, "%s is free once the cleanup is done", dest)
+		unlock()
+	}
 }

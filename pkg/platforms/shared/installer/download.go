@@ -67,13 +67,15 @@ var defaultBackoff = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time
 
 var (
 	// ErrCancelled is a download stopped before it finished: dismissed, or
-	// its run was cancelled. Its partial is kept to resume from.
+	// its run was cancelled. Its partial is kept to resume from when the
+	// source can resume it.
 	ErrCancelled = errors.New("download cancelled")
 
 	errStalled        = errors.New("download stalled: nothing received")
 	errResumeRejected = errors.New("server did not resume from the requested offset")
 	errTooLong        = errors.New("server sent more than the size it declared")
 	errPartialShort   = errors.New("partial download is shorter than recorded")
+	errPartialNotFile = errors.New("partial download is not a regular file")
 	// errRestartForHash fetches a resumed download again from zero after it
 	// failed its hash check.
 	errRestartForHash = errors.New("download restarted after a hash mismatch")
@@ -232,6 +234,9 @@ type opened struct {
 	// start is the offset body begins at: the one asked for, or 0 when the
 	// source could not resume and sends the whole file.
 	start int64
+	// end is the offset the body stops at when the source declared the span
+	// it sends, else 0.
+	end int64
 	// total is the size of the whole file, -1 when unknown.
 	total int64
 }
@@ -357,6 +362,19 @@ func fetchOnce(ctx context.Context, a *DownloaderArgs, d *downloadDeps, src sour
 		p.discard("remote file changed size")
 		return retryable(errResumeRejected)
 	}
+	if res.start > 0 && res.total < 0 {
+		// A range of a file of unknown size cannot show where the file
+		// ends, so the size saved with the partial has to, or it starts over.
+		if p.total < 0 {
+			p.discard("server did not say how big the file is")
+			return retryable(errResumeRejected)
+		}
+		res.total = p.total
+	}
+	if res.end > 0 && res.total >= 0 && res.end > res.total {
+		p.discard("server sent a range past the end of the file")
+		return retryable(errResumeRejected)
+	}
 	if res.total > maxDownloadSize {
 		return fmt.Errorf("server claims %d bytes, more than any download may be", res.total)
 	}
@@ -398,13 +416,13 @@ func fetchOnce(ctx context.Context, a *DownloaderArgs, d *downloadDeps, src sour
 	idle := d.clock.AfterFunc(d.idleTimeout, func() { cancel(errStalled) })
 	defer idle.Stop()
 
-	var sinceCheck, accepted int64
-	threshold := uint64(downloadHeadroom)
-	if p.total < 0 {
-		// Unknown size was never reserved, so stop a whole interval early:
-		// the next check comes only after that much more is written.
-		threshold += uint64(d.spaceCheckEvery) //nolint:gosec // always positive
+	// limit is as far as the body may take the partial: the end of the span
+	// the source declared, else the end of the file, -1 when unknown.
+	limit := p.total
+	if res.end > 0 {
+		limit = res.end
 	}
+	var sinceCheck, accepted int64
 	dst := &diskWriter{file: file, check: p.check}
 	written, copyErr := copyFilled(dst, res.body, make([]byte, writeBufferSize),
 		func(read int64) {
@@ -413,15 +431,18 @@ func fetchOnce(ctx context.Context, a *DownloaderArgs, d *downloadDeps, src sour
 		},
 		func(chunk []byte) error {
 			accepted += int64(len(chunk))
-			if p.total >= 0 && res.start+accepted > p.total {
+			if limit >= 0 && res.start+accepted > limit {
 				return errTooLong
+			}
+			if p.total < 0 {
+				// No room was set aside for a download of unknown size, so
+				// every write has to leave the headroom.
+				return checkRoom(dir, d, uint64(len(chunk)))
 			}
 			sinceCheck += int64(len(chunk))
 			if sinceCheck >= d.spaceCheckEvery {
 				sinceCheck = 0
-				if free, spaceErr := d.freeSpace(dir); spaceErr == nil && free < threshold {
-					return fmt.Errorf("%w: %d MB free in %s", ErrInsufficientSpace, free/(1024*1024), dir)
-				}
+				return checkRoom(dir, d, 0)
 			}
 			return nil
 		})
@@ -519,28 +540,42 @@ func (a *DownloaderArgs) ctxOrBackground() context.Context {
 // openPartialFile opens the partial for writing at start, dropping anything
 // past it. Resuming never creates the file or grows it: a partial that went
 // missing or shrank since it was loaded returns errPartialShort, since
-// padding it would put zeros in the game.
+// padding it would put zeros in the game. Only a regular file in the
+// partial's own folder is opened; a link or anything else under its name is
+// refused before a byte of it is touched.
 func openPartialFile(path string, start int64) (*os.File, error) {
+	what := "error resuming file"
+	flag := os.O_WRONLY
 	if start == 0 {
-		//nolint:gosec // path is the checked partial path inside the install folder
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-		if err != nil {
-			return nil, fmt.Errorf("error creating file: %w", err)
-		}
-		return file, nil
+		what = "error creating file"
+		flag |= os.O_CREATE
 	}
-	//nolint:gosec // path is the checked partial path inside the install folder
-	file, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { _ = root.Close() }()
+	name := filepath.Base(path)
+	if info, statErr := root.Lstat(name); statErr == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", what, errPartialNotFile)
+	}
+	file, err := root.OpenFile(name, flag, 0o644)
+	if start > 0 && errors.Is(err, fs.ErrNotExist) {
 		return nil, errPartialShort
 	}
 	if err != nil {
-		return nil, fmt.Errorf("error resuming file: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("error resuming file: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	// What was opened must still be the regular file under the name, not
+	// one a link swapped in between the check and the open led to.
+	if named, statErr := root.Lstat(name); statErr != nil || !named.Mode().IsRegular() || !os.SameFile(info, named) {
+		_ = file.Close()
+		return nil, fmt.Errorf("%s: %w", what, errPartialNotFile)
 	}
 	if info.Size() < start {
 		_ = file.Close()
@@ -549,12 +584,12 @@ func openPartialFile(path string, start int64) (*os.File, error) {
 	if info.Size() > start {
 		if err := file.Truncate(start); err != nil {
 			_ = file.Close()
-			return nil, fmt.Errorf("error resuming file: %w", err)
+			return nil, fmt.Errorf("%s: %w", what, err)
 		}
 	}
 	if _, err := file.Seek(start, io.SeekStart); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("error resuming file: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return file, nil
 }
@@ -705,6 +740,19 @@ func checkDownloadSpace(dir string, archive bool, p *partial, d *downloadDeps) e
 	return nil
 }
 
+// checkRoom refuses a write of n bytes that would leave less than
+// downloadHeadroom free. Without a reading the write goes ahead.
+func checkRoom(dir string, d *downloadDeps, n uint64) error {
+	free, err := d.freeSpace(dir)
+	if err != nil {
+		return nil //nolint:nilerr // an unreadable disk is not a full one
+	}
+	if free < addSaturating(downloadHeadroom, n) {
+		return fmt.Errorf("%w: %d MB free in %s", ErrInsufficientSpace, free/(1024*1024), dir)
+	}
+	return nil
+}
+
 // copyFilled copies src to dst through buf, writing only full buffers, or
 // what is left at the end or when reading fails. read gets the running count
 // of bytes read after each read. wrote sees each chunk before it is written
@@ -786,4 +834,32 @@ func lockPath(ctx context.Context, p string) (func(), error) {
 			return nil, fmt.Errorf("waiting for an earlier download: %w", ctx.Err())
 		}
 	}
+}
+
+// tryLockPaths takes every path in paths at once, without waiting. It returns
+// false, taking none, when another download holds any of them.
+func tryLockPaths(paths []string) (release func(), ok bool) {
+	pathLocks.mu.Lock()
+	defer pathLocks.mu.Unlock()
+	for _, p := range paths {
+		if _, held := pathLocks.held[p]; held {
+			return nil, false
+		}
+	}
+	taken := make(map[string]chan struct{}, len(paths))
+	for _, p := range paths {
+		ch := make(chan struct{})
+		pathLocks.held[p] = ch
+		taken[p] = ch
+	}
+	return func() {
+		pathLocks.mu.Lock()
+		for p := range taken {
+			delete(pathLocks.held, p)
+		}
+		pathLocks.mu.Unlock()
+		for _, ch := range taken {
+			close(ch)
+		}
+	}, true
 }

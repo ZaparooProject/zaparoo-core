@@ -213,7 +213,20 @@ func TestInstallRemoteMediaArchiveResumesAfterCancelledExtraction(t *testing.T) 
 			cancel()
 		}
 	}
-	_, err := installMedia(ctx, &config.Instance{}, pl, ui, media, DownloadHTTPFile, instantRetries())
+	deps := instantRetries()
+	clock := clockwork.NewFakeClock()
+	deps.clock = clock
+	// A second passes with each download report, so the extraction's first
+	// report is not held back by the once-a-second limit.
+	downloader := func(a DownloaderArgs) error {
+		inner := a.fetch.progress
+		a.fetch.progress = func(done, total int64) {
+			inner(done, total)
+			clock.Advance(time.Second)
+		}
+		return DownloadHTTPFile(a)
+	}
+	_, err := installMedia(ctx, &config.Instance{}, pl, ui, media, downloader, deps)
 	require.ErrorIs(t, err, ErrCancelled)
 	assert.Equal(t, []string{models.UIProgressStageDownload, models.UIProgressStageExtract}, rec.stages())
 	zipPart := filepath.Join(dir, ".Game.zip"+partSuffix)
@@ -271,4 +284,28 @@ func TestInstallRemoteMediaSpaceCheckCountsPartial(t *testing.T) {
 	_, err = installMedia(t.Context(), &config.Instance{}, pl, nil, media,
 		fileDownloader(t, []byte("x"), &calls), deps)
 	require.NoError(t, err, "only what is left to fetch needs room")
+}
+
+// A new stage starting within a second of the last update waits for the next
+// one a second on, so an event is never updated more than once a second.
+func TestLoaderRateLimitSpansStages(t *testing.T) {
+	t.Parallel()
+
+	ui, rec := newRecordingUI()
+	clock := clockwork.NewFakeClock()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ld := openLoader(ctx, ui, clock, "Game", cancel)
+	defer ld.close()
+
+	download := ld.stage(models.UIProgressStageDownload)
+	extract := ld.stage(models.UIProgressStageExtract)
+	download(0, 100)
+	download(100, 100)
+	extract(0, 100)
+	assert.Equal(t, []string{models.UIProgressStageDownload}, rec.stages())
+
+	clock.Advance(time.Second)
+	extract(0, 100)
+	assert.Equal(t, []string{models.UIProgressStageDownload, models.UIProgressStageExtract}, rec.stages())
 }

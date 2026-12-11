@@ -85,6 +85,13 @@ func (v validator) ifRange() string {
 	return v.LastModified
 }
 
+// contradictedBy reports whether got, a response's validator, names another
+// version of the file than v: a validator both carry differs.
+func (v validator) contradictedBy(got validator) bool {
+	return (got.ETag != "" && v.ETag != "" && got.ETag != v.ETag) ||
+		(got.LastModified != "" && v.LastModified != "" && got.LastModified != v.LastModified)
+}
+
 // sidecar is the JSON kept beside a partial download.
 type sidecar struct {
 	Updated time.Time `json:"updated"`
@@ -426,9 +433,11 @@ func (p *partial) keepOrDiscard(now time.Time) {
 	}
 	if p.v.resumable() {
 		p.save(now)
+		log.Info().Int64("offset", p.offset).Int64("total", p.total).
+			Msgf("keeping partial download to resume: %s", p.path)
 		return
 	}
-	p.discard("cannot be resumed")
+	p.discard("server gave nothing to resume it against")
 }
 
 // cleanAbandonedPartials deletes the partial downloads in dir whose sidecar
@@ -454,44 +463,48 @@ func cleanAbandonedPartials(dir, keep string, now time.Time) {
 		if err != nil || partPath == keep {
 			continue
 		}
-		if downloadInProgress(partPath) {
-			continue
-		}
-		// Only a sidecar that reads as one of ours says what its partial
-		// is; anything else is someone else's file.
-		sc, readErr := readSidecar(scPath)
-		if readErr != nil || now.Sub(sc.Updated) <= partialMaxAge {
-			continue
-		}
-		if info, statErr := os.Lstat(partPath); statErr == nil && info.Mode().IsRegular() {
-			if rmErr := os.Remove(partPath); rmErr != nil {
-				log.Warn().Err(rmErr).Msgf("error removing abandoned download: %s", partPath)
-				continue
-			}
-		}
-		if rmErr := os.Remove(scPath); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-			log.Warn().Err(rmErr).Msgf("error removing abandoned download state: %s", scPath)
-			continue
-		}
-		log.Info().Msgf("removed abandoned partial download: %s", filepath.Join(dir, partName))
+		removeIfAbandoned(partPath, scPath, now)
 	}
 }
 
-// downloadInProgress reports whether a download holds the destination the
-// partial at partPath belongs to, a file's or an archive's.
-func downloadInProgress(partPath string) bool {
+// removeIfAbandoned deletes the partial at partPath and its sidecar at scPath
+// when the sidecar is older than partialMaxAge. It holds the destinations the
+// partial belongs to throughout, so a download starting on it waits rather
+// than having it deleted underneath, and skips one a download already holds.
+func removeIfAbandoned(partPath, scPath string, now time.Time) {
+	release, ok := reservePartial(partPath)
+	if !ok {
+		return
+	}
+	defer release()
+	// Only a sidecar that reads as one of ours says what its partial is;
+	// anything else is someone else's file.
+	sc, err := readSidecar(scPath)
+	if err != nil || now.Sub(sc.Updated) <= partialMaxAge {
+		return
+	}
+	if info, statErr := os.Lstat(partPath); statErr == nil && info.Mode().IsRegular() {
+		if rmErr := os.Remove(partPath); rmErr != nil {
+			log.Warn().Err(rmErr).Msgf("error removing abandoned download: %s", partPath)
+			return
+		}
+	}
+	if rmErr := os.Remove(scPath); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		log.Warn().Err(rmErr).Msgf("error removing abandoned download state: %s", scPath)
+		return
+	}
+	log.Info().Msgf("removed abandoned partial download: %s", partPath)
+}
+
+// reservePartial takes every destination the partial at partPath may belong
+// to, a file's or an archive's, without waiting. It returns false, holding
+// nothing, when a download holds any of them.
+func reservePartial(partPath string) (release func(), ok bool) {
 	dir, name := filepath.Split(partPath)
 	name = strings.TrimSuffix(name, partSuffix)
 	candidates := []string{filepath.Join(dir, name)}
 	if archive, ok := strings.CutSuffix(strings.TrimPrefix(name, "."), ".zip"); ok && strings.HasPrefix(name, ".") {
 		candidates = append(candidates, filepath.Join(dir, archive))
 	}
-	pathLocks.mu.Lock()
-	defer pathLocks.mu.Unlock()
-	for _, c := range candidates {
-		if _, held := pathLocks.held[c]; held {
-			return true
-		}
-	}
-	return false
+	return tryLockPaths(candidates)
 }

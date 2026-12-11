@@ -31,6 +31,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/cloudsoda/go-smb2"
+	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 )
 
@@ -84,11 +85,21 @@ type smbSource struct {
 	url string
 }
 
+// smbCleanupTimeout bounds closing the file, the share and the session. Each
+// waits on the server, and a silent one would otherwise hold the download,
+// and the lock on its destination, forever.
+const smbCleanupTimeout = 10 * time.Second
+
 // smbBody reads the remote file and tears the session down when closed.
+// Every request it makes, the teardown's included, ends with ctx.
 type smbBody struct {
-	file    *smb2.File
-	share   *smb2.Share
-	session *smb2.Session
+	ctx       context.Context
+	clock     clockwork.Clock
+	cancel    context.CancelFunc
+	file      *smb2.File
+	closeFile func() error
+	umount    func() error
+	logoff    func() error
 }
 
 func (b *smbBody) Read(p []byte) (int, error) {
@@ -100,19 +111,29 @@ func (b *smbBody) Read(p []byte) (int, error) {
 }
 
 func (b *smbBody) Close() error {
-	if b.file != nil {
-		if err := b.file.Close(); err != nil {
-			log.Warn().Err(err).Msg("error closing SMB file")
-		}
+	timeout := b.clock.AfterFunc(smbCleanupTimeout, b.cancel)
+	defer timeout.Stop()
+	defer b.cancel()
+	// Logoff closes the connection however its request turns out, so it
+	// runs even when the steps before it failed.
+	steps := []struct {
+		fn   func() error
+		what string
+	}{
+		{fn: b.closeFile, what: "closing SMB file"},
+		{fn: b.umount, what: "unmounting SMB share"},
+		{fn: b.logoff, what: "logging off SMB session"},
 	}
-	if b.share != nil {
-		if err := b.share.Umount(); err != nil {
-			log.Warn().Err(err).Msg("error unmounting SMB share")
+	for _, step := range steps {
+		if step.fn == nil {
+			continue
 		}
-	}
-	if b.session != nil {
-		if err := b.session.Logoff(); err != nil {
-			log.Warn().Err(err).Msg("error logging off SMB session")
+		if err := step.fn(); err != nil {
+			if b.ctx.Err() != nil {
+				log.Debug().Err(err).Msgf("error %s after the download stopped", step.what)
+			} else {
+				log.Warn().Err(err).Msgf("error %s", step.what)
+			}
 		}
 	}
 	return nil
@@ -139,7 +160,8 @@ func (s *smbSource) open(ctx context.Context, offset int64, v validator) (*opene
 		},
 	}
 
-	body := &smbBody{}
+	bodyCtx, cancel := context.WithCancel(ctx)
+	body := &smbBody{ctx: bodyCtx, cancel: cancel, clock: clockwork.NewRealClock()}
 	ok := false
 	defer func() {
 		if !ok {
@@ -147,21 +169,26 @@ func (s *smbSource) open(ctx context.Context, offset int64, v validator) (*opene
 		}
 	}()
 
-	body.session, err = d.Dial(ctx, target.server)
+	// go-smb2 gives a session and a share a background context whatever Dial
+	// was given, so each is bound to bodyCtx before it is used: a request to
+	// a dead server then ends when the attempt is cancelled or stalls.
+	dialed, err := d.Dial(bodyCtx, target.server)
 	if err != nil {
 		return nil, transient(ctx, fmt.Errorf("error dialing SMB server: %w", err))
 	}
-	share, err := body.session.Mount(target.shareName)
+	session := dialed.WithContext(bodyCtx)
+	body.logoff = session.Logoff
+	mounted, err := session.Mount(target.shareName)
 	if err != nil {
 		return nil, transient(ctx, fmt.Errorf("error mounting SMB share: %w", err))
 	}
-	body.share = share
-	// Reads through a share bound to ctx end when the attempt is cancelled
-	// or stalls, rather than hanging on a dead server.
-	body.file, err = share.WithContext(ctx).Open(target.filePath)
+	share := mounted.WithContext(bodyCtx)
+	body.umount = share.Umount
+	body.file, err = share.Open(target.filePath)
 	if err != nil {
 		return nil, transient(ctx, fmt.Errorf("error opening SMB file: %w", err))
 	}
+	body.closeFile = body.file.Close
 	info, err := body.file.Stat()
 	if err != nil {
 		return nil, transient(ctx, fmt.Errorf("error reading SMB file size: %w", err))
