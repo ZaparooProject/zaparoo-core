@@ -1982,11 +1982,10 @@ func NewNamesIndexWithSources(
 		return err
 	}
 
-	// TODO: skip unchanged systems via a per-system fingerprint — store
-	// hash(sorted walked paths) + parser version + media row count after each
-	// system completes; on match at the next run, skip the state load, parse,
-	// and reconcile phases entirely. Needs its own design pass for
-	// invalidation rules (parser/config changes) and a forced-reindex path.
+	// An unchanged system is still walked; only its staging and reconciliation
+	// are skipped, when the walk matches its stored scan marker. A stored
+	// fingerprint that skipped the walk too was not adopted: on a 229k item
+	// MiSTer library, hashing cost more than the skip saved (see #1317).
 	//
 	// Unified loop: each system is processed exactly once regardless of source.
 	// Filesystem scan, per-system launcher scanners, and any-scanners are all

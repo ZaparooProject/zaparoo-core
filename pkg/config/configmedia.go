@@ -125,7 +125,8 @@ func (c *Instance) DefaultRegions() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if len(c.vals.Media.DefaultRegions) == 0 {
-		// TODO: should this auto-detect the locale?
+		// Not taken from the system locale: devices like MiSTer rarely set
+		// one, and on desktops it would silently change which variant launches.
 		return []string{string(tags.TagRegionUS), string(tags.TagRegionWorld)}
 	}
 	return c.vals.Media.DefaultRegions
@@ -136,7 +137,7 @@ func (c *Instance) DefaultLangs() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if len(c.vals.Media.DefaultLangs) == 0 {
-		// TODO: should this auto-detect the locale?
+		// Not taken from the system locale, for the same reasons as regions.
 		return []string{string(tags.TagLangEN)}
 	}
 	return c.vals.Media.DefaultLangs
