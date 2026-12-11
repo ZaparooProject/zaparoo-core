@@ -88,12 +88,16 @@ func HandleHistory(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		// earlier versions still hold credentials in the clear.
 		text, data := zapscript.RedactToken(entries[i].TokenValue, entries[i].TokenData)
 		resp.Entries[i] = models.HistoryResponseEntry{
-			Time:    entries[i].Time,
-			Type:    entries[i].Type,
-			UID:     entries[i].TokenID,
-			Text:    text,
-			Data:    data,
-			Success: entries[i].Success,
+			Time:            entries[i].Time,
+			Type:            entries[i].Type,
+			UID:             entries[i].TokenID,
+			Text:            text,
+			Data:            data,
+			Success:         entries[i].Success,
+			Source:          entries[i].Source,
+			ReaderID:        entries[i].ReaderID,
+			FailureCategory: entries[i].FailureCategory,
+			FailureMessage:  entries[i].FailureMessage,
 		}
 	}
 

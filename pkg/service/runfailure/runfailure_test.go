@@ -99,11 +99,17 @@ func TestClassify(t *testing.T) {
 			category: models.ErrorCategoryInvalidScript, message: "card memory value is not a number",
 		},
 		{
-			name:     "too long keeps the limit text",
+			name:     "too long names the limit",
 			err:      zapscript.ValidateScriptLength(string(make([]byte, zapscript.MaxScriptLength+1))),
 			category: models.ErrorCategoryInvalidScript,
-			message: fmt.Sprintf("zapscript exceeds maximum length: %d bytes (max %d)",
-				zapscript.MaxScriptLength+1, zapscript.MaxScriptLength),
+			message:  fmt.Sprintf("zapscript exceeds maximum length (max %d bytes)", zapscript.MaxScriptLength),
+		},
+		{
+			name: "too long include leaves out its path",
+			err: fmt.Errorf("%w: private/list.txt: %w: %d bytes (max %d)", zapscript.ErrScriptUnreadable,
+				zapscript.ErrScriptTooLong, zapscript.MaxScriptLength+1, zapscript.MaxScriptLength),
+			category: models.ErrorCategoryInvalidScript,
+			message:  fmt.Sprintf("zapscript exceeds maximum length (max %d bytes)", zapscript.MaxScriptLength),
 		},
 		{
 			name: "unknown command", err: zapscript.ErrUnknownCommand,
