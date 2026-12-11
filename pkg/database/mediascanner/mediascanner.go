@@ -1982,8 +1982,10 @@ func NewNamesIndexWithSources(
 		return err
 	}
 
-	// Unchanged systems are not skipped with a stored fingerprint: on a 229k
-	// item MiSTer library hashing cost more than the skip saved (see #1317).
+	// An unchanged system is still walked; only its staging and reconciliation
+	// are skipped, when the walk matches its stored scan marker. A stored
+	// fingerprint that skipped the walk too was not adopted: on a 229k item
+	// MiSTer library, hashing cost more than the skip saved (see #1317).
 	//
 	// Unified loop: each system is processed exactly once regardless of source.
 	// Filesystem scan, per-system launcher scanners, and any-scanners are all
