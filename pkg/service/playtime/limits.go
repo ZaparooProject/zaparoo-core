@@ -19,10 +19,10 @@
 
 package playtime
 
-// TODO: clock tampering between sessions. A clock moved backward during a
-// session is caught by comparing wall and monotonic time, but setting the clock
-// to another day before starting a session still resets daily usage. Fix: when
-// online, verify the time against an NTP server.
+// Clock tampering: daily usage has no upper time bound, so moving the clock
+// backward cannot hide play. Moving it forward to another day after play is
+// caught within a boot by comparing wall time with system uptime (dayGuard).
+// A clock changed across a reboot or Core restart while offline is not caught.
 
 import (
 	"context"
@@ -42,6 +42,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/jonboulle/clockwork"
+	"github.com/mackerelio/go-osstat/uptime"
 	"github.com/rs/zerolog/log"
 )
 
@@ -111,6 +112,7 @@ type LimitsManager struct {
 	sessionCancel     context.CancelFunc // cancels checkLoop for the current game session; nil between sessions
 	beforeExit        func()
 	recordMediaStop   func(reason string) (cancel func())
+	dayGuard          *dayGuard
 	lastProfileID     string // last-seen active profile ID, for identity-change detection
 	// sessionExtension is the duration granted to the current session, or
 	// nil when none is in force. Cleared whenever the session resets.
@@ -154,6 +156,7 @@ func NewLimitsManager(
 		cfg:           cfg,
 		limits:        globalProvider{cfg: cfg},
 		clock:         clock,
+		dayGuard:      newDayGuard(uptime.Get),
 		player:        player,
 		ctx:           ctx,
 		cancel:        cancel,
@@ -547,6 +550,7 @@ func (tm *LimitsManager) OnMediaStarted() {
 	}
 
 	now := tm.clock.Now()
+	tm.dayGuard.notePlay(now)
 
 	// Cancel cooldown timer if it exists
 	if tm.cooldownTimer != nil {
@@ -818,6 +822,7 @@ func (tm *LimitsManager) buildRuleContext(
 	sessionStart time.Time,
 ) (RuleContext, error) {
 	now := tm.clock.Now()
+	todayStart := tm.dayGuard.dayStart(now)
 
 	tm.mu.Lock()
 	cumulativeTime := tm.sessionCumulativeTime
@@ -861,13 +866,10 @@ func (tm *LimitsManager) buildRuleContext(
 	var dailyUsage time.Duration
 	if bothClocksReliable && tm.effectiveDailyLimit() > 0 {
 		// Both clocks appear valid and a daily limit is configured - calculate daily usage.
-		year, month, day := now.Date()
-		todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
-
 		// Calculate how much of the current session counts toward today
 		sessionStartToday := sessionStart
 		if sessionStart.Before(todayStart) {
-			// Session started yesterday - only count time after midnight
+			// Session started before today's usage window - only count time inside it
 			sessionStartToday = todayStart
 		}
 		sessionDurationToday := now.Sub(sessionStartToday)
@@ -1052,9 +1054,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 		// time remaining in their daily allowance)
 		dailyLimit := tm.limits.DailyLimit()
 		if dailyLimit > 0 && helpers.IsClockReliable(now) {
-			year, month, day := now.Date()
-			todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
-			usage, err := tm.calculateDailyUsage(todayStart, 0)
+			usage, err := tm.calculateDailyUsage(tm.dayGuard.dayStart(now), 0)
 			if err == nil {
 				status.DailyUsageToday = &usage
 				dailyRemaining := dailyLimit - usage
@@ -1107,9 +1107,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 
 		// For daily usage/remaining, we need to calculate today's total usage
 		if dailyLimit > 0 && helpers.IsClockReliable(now) {
-			year, month, day := now.Date()
-			todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
-			usage, err := tm.calculateDailyUsage(todayStart, 0)
+			usage, err := tm.calculateDailyUsage(tm.dayGuard.dayStart(now), 0)
 			if err == nil {
 				status.DailyUsageToday = &usage
 				dailyRemaining := dailyLimit - usage
@@ -1232,11 +1230,7 @@ func (tm *LimitsManager) CheckBeforeLaunch() (string, error) {
 				Int("year", now.Year()).
 				Msg("playtime: clock unreliable, skipping daily limit check")
 		} else {
-			// Calculate today's usage
-			year, month, day := now.Date()
-			todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
-
-			usage, err := tm.calculateDailyUsage(todayStart, 0)
+			usage, err := tm.calculateDailyUsage(tm.dayGuard.dayStart(now), 0)
 			if err != nil {
 				return "", fmt.Errorf("failed to check daily usage: %w", err)
 			}
