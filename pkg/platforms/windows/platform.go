@@ -196,7 +196,7 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 }
 
 func (p *Platform) StartPost(
-	_ context.Context,
+	ctx context.Context,
 	cfg *config.Instance,
 	launcherManager platforms.LauncherContextManager,
 	activeMedia func() *models.ActiveMedia,
@@ -210,7 +210,7 @@ func (p *Platform) StartPost(
 	p.windowFocuser = windowfocus.New()
 
 	// Initialize LaunchBox pipe server if LaunchBox is installed
-	p.initLaunchBoxPipe(cfg)
+	p.initLaunchBoxPipe(ctx, cfg)
 
 	// Serve the pipe the Playnite extension connects to
 	p.initPlaynitePipe(cfg)

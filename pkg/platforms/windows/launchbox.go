@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -293,6 +294,7 @@ type pendingStopRequest struct {
 type LaunchBoxPipeServer struct {
 	ctx                 context.Context
 	listener            net.Listener
+	listen              func() (net.Listener, error)
 	conn                net.Conn
 	onGameStarted       func(id, title, platform, path string, pid int)
 	onGameExited        func(id, title string)
@@ -312,22 +314,26 @@ type LaunchBoxPipeServer struct {
 	pendingGamesReqMu syncutil.Mutex
 	pendingStopReqMu  syncutil.Mutex
 	handshakeMu       syncutil.RWMutex
+	closeListenerOnce sync.Once
 }
 
-// NewLaunchBoxPipeServer creates a new named pipe server
-func NewLaunchBoxPipeServer() *LaunchBoxPipeServer {
-	// TODO: should be reusing the service context here
-	ctx, cancel := context.WithCancel(context.Background())
+// NewLaunchBoxPipeServer creates a named pipe server that stops when parent
+// is cancelled or Stop is called.
+func NewLaunchBoxPipeServer(parent context.Context) *LaunchBoxPipeServer {
+	ctx, cancel := context.WithCancel(parent)
 	return &LaunchBoxPipeServer{
-		ctx:          ctx,
-		cancel:       cancel,
+		ctx:    ctx,
+		cancel: cancel,
+		listen: func() (net.Listener, error) {
+			return winio.ListenPipe(launchBoxPipeName, nil) //nolint:wrapcheck // wrapped by Start
+		},
 		writeTimeout: launchBoxWriteTimeout,
 	}
 }
 
 // Start begins listening for LaunchBox plugin connections
 func (s *LaunchBoxPipeServer) Start() error {
-	listener, err := winio.ListenPipe(launchBoxPipeName, nil)
+	listener, err := s.listen()
 	if err != nil {
 		return fmt.Errorf("failed to create named pipe: %w", err)
 	}
@@ -335,6 +341,12 @@ func (s *LaunchBoxPipeServer) Start() error {
 	s.listener = listener
 	log.Info().Msgf("LaunchBox named pipe server listening on %s", launchBoxPipeName)
 
+	// Cancelling the parent stops the server as Stop does: closing the
+	// listener releases acceptConnections from Accept.
+	go func() {
+		<-s.ctx.Done()
+		s.closeListener()
+	}()
 	go s.acceptConnections()
 
 	return nil
@@ -355,12 +367,20 @@ func (s *LaunchBoxPipeServer) Stop() {
 	s.connMu.Unlock()
 
 	if s.listener != nil {
-		if err := s.listener.Close(); err != nil {
-			log.Warn().Err(err).Msg("error closing LaunchBox pipe listener")
-		}
+		s.closeListener()
 	}
 
 	log.Debug().Msg("LaunchBox named pipe server stopped")
+}
+
+// closeListener closes the listener once, whether Stop or a cancelled
+// parent gets there first.
+func (s *LaunchBoxPipeServer) closeListener() {
+	s.closeListenerOnce.Do(func() {
+		if err := s.listener.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing LaunchBox pipe listener")
+		}
+	})
 }
 
 // SetGameStartedHandler sets the callback for game started events
@@ -857,7 +877,7 @@ func (s *LaunchBoxPipeServer) handleEvent(data string) {
 	}
 }
 
-func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
+func (p *Platform) initLaunchBoxPipe(ctx context.Context, cfg *config.Instance) {
 	// Check if LaunchBox is installed
 	lbDir, err := findLaunchBoxDir(cfg)
 	if err != nil {
@@ -871,7 +891,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	lbSysMapReverse := launchBoxSystemReverseMap()
 
 	// Start LaunchBox named pipe server
-	pipe := NewLaunchBoxPipeServer()
+	pipe := NewLaunchBoxPipeServer(ctx)
 
 	// Set event handlers
 	pipe.SetGameStartedHandler(func(id, title, platform, appPath string, pid int) {
