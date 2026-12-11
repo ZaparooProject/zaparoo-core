@@ -793,6 +793,30 @@ func TestSumMediaPlayTimeForDay_Integration(t *testing.T) {
 		assert.Equal(t, int64(1800), total)
 	})
 
+	t.Run("cross-midnight session counts no more than its play time", func(t *testing.T) {
+		t.Parallel()
+		db, cleanup := setupTempUserDB(t)
+		defer cleanup()
+
+		// Started yesterday 23:50; the clock was moved a day forward mid-play,
+		// so the wall-clock end is tomorrow 00:11 after 21 minutes of play.
+		startTime := time.Date(2025, 6, 12, 23, 50, 0, 0, time.UTC)
+		endTime := time.Date(2025, 6, 14, 0, 11, 0, 0, time.UTC)
+
+		dbid, err := db.AddMediaHistory(&database.MediaHistoryEntry{
+			ID:        "test-uuid-jump",
+			StartTime: startTime,
+			CreatedAt: startTime,
+			UpdatedAt: startTime,
+		})
+		require.NoError(t, err)
+		require.NoError(t, db.CloseMediaHistory(dbid, endTime, 21*60))
+
+		total, err := db.SumMediaPlayTimeForDay(dayStart)
+		require.NoError(t, err)
+		assert.Equal(t, int64(21*60), total)
+	})
+
 	t.Run("session entirely before today is excluded", func(t *testing.T) {
 		t.Parallel()
 		db, cleanup := setupTempUserDB(t)
