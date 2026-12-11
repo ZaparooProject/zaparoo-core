@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/stretchr/testify/assert"
@@ -335,21 +334,19 @@ func TestAddExpandedReadsCollectionsAndReleases(t *testing.T) {
 	d := &igdbDetails{game: g, franchises: []string{"Raiden"}}
 	addExpanded(d)
 	assert.Equal(t, []string{"Raiden"}, d.franchises, "a collection named like a franchise is kept once")
-	assert.Equal(t, []igdbRelease{{Platform: 18, Region: 5, Year: 1985}}, d.releases,
+	assert.Equal(t, []igdbRelease{{Platform: 18, Year: 1985}}, d.releases,
 		"a reference the reply did not expand is skipped")
 }
 
 func TestReleaseYear(t *testing.T) {
 	t.Parallel()
 	d := &igdbDetails{platform: 18, releases: []igdbRelease{
-		{Platform: 18, Region: 5, Year: 1985},
-		{Platform: 18, Region: 2, Year: 1987},
-		{Platform: 99, Region: 2, Year: 1984},
+		{Platform: 18, Year: 1987},
+		{Platform: 18, Year: 1985},
+		{Platform: 99, Year: 1984},
 	}}
-	us := []database.TagInfo{{Type: string(tags.TagTypeRegion), Tag: string(tags.TagRegionUS)}}
-	assert.Equal(t, "1987", releaseYear(d, us, "1983"), "the release in the file's region on its platform")
-	assert.Equal(t, "1985", releaseYear(d, nil, "1983"), "else the earliest on its platform")
-	assert.Equal(t, "1983", releaseYear(&igdbDetails{platform: 18}, us, "1983"), "else IGDB's first release")
+	assert.Equal(t, "1985", releaseYear(d, "1983"), "the earliest release on the file's platform")
+	assert.Equal(t, "1983", releaseYear(&igdbDetails{platform: 18}, "1983"), "else IGDB's first release")
 }
 
 func TestStorylineStandsInForMissingSummary(t *testing.T) {

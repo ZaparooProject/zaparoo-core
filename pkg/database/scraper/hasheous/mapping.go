@@ -369,7 +369,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 		if g.ID > 0 {
 			props.add(tags.TagPropertyIGDBID, strconv.FormatInt(int64(g.ID), 10))
 		}
-		addYear(releaseYear(game, media.list, g.FirstReleaseDate.year()))
+		addYear(releaseYear(game, g.FirstReleaseDate.year()))
 		for _, name := range game.developers {
 			addCompany(tags.TagTypeDeveloper, name)
 		}
@@ -609,49 +609,23 @@ func genreContextTags(g *igdbGame, id int64) ([]tagPair, bool) {
 	}
 }
 
-// igdbRegions maps a file's region values to IGDB's release regions.
-//
-//nolint:gochecknoglobals // Static mapping table.
-var igdbRegions = map[tags.TagValue]int64{
-	tags.TagRegionUS: 2, tags.TagRegionCA: 2, tags.TagRegionEU: 1, tags.TagRegionGB: 1,
-	tags.TagRegionFR: 1, tags.TagRegionDE: 1, tags.TagRegionES: 1, tags.TagRegionIT: 1,
-	tags.TagRegionNL: 1, tags.TagRegionSE: 1, tags.TagRegionScandinavia: 1, tags.TagRegionAU: 3,
-	tags.TagRegionNZ: 4, tags.TagRegionJP: 5, tags.TagRegionCN: 6, tags.TagRegionAsia: 7,
-	tags.TagRegionHK: 7, tags.TagRegionTW: 7, tags.TagRegionWorld: 8, tags.TagRegionKR: 9,
-	tags.TagRegionBR: 10,
-}
-
-// releaseYear is the year a file's game came out: the earliest release on
-// the file's platform in the file's regions, else on its platform anywhere,
-// else IGDB's first release on any platform.
-func releaseYear(game *igdbDetails, media []database.TagInfo, first string) string {
-	regions := make(map[int64]bool)
-	for _, t := range media {
-		if t.Type == string(tags.TagTypeRegion) {
-			if r, ok := igdbRegions[tags.TagValue(t.Tag)]; ok {
-				regions[r] = true
-			}
-		}
-	}
-	best, bestAny := int64(0), int64(0)
+// releaseYear is the year a file's game came out on the file's platform:
+// its earliest release there, else IGDB's first release on any platform.
+// The year is a title tag that every file of the title shares, so the
+// file's own region does not pick it.
+func releaseYear(game *igdbDetails, first string) string {
+	best := int64(0)
 	for _, rd := range game.releases {
 		y := int64(rd.Year)
 		if y <= 0 || game.platform == 0 || int(rd.Platform) != game.platform {
 			continue
 		}
-		if bestAny == 0 || y < bestAny {
-			bestAny = y
-		}
-		if regions[int64(rd.Region)] && (best == 0 || y < best) {
+		if best == 0 || y < best {
 			best = y
 		}
 	}
-	switch {
-	case best > 0:
+	if best > 0 {
 		return strconv.FormatInt(best, 10)
-	case bestAny > 0:
-		return strconv.FormatInt(bestAny, 10)
-	default:
-		return first
 	}
+	return first
 }

@@ -894,7 +894,7 @@ On a resource-constrained platform with no client key there is nothing to look u
 | Source | Stored as | Notes |
 |---|---|---|
 | hash match `publisher` | `publisher` | `NormalizeCompanyName` |
-| signature `year`, IGDB `release_dates`, else `first_release_date` | `year` | Earliest. IGDB's year is the earliest release on the file's platform in the file's regions, else on its platform anywhere, else its first release on any platform |
+| signature `year`, IGDB `release_dates`, else `first_release_date` | `year` | Earliest. IGDB's year is the earliest release on the file's platform, else its first release on any platform. The year is a title tag shared by a title's regional files, so the file's region does not pick it |
 | signature countries, languages | media `region`, `lang` | From the first of No-Intro, Redump, TOSEC, MAME, FBNeo and WHDLoad that has a match; the country name is tried before its code, since Hasheous writes Asia as `AS` |
 | hash match `id` | `property:hasheous-id` | Media level |
 | mapped cross IDs | `property:<source>-id`, `property:wikipedia` | Media level; Libretro IDs, IDs with unexpected characters and non-Wikipedia URLs are dropped |
