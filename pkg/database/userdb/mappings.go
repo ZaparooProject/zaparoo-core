@@ -214,6 +214,26 @@ func (c *enabledMappingsCache) invalidate() {
 	c.handle = nil
 }
 
+// cfgWildcard turns a mappings-file pattern with "*" wildcards into a match:
+// "04*" starts with 04, "*04" ends with it, "0*4" has 0 then 4, and "*04*"
+// contains it, which is a partial match. The rest of the pattern is literal.
+// An ID pattern is normalized as the UID it is matched against is.
+func cfgWildcard(pattern string, isID bool) (match, out string) {
+	parts := strings.Split(pattern, "*")
+	if isID {
+		for i := range parts {
+			parts[i] = NormalizeID(parts[i])
+		}
+	}
+	if len(parts) == 3 && parts[0] == "" && parts[2] == "" && parts[1] != "" {
+		return MatchTypePartial, parts[1]
+	}
+	for i := range parts {
+		parts[i] = regexp.QuoteMeta(parts[i])
+	}
+	return MatchTypeRegex, "^" + strings.Join(parts, ".*") + "$"
+}
+
 func isCfgRegex(s string) bool {
 	return len(s) > 2 && s[0] == '/' && s[len(s)-1] == '/'
 }
@@ -252,10 +272,7 @@ func MappingsFromConfig(cfg *config.Instance) []database.Mapping {
 			dbm.Match = MatchTypeRegex
 			dbm.Pattern = m.MatchPattern[1 : len(m.MatchPattern)-1]
 		case strings.Contains(m.MatchPattern, "*"):
-			// TODO: this behaviour doesn't actually match "partial"
-			// the old behaviour will need to be migrated to this one
-			dbm.Match = MatchTypePartial
-			dbm.Pattern = strings.ReplaceAll(m.MatchPattern, "*", "")
+			dbm.Match, dbm.Pattern = cfgWildcard(m.MatchPattern, dbm.Type == MappingTypeID)
 		default:
 			dbm.Match = MatchTypeExact
 			dbm.Pattern = m.MatchPattern
