@@ -1070,6 +1070,10 @@ test_macos_requirements_skip_openssl_and_sha256sum() {
     assert_contains "${output}" "All requirements met" "macOS requirements"
     if output="$(
         MODE=install
+        # A PATH with nothing on it hides the host's own spctl, so only the
+        # stubs exist.
+        # shellcheck disable=SC2123 # Emptying the search path is the point.
+        PATH=/nonexistent
         uname() { echo Darwin; }
         curl() { :; }
         ditto() { :; }
@@ -1200,6 +1204,32 @@ test_macos_resolve_version_without_openssl3() {
     assert_contains "${output}" "signature verification failed" "Linux signature failure"
     unset FIXTURE_DIR
     pass "skip signed checksums only on macOS without OpenSSL 3"
+}
+
+test_macos_app_target_trims_trailing_slashes() {
+    local got
+    got="$(MAC_APPS_DIR="/Applications//"; mac_app_target)"
+    assert_equal "/Applications/${MAC_APP_NAME}" "${got}" "trailing slashes trimmed"
+    got="$(MAC_APPS_DIR="/Applications"; mac_app_target)"
+    assert_equal "/Applications/${MAC_APP_NAME}" "${got}" "plain directory unchanged"
+    got="$(MAC_APPS_DIR="/"; mac_app_target)"
+    assert_equal "/${MAC_APP_NAME}" "${got}" "root directory"
+}
+
+test_macos_replace_restores_an_interrupted_install() {
+    local dir="${TEST_TMP}/mac-interrupted"
+    local target="${dir}/Zaparoo Core.app"
+    make_fake_mac_app "${target}.old" old org.zaparoo.core 2.22.0
+    if (
+        ditto() { return 1; }
+        mac_replace_app "${dir}/source.app" "${target}"
+    ) >/dev/null 2>&1; then
+        fail "macOS replace succeeded with a failing copy"
+    fi
+    assert_equal "old" "$(cat "${target}/Contents/MacOS/marker")" "previous app restored from .old"
+    if [ -e "${target}.old" ]; then
+        fail "macOS replace left the previous app at .old"
+    fi
 }
 
 test_macos_install_replaces_verified_app() {
@@ -1472,6 +1502,8 @@ test_failed_install_removes_integration
 test_macos_requirements_skip_openssl_and_sha256sum
 test_sha256_of_falls_back_to_shasum
 test_macos_resolve_version_without_openssl3
+test_macos_app_target_trims_trailing_slashes
+test_macos_replace_restores_an_interrupted_install
 test_macos_install_replaces_verified_app
 test_macos_install_kills_only_the_target_app
 test_macos_install_rejects_bad_signatures

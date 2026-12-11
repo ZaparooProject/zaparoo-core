@@ -1944,8 +1944,17 @@ install_batocera() {
 # macOS Installation
 # ============================================================================
 
+# The app's path, with trailing slashes trimmed from MAC_APPS_DIR so it
+# matches the executable paths ps reports.
 mac_app_target() {
-    printf '%s/%s\n' "${MAC_APPS_DIR}" "${MAC_APP_NAME}"
+    local dir="${MAC_APPS_DIR}"
+    while [ "${dir}" != "/" ] && [ "${dir%/}" != "${dir}" ]; do
+        dir="${dir%/}"
+    done
+    if [ "${dir}" = "/" ]; then
+        dir=""
+    fi
+    printf '%s/%s\n' "${dir}" "${MAC_APP_NAME}"
 }
 
 mac_bundle_value() {
@@ -2054,6 +2063,14 @@ mac_replace_app() {
     local staged="${target}.new"
     local previous="${target}.old"
 
+    # An install stopped between the two moves leaves the only copy of the
+    # previous app at .old: put it back before clearing the way.
+    if [ -e "${previous}" ] && [ ! -e "${target}" ]; then
+        if ! mv "${previous}" "${target}"; then
+            error "Could not restore the previous ${MAC_APP_NAME} from ${previous}"
+            return 1
+        fi
+    fi
     rm -rf "${staged}" "${previous}"
     if ! ditto "${source_app}" "${staged}"; then
         rm -rf "${staged}"
