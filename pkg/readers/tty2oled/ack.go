@@ -99,11 +99,16 @@ func (a *ackTracker) disabled() bool {
 	return a.off
 }
 
-func (a *ackTracker) hit() {
+// hit records an ack. A display marked as one that does not ack has had
+// acks turned back on, so it is waited for again.
+func (a *ackTracker) hit() (turnedOn bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	turnedOn = a.off
 	a.seen = true
 	a.misses = 0
+	a.off = false
+	return turnedOn
 }
 
 // miss records an unanswered command and reports whether the display has
@@ -140,16 +145,28 @@ func (r *Reader) settleCommand(port serial.Port, command string) {
 }
 
 // settle waits until the display has handled what was just written. While
-// the display may ack, it waits up to timeout for the ack; an unanswered wait
-// already lasts longer than the fallback, so no pause follows it. Once the
-// display is known not to ack, it pauses for fallback instead.
+// the display may ack, it waits up to timeout for the ack. Once the display
+// is known not to ack, it waits the fallback pause instead, still listening,
+// so a display that has acks turned back on is noticed. A wait that ends
+// without an ack, even early on a read error, lasts at least the fallback.
 func (r *Reader) settle(port serial.Port, timeout, fallback time.Duration) {
-	if r.acks.disabled() {
-		time.Sleep(fallback)
+	start := time.Now()
+	fixed := r.acks.disabled()
+	wait := timeout
+	if fixed {
+		wait = fallback
+	}
+	if waitForAck(port, wait) {
+		if r.acks.hit() {
+			log.Info().Str("device", r.getDevicePath()).
+				Msg("tty2oled: display acknowledges commands again")
+		}
 		return
 	}
-	if waitForAck(port, timeout) {
-		r.acks.hit()
+	if rest := fallback - time.Since(start); rest > 0 {
+		time.Sleep(rest)
+	}
+	if fixed {
 		return
 	}
 	if r.acks.miss() {

@@ -297,6 +297,44 @@ func TestSettleKeepsWaitingOnceDisplayHasAcked(t *testing.T) {
 	assert.False(t, r.acks.disabled(), "a display that has acked is not switched to the fixed delay")
 }
 
+func TestSettleReturnsToAcksWhenTheDisplayAcksAgain(t *testing.T) {
+	t.Parallel()
+
+	port := newFirmwarePort(false)
+	r := newFirmwareReader(t, port, nil)
+	r.timing.pause = 50 * time.Millisecond
+	for range ackMissLimit {
+		require.NoError(t, r.sendCommandOnPort(port, "CMDNULL"))
+	}
+	require.True(t, r.acks.disabled())
+
+	port.setAcks(true)
+	require.NoError(t, r.sendCommandOnPort(port, "CMDNULL"))
+	assert.False(t, r.acks.disabled(), "an ack during the fixed delay turns acks back on")
+}
+
+// failingReadPort fails every read straight away, as a USB transfer error
+// can without closing the port.
+type failingReadPort struct {
+	*firmwarePort
+}
+
+func (*failingReadPort) Read([]byte) (int, error) {
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestSettleKeepsTheFallbackPauseWhenAReadFails(t *testing.T) {
+	t.Parallel()
+
+	port := &failingReadPort{newFirmwarePort(false)}
+	r := newFirmwareReader(t, port.firmwarePort, nil)
+	r.timing.pause = 50 * time.Millisecond
+
+	start := time.Now()
+	r.settle(port, r.timing.ack, r.timing.pause)
+	assert.GreaterOrEqual(t, time.Since(start), r.timing.pause, "a failed read still waits the fixed delay")
+}
+
 func TestStaleAckIsNotTakenForTheNextCommand(t *testing.T) {
 	t.Parallel()
 
