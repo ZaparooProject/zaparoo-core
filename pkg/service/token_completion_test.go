@@ -57,7 +57,7 @@ func (env *scanBehaviorEnv) sendAPIToken(t *testing.T, text string) *tokens.Comp
 func (env *scanBehaviorEnv) sendAPITokenWith(t *testing.T, tok tokens.Token) { //nolint:gocritic // test helper
 	t.Helper()
 	select {
-	case env.itq <- tok:
+	case env.itq <- &tok:
 	case <-time.After(behaviorTimeout):
 		t.Fatal("token worker did not accept the token")
 	}
@@ -106,6 +106,23 @@ func TestTokenCompletion_SuccessAfterLaunch(t *testing.T) {
 	path := env.gamePath("game1.gba")
 	c := env.sendAPIToken(t, path)
 
+	assert.Equal(t, path, env.waitForLaunch(t))
+	require.NoError(t, assertCompletedOnce(t, c))
+}
+
+// A nil token on the queue is skipped and the worker keeps serving.
+func TestTokenQueue_NilTokenIsIgnored(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, "tap", 0)
+
+	select {
+	case env.itq <- nil:
+	case <-time.After(behaviorTimeout):
+		t.Fatal("token worker did not accept the nil token")
+	}
+
+	path := env.gamePath("game1.gba")
+	c := env.sendAPIToken(t, path)
 	assert.Equal(t, path, env.waitForLaunch(t))
 	require.NoError(t, assertCompletedOnce(t, c))
 }

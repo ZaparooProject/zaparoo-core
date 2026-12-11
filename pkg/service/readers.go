@@ -638,7 +638,7 @@ func timedExit(
 // from the reader.
 func readerManager(
 	svc *ServiceContext,
-	itq chan<- tokens.Token,
+	itq chan<- *tokens.Token,
 	scanQueue chan readers.Scan,
 	player audio.Player,
 	clock clockwork.Clock,
@@ -753,7 +753,7 @@ func readerManager(
 		confirmed := *staged
 		svc.State.SetActiveCard(confirmed)
 		select {
-		case itq <- confirmed:
+		case itq <- &confirmed:
 			return nil
 		case <-svc.State.GetContext().Done():
 			return svc.State.GetContext().Err()
@@ -1059,7 +1059,7 @@ preprocessing:
 				continue preprocessing
 			}
 			select {
-			case itq <- confirmed:
+			case itq <- &confirmed:
 			case <-svc.State.GetContext().Done():
 				result <- svc.State.GetContext().Err()
 				break preprocessing
@@ -1233,7 +1233,7 @@ preprocessing:
 					continue preprocessing
 				}
 				select {
-				case itq <- confirmed:
+				case itq <- &confirmed:
 				case <-svc.State.GetContext().Done():
 					break preprocessing
 				}
@@ -1421,8 +1421,9 @@ preprocessing:
 			}
 
 			log.Info().Msgf("sending token to queue: %v", tokenForLog(scan))
+			queued := *scan
 			select {
-			case itq <- *scan:
+			case itq <- &queued:
 			case <-svc.State.GetContext().Done():
 				break preprocessing
 			}

@@ -388,7 +388,7 @@ func TestLaunchAltCoreWithSlotsReportsMissingCore(t *testing.T) {
 		MglName:   filepath.Join("_Console", "NES"),
 	}})
 
-	launch := launchAltCoreWithDefinition(&kitrinxNGPCCore)
+	launch := launchAltCoreWithDefinition(NewPlatform(), &kitrinxNGPCCore)
 	proc, err := launch(&config.Instance{}, filepath.Join(misterconfig.SDRootDir, "games", "NGPC", "a.ngc"), nil)
 
 	assert.Nil(t, proc)

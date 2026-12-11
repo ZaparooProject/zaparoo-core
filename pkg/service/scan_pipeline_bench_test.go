@@ -238,7 +238,7 @@ func setupScanPipelineBench(b *testing.B, n int) *scanPipelineEnv {
 	ui := uievents.New(clockwork.NewRealClock(), nil, func(models.UIStateResponse) {})
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token)
+	itq := make(chan *tokens.Token)
 	lsq := make(chan softwareTokenUpdate, 16)
 	svc := &ServiceContext{
 		Platform:            pl,

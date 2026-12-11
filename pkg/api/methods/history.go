@@ -62,9 +62,8 @@ func HandleTokens(env requests.RequestEnv) (any, error) { //nolint:gocritic // s
 		resp.Active = append(resp.Active, redactedTokenResponse(&listed[i]))
 	}
 
-	last := env.State.GetLastScanned()
-	if !last.ScanTime.IsZero() {
-		lastResp := redactedTokenResponse(&last)
+	if last := env.State.GetLastScanned(); last != nil {
+		lastResp := redactedTokenResponse(last)
 		resp.Last = &lastResp
 	}
 

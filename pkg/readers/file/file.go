@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -292,8 +293,8 @@ func (r *Reader) Close() error {
 	return nil
 }
 
-func (r *Reader) Detect(excluded []string) string {
-	if r.autoDetectPath == "" || !r.available() || isPathExcluded(r.autoDetectPath, excluded) {
+func (r *Reader) Detect(ignorePaths []string) string {
+	if r.autoDetectPath == "" || !r.available() || slices.Contains(ignorePaths, r.autoDetectPath) {
 		return ""
 	}
 	return r.Metadata().ID + ":" + r.autoDetectPath
@@ -301,19 +302,6 @@ func (r *Reader) Detect(excluded []string) string {
 
 func (r *Reader) available() bool {
 	return r.isAvailable == nil || r.isAvailable()
-}
-
-func isPathExcluded(path string, excluded []string) bool {
-	for _, connection := range excluded {
-		if connection == path {
-			return true
-		}
-		_, connectedPath, found := strings.Cut(connection, ":")
-		if found && connectedPath == path {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *Reader) Path() string {

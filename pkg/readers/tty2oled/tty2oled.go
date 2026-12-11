@@ -79,6 +79,8 @@ type Reader struct {
 	identity              readers.USBReaderID
 	mu                    syncutil.RWMutex
 	wg                    sync.WaitGroup // tracks operationWorker goroutine
+	timing                timings
+	acks                  ackTracker
 	connected             bool
 	operationInProgress   bool
 	originalReadTimeout   time.Duration
@@ -98,6 +100,7 @@ func NewReader(cfg *config.Instance, pl platforms.Platform) *Reader {
 		operationQueue:        make(chan MediaOperation, 10),
 		operationWorkerCtx:    operationCtx,
 		operationWorkerCancel: operationCancel,
+		timing:                defaultTimings(),
 	}
 
 	return r
@@ -291,6 +294,8 @@ func (r *Reader) Open(
 	r.path = device.Path
 	r.mu.Unlock()
 
+	r.acks.reset()
+
 	// Transition to connecting state
 	if !r.setState(StateConnecting) {
 		return fmt.Errorf("cannot start connection from current state: %s", r.getState().String())
@@ -440,7 +445,7 @@ func (r *Reader) usbSerialPorts() []string {
 	return paths
 }
 
-func (r *Reader) Detect(connected []string) string {
+func (r *Reader) Detect(ignorePaths []string) string {
 	listSerial := r.listSerialPorts
 	if listSerial == nil {
 		listSerial = helpers.GetSerialDeviceList
@@ -462,28 +467,10 @@ func (r *Reader) Detect(connected []string) string {
 
 		log.Trace().Str("port", name).Str("device", device).Msg("tty2oled: checking port")
 
-		if helpers.Contains(connected, device) {
-			log.Trace().Str("device", device).Msg("tty2oled: skipping already connected device")
-			continue
-		}
-
-		// Check if this port is in use by ANY connected reader (not just tty2oled)
-		portInUse := false
-		for _, connectedDevice := range connected {
-			// Parse connected device string (format: "driver:path")
-			parts := strings.SplitN(connectedDevice, ":", 2)
-			if len(parts) == 2 && parts[1] == name {
-				log.Trace().
-					Str("port", name).
-					Str("connected_as", connectedDevice).
-					Str("attempted_as", device).
-					Msg("tty2oled: skipping port, already in use by another reader")
-				portInUse = true
-				break
-			}
-		}
-
-		if portInUse {
+		// Skip a port any connected reader holds, not just a tty2oled.
+		if helpers.Contains(ignorePaths, name) {
+			log.Trace().Str("port", name).Str("device", device).
+				Msg("tty2oled: skipping port, already in use by a reader")
 			continue
 		}
 		if failed[name] {
@@ -701,12 +688,6 @@ func (r *Reader) handshakeWithContextOnPort(_ context.Context, port serial.Port)
 	if err := r.sendCommandOnPort(port, CmdHandshake); err != nil {
 		return fmt.Errorf("failed to send handshake: %w", err)
 	}
-
-	// Initialize device with same sequence as bash script
-	if err := r.initializeDeviceOnPort(port); err != nil {
-		return fmt.Errorf("failed to initialize device: %w", err)
-	}
-
 	return nil
 }
 
@@ -737,9 +718,6 @@ func (r *Reader) initializeDeviceOnPort(port serial.Port) error {
 		if err := r.sendCommandOnPort(port, CmdOrgLogo); err != nil {
 			return fmt.Errorf("failed to send org logo command after rotation: %w", err)
 		}
-
-		// Bash script sleeps 4 seconds after CMDSORG
-		time.Sleep(4 * time.Second)
 	}
 
 	// sendscreensaver: echo "CMDSAVER,mode,interval,start" > ${TTYDEV}; sleep ${WAITSECS}
@@ -770,7 +748,7 @@ func (r *Reader) sendCommand(command string) error {
 		r.mu.Unlock()
 	}()
 
-	// Send command exactly like bash script: echo "COMMAND" > ${TTYDEV}; sleep ${WAITSECS}
+	discardInput(port)
 	data := command + CommandTerminator
 	_, err := port.Write([]byte(data))
 	if err != nil {
@@ -788,13 +766,7 @@ func (r *Reader) sendCommand(command string) error {
 
 	log.Info().Str("command", command).Str("device", r.getDevicePath()).Msg("tty2oled: COMMAND SENT")
 
-	// Bash script timing: sleep ${WAITSECS} (0.2 seconds)
-	time.Sleep(WaitDuration)
-
-	// Optional: Arduino sends "ttyack;" after processing commands
-	// For now, we don't wait for acknowledgment to maintain compatibility with shell script
-	// TODO: Add config option to enable acknowledgment checking for better reliability
-
+	r.settleCommand(port, command)
 	return nil
 }
 
@@ -805,20 +777,17 @@ func (r *Reader) showWelcomeScreen() error {
 		return fmt.Errorf("failed to send welcome screen command: %w", err)
 	}
 
-	// Bash script sleeps for 4 seconds after sending CMDSORG
-	time.Sleep(4 * time.Second)
-
 	log.Debug().Str("device", r.getDevicePath()).Msg("welcome screen displayed")
 	return nil
 }
 
 // sendCommandOnPort sends a command to a specific port (used during handshake)
-func (*Reader) sendCommandOnPort(port serial.Port, command string) error {
+func (r *Reader) sendCommandOnPort(port serial.Port, command string) error {
 	if port == nil {
 		return errors.New("port not provided")
 	}
 
-	// Send command exactly like bash script: echo "COMMAND" > ${TTYDEV}; sleep ${WAITSECS}
+	discardInput(port)
 	data := command + CommandTerminator
 	_, err := port.Write([]byte(data))
 	if err != nil {
@@ -827,9 +796,7 @@ func (*Reader) sendCommandOnPort(port serial.Port, command string) error {
 
 	log.Debug().Str("command", command).Msg("tty2oled: sent command on port")
 
-	// Bash script timing: sleep ${WAITSECS} (0.2 seconds)
-	time.Sleep(WaitDuration)
-
+	r.settleCommand(port, command)
 	return nil
 }
 
@@ -986,15 +953,12 @@ func (r *Reader) displayPicture(picturePath string) error {
 	baseName := filepath.Base(picturePath)
 	coreName := strings.TrimSuffix(baseName, filepath.Ext(baseName))
 
-	// Exactly replicate bash script senddata() function (NO ACK waiting):
-	// echo "CMDCOR,${1},${TRANSITION}" > ${TTYDEV}
-	// sleep ${WAITSECS}
-	// tail -n +4 "${picfnam}" | xxd -r -p > ${TTYDEV}
-
+	// Like the bash script's senddata(): the CMDCOR line, a pause while the
+	// firmware starts reading, then the picture bytes. The firmware acks once
+	// the picture is drawn.
 	command := CmdCore + "," + coreName + "," + DefaultTransition
 
-	// Send CMDCOR command exactly like bash script (without individual operationInProgress management)
-	if err := r.sendCommandRaw(command); err != nil {
+	if err := r.writeCommandRaw(command, false); err != nil {
 		return fmt.Errorf("failed to send CMDCOR command: %w", err)
 	}
 
@@ -1006,8 +970,16 @@ func (r *Reader) displayPicture(picturePath string) error {
 	return nil
 }
 
-// sendCommandRaw sends a command without managing operationInProgress (for use within larger operations)
+// sendCommandRaw sends a command without managing operationInProgress (for
+// use within larger operations).
 func (r *Reader) sendCommandRaw(command string) error {
+	return r.writeCommandRaw(command, true)
+}
+
+// writeCommandRaw sends a command line. With awaitAck false it only pauses
+// for the firmware to start reading what follows, as CMDCOR is acked after
+// its picture data rather than after the line.
+func (r *Reader) writeCommandRaw(command string, awaitAck bool) error {
 	// Check port with mutex protection
 	r.mu.RLock()
 	if r.port == nil {
@@ -1017,7 +989,7 @@ func (r *Reader) sendCommandRaw(command string) error {
 	port := r.port // Capture port reference while holding mutex
 	r.mu.RUnlock()
 
-	// Send command exactly like bash script: echo "COMMAND" > ${TTYDEV}; sleep ${WAITSECS}
+	discardInput(port)
 	data := command + CommandTerminator
 	_, err := port.Write([]byte(data))
 	if err != nil {
@@ -1034,9 +1006,11 @@ func (r *Reader) sendCommandRaw(command string) error {
 
 	log.Info().Str("command", command).Str("device", r.getDevicePath()).Msg("tty2oled: COMMAND SENT")
 
-	// Bash script timing: sleep ${WAITSECS} (0.2 seconds)
-	time.Sleep(WaitDuration)
-
+	if awaitAck {
+		r.settleCommand(port, command)
+	} else {
+		time.Sleep(r.timing.pause)
+	}
 	return nil
 }
 
@@ -1106,9 +1080,7 @@ func (r *Reader) sendPictureDataRaw(picturePath string) error {
 		Str("device", r.getDevicePath()).
 		Msg("tty2oled: PICTURE DATA SENT")
 
-	// Add sleep after picture data like bash script timing
-	time.Sleep(WaitDuration)
-
+	r.settle(port, r.timing.pictureAck, r.timing.pause)
 	return nil
 }
 
