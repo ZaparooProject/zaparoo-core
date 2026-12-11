@@ -176,9 +176,9 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 		p.clock = clockwork.NewRealClock()
 	}
 
-	// Virtual gamepad is disabled by default on EmulationStation systems
-	// TODO: see if we can enable a safe list of launchers where the virtual
-	//       gamepad does not interfere with the real devices
+	// The virtual gamepad is off by default on EmulationStation systems, as
+	// emulators can give it the player 1 slot ahead of the real controllers.
+	// input.gamepad_enabled turns it on.
 	if err := p.InitDevices(cfg, false); err != nil {
 		return fmt.Errorf("failed to initialize input devices: %w", err)
 	}
