@@ -29,6 +29,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -159,9 +160,14 @@ func chimeraGOGName(gamePath, gameID string) string {
 			return name
 		}
 	}
-	matches, _ := filepath.Glob(filepath.Join(gamePath, "goggame-*.info"))
-	for _, m := range matches {
-		data, err := readLimited(m)
+	// Match file names rather than globbing the whole path: a folder name such
+	// as "Game [GOG]" would be read as a pattern.
+	entries, _ := os.ReadDir(gamePath)
+	for _, entry := range entries {
+		if ok, _ := path.Match("goggame-*.info", entry.Name()); !ok || entry.IsDir() {
+			continue
+		}
+		data, err := readLimited(filepath.Join(gamePath, entry.Name()))
 		if err != nil {
 			continue
 		}

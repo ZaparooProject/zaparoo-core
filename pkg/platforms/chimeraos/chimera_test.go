@@ -300,3 +300,14 @@ func TestScanChimeraGOGGamesReadsGameNames(t *testing.T) {
 		"1111":       "1111",
 	}, names, "a game with no info file keeps its folder name")
 }
+
+func TestChimeraGOGNameInABracketedFolder(t *testing.T) {
+	t.Parallel()
+	game := filepath.Join(t.TempDir(), "Game [GOG]")
+	require.NoError(t, os.MkdirAll(game, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(game, "goggame-123.info"),
+		[]byte(`{"gameId": "123", "name": "Real Title"}`), 0o600))
+
+	assert.Equal(t, "Real Title", chimeraGOGName(game, "Game [GOG]"),
+		"brackets in the folder name are not read as a pattern")
+}
