@@ -21,6 +21,7 @@ package launchbox
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -169,12 +170,19 @@ func TestClientFailsStalledDownload(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	c := newClient(nil, clock, srv.URL, 0)
 	done := make(chan error, 1)
+	waitCtx, downloadEnded := context.WithCancel(t.Context())
+	defer downloadEnded()
 	go func() {
 		_, _, err := c.download(t.Context(), "/file", "file", 1<<20, io.Discard)
 		done <- err
+		downloadEnded()
 	}()
-	require.NoError(t, clock.BlockUntilContext(t.Context(), 1))
-	clock.Advance(stallTimeout)
+	// Each read arms the stall timer and stops it when data arrives, so the
+	// read that receives "partial" can stop the timer seen here before the
+	// clock moves. Advance whichever read is waiting until the download ends.
+	for clock.BlockUntilContext(waitCtx, 1) == nil {
+		clock.Advance(stallTimeout)
+	}
 	require.ErrorIs(t, <-done, errStalled)
 }
 

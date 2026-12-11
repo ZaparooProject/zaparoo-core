@@ -84,7 +84,7 @@ func TestLaunchBoxPipeServer_StalledPluginDoesNotBlockCommands(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			server := NewLaunchBoxPipeServer()
+			server := NewLaunchBoxPipeServer(t.Context())
 			server.writeTimeout = 20 * time.Millisecond
 			server.setHandshake("1.3.1", launchBoxStopProtocolVersion)
 			connectFakePlugin(t, server)
@@ -104,7 +104,7 @@ func TestLaunchBoxPipeServer_StalledPluginDoesNotBlockCommands(t *testing.T) {
 func TestLaunchBoxPipeServer_LaunchGameWritesOneCommandLine(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	plugin := connectFakePlugin(t, server)
 
 	lines := make(chan string, 1)
