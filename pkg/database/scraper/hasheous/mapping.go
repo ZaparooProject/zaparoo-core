@@ -44,8 +44,12 @@ type igdbDetails struct {
 	developers   []string
 	publishers   []string
 	franchises   []string
+	releases     []igdbRelease
 	ageRatings   []ageRating
 	game         igdbGame
+	// platform is the IGDB platform of the system the file is in, which
+	// picks its release year.
+	platform int
 }
 
 // ageRating is an age rating's organization and level as IGDB names them.
@@ -351,9 +355,10 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 			case "AIDescription", "LogoAttribution", "Logo":
 				// AI descriptions are left out by decision; the logo is
 				// downloaded with the media.
+			case "VIMMManualId":
+				// vimm.net blocks automated downloads, and ScreenScraper
+				// supplies manuals.
 			default:
-				// TODO: VIMMManualId (a manual on vimm.net) and other
-				// attributes are not mapped.
 				note(tags.TagTypeSearch, "attribute "+name)
 			}
 		}
@@ -364,7 +369,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 		if g.ID > 0 {
 			props.add(tags.TagPropertyIGDBID, strconv.FormatInt(int64(g.ID), 10))
 		}
-		addYear(g.FirstReleaseDate.year())
+		addYear(releaseYear(game, g.FirstReleaseDate.year()))
 		for _, name := range game.developers {
 			addCompany(tags.TagTypeDeveloper, name)
 		}
@@ -437,13 +442,21 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				note(tags.TagTypeSearch, name)
 			}
 		}
-		if d := truncateRunes(cleanText(g.Summary), maxDescriptionLength); d != "" {
+		// The storyline stands in for a missing summary; it is the game's
+		// plot, often with spoilers, so the summary comes first.
+		text := cleanText(g.Summary)
+		if text == "" {
+			text = cleanText(g.Storyline)
+		}
+		if d := truncateRunes(text, maxDescriptionLength); d != "" {
 			write.TitleProps = append(write.TitleProps, database.MediaProperty{
 				TypeTag: tags.PropertyTypeTag(tags.TagPropertyDescription), Text: d,
 			})
 		}
-		// TODO: storyline, keywords, alternative names, game engines,
-		// collections, release dates per region and websites are not mapped.
+		// Keywords (user-submitted words), alternative names (they come
+		// after the game is matched, too late to help), game engines and
+		// websites other than the IDs the metadata items give are not
+		// stored.
 	}
 
 	if year != "" {
@@ -594,4 +607,25 @@ func genreContextTags(g *igdbGame, id int64) ([]tagPair, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// releaseYear is the year a file's game came out on the file's platform:
+// its earliest release there, else IGDB's first release on any platform.
+// The year is a title tag that every file of the title shares, so the
+// file's own region does not pick it.
+func releaseYear(game *igdbDetails, first string) string {
+	best := int64(0)
+	for _, rd := range game.releases {
+		y := int64(rd.Year)
+		if y <= 0 || game.platform == 0 || int(rd.Platform) != game.platform {
+			continue
+		}
+		if best == 0 || y < best {
+			best = y
+		}
+	}
+	if best > 0 {
+		return strconv.FormatInt(best, 10)
+	}
+	return first
 }
