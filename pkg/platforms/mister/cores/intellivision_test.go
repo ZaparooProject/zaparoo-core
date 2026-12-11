@@ -259,7 +259,7 @@ func TestRunSystemHookIntellivisionReadsDisk(t *testing.T) {
 
 	core, err := GetCore("Intellivision")
 	require.NoError(t, err)
-	override, err := RunSystemHook(nil, core, mediaPath)
+	override, err := RunSystemHook(nil, nil, core, mediaPath)
 	require.NoError(t, err)
 	assert.Contains(t, override, `value="CFG mapping"`)
 	assert.Contains(t, override, `index="2" path="../../../../..`+cfgPath+`"`)
