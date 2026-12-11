@@ -828,6 +828,26 @@ func RunCommand(
 	return res, err
 }
 
+// supersededLaunchWait is how long a launch waits for a run its scan
+// superseded to let go of the launch lock. That run is stopping, a download
+// within moments, so this only bounds a run that will not stop.
+const supersededLaunchWait = 5 * time.Second
+
+// startLaunch takes the launch lock for a command. A command from a scan
+// waits, briefly, for a run its scan superseded to let go of it.
+func startLaunch(serviceCtx context.Context, opts *RunCommandOptions) error {
+	if opts.ScanCtx == nil {
+		return opts.LauncherManager.TryStartLaunch() //nolint:wrapcheck // caller wraps as the launch guard
+	}
+	if serviceCtx == nil {
+		serviceCtx = context.Background()
+	}
+	timer := time.NewTimer(supersededLaunchWait)
+	defer timer.Stop()
+	//nolint:wrapcheck // caller wraps as the launch guard
+	return opts.LauncherManager.StartScanLaunch(serviceCtx, opts.ScanCtx, timer.C)
+}
+
 // commandLogText is how a command appears in the log: its name alone when
 // its arguments may hold secrets.
 func commandLogText(cmd zapscript.Command) string { //nolint:gocritic // value matches the runner's command type
@@ -1100,13 +1120,13 @@ func executeCommand(
 			// Preparation may wait for confirmation or run a hook that launches
 			// its own media. Neither may hold the exclusive launch guard.
 			env.AcquireLaunch = func() (func(), error) {
-				if err := opts.LauncherManager.TryStartLaunch(); err != nil {
+				if err := startLaunch(env.ServiceCtx, opts); err != nil {
 					return nil, fmt.Errorf("launch guard: %w", err)
 				}
 				return opts.LauncherManager.EndLaunch, nil
 			}
 		} else {
-			if guardErr := opts.LauncherManager.TryStartLaunch(); guardErr != nil {
+			if guardErr := startLaunch(env.ServiceCtx, opts); guardErr != nil {
 				return platforms.CmdResult{}, fmt.Errorf("launch guard: %w", guardErr)
 			}
 			releaseGuard = sync.OnceFunc(opts.LauncherManager.EndLaunch)

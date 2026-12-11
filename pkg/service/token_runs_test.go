@@ -190,13 +190,29 @@ func (s *halfServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	<-r.Context().Done()
 }
 
-func TestHandleQueuedToken_NewerScanStopsDownloadQuietly(t *testing.T) {
-	t.Parallel()
+// downloadEnv is a queue whose NES launches go to a recorded mock
+// launcher, with its own data folder for downloads to land in.
+type downloadEnv struct {
+	*runFailedEnv
+	launched chan string
+	dataDir  string
+}
 
+func setupDownloadEnv(t *testing.T) *downloadEnv {
+	t.Helper()
 	dataDir := t.TempDir()
 	mockPlatform := mocks.NewMockPlatform()
 	mockPlatform.On("Settings").Return(platforms.Settings{DataDir: dataDir, TempDir: t.TempDir()})
 	mockPlatform.On("RootDirs", mock.Anything).Return([]string{})
+	mockPlatform.On("Launchers", mock.Anything).Return([]platforms.Launcher{{
+		ID: "nes", SystemID: "NES", Extensions: []string{".nes"},
+	}})
+	launched := make(chan string, 4)
+	mockPlatform.On("LaunchMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything).Run(func(args mock.Arguments) {
+		launched <- args.String(1)
+	}).Return(nil).Maybe()
+	mockPlatform.On("StopActiveLauncher", mock.Anything).Return(nil).Maybe()
 	mockPlatform.SetupBasicMock()
 	mockPlatform.On("ScanHook", mock.Anything).Return(nil).Maybe()
 	mockPlatform.On("ReturnToMenu").Return(nil).Maybe()
@@ -229,6 +245,15 @@ func TestHandleQueuedToken_NewerScanStopsDownloadQuietly(t *testing.T) {
 		player: player,
 		ns:     ns,
 	}
+
+	return &downloadEnv{runFailedEnv: env, launched: launched, dataDir: dataDir}
+}
+
+func TestHandleQueuedToken_NewerScanStopsDownloadQuietly(t *testing.T) {
+	t.Parallel()
+
+	denv := setupDownloadEnv(t)
+	env, dataDir := denv.runFailedEnv, denv.dataDir
 
 	srv := &halfServer{content: make([]byte, 64*1024), sent: make(chan struct{})}
 	server := httptest.NewServer(srv)
@@ -296,4 +321,49 @@ func TestStopLiftedCardRunReplacesEarlierTimer(t *testing.T) {
 	require.NoError(t, env.clock.BlockUntilContext(t.Context(), 1), "one timer per card")
 	env.clock.Advance(time.Second)
 	require.NoError(t, ctx.Err())
+}
+
+// A tap that supersedes a run still downloading wins: the download stops
+// with its partial kept and the new card's launch goes ahead, rather than
+// being refused because the old run still held the launch lock.
+func TestHandleQueuedToken_SupersedingLaunchWaitsForStoppedDownload(t *testing.T) {
+	t.Parallel()
+
+	env := setupDownloadEnv(t)
+	srv := &halfServer{content: make([]byte, 64*1024), sent: make(chan struct{})}
+	server := httptest.NewServer(srv)
+	defer server.Close()
+
+	part := filepath.Join(env.dataDir, config.MediaDir, "NES", "Game.nes.part")
+	// Runs from the API take the launch lock for the whole command, the
+	// download included, as the hardware run that found this did.
+	first := env.queue(t, tokens.SourceAPI, "**launch:"+server.URL+"/Game.nes?system=NES")
+	select {
+	case <-srv.sent:
+	case err := <-first.Done():
+		t.Fatalf("run ended before downloading: %v", err)
+	case <-time.After(runFailedTimeout):
+		t.Fatal("download never started")
+	}
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(part + ".json")
+		return err == nil
+	}, runFailedTimeout, 10*time.Millisecond)
+	require.True(t, env.svc.State.LauncherManager().LockHeld(), "the download holds the launch lock")
+
+	game := filepath.Join(t.TempDir(), "Other.nes")
+	require.NoError(t, os.WriteFile(game, []byte("rom"), 0o600))
+	second := env.queue(t, tokens.SourceAPI, "**launch:"+game+"?system=NES")
+
+	require.NoError(t, waitRunCompletion(t, second), "the new tap's launch is not refused as busy")
+	select {
+	case got := <-env.launched:
+		assert.Equal(t, game, got)
+	default:
+		t.Fatal("the new card's game was not launched")
+	}
+	require.NoError(t, waitRunCompletion(t, first), "the superseded download is not a failure")
+	env.expectNoRunFailed(t)
+	_, err := os.Stat(part)
+	require.NoError(t, err, "the partial is kept for the next tap")
 }
