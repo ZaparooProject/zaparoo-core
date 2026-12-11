@@ -314,10 +314,10 @@ type LaunchBoxPipeServer struct {
 	handshakeMu       syncutil.RWMutex
 }
 
-// NewLaunchBoxPipeServer creates a new named pipe server
-func NewLaunchBoxPipeServer() *LaunchBoxPipeServer {
-	// TODO: should be reusing the service context here
-	ctx, cancel := context.WithCancel(context.Background())
+// NewLaunchBoxPipeServer creates a named pipe server that stops when parent
+// is cancelled or Stop is called.
+func NewLaunchBoxPipeServer(parent context.Context) *LaunchBoxPipeServer {
+	ctx, cancel := context.WithCancel(parent)
 	return &LaunchBoxPipeServer{
 		ctx:          ctx,
 		cancel:       cancel,
@@ -857,7 +857,7 @@ func (s *LaunchBoxPipeServer) handleEvent(data string) {
 	}
 }
 
-func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
+func (p *Platform) initLaunchBoxPipe(ctx context.Context, cfg *config.Instance) {
 	// Check if LaunchBox is installed
 	lbDir, err := findLaunchBoxDir(cfg)
 	if err != nil {
@@ -871,7 +871,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	lbSysMapReverse := launchBoxSystemReverseMap()
 
 	// Start LaunchBox named pipe server
-	pipe := NewLaunchBoxPipeServer()
+	pipe := NewLaunchBoxPipeServer(ctx)
 
 	// Set event handlers
 	pipe.SetGameStartedHandler(func(id, title, platform, appPath string, pid int) {

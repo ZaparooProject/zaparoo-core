@@ -275,3 +275,28 @@ func TestChimeraExecutableNames(t *testing.T) {
 
 	assert.Equal(t, expectedNames, chimeraExecutableNames)
 }
+
+func TestScanChimeraGOGGamesReadsGameNames(t *testing.T) {
+	t.Parallel()
+	gog := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(gog, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	write("1207658924/start.sh", "#!/bin/sh\n")
+	write("1207658924/gameinfo", "Beneath a Steel Sky\n1.0\n")
+	write("1432650732/start.sh", "#!/bin/sh\n")
+	write("1432650732/goggame-1432650732.info", `{"gameId": "1432650732", "name": "Hollow Knight"}`)
+	write("1111/start.sh", "#!/bin/sh\n")
+
+	names := map[string]string{}
+	for _, r := range scanChimeraGOGGames(gog) {
+		names[filepath.Base(r.Source.Path)] = r.Name
+	}
+	assert.Equal(t, map[string]string{
+		"1207658924": "Beneath a Steel Sky",
+		"1432650732": "Hollow Knight",
+		"1111":       "1111",
+	}, names, "a game with no info file keeps its folder name")
+}

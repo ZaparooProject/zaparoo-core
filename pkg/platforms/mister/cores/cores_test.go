@@ -768,3 +768,20 @@ func TestHookFDSSearchesThePlatformRootDirs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("bios"), copied)
 }
+
+// A core whose games folder is not named after it still finds its BIOS.
+func TestCopySetnameBiosUsesTheCoreFolders(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "Famicom")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "boot0.rom"), []byte("bios"), 0o600))
+
+	orig := &Core{ID: "NESCore", Folders: []string{"NES", "Famicom"}}
+	err := copySetnameBios(nil, staticRoots{root}, orig, &Core{ID: "FDS", SetName: "FDS"}, "boot0.rom")
+	require.NoError(t, err)
+	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bios"), copied)
+}
