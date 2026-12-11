@@ -186,21 +186,30 @@ func (o *ScrapingOperation) IsResumable(legacyStatus string) bool {
 // Structs for SQL records
 
 type HistoryEntry struct {
-	Time           time.Time  `json:"time"`
-	CreatedAt      time.Time  `json:"createdAt,omitempty"`
-	SyncedAt       *time.Time `json:"syncedAt,omitempty"`
-	DeviceID       *string    `json:"deviceId,omitempty"`
-	BootUUID       string     `json:"bootUuid,omitempty"`
-	ID             string     `json:"uuid,omitempty"`
-	TokenData      string     `json:"tokenData"`
-	TokenValue     string     `json:"tokenValue"`
-	TokenID        string     `json:"tokenId"`
-	Type           string     `json:"type"`
-	DBID           int64      `db:"DBID" json:"id"`
-	MonotonicStart int64      `json:"monotonicStart,omitempty"`
-	Success        bool       `json:"success"`
-	ClockReliable  bool       `json:"clockReliable"`
-	IsDeleted      bool       `json:"isDeleted,omitempty"`
+	Time       time.Time  `json:"time"`
+	CreatedAt  time.Time  `json:"createdAt,omitempty"`
+	SyncedAt   *time.Time `json:"syncedAt,omitempty"`
+	DeviceID   *string    `json:"deviceId,omitempty"`
+	BootUUID   string     `json:"bootUuid,omitempty"`
+	ID         string     `json:"uuid,omitempty"`
+	TokenData  string     `json:"tokenData"`
+	TokenValue string     `json:"tokenValue"`
+	TokenID    string     `json:"tokenId"`
+	Type       string     `json:"type"`
+	// Source is the tokens.Token source that started the run, and ReaderID
+	// the reader it was scanned on. Rows written before these were recorded
+	// read back empty.
+	Source   string `json:"source,omitempty"`
+	ReaderID string `json:"readerId,omitempty"`
+	// FailureCategory and FailureMessage are the run failure's client-safe
+	// classification, empty when the run succeeded.
+	FailureCategory string `json:"failureCategory,omitempty"`
+	FailureMessage  string `json:"failureMessage,omitempty"`
+	DBID            int64  `db:"DBID" json:"id"`
+	MonotonicStart  int64  `json:"monotonicStart,omitempty"`
+	Success         bool   `json:"success"`
+	ClockReliable   bool   `json:"clockReliable"`
+	IsDeleted       bool   `json:"isDeleted,omitempty"`
 }
 
 // LiveMediaSession is the session running now, as reported to history

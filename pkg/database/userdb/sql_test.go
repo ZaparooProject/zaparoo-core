@@ -60,6 +60,7 @@ func TestSqlAddHistory_Success(t *testing.T) {
 			entry.ID, entry.Time.Unix(), entry.Type, entry.TokenID,
 			entry.TokenValue, entry.TokenData, entry.Success,
 			entry.ClockReliable, entry.BootUUID, entry.MonotonicStart, entry.CreatedAt.Unix(), nil,
+			entry.Source, entry.ReaderID, entry.FailureCategory, entry.FailureMessage,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -95,6 +96,7 @@ func TestSqlAddHistory_DatabaseError(t *testing.T) {
 			entry.ID, entry.Time.Unix(), entry.Type, entry.TokenID,
 			entry.TokenValue, entry.TokenData, entry.Success,
 			entry.ClockReliable, entry.BootUUID, entry.MonotonicStart, entry.CreatedAt.Unix(), nil,
+			entry.Source, entry.ReaderID, entry.FailureCategory, entry.FailureMessage,
 		).
 		WillReturnError(sqlmock.ErrCancelled)
 
@@ -145,12 +147,14 @@ func TestSqlGetHistoryWithOffset_Success(t *testing.T) {
 	rows := sqlmock.NewRows([]string{
 		"DBID", "ID", "Time", "Type", "TokenID", "TokenValue", "TokenData",
 		"Success", "ClockReliable", "BootUUID", "MonotonicStart", "CreatedAt", "DeviceID",
+		"Source", "ReaderID", "FailureCategory", "FailureMessage",
 	})
 	for _, entry := range expectedEntries {
 		rows.AddRow(
 			entry.DBID, entry.ID, entry.Time.Unix(), entry.Type, entry.TokenID,
 			entry.TokenValue, entry.TokenData, entry.Success,
 			entry.ClockReliable, entry.BootUUID, entry.MonotonicStart, entry.CreatedAt.Unix(), nil,
+			entry.Source, entry.ReaderID, entry.FailureCategory, entry.FailureMessage,
 		)
 	}
 
