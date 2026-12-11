@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,13 +106,29 @@ func scrapeMediaFolders(ctx context.Context, t *testing.T, in *harness.Instance)
 		Scraping  bool   `json:"scraping"`
 	}
 	read := func() bool { return in.API.CallInto(ctx, "media.scrape.status", nil, &status) == nil }
-	// Indexing may have started scrapes of its own; one at a time runs.
-	require.Eventually(t, func() bool { return read() && !status.Scraping }, time.Minute, 20*time.Millisecond)
-	_, err := in.API.Call(ctx, "media.scrape", map[string]any{"scraperId": "media-folder", "force": true})
+	// Indexing may have queued scrapes of its own, and one at a time runs.
+	// Between one queued job finishing and the next starting the status shows
+	// no scrape while media.scrape still refuses, so a refusal is retried.
+	var err error
+	require.Eventually(t, func() bool {
+		if !read() || status.Scraping {
+			return false
+		}
+		_, err = in.API.Call(ctx, "media.scrape", map[string]any{"scraperId": "media-folder", "force": true})
+		return err == nil || !scrapeRefusedAsBusy(err)
+	}, time.Minute, 20*time.Millisecond)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		return read() && !status.Scraping && status.ScraperID == "media-folder" && status.State == "completed"
 	}, time.Minute, 20*time.Millisecond)
+}
+
+// scrapeRefusedAsBusy reports media.scrape refusing because earlier scrape
+// work is still running or queued.
+func scrapeRefusedAsBusy(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "scraping already in progress") ||
+		strings.Contains(msg, "scraping jobs are pending")
 }
 
 func TestRunRejectsUnknownScenario(t *testing.T) {
