@@ -86,7 +86,7 @@ zapscript = "**launch:data"
 
 	// a "*" wildcard is anchored: "prefix*" starts with prefix
 	assert.Equal(t, MatchTypeRegex, mappings[1].Match)
-	assert.Equal(t, "^prefix.*$", mappings[1].Pattern)
+	assert.Equal(t, "^(?s:prefix.*)$", mappings[1].Pattern)
 
 	// "/.../" maps to regex with the delimiters stripped
 	assert.Equal(t, MatchTypeRegex, mappings[2].Match)
@@ -126,5 +126,11 @@ func TestCfgWildcardMatchesLikeAGlob(t *testing.T) {
 	match, pattern = cfgWildcard("Hello*", false)
 	m := &database.Mapping{Type: MappingTypeValue, Match: match, Pattern: pattern}
 	assert.True(t, MatchesValue(m, &tokens.Token{Text: "Hello world"}))
+	assert.True(t, MatchesValue(m, &tokens.Token{Text: "Hello\nworld"}), "a wildcard spans line breaks")
 	assert.False(t, MatchesValue(m, &tokens.Token{Text: "Say Hello"}))
+	assert.False(t, MatchesValue(m, &tokens.Token{Text: "Say\nHello"}), "still anchored at the start")
+
+	match, pattern = cfgWildcard("*", false)
+	m = &database.Mapping{Type: MappingTypeValue, Match: match, Pattern: pattern}
+	assert.True(t, MatchesValue(m, &tokens.Token{Text: "two\nlines"}), "the catch-all matches any text")
 }

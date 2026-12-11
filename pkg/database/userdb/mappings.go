@@ -216,8 +216,9 @@ func (c *enabledMappingsCache) invalidate() {
 
 // cfgWildcard turns a mappings-file pattern with "*" wildcards into a match:
 // "04*" starts with 04, "*04" ends with it, "0*4" has 0 then 4, and "*04*"
-// contains it, which is a partial match. The rest of the pattern is literal.
-// An ID pattern is normalized as the UID it is matched against is.
+// contains it, which is a partial match. The rest of the pattern is literal,
+// and a "*" spans line breaks too, since a token's text can hold several
+// lines. An ID pattern is normalized as the UID it is matched against is.
 func cfgWildcard(pattern string, isID bool) (match, out string) {
 	parts := strings.Split(pattern, "*")
 	if isID {
@@ -231,7 +232,7 @@ func cfgWildcard(pattern string, isID bool) (match, out string) {
 	for i := range parts {
 		parts[i] = regexp.QuoteMeta(parts[i])
 	}
-	return MatchTypeRegex, "^" + strings.Join(parts, ".*") + "$"
+	return MatchTypeRegex, "^(?s:" + strings.Join(parts, ".*") + ")$"
 }
 
 func isCfgRegex(s string) bool {
