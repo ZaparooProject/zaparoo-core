@@ -258,3 +258,33 @@ func TestStartScanLaunchGivesUpOnExpiryAndContext(t *testing.T) {
 	require.ErrorIs(t, lm.StartScanLaunch(ctx, t.Context(), make(chan time.Time)), context.Canceled)
 	assert.True(t, lm.LockHeld(), "the holder keeps the lock")
 }
+
+// A run waiting on a superseded holder whose own scan is then superseded
+// gives up rather than taking the lock and launching ahead of the newer tap.
+func TestStartScanLaunchDropsWaiterWhoseScanWasSuperseded(t *testing.T) {
+	t.Parallel()
+
+	lm := NewLauncherManager()
+	holderScan, supersedeHolder := context.WithCancel(t.Context())
+	require.NoError(t, lm.StartScanLaunch(t.Context(), holderScan, nil))
+	supersedeHolder()
+
+	waiterScan, supersedeWaiter := context.WithCancel(t.Context())
+	got := make(chan error, 1)
+	go func() { got <- lm.StartScanLaunch(t.Context(), waiterScan, make(chan time.Time)) }()
+	require.Eventually(t, func() bool {
+		lm.launchMu.Lock()
+		defer lm.launchMu.Unlock()
+		return lm.released != nil
+	}, 5*time.Second, time.Millisecond, "the waiter never started waiting")
+
+	supersedeWaiter()
+	lm.EndLaunch()
+	select {
+	case err := <-got:
+		require.ErrorIs(t, err, ErrLaunchSuperseded)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the superseded waiter kept waiting")
+	}
+	assert.False(t, lm.LockHeld(), "a superseded waiter does not take the lock")
+}

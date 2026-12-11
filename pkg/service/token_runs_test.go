@@ -45,24 +45,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTokenRunsCancelReachesOnlyThatCard(t *testing.T) {
+func TestTokenRunsLiftReachesOnlyThatCardsHeldRuns(t *testing.T) {
 	t.Parallel()
 
 	var runs tokenRuns
+	clock := clockwork.NewFakeClock()
 	card := tokens.Token{UID: "a", Text: "**launch:x"}
 	other := tokens.Token{UID: "b", Text: "**launch:y"}
-	ctxA, endA := runs.start(t.Context(), &card)
-	ctxB, endB := runs.start(t.Context(), &other)
+	ctxA, endA := runs.start(t.Context(), &card, true)
+	ctxTap, endTap := runs.start(t.Context(), &card, false)
+	defer endTap()
+	ctxB, endB := runs.start(t.Context(), &other, true)
 	defer endB()
 
-	assert.True(t, runs.running(&card))
-	assert.Equal(t, 1, runs.cancel(&card))
+	timer := clock.AfterFunc(time.Hour, func() {})
+	runs.armLift(&card, timer)
+	assert.Equal(t, 1, runs.fireLift(&card, timer, false))
 	require.ErrorIs(t, ctxA.Err(), context.Canceled)
+	require.NoError(t, ctxTap.Err(), "a run its card's lift does not stop is untouched")
 	require.NoError(t, ctxB.Err(), "another card's run is untouched")
 
 	endA()
-	assert.False(t, runs.running(&card))
-	assert.Zero(t, runs.cancel(&card), "an ended run is not cancelled again")
+	assert.Zero(t, runs.fireLift(&card, timer, false), "an ended run is not cancelled again")
+}
+
+// A lift timer whose callback was already under way when the card was put
+// back and lifted again must not stop the run: only the newer lift's timer,
+// after its own full delay, may.
+func TestTokenRunsStaleLiftTimerStopsNothing(t *testing.T) {
+	t.Parallel()
+
+	var runs tokenRuns
+	clock := clockwork.NewFakeClock()
+	card := tokens.Token{UID: "a", Text: "**launch:x"}
+	ctx, end := runs.start(t.Context(), &card, true)
+	defer end()
+
+	first := clock.AfterFunc(time.Hour, func() {})
+	runs.armLift(&card, first)
+	runs.stopLift(&card)
+	second := clock.AfterFunc(time.Hour, func() {})
+	runs.armLift(&card, second)
+
+	assert.Zero(t, runs.fireLift(&card, first, false))
+	require.NoError(t, ctx.Err(), "the replaced timer stopped the run")
+	assert.Equal(t, 1, runs.fireLift(&card, second, false))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
 func TestTokenRunsEndCancelsContext(t *testing.T) {
@@ -70,7 +98,7 @@ func TestTokenRunsEndCancelsContext(t *testing.T) {
 
 	var runs tokenRuns
 	card := tokens.Token{UID: "a"}
-	ctx, end := runs.start(t.Context(), &card)
+	ctx, end := runs.start(t.Context(), &card, true)
 	end()
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 }
@@ -117,11 +145,18 @@ func setupLiftEnv(t *testing.T, mode string, removable bool) *liftEnv {
 	}
 }
 
+// startRun registers a run of the env's card, held or not as its scan mode
+// says.
+func (e *liftEnv) startRun(t *testing.T) (ctx context.Context, end func()) {
+	t.Helper()
+	return e.svc.runs.start(t.Context(), &e.card, liftStopsRun(e.svc, &e.card))
+}
+
 func TestStopLiftedCardRunAfterExitDelay(t *testing.T) {
 	t.Parallel()
 
 	env := setupLiftEnv(t, config.ScanModeHold, true)
-	ctx, end := env.svc.runs.start(t.Context(), &env.card)
+	ctx, end := env.startRun(t)
 	defer end()
 
 	stopLiftedCardRun(env.svc, env.clock, &env.card)
@@ -140,7 +175,7 @@ func TestStopLiftedCardRunKeepsRunWhenCardPutBack(t *testing.T) {
 	t.Parallel()
 
 	env := setupLiftEnv(t, config.ScanModeHold, true)
-	ctx, end := env.svc.runs.start(t.Context(), &env.card)
+	ctx, end := env.startRun(t)
 	defer end()
 
 	stopLiftedCardRun(env.svc, env.clock, &env.card)
@@ -160,17 +195,12 @@ func TestStopLiftedCardRunIgnoresTapModeAndFixedReaders(t *testing.T) {
 		"tap mode":     setupLiftEnv(t, config.ScanModeTap, true),
 		"fixed reader": setupLiftEnv(t, config.ScanModeHold, false),
 	} {
-		ctx, end := env.svc.runs.start(t.Context(), &env.card)
+		ctx, end := env.startRun(t)
 		t.Cleanup(end)
 		stopLiftedCardRun(env.svc, env.clock, &env.card)
 		env.clock.Advance(time.Minute)
 		require.NoError(t, ctx.Err(), name)
 	}
-
-	// A card with no run going arms nothing.
-	idle := setupLiftEnv(t, config.ScanModeHold, true)
-	stopLiftedCardRun(idle.svc, idle.clock, &idle.card)
-	require.NoError(t, idle.clock.BlockUntilContext(t.Context(), 0))
 }
 
 // halfServer sends the first half of a file and then holds the connection
@@ -289,7 +319,7 @@ func TestStopLiftedCardRunRestartsDelayOnSecondLift(t *testing.T) {
 	t.Parallel()
 
 	env := setupLiftEnv(t, config.ScanModeHold, true)
-	ctx, end := env.svc.runs.start(t.Context(), &env.card)
+	ctx, end := env.startRun(t)
 	defer end()
 
 	stopLiftedCardRun(env.svc, env.clock, &env.card)
@@ -312,7 +342,7 @@ func TestStopLiftedCardRunReplacesEarlierTimer(t *testing.T) {
 	t.Parallel()
 
 	env := setupLiftEnv(t, config.ScanModeHold, true)
-	ctx, end := env.svc.runs.start(t.Context(), &env.card)
+	ctx, end := env.startRun(t)
 	defer end()
 
 	stopLiftedCardRun(env.svc, env.clock, &env.card)
@@ -366,4 +396,128 @@ func TestHandleQueuedToken_SupersedingLaunchWaitsForStoppedDownload(t *testing.T
 	env.expectNoRunFailed(t)
 	_, err := os.Stat(part)
 	require.NoError(t, err, "the partial is kept for the next tap")
+}
+
+// A card lifted before its queued run has registered still stops that run's
+// download once the exit delay passes, whether the run registers during the
+// delay or after it.
+func TestStopLiftedCardRunReachesRunRegisteredAfterLift(t *testing.T) {
+	t.Parallel()
+
+	wait, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	during := setupLiftEnv(t, config.ScanModeHold, true)
+	stopLiftedCardRun(during.svc, during.clock, &during.card)
+	require.NoError(t, during.clock.BlockUntilContext(wait, 1), "the lift armed no stop")
+	during.clock.Advance(time.Second)
+	ctx, end := during.startRun(t)
+	defer end()
+	require.NoError(t, ctx.Err(), "the card may still be put back")
+	during.clock.Advance(time.Second)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a run registered during the delay was not stopped")
+	}
+
+	after := setupLiftEnv(t, config.ScanModeHold, true)
+	stopLiftedCardRun(after.svc, after.clock, &after.card)
+	require.NoError(t, after.clock.BlockUntilContext(wait, 1), "the lift armed no stop")
+	after.clock.Advance(2 * time.Second)
+	require.NoError(t, after.clock.BlockUntilContext(wait, 0))
+	ctx, end = after.startRun(t)
+	defer end()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a run registered after the delay was not stopped")
+	}
+}
+
+// A card put back before its run registered keeps the run going.
+func TestStopLiftedCardRunPutBackBeforeRunRegisters(t *testing.T) {
+	t.Parallel()
+
+	env := setupLiftEnv(t, config.ScanModeHold, true)
+	stopLiftedCardRun(env.svc, env.clock, &env.card)
+	env.svc.runs.stopLift(&env.card)
+	ctx, end := env.startRun(t)
+	defer end()
+	env.clock.Advance(time.Minute)
+	require.NoError(t, ctx.Err())
+}
+
+// A script's own #hold trait decides that lifting its card stops the
+// download, even on a reader in tap mode, although the card the reader
+// reports lifted carries no traits.
+func TestHandleQueuedToken_HoldTraitLiftStopsDownload(t *testing.T) {
+	t.Parallel()
+
+	env := setupDownloadEnv(t)
+	addRemovableReader(t, env.svc.State, "reader-1")
+	env.svc.Config.SetScanMode(config.ScanModeTap)
+	srv := &halfServer{content: make([]byte, 64*1024), sent: make(chan struct{})}
+	server := httptest.NewServer(srv)
+	defer server.Close()
+
+	text := "#hold||**launch:" + server.URL + "/Game.nes?system=NES"
+	run := env.queue(t, tokens.SourceReader, text)
+	select {
+	case <-srv.sent:
+	case err := <-run.Done():
+		t.Fatalf("run ended before downloading: %v", err)
+	case <-time.After(runFailedTimeout):
+		t.Fatal("download never started")
+	}
+
+	clock := clockwork.NewFakeClock()
+	lifted := tokens.Token{Text: text, Source: tokens.SourceReader, ReaderID: "reader-1", ScanTime: time.Now()}
+	stopLiftedCardRun(env.svc, clock, &lifted)
+	clock.Advance(time.Second)
+	require.NoError(t, waitRunCompletion(t, run), "a download its card's lift stopped is not a failure")
+	env.expectNoRunFailed(t)
+}
+
+func addRemovableReader(t *testing.T, st *state.State, readerID string) {
+	t.Helper()
+	reader := mocks.NewMockReader()
+	reader.On("ReaderID").Return(readerID)
+	reader.On("Path").Return("test-reader")
+	reader.On("Metadata").Return(readers.DriverMetadata{ID: "mock-reader"})
+	reader.On("IDs").Return([]string{"mock-reader"}).Maybe()
+	reader.On("Capabilities").Return([]readers.Capability{readers.CapabilityRemovable})
+	reader.On("Connected").Return(true)
+	reader.On("OnMediaChange", mock.Anything).Return(nil)
+	st.SetReader(reader)
+}
+
+// Whether lifting stops a run follows the run's own resolved traits first,
+// then the reader's mode, and only ever for a card from a reader.
+func TestLiftStopsRunUsesResolvedTraits(t *testing.T) {
+	t.Parallel()
+
+	hold := tokens.ResolveTraits(map[string]any{tokens.TraitHold: true})
+	tap := tokens.ResolveTraits(map[string]any{tokens.TraitTap: true})
+	for _, tc := range []struct {
+		traits tokens.Traits
+		name   string
+		mode   string
+		source string
+		want   bool
+	}{
+		{
+			name: "#hold on a tap reader", mode: config.ScanModeTap, traits: hold,
+			source: tokens.SourceReader, want: true,
+		},
+		{name: "#tap on a hold reader", mode: config.ScanModeHold, traits: tap, source: tokens.SourceReader},
+		{name: "no trait on a hold reader", mode: config.ScanModeHold, source: tokens.SourceReader, want: true},
+		{name: "not from a reader", mode: config.ScanModeHold, traits: hold, source: tokens.SourceAPI},
+	} {
+		env := setupLiftEnv(t, tc.mode, true)
+		run := env.card
+		run.Source = tc.source
+		run.Traits = tc.traits
+		assert.Equal(t, tc.want, liftStopsRun(env.svc, &run), tc.name)
+	}
 }

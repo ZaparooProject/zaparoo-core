@@ -143,6 +143,31 @@ func TestProgressPercentIgnoresCallerAndCaps(t *testing.T) {
 	assert.Equal(t, 100, *progress.Percent)
 }
 
+func TestProgressPercentExactForHugeCounts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		done, total int64
+		want        int
+	}{
+		{done: 45, total: 100, want: 45},
+		{done: 1 << 60, total: 1 << 60, want: 100},
+		{done: 1<<60 - 1, total: 1 << 60, want: 99},
+		{done: 1 << 59, total: 1 << 60, want: 50},
+	} {
+		service, _ := newTestService(clockwork.NewFakeClock(), nil)
+		handle, err := service.Open(t.Context(), &Request{Kind: models.UIEventKindLoader})
+		require.NoError(t, err)
+		require.NoError(t, handle.Progress(&ProgressUpdate{
+			Progress: models.UIProgress{Stage: "download", BytesDone: tc.done, BytesTotal: tc.total},
+		}))
+		progress := service.State().Events[0].Progress
+		require.NotNil(t, progress)
+		require.NotNil(t, progress.Percent)
+		assert.Equal(t, tc.want, *progress.Percent, "%d of %d", tc.done, tc.total)
+	}
+}
+
 func TestProgressStaleHandle(t *testing.T) {
 	t.Parallel()
 

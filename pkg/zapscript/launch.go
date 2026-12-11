@@ -1241,6 +1241,13 @@ func getLaunchClosure(
 			// chosen for its system rather than the RomM placeholder.
 			installCtx, stopInstall := installContext(env)
 			localPath, systemID, err := romm.Install(installCtx, env.Cfg, pl, env.UI, target.path)
+			// Asking RomM about the game is part of the install, so a stop
+			// while it answers is a cancelled download like one during the
+			// transfer.
+			if err != nil && installCtx.Err() != nil && errors.Is(err, context.Canceled) &&
+				!errors.Is(err, installer.ErrCancelled) {
+				err = fmt.Errorf("%w: %w", installer.ErrCancelled, err)
+			}
 			stopInstall()
 			if err != nil {
 				return fmt.Errorf("failed to install romm game: %w", err)

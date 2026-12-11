@@ -865,7 +865,7 @@ func logCommandError(err error, logCmd string) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
-	case errors.Is(err, ErrDelaySuperseded):
+	case errors.Is(err, ErrDelaySuperseded), errors.Is(err, state.ErrLaunchSuperseded):
 		// Reported once, at info, by the script runner it ends.
 	case IsExpectedRunError(err), IsLoggedRunError(err):
 		log.Warn().Err(err).Msgf("error running command: %s", logCmd)

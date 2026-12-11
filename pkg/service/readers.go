@@ -681,10 +681,10 @@ func readerManager(
 	scheduleHoldRemoval := func(removedToken *tokens.Token) {
 		key := newHoldTokenKey(removedToken)
 		recordPendingHoldRemoval(pendingRemovals, removedToken)
+		stopLiftedCardRun(svc, clock, removedToken)
 		softwareToken := svc.State.GetSoftwareToken()
 		if !helpers.TokensEqual(removedToken, softwareToken) {
 			log.Debug().Msg("removed token does not own active media, skipping exit timer")
-			stopLiftedCardRun(svc, clock, removedToken)
 			return
 		}
 		delete(pendingRemovals, key)

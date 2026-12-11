@@ -627,6 +627,11 @@ func executeTokenZapScript(
 				Msg("a newer scan cut the delay short, the rest of the script is skipped")
 			return nil
 		}
+		if errors.Is(err, state.ErrLaunchSuperseded) && !inHookContext {
+			log.Info().Int("command", i+1).Int("of", len(cmds)).
+				Msg("a newer scan took over before the launch, the rest of the script is skipped")
+			return nil
+		}
 		// A download called off by a newer scan, a lifted card, a dismissed
 		// loader or a stop was replaced or abandoned, not failed. What it
 		// fetched is kept for the next tap.
@@ -1992,7 +1997,7 @@ func launchQueuedToken(
 	if installParent == nil {
 		installParent = runCtx
 	}
-	installCtx, endRun := svc.runs.start(installParent, &t)
+	installCtx, endRun := svc.runs.start(installParent, &t, liftStopsRun(svc, &t))
 	err := runTokenZapScriptRecovering(withInstallContext(runCtx, installCtx), svc, t, plsc)
 	endRun()
 

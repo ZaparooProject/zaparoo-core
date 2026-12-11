@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/bits"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -533,7 +534,7 @@ func (s *Service) Progress(id string, update *ProgressUpdate) error {
 	progress := update.Progress
 	progress.Percent = nil
 	if progress.BytesTotal > 0 {
-		pct := int(min(progress.BytesDone, progress.BytesTotal) * 100 / progress.BytesTotal)
+		pct := percentOf(progress.BytesDone, progress.BytesTotal)
 		progress.Percent = &pct
 	}
 
@@ -1051,6 +1052,15 @@ func validateUpdate(update Update) error {
 		return fmt.Errorf("%w: message exceeds %d bytes", ErrInvalidRequest, MaxMessageBytes)
 	}
 	return nil
+}
+
+// percentOf is done as a whole percent of total, which must be positive. The
+// product is taken in 128 bits so no count a caller may send overflows it.
+func percentOf(done, total int64) int {
+	//nolint:gosec // both counts are non-negative here, total positive
+	hi, lo := bits.Mul64(uint64(max(min(done, total), 0)), 100)
+	pct, _ := bits.Div64(hi, lo, uint64(total)) //nolint:gosec // total is positive
+	return int(pct)                             //nolint:gosec // at most 100
 }
 
 func validateProgress(update *ProgressUpdate) error {

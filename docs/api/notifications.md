@@ -218,7 +218,7 @@ The work behind the active UI event made progress, such as a download behind a l
 
 Progress is not a state transition: `ui.updated` does not change the `revision`, and no `ui.changed` is sent for it. A [`ui`](./methods.md#ui) query returns the latest progress. Apply an update only to an event with the same `id` in the current snapshot, and ignore one for any other event: it may arrive after the event closed.
 
-Core sends at most one a second for an event, and only when the whole percent changed, or for a download of unknown size, when at least another megabyte arrived. `ui.updated` is latest-wins coalescible, and a backed-up Bluetooth link may skip it.
+Core sends at most one a second for an event, and only when the whole percent changed, or for a download of unknown size, when at least another megabyte arrived. `ui.updated` is latest-wins coalescible, and a backed-up Bluetooth link may skip it. An update already on its way when a client queries `ui` can arrive after that answer, so progress may briefly step back until the next update.
 
 #### Parameters
 

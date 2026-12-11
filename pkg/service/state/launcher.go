@@ -30,6 +30,11 @@ import (
 // ErrLaunchInProgress is returned when a launch is attempted while another is in progress.
 var ErrLaunchInProgress = errors.New("launch already in progress")
 
+// ErrLaunchSuperseded is returned to a launch that was waiting for the launch
+// lock when a newer scan superseded the scan it came from. The run it belongs
+// to was replaced, not refused.
+var ErrLaunchSuperseded = errors.New("launch superseded by a newer scan")
+
 // ErrRunZapScriptDisabled is returned when ZapScript execution is attempted
 // while the user has disabled it via settings.runZapScript. Every source
 // (local scans, mappings, remote operations) is subject to this switch —
@@ -124,16 +129,22 @@ func (lm *LauncherManager) TryStartLaunch() error {
 // scan. While the lock is held by a run whose own scan a newer one has
 // superseded, it waits for that run to let go, until expired fires or ctx
 // ends: the superseded run is already stopping, as a download it was doing
-// is, and the new tap is the one that should win. A lock held by any other
-// launch is refused at once, as TryStartLaunch refuses it. A nil scan is
-// TryStartLaunch.
+// is, and the new tap is the one that should win. A run superseded itself
+// while it waits gets ErrLaunchSuperseded rather than the lock. A lock held by
+// any other launch is refused at once, as TryStartLaunch refuses it. A nil
+// scan is TryStartLaunch.
 func (lm *LauncherManager) StartScanLaunch(
 	ctx context.Context,
 	scan context.Context,
 	expired <-chan time.Time,
 ) error {
+	waited := false
 	for {
 		lm.launchMu.Lock()
+		if waited && scan.Err() != nil {
+			lm.launchMu.Unlock()
+			return ErrLaunchSuperseded
+		}
 		if !lm.launching {
 			lm.launching = true
 			lm.holderScan = scan
@@ -153,11 +164,14 @@ func (lm *LauncherManager) StartScanLaunch(
 
 		select {
 		case <-released:
+		case <-scan.Done():
+			return ErrLaunchSuperseded
 		case <-expired:
 			return ErrLaunchInProgress
 		case <-ctx.Done():
 			return ctx.Err() //nolint:wrapcheck // bare ctx.Err is the contract
 		}
+		waited = true
 	}
 }
 
