@@ -329,6 +329,21 @@ func TestWaitForAckSkipsOtherOutput(t *testing.T) {
 	assert.True(t, r.acks.seen)
 }
 
+// ackWithErrorPort returns the ack together with a read error, as a port
+// that closes mid-read can.
+type ackWithErrorPort struct {
+	*firmwarePort
+}
+
+func (*ackWithErrorPort) Read(b []byte) (int, error) {
+	return copy(b, ackReply), io.ErrUnexpectedEOF
+}
+
+func TestWaitForAckUsesBytesReadWithAnError(t *testing.T) {
+	t.Parallel()
+	assert.True(t, waitForAck(&ackWithErrorPort{newFirmwarePort(true)}, time.Second))
+}
+
 // panickingPicturePlatform panics when asked for a picture for "boom", and
 // reports that it was asked.
 type panickingPicturePlatform struct {

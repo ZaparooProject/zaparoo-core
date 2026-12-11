@@ -51,8 +51,9 @@ const (
 
 	// ackMissLimit is how many unanswered commands in a row, with no ack
 	// seen yet, mark a display as one that does not ack (firmware with
-	// CMDSTTYACK,0, or firmware older than ttyack). It then gets the fixed
-	// WaitDuration pause after each command, as the MiSTer daemon does.
+	// CMDSTTYACK,0, or firmware older than ttyack). From then on each
+	// command gets the MiSTer daemon's fixed pause instead: WaitDuration, or
+	// startScreenHold after CMDSORG.
 	ackMissLimit = 3
 )
 
@@ -138,8 +139,10 @@ func (r *Reader) settleCommand(port serial.Port, command string) {
 	r.settle(port, r.timing.ack, r.timing.pause)
 }
 
-// settle waits until the display has handled what was just written: its ack,
-// up to timeout, when it sends them, otherwise the fixed fallback pause.
+// settle waits until the display has handled what was just written. While
+// the display may ack, it waits up to timeout for the ack; an unanswered wait
+// already lasts longer than the fallback, so no pause follows it. Once the
+// display is known not to ack, it pauses for fallback instead.
 func (r *Reader) settle(port serial.Port, timeout, fallback time.Duration) {
 	if r.acks.disabled() {
 		time.Sleep(fallback)
@@ -174,19 +177,18 @@ func waitForAck(port serial.Port, timeout time.Duration) bool {
 			return false
 		}
 		n, err := port.Read(buf)
+		if n > 0 {
+			pending = append(pending, buf[:n]...)
+			if bytes.Contains(pending, []byte(ackReply)) {
+				return true
+			}
+			if keep := len(ackReply) - 1; len(pending) > keep {
+				pending = pending[len(pending)-keep:]
+			}
+		}
 		if err != nil {
 			log.Debug().Err(err).Msg("tty2oled: failed to read acknowledgment")
 			return false
-		}
-		if n == 0 {
-			continue
-		}
-		pending = append(pending, buf[:n]...)
-		if bytes.Contains(pending, []byte(ackReply)) {
-			return true
-		}
-		if keep := len(ackReply) - 1; len(pending) > keep {
-			pending = pending[len(pending)-keep:]
 		}
 	}
 }
