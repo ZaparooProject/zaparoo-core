@@ -24,6 +24,8 @@ package windows
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,4 +320,45 @@ func TestLaunchBoxPipeServerStopsWithParentContext(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("pipe server context not cancelled with its parent")
 	}
+}
+
+// closeTrackingListener blocks in Accept until it is closed, and counts
+// closes.
+type closeTrackingListener struct {
+	closed chan struct{}
+	closes atomic.Int32
+}
+
+func (l *closeTrackingListener) Accept() (net.Conn, error) {
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *closeTrackingListener) Close() error {
+	if l.closes.Add(1) == 1 {
+		close(l.closed)
+	}
+	return nil
+}
+
+func (*closeTrackingListener) Addr() net.Addr { return &net.UnixAddr{Name: "test", Net: "unix"} }
+
+func TestLaunchBoxPipeServer_ParentCancelClosesListener(t *testing.T) {
+	t.Parallel()
+
+	ln := &closeTrackingListener{closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	server := NewLaunchBoxPipeServer(ctx)
+	server.listen = func() (net.Listener, error) { return ln, nil }
+	require.NoError(t, server.Start())
+
+	cancel()
+	select {
+	case <-ln.closed:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "cancelling the parent did not close the listener")
+	}
+
+	server.Stop()
+	assert.Equal(t, int32(1), ln.closes.Load(), "the listener is closed once")
 }
