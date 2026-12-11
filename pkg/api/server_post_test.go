@@ -121,7 +121,7 @@ func createTestPostHandler(t *testing.T) (http.HandlerFunc, *MethodMap, *fakeReq
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	t.Cleanup(func() {
 		close(tokenQueue)
 	})
@@ -216,7 +216,7 @@ func TestHandlePostRequest_InjectsPlaybackManager(t *testing.T) {
 	st, _ := state.NewState(platform, "test-boot-uuid")
 	t.Cleanup(st.StopService)
 	db := &database.Database{UserDB: helpers.NewMockUserDBI(), MediaDB: helpers.NewMockMediaDBI()}
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	confirmQueue := make(chan chan error, 1)
 	handler := handlePostRequest(
 		methodMap, platform, cfg, st, tokenQueue, confirmQueue, db,

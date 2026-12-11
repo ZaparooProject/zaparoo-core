@@ -200,6 +200,8 @@ Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags writte
 
 A forced run (`force: true`) re-scrapes every row, so it clears a source's stale tags from every row that still gets a complete match. A row the forced run misses or fails on gets no write, so it keeps its tags. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
 
+Title properties other than art follow the same rules through `MediaTitlePropertyWriters`, one row per title property, source and media row (`titlePropClaims` in `mediadb/scrape_title_property_writers.go`). A title holds one value per property type, so a property is deleted only once no source claims it, and a source claims a property nobody owned only when its write changes the stored value: a description, trailer or ID written before ownership was recorded stays until a source rewrites it. A description the user set through `media.meta.update` drops the scraper claims on it and is never withdrawn.
+
 Art has no writer rows; its stored path says who wrote it. A scraper that keeps its files under its own `images://<folder>/` can set `ScrapeWrite.DropOwnArt` to that folder (`mediastore.Store.Folder`). `ScrapeWrite.DropOwnArtTypes` names the art property types the write speaks for. The write then deletes the media row's properties of those types under that folder that it does not carry (`dropScrapeOwnArt` in `mediadb/sql_scraper.go`), so art from other sources, art the user set and art of kinds the write did not check stay. MediaDB refuses anything but a single top-level `images://` folder and any type that is not an image, video or manual property; a write with no types drops nothing. Fill-missing and skip-images writes drop nothing. `steamgriddb` and `retroachievements` set it on a miss, with every kind they store, and on a match, with the kinds the match checked: the wanted kinds the game has no image for, the images stored and the images the server no longer has. A kind whose download failed, or whose file was unusable, is not checked, so its earlier art stays. They pass the row's stored properties to `mediastore.Store.Dropping`, so the run's `CleanDirs` also sweeps the folders the dropped files were in and removes the ones no property names any more.
 
 ### Tag rules
@@ -894,7 +896,7 @@ On a resource-constrained platform with no client key there is nothing to look u
 | Source | Stored as | Notes |
 |---|---|---|
 | hash match `publisher` | `publisher` | `NormalizeCompanyName` |
-| signature `year`, IGDB `first_release_date` | `year` | Earliest |
+| signature `year`, IGDB `release_dates`, else `first_release_date` | `year` | Earliest. IGDB's year is the earliest release on the file's platform, else its first release on any platform. The year is a title tag shared by a title's regional files, so the file's region does not pick it |
 | signature countries, languages | media `region`, `lang` | From the first of No-Intro, Redump, TOSEC, MAME, FBNeo and WHDLoad that has a match; the country name is tried before its code, since Hasheous writes Asia as `AS` |
 | hash match `id` | `property:hasheous-id` | Media level |
 | mapped cross IDs | `property:<source>-id`, `property:wikipedia` | Media level; Libretro IDs, IDs with unexpected characters and non-Wikipedia URLs are dropped |
@@ -907,8 +909,8 @@ On a resource-constrained platform with no client key there is nothing to look u
 | IGDB `rating` | `rating` | Rounded |
 | IGDB `aggregated_rating` | `criticrating` | Rounded |
 | IGDB `age_ratings` | `agerating` | Last rating per board; `RP` and testing ratings are skipped |
-| IGDB `franchises`, `franchise` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted franchises are dropped |
-| IGDB `summary` | `property:description` | 4000 characters at most |
+| IGDB `franchises`, `franchise`, `collections` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted franchises are dropped. Collections (IGDB's series) come expanded in the game reply and cost no request |
+| IGDB `summary`, else `storyline` | `property:description` | 4000 characters at most. Keywords, alternative names, game engines and other websites are not stored; a VIMM manual attribute is not downloaded, since vimm.net blocks automated downloads |
 
 AI-written descriptions and tags in the hash reply are not used.
 
@@ -947,7 +949,7 @@ A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it,
 | `year` | `MediaTitleTags: year` | A plain four-digit year only; `19xx` is dropped |
 | `manufacturer` | `MediaTitleTags: developer` | The first maker named, without MAME's licence note (`Capcom (Romstar license)` is Capcom); bootleg and unknown makers are dropped. `NormalizeCompanyName` |
 | `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`, and the plug-and-play dressing and fashion categories write `theme:fashion`. Unlisted categories are reported as unmapped |
-| `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`; series the list lacks are dropped |
+| `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`. ArcadeDB's series are MAME's `series.ini` (progetto-SNAPS); every series of three or more parent sets is a franchise, or is skipped on purpose (gambling, hardware and generic groupings), which `TestArcadeSeriesAreMappedOrSkipped` checks against a pinned snapshot. Smaller series the list lacks are dropped |
 | `nplayers`, `players` | `MediaTitleTags: players` | Each count and its play mode (`alt`, `simultaneous`) from the nplayers modes, else the plain player count |
 | `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, as for `mame`, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional, keyboard, keypad, mouse and mahjong, hanafuda and gambling panels have values of their own |
 | `input_buttons` | `MediaTitleTags: input:buttons:N` | When above zero |
@@ -1034,6 +1036,8 @@ Videos, DOSBox settings, MAME list items and platform details are not used.
 | `marquee` | `Arcade - Marquee` | `image-marquee` |
 | `cabinet` | `Arcade - Cabinet` | `image-cabinet` |
 | `poster` | `Poster` | `image-poster` |
+| `square` | `Square` | `image-square` |
+| `icon` | `Icon` | `image-icon` |
 
 When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing, over the size cap, or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
 
@@ -1092,7 +1096,7 @@ A row with no match is marked done and keeps its hash; a forced run tries again,
 | `ID` | `MediaProperties: retroachievements-id` | |
 | `NumAchievements` | `MediaTags: achievements:retroachievements`, `MediaProperties: retroachievements-count` | Only when the set has achievements and supports the file |
 | `Points` | `MediaProperties: retroachievements-points` | As for the count |
-| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed`; `MediaTitleTags: genre:notagame:test` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`, and `~Test Kit~` as `notagame` and `notagame:test`. Other labels are reported as unmapped |
+| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed`; `MediaTitleTags: genre:notagame:test` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`, and `~Test Kit~` as `notagame` and `notagame:test`. `~Z~` marks a retired game page: it writes nothing, and such a page is matched by hash only, never by title. Every Arduboy, WASM-4 and Uzebox game is `release:homebrew`, as RetroAchievements counts them |
 | `Publisher`, `Developer` | `MediaTitleTags: publisher`, `developer` | `NormalizeCompanyName`, each name in a comma or slash list |
 | `Genre` | `MediaTitleTags: genre`, `theme` | Through a genre table; Horror, Stealth and Sandbox are themes. Unlisted genres are reported as unmapped |
 | `Released` | `MediaTitleTags: year` | |
@@ -1371,4 +1375,4 @@ When its show is in the library, an episode also gets the show's `filmgenre`, `c
 | `thumbnail` | an episode's `thumb`, an artist's `thumb` | `image-thumbnail` |
 | `boxart` | an album's `thumb`; songs their own `thumb`, else the album's `parentThumb` | `image-boxart` |
 
-A film's or show's `backgroundSquare` image is its `square` art (`image-square`), which is not in the default list. Theme music is not stored. An image reference must be a server image path, `/library/metadata/<key>/<thumb|art|banner|clearLogo|squareArt>/<version>`; any other value is ignored and never requested. Images come through the server's `/photo/:/transcode` endpoint, which scales them to fit `[scraper] max_image_size` without enlarging them; logos are asked for as PNG to keep their transparency. A reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image path is stored once per server as `plex/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://plex/...`; every episode of a show and every song of an album shares one file, and a changed image gets a new version in its path and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering or refuses the token.
+A film's or show's `backgroundSquare` image is its `square` art (`image-square`), which is not in the default list. Theme music is not stored: no Zaparoo client plays it. An image reference must be a server image path, `/library/metadata/<key>/<thumb|art|banner|clearLogo|squareArt>/<version>`; any other value is ignored and never requested. Images come through the server's `/photo/:/transcode` endpoint, which scales them to fit `[scraper] max_image_size` without enlarging them; logos are asked for as PNG to keep their transparency. A reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image path is stored once per server as `plex/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://plex/...`; every episode of a show and every song of an album shares one file, and a changed image gets a new version in its path and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering or refuses the token.

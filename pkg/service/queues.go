@@ -1722,7 +1722,7 @@ func rejectOversizedToken(svc *ServiceContext, t *tokens.Token, err error) {
 
 func processTokenQueue(
 	svc *ServiceContext,
-	itq <-chan tokens.Token,
+	itq <-chan *tokens.Token,
 	player audio.Player,
 ) {
 	for {
@@ -1730,8 +1730,11 @@ func processTokenQueue(
 		case pls := <-svc.PlaylistQueue:
 			handlePlaylist(svc, pls, player)
 		case t := <-itq:
-			// TODO: change this channel to send a token pointer or something
-			handleQueuedToken(svc, t, player)
+			if t == nil {
+				log.Warn().Msg("ignoring nil token from token queue")
+				continue
+			}
+			handleQueuedToken(svc, *t, player)
 		case <-svc.State.GetContext().Done():
 			log.Debug().Msg("exiting service worker via context cancellation")
 			return

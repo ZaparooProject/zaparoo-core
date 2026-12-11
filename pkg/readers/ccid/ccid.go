@@ -308,7 +308,7 @@ func (r *Reader) ignore(info *readerInfo, reason string, atr []byte) {
 // other smart card reader is returned only while it holds a card, and Open
 // then decides from the card whether it is an NFC reader at all. A laptop's
 // card slot or a security key is never attached.
-func (r *Reader) Detect(connected []string) string {
+func (r *Reader) Detect(ignorePaths []string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 	defer cancel()
 
@@ -327,7 +327,7 @@ func (r *Reader) Detect(connected []string) string {
 		if candidate != "" || r.registry.isIgnored(info.Path) {
 			continue
 		}
-		if helpers.Contains(connected, DriverID+":"+info.Path) {
+		if helpers.Contains(ignorePaths, info.Path) {
 			continue
 		}
 		if r.wantsAttach(ctx, found.owners[i], info) {

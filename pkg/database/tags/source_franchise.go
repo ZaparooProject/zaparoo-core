@@ -26,6 +26,17 @@ import "strings"
 // Fighter II"), and the MiSTer arcade catalog's own spellings, typos included
 // ("Underconver Cops"). Keys are folded by lookupKey.
 var franchiseSpellings = map[string]TagValue{
+	// MAME series.ini (ArcadeDB) spellings of existing franchises.
+	"194X":                                  TagSearchFranchise19XX,
+	"Champion Baseball":                     TagSearchFranchiseSuperChampionBaseball,
+	"Ikari":                                 TagSearchFranchiseIkariWarriors,
+	"Mushiking - The King Of Beetle":        TagSearchFranchiseMushiking,
+	"SD Gundam":                             TagSearchFranchiseGundam,
+	"Soul Edge":                             TagSearchFranchiseSoulCalibur,
+	"Star Wars Arcade":                      TagSearchFranchiseStarWars,
+	"Super Mario Fushigi no Korokoro Party": TagSearchFranchiseMario,
+	"Super Spacefortress Macross":           TagSearchFranchiseMacross,
+	"Virtual On - Cyber Troopers":           TagSearchFranchiseVirtualOn,
 	// Console-era spellings from gamelist family fields.
 	"Mario Kart":                   TagSearchFranchiseMario,
 	"Mario Party":                  TagSearchFranchiseMario,

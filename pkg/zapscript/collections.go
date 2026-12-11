@@ -248,7 +248,7 @@ func cardItemName(script string) string {
 	case zapscript.ZapScriptCmdLaunch:
 		return helpers.FilenameFromPath(cmd.Args[0])
 	case zapscript.ZapScriptCmdLaunchTitle:
-		if _, title, ok := strings.Cut(cmd.Args[0], "/"); ok {
+		if _, title, ok := helpers.CutSystemPath(cmd.Args[0]); ok {
 			return title
 		}
 	}

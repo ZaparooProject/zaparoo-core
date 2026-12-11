@@ -87,7 +87,7 @@ func TestDetectFindsPluggedUnopenedDevices(t *testing.T) {
 
 	r := NewReaderWithHub(nil, hub)
 	assert.Equal(t, "sim:a", r.Detect(nil))
-	assert.Equal(t, "sim:b", r.Detect([]string{"sim:a"}))
+	assert.Equal(t, "sim:b", r.Detect([]string{"a"}))
 	assert.Empty(t, r.Detect([]string{"a", "b"}))
 
 	newTestReader(t, hub, "a")

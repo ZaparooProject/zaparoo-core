@@ -85,22 +85,45 @@ const failedProbeRetry = 30 * time.Second
 // first because it was still busy with a command from before Core started.
 const maxFailedProbes = 2
 
-// Package-level state for tracking serial ports that failed PN532 probing.
-// Entries last until failedProbeRetry passes or the device file changes
-// (identity differs) or disappears, indicating a physical device change at
-// that path.
-// TODO: consider moving this state into AutoDetector or Reader instances
-// to follow the project's dependency-injection patterns.
-var (
-	probeStateMu     syncutil.RWMutex
-	failedProbePaths = make(map[string]failedProbeEntry)
-	// failedProbeCounts counts unanswered probes per path for as long as
-	// the device node stays the same one, outliving the retry windows in
-	// failedProbePaths.
-	failedProbeCounts = make(map[string]failedProbeCount)
-	// unprobedPaths holds guarded ports detection passed over, by path.
-	unprobedPaths = make(map[string]unprobedEntry)
-)
+// probeState is the PN532 detection and session bookkeeping that has to
+// outlive a Reader. SupportedReaders builds a fresh Reader for every
+// auto-detect tick and the reconnect loop builds one for every open, so
+// NewReader gives every Reader the process-wide sharedProbeState; tests give
+// each Reader its own.
+type probeState struct {
+	// failed holds ports whose probe failed. Entries last until
+	// failedProbeRetry passes or the device file changes (identity differs)
+	// or disappears, indicating a physical device change at that path.
+	failed map[string]failedProbeEntry
+	// counts counts unanswered probes per path for as long as the device
+	// node stays the same one, outliving the retry windows in failed.
+	counts map[string]failedProbeCount
+	// unprobed holds guarded ports detection passed over, by path.
+	unprobed map[string]unprobedEntry
+	// sessionFailures holds device paths whose polling session has failed.
+	// A reader that answers Init but then stops responding fails its
+	// session the same way on every reconnect tick, so only the first
+	// failure at a path is reported as an error. Entries are cleared once a
+	// tag is read at that path again.
+	sessionFailures map[string]struct{}
+	// lastSummary is the last detection summary logged.
+	lastSummary string
+	mu          syncutil.RWMutex
+	sessionMu   syncutil.Mutex
+	summaryMu   syncutil.Mutex
+}
+
+func newProbeState() *probeState {
+	return &probeState{
+		failed:          make(map[string]failedProbeEntry),
+		counts:          make(map[string]failedProbeCount),
+		unprobed:        make(map[string]unprobedEntry),
+		sessionFailures: make(map[string]struct{}),
+	}
+}
+
+// sharedProbeState is the probeState every Reader from NewReader uses.
+var sharedProbeState = newProbeState()
 
 // unprobedRetry is how long a port detection passed over is kept out of
 // detection before it is guarded and offered again. It matches how long
@@ -133,13 +156,13 @@ type failedProbeCount struct {
 
 // exhaustedProbes drops counts whose device node changed or went away and
 // returns the paths that have used up maxFailedProbes.
-// Must be called with probeStateMu held for writing.
-func exhaustedProbes() []string {
+// Must be called with s.mu held for writing.
+func (s *probeState) exhaustedProbes() []string {
 	var exhausted []string
-	for path, count := range failedProbeCounts {
+	for path, count := range s.counts {
 		nodeID, err := probeIdentity(path)
 		if err != nil || nodeID != count.nodeID {
-			delete(failedProbeCounts, path)
+			delete(s.counts, path)
 			continue
 		}
 		if count.attempts >= maxFailedProbes {
@@ -162,13 +185,13 @@ func failedProbeWait(attempts int) time.Duration {
 // device file has changed (identity differs) or disappeared. This detects
 // device swaps even when the same /dev/ttyUSB* path is reused by a different
 // physical device.
-// Must be called with probeStateMu held for writing.
-func refreshFailedProbes() {
+// Must be called with s.mu held for writing.
+func (s *probeState) refreshFailedProbes() {
 	now := probeClock.Now()
-	for path, entry := range failedProbePaths {
+	for path, entry := range s.failed {
 		nodeID, err := probeIdentity(path)
 		if err != nil || nodeID != entry.nodeID || !now.Before(entry.retryAt) {
-			delete(failedProbePaths, path)
+			delete(s.failed, path)
 		}
 	}
 }
@@ -178,7 +201,7 @@ func refreshFailedProbes() {
 // port detection reported anyway or one already connected is left alone. The
 // device file's identity is stored so a device swap at the same path (the
 // file is recreated on replug) is noticed.
-func recordFailedProbes(
+func (s *probeState) recordFailedProbes(
 	probes []detection.ProbeResult,
 	devices []detection.DeviceInfo,
 	connected map[string]bool,
@@ -188,26 +211,26 @@ func recordFailedProbes(
 		detected[device.Path] = true
 	}
 
-	probeStateMu.Lock()
-	defer probeStateMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, probe := range probes {
 		if probe.Found || detected[probe.Path] || connected[probe.Path] {
 			continue
 		}
-		if _, alreadyFailed := failedProbePaths[probe.Path]; alreadyFailed {
+		if _, alreadyFailed := s.failed[probe.Path]; alreadyFailed {
 			continue
 		}
 		nodeID, err := probeIdentity(probe.Path)
 		if err != nil {
 			continue
 		}
-		count := failedProbeCounts[probe.Path]
+		count := s.counts[probe.Path]
 		if count.nodeID != nodeID {
 			count = failedProbeCount{nodeID: nodeID}
 		}
 		count.attempts++
-		failedProbeCounts[probe.Path] = count
-		failedProbePaths[probe.Path] = failedProbeEntry{
+		s.counts[probe.Path] = count
+		s.failed[probe.Path] = failedProbeEntry{
 			nodeID:  nodeID,
 			retryAt: probeClock.Now().Add(failedProbeWait(count.attempts)),
 		}
@@ -235,43 +258,33 @@ func probeIdentity(path string) (string, error) {
 // probeUSBNodeID is serialport.PlugID, indirected for tests.
 var probeUSBNodeID = serialport.PlugID
 
-// ClearFailedProbe removes the failed probe entry for a single path.
+// clearFailedProbe removes the failed probe entry for a single path.
 // Called when a reader disconnects so its port is re-probed on next cycle.
-func ClearFailedProbe(path string) {
-	probeStateMu.Lock()
-	defer probeStateMu.Unlock()
-	delete(failedProbePaths, path)
-	delete(failedProbeCounts, path)
+func (s *probeState) clearFailedProbe(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.failed, path)
+	delete(s.counts, path)
 }
-
-// Package-level state for device paths whose polling session has failed.
-// A reader that answers Init but then stops responding fails its session the
-// same way on every reconnect tick, so only the first failure at a path is
-// reported as an error. It is package level because each reconnect builds a
-// fresh Reader. Entries are cleared once a tag is read at that path again.
-var (
-	sessionFailureMu    syncutil.Mutex
-	sessionFailurePaths = make(map[string]struct{})
-)
 
 // recordSessionFailure marks path as having a failed session and reports
 // whether this is the first failure since the path last worked.
-func recordSessionFailure(path string) bool {
-	sessionFailureMu.Lock()
-	defer sessionFailureMu.Unlock()
-	if _, failed := sessionFailurePaths[path]; failed {
+func (s *probeState) recordSessionFailure(path string) bool {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if _, failed := s.sessionFailures[path]; failed {
 		return false
 	}
-	sessionFailurePaths[path] = struct{}{}
+	s.sessionFailures[path] = struct{}{}
 	return true
 }
 
 // clearSessionFailure forgets an earlier session failure at path, so the next
 // failure there is reported as an error again.
-func clearSessionFailure(path string) {
-	sessionFailureMu.Lock()
-	defer sessionFailureMu.Unlock()
-	delete(sessionFailurePaths, path)
+func (s *probeState) clearSessionFailure(path string) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	delete(s.sessionFailures, path)
 }
 
 // PN532Device abstracts the pn532.Device for testing.
@@ -501,6 +514,7 @@ func createVIDPIDBlocklist() []string {
 }
 
 type Reader struct {
+	probes                    *probeState
 	session                   PollingSession
 	writeCtx                  context.Context
 	device                    PN532Device
@@ -534,11 +548,21 @@ type Reader struct {
 
 func NewReader(cfg *config.Instance) *Reader {
 	return &Reader{
+		probes:           sharedProbeState,
 		cfg:              cfg,
 		transportFactory: DefaultTransportFactory,
 		deviceFactory:    DefaultDeviceFactory,
 		sessionFactory:   DefaultSessionFactory,
 	}
+}
+
+// probeState returns the Reader's probe state. A Reader built without
+// NewReader shares the process-wide state, the same as one built with it.
+func (r *Reader) probeState() *probeState {
+	if r.probes == nil {
+		return sharedProbeState
+	}
+	return r.probes
 }
 
 func (*Reader) Metadata() readers.DriverMetadata {
@@ -717,7 +741,7 @@ func (r *Reader) Open(
 				// The connect loop reopens the reader every tick and a reader
 				// in this state fails the same way each time, so only the
 				// first failure at this path is an error.
-				if recordSessionFailure(devicePath) {
+				if r.probeState().recordSessionFailure(devicePath) {
 					logTraceableError(err, "session polling")
 				} else {
 					logExpectedError(err, "session polling")
@@ -752,7 +776,7 @@ func (r *Reader) suppressingTagScans() bool {
 
 func (r *Reader) handleTagDetected(ctx context.Context, detectedTag *pn532.DetectedTag, send func(readers.Scan)) error {
 	log.Info().Msgf("new tag detected: %s (%s)", detectedTag.Type, detectedTag.UID)
-	clearSessionFailure(r.Path())
+	r.probeState().clearSessionFailure(r.Path())
 	if r.suppressingTagScans() {
 		log.Info().Msg("suppressing PN532 scan during or immediately after tag write")
 		return nil
@@ -891,7 +915,7 @@ func (r *Reader) Close() error {
 	// Always clear caches so the port can be re-probed on reconnection,
 	// even if session or device close fails.
 	defer detection.ClearDetectionCache()
-	defer ClearFailedProbe(r.deviceInfo.Path)
+	defer r.probeState().clearFailedProbe(r.deviceInfo.Path)
 
 	r.mutex.Lock()
 
@@ -953,13 +977,12 @@ func (r *Reader) Close() error {
 // without enumerating the host's hardware.
 var detectAll = detection.DetectAll
 
-func (*Reader) Detect(connected []string) string {
-	// Extract device paths from connected list (format: "transport:path")
-	ignorePaths := make([]string, 0, len(connected))
-	for _, conn := range connected {
-		parts := strings.SplitN(conn, ":", 2)
-		if len(parts) >= 2 && parts[1] != "" {
-			ignorePaths = append(ignorePaths, parts[1])
+func (r *Reader) Detect(ignore []string) string {
+	state := r.probeState()
+	ignorePaths := make([]string, 0, len(ignore))
+	for _, path := range ignore {
+		if path != "" {
+			ignorePaths = append(ignorePaths, path)
 		}
 	}
 
@@ -971,13 +994,13 @@ func (*Reader) Detect(connected []string) string {
 
 	// Refresh failed probes: remove entries where the device file changed
 	// (unplugged, replugged, or swapped with a different device).
-	probeStateMu.Lock()
-	refreshFailedProbes()
-	for path := range failedProbePaths {
+	state.mu.Lock()
+	state.refreshFailedProbes()
+	for path := range state.failed {
 		ignorePaths = append(ignorePaths, path)
 	}
-	ignorePaths = append(ignorePaths, exhaustedProbes()...)
-	probeStateMu.Unlock()
+	ignorePaths = append(ignorePaths, state.exhaustedProbes()...)
+	state.mu.Unlock()
 	nonUSB, err := listNonUSBPorts()
 	if err != nil {
 		// Without the list, a Bluetooth port could be probed, and opening
@@ -989,7 +1012,7 @@ func (*Reader) Detect(connected []string) string {
 
 	// Ports another program has open are left alone, and the rest get their
 	// settings put back once probing shows they are not a PN532.
-	guarded, deferred := guardablePorts(listProbePorts(), ignorePaths)
+	guarded, deferred := state.guardablePorts(listProbePorts(), ignorePaths)
 	guard := guardProbes(guarded)
 	ignorePaths = append(ignorePaths, guard.BusyPaths()...)
 	ignorePaths = append(ignorePaths, deferred...)
@@ -1030,12 +1053,12 @@ func (*Reader) Detect(connected []string) string {
 		foundPaths = append(foundPaths, device.Path)
 	}
 	guard.Release(foundPaths...)
-	recordUnprobedPorts(guarded, guard, probed)
-	logDetectionSummary(probed, ignorePaths, devices, err)
+	state.recordUnprobedPorts(guarded, guard, probed)
+	state.logDetectionSummary(probed, ignorePaths, devices, err)
 	// Recorded before the error check: DetectAll reports ErrNoDevicesFound
 	// whenever every probe went unanswered, which is exactly when the
 	// unanswered ports need recording, or they are probed again every tick.
-	recordFailedProbes(probed, devices, connectedPathSet)
+	state.recordFailedProbes(probed, devices, connectedPathSet)
 	if err != nil {
 		if isExpectedDetectionMiss(err) {
 			log.Trace().Msg("no PN532 devices found during detection")
@@ -1064,18 +1087,12 @@ func (*Reader) Detect(connected []string) string {
 
 		// Check if this device path is already in use by any connected reader
 		deviceInUse := false
-		for _, connectedDevice := range connected {
-			// Parse connected device string (format: "driver:path")
-			parts := strings.SplitN(connectedDevice, ":", 2)
-			if len(parts) == 2 && parts[1] == device.Path {
-				log.Trace().
-					Str("device_path", device.Path).
-					Str("connected_as", connectedDevice).
-					Str("attempted_as", deviceStr).
-					Msg("pn532: device already connected, skipping")
-				deviceInUse = true
-				break
-			}
+		if slices.Contains(ignore, device.Path) {
+			log.Trace().
+				Str("device_path", device.Path).
+				Str("attempted_as", deviceStr).
+				Msg("pn532: device already connected, skipping")
+			deviceInUse = true
 		}
 
 		if !deviceInUse {
@@ -1166,14 +1183,6 @@ func probeUSBSerialPort(ctx context.Context, path string) bool {
 	return err == nil
 }
 
-// Detection summary state. This is package level because SupportedReaders
-// builds a fresh Reader for every auto-detect tick, so nothing kept on the
-// instance survives into the next one.
-var (
-	detectSummaryMu   syncutil.Mutex
-	lastDetectSummary string
-)
-
 // logDetectionSummary reports the state of PN532 auto-detect once per change.
 //
 // A user log of a reader that auto-detect never found had nothing in it to work
@@ -1183,7 +1192,7 @@ var (
 // identical. This logs at info, because someone reporting a reader that is not
 // detected has no reason to have enabled debug logging first, and only when the
 // picture changes, so the 1 Hz tick still costs a handful of lines per session.
-func logDetectionSummary(
+func (s *probeState) logDetectionSummary(
 	probes []detection.ProbeResult,
 	ignored []string,
 	devices []detection.DeviceInfo,
@@ -1212,10 +1221,10 @@ func logDetectionSummary(
 		strings.Join(detected, ","),
 		detectErr)
 
-	detectSummaryMu.Lock()
-	changed := summary != lastDetectSummary
-	lastDetectSummary = summary
-	detectSummaryMu.Unlock()
+	s.summaryMu.Lock()
+	changed := summary != s.lastSummary
+	s.lastSummary = summary
+	s.summaryMu.Unlock()
 	if !changed {
 		return
 	}
@@ -1252,15 +1261,18 @@ func defaultDetectionTransports() []string {
 // and probe now, and those deferred because detection passed over them a
 // moment ago. Ignored ports and ports on the VID:PID blocklist are neither:
 // detection does not open them, so nor should a guard.
-func guardablePorts(ports []serialport.USBPort, ignorePaths []string) (guarded, deferred []string) {
+func (s *probeState) guardablePorts(
+	ports []serialport.USBPort,
+	ignorePaths []string,
+) (guarded, deferred []string) {
 	blocklist := createVIDPIDBlocklist()
 	now := probeClock.Now()
-	probeStateMu.Lock()
-	defer probeStateMu.Unlock()
-	for path, entry := range unprobedPaths {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, entry := range s.unprobed {
 		nodeID, err := probeNodeID(path)
 		if err != nil || nodeID != entry.nodeID || !now.Before(entry.retryAt) {
-			delete(unprobedPaths, path)
+			delete(s.unprobed, path)
 		}
 	}
 	guarded = make([]string, 0, len(ports))
@@ -1271,7 +1283,7 @@ func guardablePorts(ports []serialport.USBPort, ignorePaths []string) (guarded, 
 		if port.VIDPID != "" && detection.IsBlocked(port.VIDPID, blocklist) {
 			continue
 		}
-		if _, unprobed := unprobedPaths[port.Path]; unprobed {
+		if _, unprobed := s.unprobed[port.Path]; unprobed {
 			deferred = append(deferred, port.Path)
 			continue
 		}
@@ -1285,10 +1297,14 @@ func guardablePorts(ports []serialport.USBPort, ignorePaths []string) (guarded, 
 // port, so without this such a port would be opened on every tick. A deferred
 // port is kept out of detection altogether until it is guarded again, so it
 // is never probed without its settings saved or while another program has it.
-func recordUnprobedPorts(guarded []string, guard *serialport.ProbeGuard, probes []detection.ProbeResult) {
+func (s *probeState) recordUnprobedPorts(
+	guarded []string,
+	guard *serialport.ProbeGuard,
+	probes []detection.ProbeResult,
+) {
 	retryAt := probeClock.Now().Add(unprobedRetry)
-	probeStateMu.Lock()
-	defer probeStateMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, path := range guarded {
 		if guard.Busy(path) || slices.ContainsFunc(probes, func(p detection.ProbeResult) bool {
 			return p.Path == path
@@ -1296,7 +1312,7 @@ func recordUnprobedPorts(guarded []string, guard *serialport.ProbeGuard, probes 
 			continue
 		}
 		if nodeID, err := probeNodeID(path); err == nil {
-			unprobedPaths[path] = unprobedEntry{nodeID: nodeID, retryAt: retryAt}
+			s.unprobed[path] = unprobedEntry{nodeID: nodeID, retryAt: retryAt}
 		}
 	}
 }

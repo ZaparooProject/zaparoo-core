@@ -22,6 +22,7 @@ package zapscript
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -926,6 +927,12 @@ func TestMightBeTitle(t *testing.T) {
 			name:     "windows backslash path",
 			input:    "SNES/roms\\mario.smc",
 			expected: false,
+		},
+		{
+			// A backslash separates the system on Windows only.
+			name:     "backslash system separator",
+			input:    `snes\Super Mario World`,
+			expected: runtime.GOOS == "windows",
 		},
 		{
 			name:     "empty string",

@@ -151,15 +151,6 @@ func TestListPortsReadDirError(t *testing.T) {
 	assert.Empty(t, reader.Detect(nil))
 }
 
-func TestOpticalPathExcluded(t *testing.T) {
-	t.Parallel()
-
-	const path = "/dev/sr0"
-	assert.True(t, opticalPathExcluded(path, []string{path}))
-	assert.True(t, opticalPathExcluded(path, []string{"opticaldrive:" + path}))
-	assert.False(t, opticalPathExcluded(path, []string{"opticaldrive:/dev/sr1"}))
-}
-
 func TestWrite_NotSupported(t *testing.T) {
 	t.Parallel()
 

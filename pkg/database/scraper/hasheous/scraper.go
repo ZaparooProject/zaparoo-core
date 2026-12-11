@@ -56,7 +56,7 @@ const (
 	// franchises are looked up, since each may cost a request.
 	maxRefs = 10
 	// gameExpand are the game fields the proxy returns as objects.
-	gameExpand = "age_ratings,involved_companies,screenshots,artworks,franchises,cover"
+	gameExpand = "age_ratings,involved_companies,screenshots,artworks,franchises,cover,collections,release_dates"
 )
 
 // ErrNothingToDo means this build cannot look anything up here: it has no
@@ -478,6 +478,9 @@ func (r *run) scrapeRow(
 		return out
 	}
 	out.matched = true
+	if game != nil {
+		game.platform, _ = platformID(systemID)
+	}
 	write := r.buildMetadata(reply, game)
 	if game != nil && !r.igdbOff.Load() && !r.hashMissed(&info) {
 		// Only a write that read IGDB data and, where the file is hashed,
@@ -664,6 +667,7 @@ func (r *run) details(ctx context.Context, id int64) (*igdbDetails, error) {
 	if err := r.franchises(ctx, d); err != nil {
 		return nil, err
 	}
+	addExpanded(d)
 	var err error
 	if r.mediaWanted[config.ScraperMediaBoxart] {
 		if d.coverID, err = r.imageID(ctx, "Cover", &g.Cover); err != nil {
@@ -795,6 +799,24 @@ func (r *run) franchises(ctx context.Context, d *igdbDetails) error {
 		}
 	}
 	return nil
+}
+
+// addExpanded reads a game's collections, which name its series as
+// franchises do, and its release dates. Both come expanded in the game
+// reply; one that did not is skipped rather than asked for.
+func addExpanded(d *igdbDetails) {
+	for i := range d.game.Collections[:min(len(d.game.Collections), maxRefs)] {
+		var n igdbNamed
+		if d.game.Collections[i].decode(&n) && n.Name != "" && !slices.Contains(d.franchises, n.Name) {
+			d.franchises = append(d.franchises, n.Name)
+		}
+	}
+	for i := range d.game.ReleaseDates {
+		var rd igdbRelease
+		if d.game.ReleaseDates[i].decode(&rd) {
+			d.releases = append(d.releases, rd)
+		}
+	}
 }
 
 // imageID reads a cover, screenshot or artwork's image ID.
