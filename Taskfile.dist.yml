@@ -204,7 +204,9 @@ tasks:
       - task: validate:clean-tree
         vars:
           WHEN: after lint-fix
-      - task --output=prefixed validate:checks
+      # A separate task process, so a TEST_PARALLEL given as a task variable
+      # is passed on explicitly; an empty one keeps the test default.
+      - task --output=prefixed validate:checks TEST_PARALLEL={{.TEST_PARALLEL}}
       - task: validate:clean-tree
         vars:
           WHEN: after the checks
