@@ -37,8 +37,14 @@ type Platform struct {
 //
 //nolint:tagliatelle // RomM's API uses snake_case JSON fields.
 type RomFile struct {
-	FileName      string `json:"file_name"`
-	FilePath      string `json:"file_path"`
+	FileName string `json:"file_name"`
+	FilePath string `json:"file_path"`
+	// The hashes are hex, and empty or null when the server did not hash
+	// the file. For a compressed file they are of what it holds, not of
+	// the file as served.
+	CRCHash       string `json:"crc_hash"`
+	MD5Hash       string `json:"md5_hash"`
+	SHA1Hash      string `json:"sha1_hash"`
 	ID            int    `json:"id"`
 	FileSizeBytes int64  `json:"file_size_bytes"`
 }

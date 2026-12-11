@@ -323,6 +323,7 @@ func Install(
 		LaunchExts:  LaunchExtensions(cfg, pl, systemID),
 		Size:        rom.FSSizeBytes,
 		Archive:     layout.Archive,
+		Hash:        PublishedHash(rom, layout),
 	}, installer.DownloadHTTPFile)
 	if err != nil {
 		return "", "", fmt.Errorf("download romm rom %d: %w", id, err)

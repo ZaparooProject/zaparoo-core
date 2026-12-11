@@ -212,6 +212,41 @@ Event and resolution fields are defined under [`ui`](./methods.md#ui-event-objec
 }
 ```
 
+### ui.updated
+
+The work behind the active UI event made progress, such as a download behind a loader. Carries the whole event as it now stands, with its [`progress`](./methods.md#ui-progress-object) and, when the text changed with it, its new `message`, `messageKey` and `params`.
+
+Progress is not a state transition: `ui.updated` does not change the `revision`, and no `ui.changed` is sent for it. A [`ui`](./methods.md#ui) query returns the latest progress. Apply an update only to an event with the same `id` in the current snapshot, and ignore one for any other event: it may arrive after the event closed.
+
+Core sends at most one a second for an event, and only when the whole percent changed, or for a download of unknown size, when at least another megabyte arrived. `ui.updated` is latest-wins coalescible, and a backed-up Bluetooth link may skip it. An update already on its way when a client queries `ui` can arrive after that answer, so progress may briefly step back until the next update.
+
+#### Parameters
+
+| Key   | Type   | Required | Description |
+| :---- | :----- | :------- | :---------- |
+| event | object | Yes      | The active [UI event](./methods.md#ui-event-object). |
+
+#### Download progress
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "ui.updated",
+  "params": {
+    "event": {
+      "id": "0b6e3f43-3a52-4f5e-9bb7-2f1f2f4c8a10",
+      "kind": "loader",
+      "message": "Downloading Super Metroid... 45% (12.3 / 27.0 MB)",
+      "messageKey": "installer.downloading.progress",
+      "params": {"name": "Super Metroid", "percent": "45", "done": "12.3", "total": "27.0"},
+      "dismissible": true,
+      "createdAt": "2026-07-16T12:00:00Z",
+      "progress": {"stage": "download", "bytesDone": 12897485, "bytesTotal": 28311552, "percent": 45}
+    }
+  }
+}
+```
+
 Launch guard continues emitting `tokens.staged` and `tokens.staged.ready` for compatibility while also opening a global `confirm` UI event for API clients. Core does not present this specific confirmation through host platform renderer, preserving existing sound and card re-tap behavior during active media.
 
 ## Media

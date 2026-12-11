@@ -495,6 +495,7 @@ Notifications let a server or client know an event has occurred. See the [API No
 | tokens.staged          | A token was staged by launch guard and is awaiting confirmation.                  |
 | tokens.staged.ready    | A staged token's delay period has expired and is ready for confirmation.          |
 | ui.changed             | Authoritative global UI event state changed.                                      |
+| ui.updated             | The work behind the active UI event, such as a download, made progress.           |
 | media.started          | New media was started on server.                                                  |
 | media.stopped          | Media has stopped on server.                                                      |
 | media.playback         | Native audio in a slot started, paused, resumed, seeked or had its tags read.     |

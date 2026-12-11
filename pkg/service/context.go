@@ -98,6 +98,9 @@ type ServiceContext struct {
 	ArcadeCards *arcadecards.Manager
 	// cards tracks the newest run of each scanned card that can write it.
 	cards cardRuns
+	// runs are the scripts queued tokens are running, so lifting a card in
+	// hold mode can stop a download its run started.
+	runs tokenRuns
 	// launchSeq numbers media launches in the order they took the launch
 	// gate. See softwareTokenUpdate.
 	launchSeq atomic.Uint64

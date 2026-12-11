@@ -1239,7 +1239,16 @@ func getLaunchClosure(
 			// A RomM game is fetched into its system's game folder and
 			// launched from there like any local file, with the launcher
 			// chosen for its system rather than the RomM placeholder.
-			localPath, systemID, err := romm.Install(env.LauncherCtx, env.Cfg, pl, env.UI, target.path)
+			installCtx, stopInstall := installContext(env)
+			localPath, systemID, err := romm.Install(installCtx, env.Cfg, pl, env.UI, target.path)
+			// Asking RomM about the game is part of the install, so a stop
+			// while it answers is a cancelled download like one during the
+			// transfer.
+			if err != nil && installCtx.Err() != nil && errors.Is(err, context.Canceled) &&
+				!errors.Is(err, installer.ErrCancelled) {
+				err = fmt.Errorf("%w: %w", installer.ErrCancelled, err)
+			}
+			stopInstall()
 			if err != nil {
 				return fmt.Errorf("failed to install romm game: %w", err)
 			}
@@ -1562,8 +1571,9 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 				return platforms.CmdResult{}, fmt.Errorf("%w: %w", ErrLaunchNotAdmitted, admitErr)
 			}
 		}
+		installCtx, stopInstall := installContext(&env)
 		installPath, err := installer.InstallRemoteFile(
-			env.LauncherCtx,
+			installCtx,
 			env.Cfg, pl, env.UI,
 			path,
 			args.System,
@@ -1571,6 +1581,7 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 			args.Name,
 			dler,
 		)
+		stopInstall()
 		if err != nil {
 			return platforms.CmdResult{}, fmt.Errorf("failed to install remote file: %w", err)
 		}

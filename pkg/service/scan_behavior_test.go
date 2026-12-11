@@ -1627,3 +1627,27 @@ func (env *scanBehaviorEnv) addConfigMapping(t *testing.T, pattern, script strin
 	require.NoError(t, afero.WriteFile(env.fs, filepath.Join(dir, "test.toml"), []byte(toml), 0o600))
 	require.NoError(t, env.cfg.LoadMappings(dir))
 }
+
+// Lifting the card that owns the running game also stops a download its
+// run is still doing, as it does for a card that owns no media yet.
+func TestScanBehavior_HoldOwnerRemovalStopsItsRunDownload(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, config.ScanModeHold, 0)
+
+	path := env.gamePath("game.rom")
+	env.sendGameScan("game1", path)
+	env.waitForLaunch(t)
+	env.waitForSoftwareTokenUID(t, "game1")
+
+	card := tokens.Token{UID: "game1", Text: path, Source: tokens.SourceReader, ReaderID: testReaderID}
+	ctx, end := env.svc.runs.start(t.Context(), &card, liftStopsRun(env.svc, &card))
+	defer end()
+
+	env.sendRemoval()
+	env.waitForStop(t)
+	select {
+	case <-ctx.Done():
+	case <-time.After(behaviorTimeout):
+		t.Fatal("lifting the owner card left its run's download going")
+	}
+}

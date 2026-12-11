@@ -308,6 +308,18 @@ None.
 | dismissible     | boolean   | Yes      | Whether `dismiss` is accepted. |
 | createdAt       | string    | Yes      | RFC3339 creation timestamp. |
 | expiresAt       | string    | No       | Authoritative RFC3339 expiry. Omitted for producer-controlled events such as loaders. |
+| progress        | [UI progress](#ui-progress-object) | No | How far the work behind the event has got, such as a download behind a loader. Updated through [`ui.updated`](./notifications.md#uiupdated). Omitted for events without progress. |
+
+##### UI progress object
+
+| Key        | Type   | Required | Description |
+| :--------- | :----- | :------- | :---------- |
+| stage      | string | Yes      | What is under way: `download` while a file is fetched, `extract` while a downloaded archive is unpacked. Clients should show unknown stages without a stage label. |
+| bytesDone  | number | Yes      | Bytes done so far in this stage. A resumed download starts from the bytes it already had. |
+| bytesTotal | number | No       | Bytes the stage will reach. Omitted when the size is unknown. |
+| percent    | number | No       | Whole percent done, 0 to 100. Omitted when `bytesTotal` is. |
+
+A download's loader is dismissible. Dismissing it stops the download. What was fetched is kept and the next launch of the same media resumes from it, as long as the server can confirm the file has not changed since: an HTTP server has to send an `ETag` or `Last-Modified` header. Otherwise the next launch downloads the file again from the start.
 
 ##### UI choice object
 
@@ -328,6 +340,9 @@ Keys let a client show Core's own prompts in the user's language. A client trans
 | :-- | :------ | :----- |
 | `launch_guard.change_game.title` | Change game? | |
 | `installer.downloading.message` | Downloading {name}... | `name` |
+| `installer.downloading.progress` | Downloading {name}... {percent}% ({done} / {total} MB) | `name`, `percent`, `done`, `total` |
+| `installer.downloading.progress_unknown` | Downloading {name}... {done} MB | `name`, `done` |
+| `installer.extracting.progress` | Extracting {name}... {percent}% | `name`, `percent` |
 | `playlist.up_next.title` | Up next: {item} | `item` |
 | `playlist.switching_to.title` | Switching to {item} | `item` |
 | `playlist.paused.title` | Playlist paused | |

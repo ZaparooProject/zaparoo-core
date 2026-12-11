@@ -681,6 +681,7 @@ func readerManager(
 	scheduleHoldRemoval := func(removedToken *tokens.Token) {
 		key := newHoldTokenKey(removedToken)
 		recordPendingHoldRemoval(pendingRemovals, removedToken)
+		stopLiftedCardRun(svc, clock, removedToken)
 		softwareToken := svc.State.GetSoftwareToken()
 		if !helpers.TokensEqual(removedToken, softwareToken) {
 			log.Debug().Msg("removed token does not own active media, skipping exit timer")
@@ -1288,6 +1289,8 @@ preprocessing:
 			}
 
 			delete(pendingRemovals, newHoldTokenKey(scan))
+			// The card is back, so a stop pending from lifting it is off.
+			svc.runs.stopLift(scan)
 
 			select {
 			case <-ignoreOnConnectEnabled:
