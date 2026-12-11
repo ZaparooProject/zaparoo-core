@@ -20,14 +20,18 @@
 package methods
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,6 +163,60 @@ func TestHandleTokens_ListsLastScanFromNoReader(t *testing.T) {
 	st.SetActiveCard(tokens.Token{Text: "SNES/game.sfc", ScanTime: time.Now()})
 
 	assert.Equal(t, []string{"card", ""}, activeUIDs(t, st))
+}
+
+// History reports where each run came from and why a failed one failed, and
+// leaves those keys out for rows recorded before Core stored them.
+func TestHandleHistory_ReportsSourceAndFailure(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1765454400, 0).UTC()
+	userDB := helpers.NewMockUserDBI()
+	userDB.On("GetHistory", int64(0)).Return([]database.HistoryEntry{
+		{ //nolint:gosec // G101: token history fixture, not a credential
+			Time:            now,
+			Type:            "nfc",
+			TokenID:         "04aa",
+			TokenValue:      "@SNES/Missing Game",
+			Source:          tokens.SourceReader,
+			ReaderID:        "pn532-1",
+			FailureCategory: models.ErrorCategoryMediaNotFound,
+			FailureMessage:  "no matching game found",
+		},
+		{
+			Time:       now.Add(-time.Minute),
+			Type:       "nfc",
+			TokenID:    "04bb",
+			TokenValue: "**launch.random:snes",
+			Success:    true,
+		},
+	}, nil)
+
+	resp, err := HandleHistory(requests.RequestEnv{
+		Context:  context.Background(),
+		Database: &database.Database{UserDB: userDB},
+	})
+	require.NoError(t, err)
+	history, ok := resp.(models.HistoryResponse)
+	require.True(t, ok)
+	require.Len(t, history.Entries, 2)
+
+	failed := history.Entries[0]
+	assert.False(t, failed.Success)
+	assert.Equal(t, tokens.SourceReader, failed.Source)
+	assert.Equal(t, "pn532-1", failed.ReaderID)
+	assert.Equal(t, models.ErrorCategoryMediaNotFound, failed.FailureCategory)
+	assert.Equal(t, "no matching game found", failed.FailureMessage)
+
+	encoded, err := json.Marshal(history.Entries[1])
+	require.NoError(t, err)
+	var keys map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &keys))
+	for _, key := range []string{"source", "readerId", "failureCategory", "failureMessage"} {
+		assert.NotContains(t, keys, key)
+	}
+	for _, key := range []string{"time", "type", "uid", "text", "data", "success"} {
+		assert.Contains(t, keys, key)
+	}
 }
 
 // Last is omitted until a token is scanned, and then reports that scan even

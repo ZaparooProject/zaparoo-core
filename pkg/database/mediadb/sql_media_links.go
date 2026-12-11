@@ -121,6 +121,30 @@ func linkedOwnPropertyFilter(column string) (clause string, args []any) {
 	return clause, append([]any{string(tags.TagTypeProperty)}, args...)
 }
 
+// linkedUserImageFilter is a predicate that is true when the property type
+// typeTag, on media row media, is an image the user set on that row itself.
+// A linked row keeps such an image: its target's art does not replace it,
+// and a sync or unlink does not drop it.
+func linkedUserImageFilter(media, typeTag string) (clause string, args []any) {
+	clause = `EXISTS (
+		SELECT 1 FROM MediaProperties um
+		JOIN Tags mt ON mt.DBID = um.TypeTagDBID
+		JOIN TagTypes mtt ON mtt.DBID = mt.TypeDBID
+		JOIN Tags it ON it.DBID = ` + typeTag + `
+		JOIN TagTypes itt ON itt.DBID = it.TypeDBID
+		WHERE um.MediaDBID = ` + media + ` AND mtt.Type = ? AND mt.Tag = ?
+		  AND itt.Type = ? AND substr(it.Tag, 1, 6) = 'image-'
+		  AND EXISTS (
+			SELECT 1 FROM json_each(CASE WHEN json_valid(um.Text) THEN um.Text ELSE '{}' END, '$.fields') f
+			WHERE f.value = ? || substr(it.Tag, 7)
+		  ))`
+	args = []any{
+		string(tags.TagTypeProperty), tags.PadTagValue(string(tags.TagPropertyUserFields)),
+		string(tags.TagTypeProperty), database.MediaUserFieldImagePrefix,
+	}
+	return clause, args
+}
+
 // linkedOwnedTagFilter is a predicate over a MediaTags row (mt) and its tag
 // type (tt) that is true for the links a linked row takes from its target:
 // everything a scraper wrote, including scraper sentinels, but never user tags
@@ -262,6 +286,10 @@ func sqlSyncMediaLinks(
 	}
 
 	ownProp, ownPropArgs := linkedOwnPropertyFilter("TypeTagDBID")
+	userMedia, userMediaArgs := linkedUserImageFilter("k.MediaDBID", "mp.TypeTagDBID")
+	userTitle, userTitleArgs := linkedUserImageFilter("k.MediaDBID", "tp.TypeTagDBID")
+	userOwn, userOwnArgs := linkedUserImageFilter("mp.MediaDBID", "mp.TypeTagDBID")
+	userStale, userStaleArgs := linkedUserImageFilter("MediaProperties.MediaDBID", "MediaProperties.TypeTagDBID")
 
 	// Desired properties: the target's media scope first, then its title scope
 	// fills the types the media scope left empty, the precedence media.image
@@ -271,7 +299,8 @@ func sqlSyncMediaLinks(
 		INSERT INTO _mls_props (MediaDBID, TypeTagDBID, Text, BlobDBID)
 		SELECT k.MediaDBID, mp.TypeTagDBID, mp.Text, mp.BlobDBID
 		FROM _mls_links k JOIN MediaProperties mp ON mp.MediaDBID = k.TargetMediaDBID
-		WHERE NOT mp.`+ownProp, ownPropArgs...); err != nil {
+		WHERE NOT mp.`+ownProp+` AND NOT `+userMedia,
+		append(append([]any{}, ownPropArgs...), userMediaArgs...)...); err != nil {
 		return result, err
 	}
 	//nolint:gosec // ownProp holds only placeholders and fixed column names.
@@ -279,7 +308,8 @@ func sqlSyncMediaLinks(
 		INSERT OR IGNORE INTO _mls_props (MediaDBID, TypeTagDBID, Text, BlobDBID)
 		SELECT k.MediaDBID, tp.TypeTagDBID, tp.Text, tp.BlobDBID
 		FROM _mls_links k JOIN MediaTitleProperties tp ON tp.MediaTitleDBID = k.TargetTitleDBID
-		WHERE k.SharesTitle = 0 AND NOT tp.`+ownProp, ownPropArgs...); err != nil {
+		WHERE k.SharesTitle = 0 AND NOT tp.`+ownProp+` AND NOT `+userTitle,
+		append(append([]any{}, ownPropArgs...), userTitleArgs...)...); err != nil {
 		return result, err
 	}
 
@@ -294,21 +324,21 @@ func sqlSyncMediaLinks(
 	if err := exec("capture property removals", `
 		INSERT OR IGNORE INTO _mls_prop_changed (MediaDBID)
 		SELECT mp.MediaDBID FROM _mls_links k JOIN MediaProperties mp ON mp.MediaDBID = k.MediaDBID
-		WHERE NOT mp.`+ownProp+`
+		WHERE NOT mp.`+ownProp+` AND NOT `+userOwn+`
 		  AND NOT EXISTS (
 			SELECT 1 FROM _mls_props d WHERE d.MediaDBID = mp.MediaDBID AND d.TypeTagDBID = mp.TypeTagDBID
-		  )`, ownPropArgs...); err != nil {
+		  )`, append(append([]any{}, ownPropArgs...), userOwnArgs...)...); err != nil {
 		return result, err
 	}
 	//nolint:gosec // ownProp holds only placeholders and fixed column names.
 	if err := exec("delete stale properties", `
 		DELETE FROM MediaProperties
 		WHERE MediaDBID IN (SELECT MediaDBID FROM _mls_prop_changed)
-		  AND NOT `+ownProp+`
+		  AND NOT `+ownProp+` AND NOT `+userStale+`
 		  AND NOT EXISTS (
 			SELECT 1 FROM _mls_props d
 			WHERE d.MediaDBID = MediaProperties.MediaDBID AND d.TypeTagDBID = MediaProperties.TypeTagDBID
-		  )`, ownPropArgs...); err != nil {
+		  )`, append(append([]any{}, ownPropArgs...), userStaleArgs...)...); err != nil {
 		return result, err
 	}
 	if err := exec("upsert properties", `
@@ -449,11 +479,12 @@ func sqlSyncMediaLinks(
 // scrapers never select one. rowsQuery selects the affected Media DBIDs.
 func sqlPurgeLinkCopies(ctx context.Context, db sqlQueryable, rowsQuery string, rowsArgs ...any) error {
 	ownProp, ownPropArgs := linkedOwnPropertyFilter("TypeTagDBID")
-	//nolint:gosec // ownProp and rowsQuery hold only placeholders and fixed SQL.
+	userImage, userImageArgs := linkedUserImageFilter("MediaProperties.MediaDBID", "MediaProperties.TypeTagDBID")
+	//nolint:gosec // ownProp, userImage and rowsQuery hold only placeholders and fixed SQL.
 	if _, err := db.ExecContext(ctx, `
 		DELETE FROM MediaProperties
-		WHERE MediaDBID IN (`+rowsQuery+`) AND NOT `+ownProp,
-		append(append([]any{}, rowsArgs...), ownPropArgs...)...); err != nil {
+		WHERE MediaDBID IN (`+rowsQuery+`) AND NOT `+ownProp+` AND NOT `+userImage,
+		append(append(append([]any{}, rowsArgs...), ownPropArgs...), userImageArgs...)...); err != nil {
 		return fmt.Errorf("purge linked properties: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, `

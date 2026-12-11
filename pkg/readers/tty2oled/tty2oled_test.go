@@ -967,10 +967,6 @@ func TestSetState_Failure(t *testing.T) {
 	assert.Equal(t, StateDisconnected, reader.getState())
 }
 
-// TODO: the handshake, initialization sequence, picture data transmission and
-// operation worker panic recovery are not tested yet. probePort in
-// usbserial_test.go is a fake serial.Port that can drive them.
-
 func TestProtocolCommands_Defined(t *testing.T) {
 	t.Parallel()
 

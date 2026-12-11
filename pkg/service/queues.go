@@ -1113,30 +1113,8 @@ func launchPlaylistMedia(
 		return nil
 	}
 
-	now := time.Now()
-	systemUptime, uptimeErr := uptime.Get()
-	if uptimeErr != nil {
-		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
-		systemUptime = 0
-	}
-	monotonicStart := int64(systemUptime.Seconds())
-
-	// Never store a bearer credential: history is readable by every client.
-	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
-
-	he := database.HistoryEntry{
-		ID:             uuid.New().String(),
-		Time:           t.ScanTime,
-		Type:           t.Type,
-		TokenID:        t.UID,
-		TokenValue:     historyText,
-		TokenData:      historyData,
-		ClockReliable:  helpers.IsClockReliable(now),
-		BootUUID:       svc.State.BootUUID(),
-		MonotonicStart: monotonicStart,
-		CreatedAt:      now,
-	}
-	he.Success = err == nil || disabled
+	he := newTokenHistoryEntry(svc, &t)
+	setHistoryOutcome(&he, err)
 	err = svc.DB.UserDB.AddHistory(&he)
 	if err != nil {
 		log.WithLevel(historyFailureLevel(err)).Err(err).Msg("error adding history")
@@ -1773,29 +1751,7 @@ func handleQueuedToken(
 		log.Error().Err(err).Msgf("error writing tmp scan result")
 	}
 
-	now := time.Now()
-	systemUptime, uptimeErr := uptime.Get()
-	if uptimeErr != nil {
-		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
-		systemUptime = 0
-	}
-	monotonicStart := int64(systemUptime.Seconds())
-
-	// Never store a bearer credential: history is readable by every client.
-	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
-
-	he := database.HistoryEntry{
-		ID:             uuid.New().String(),
-		Time:           t.ScanTime,
-		Type:           t.Type,
-		TokenID:        t.UID,
-		TokenValue:     historyText,
-		TokenData:      historyData,
-		ClockReliable:  helpers.IsClockReliable(now),
-		BootUUID:       svc.State.BootUUID(),
-		MonotonicStart: monotonicStart,
-		CreatedAt:      now,
-	}
+	he := newTokenHistoryEntry(svc, &t)
 
 	mappedValue, hasMapping := getMapping(svc.Config, svc.DB, svc.Platform, t)
 	guardScannedToken(svc, &t, hasMapping)
@@ -1861,7 +1817,7 @@ func handleQueuedToken(
 	if parseErr == nil {
 		switch preflight := handleNextActionPreflight(svc, &t, &script); preflight {
 		case nextActionArmed:
-			he.Success = true
+			setHistoryOutcome(&he, nil)
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
 				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
@@ -1875,16 +1831,16 @@ func handleQueuedToken(
 			}
 			return
 		case nextActionInvalid, nextActionBlocked:
-			he.Success = false
+			preflightErr := state.ErrInvalidNextAction
+			if preflight == nextActionBlocked {
+				preflightErr = fmt.Errorf("%w: %s", zapscript.ErrCommandBlocked, script.Cmds[0].Name)
+			}
+			setHistoryOutcome(&he, preflightErr)
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
 				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
 			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
-			preflightErr := state.ErrInvalidNextAction
-			if preflight == nextActionBlocked {
-				preflightErr = fmt.Errorf("%w: %s", zapscript.ErrCommandBlocked, script.Cmds[0].Name)
-			}
 			t.Completion.Complete(preflightErr)
 			reportRunFailure(svc, &t, preflightErr, nil)
 			return
@@ -1923,7 +1879,7 @@ func handleQueuedToken(
 
 			// The refusal is the outcome; recording it cannot change it.
 			t.Completion.Complete(admitErr)
-			he.Success = false
+			setHistoryOutcome(&he, admitErr)
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
 				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
@@ -1991,7 +1947,7 @@ func launchQueuedToken(
 		logRunFailure(err, "error launching token")
 	}
 
-	he.Success = err == nil || disabled
+	setHistoryOutcome(he, err)
 
 	// The script's result is the launch outcome, and it is final here: any
 	// launch-side records that must precede it (such as a host's pending
@@ -2025,6 +1981,49 @@ func launchQueuedToken(
 		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 	}
+}
+
+// newTokenHistoryEntry starts the history entry for a run of t; its outcome is
+// filled in by setHistoryOutcome once the run is decided.
+func newTokenHistoryEntry(svc *ServiceContext, t *tokens.Token) database.HistoryEntry {
+	now := time.Now()
+	systemUptime, uptimeErr := uptime.Get()
+	if uptimeErr != nil {
+		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
+		systemUptime = 0
+	}
+
+	// Never store a bearer credential: history is readable by every client.
+	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
+
+	return database.HistoryEntry{
+		ID:             uuid.New().String(),
+		Time:           t.ScanTime,
+		Type:           t.Type,
+		TokenID:        t.UID,
+		TokenValue:     historyText,
+		TokenData:      historyData,
+		Source:         t.Source,
+		ReaderID:       t.ReaderID,
+		ClockReliable:  helpers.IsClockReliable(now),
+		BootUUID:       svc.State.BootUUID(),
+		MonotonicStart: int64(systemUptime.Seconds()),
+		CreatedAt:      now,
+	}
+}
+
+// setHistoryOutcome records how the run ended. A failure stores the same
+// client-safe category and message run.failed reports, so history never
+// carries a path or token contents from the raw error. A run refused because
+// ZapScript execution is disabled has always been recorded as a success.
+func setHistoryOutcome(he *database.HistoryEntry, err error) {
+	if err == nil || errors.Is(err, state.ErrRunZapScriptDisabled) {
+		he.Success = true
+		he.FailureCategory, he.FailureMessage = "", ""
+		return
+	}
+	he.Success = false
+	he.FailureCategory, he.FailureMessage = runfailure.Classify(err)
 }
 
 // recordTokenHistory writes a token's history entry after its outcome has

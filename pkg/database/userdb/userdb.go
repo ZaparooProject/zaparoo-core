@@ -278,9 +278,6 @@ func (db *UserDB) SetSQLForTesting(ctx context.Context, sqlDB *sql.DB, platform 
 	return db.Allocate()
 }
 
-// TODO: reader source (physical reader vs web)
-// TODO: metadata
-
 func (db *UserDB) AddHistory(entry *database.HistoryEntry) error {
 	return sqlAddHistory(db.ctx, db.sql.Load(), *entry)
 }

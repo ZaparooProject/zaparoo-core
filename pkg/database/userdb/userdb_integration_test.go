@@ -895,3 +895,51 @@ func TestSumMediaPlayTimeForDay_Integration(t *testing.T) {
 		assert.Equal(t, int64(5400), total) // 3600 + 1800
 	})
 }
+
+func TestUserDB_HistorySourceAndFailure_Integration(t *testing.T) {
+	t.Parallel()
+	userDB, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	now := time.Unix(1765454400, 0)
+	// A row as an older Core wrote it, naming only the columns it knew.
+	_, err := userDB.sql.Load().ExecContext(context.Background(), `
+		insert into History(ID, Time, Type, TokenID, TokenValue, TokenData, Success, CreatedAt)
+		values ('legacy', ?, 'nfc', 'legacy-uid', '**launch.random:snes', '', 1, ?)
+	`, now.Unix(), now.Unix())
+	require.NoError(t, err)
+
+	scanned := database.HistoryEntry{ //nolint:gosec // G101: token history fixture, not a credential
+		ID:              "scanned",
+		Time:            now.Add(time.Second),
+		CreatedAt:       now.Add(time.Second),
+		Type:            "nfc",
+		TokenID:         "scanned-uid",
+		TokenValue:      "@SNES/Missing Game",
+		Source:          "Reader",
+		ReaderID:        "pn532-1",
+		FailureCategory: "media_not_found",
+		FailureMessage:  "no matching game found",
+	}
+	require.NoError(t, userDB.AddHistory(&scanned))
+
+	entries, err := userDB.GetHistory(0)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+
+	got := entries[0]
+	assert.Equal(t, "scanned", got.ID)
+	assert.False(t, got.Success)
+	assert.Equal(t, "Reader", got.Source)
+	assert.Equal(t, "pn532-1", got.ReaderID)
+	assert.Equal(t, "media_not_found", got.FailureCategory)
+	assert.Equal(t, "no matching game found", got.FailureMessage)
+
+	legacy := entries[1]
+	assert.Equal(t, "legacy", legacy.ID)
+	assert.True(t, legacy.Success)
+	assert.Empty(t, legacy.Source)
+	assert.Empty(t, legacy.ReaderID)
+	assert.Empty(t, legacy.FailureCategory)
+	assert.Empty(t, legacy.FailureMessage)
+}
