@@ -417,3 +417,33 @@ func TestMovieEdition(t *testing.T) {
 	w, _ := movieWrite(&plex.LibraryItem{Title: "Film"}, &scraper.UnmappedValues{})
 	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeEdition))
 }
+
+func TestMovieCollectionsProducersAndOriginalTitle(t *testing.T) {
+	t.Parallel()
+	movie := decodeItem(t, map[string]any{
+		"title": "Spirited Away", "originalTitle": "Sen to Chihiro no Kamikakushi",
+		"Collection": []map[string]any{{"tag": "Studio Ghibli"}},
+		"Producer":   []map[string]any{{"tag": "Toshio Suzuki"}},
+	})
+	w, _ := movieWrite(movie, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"studio-ghibli"}, scrapertest.TitleTags(w, tags.TagTypeCollection))
+	assert.Equal(t, []string{"toshio-suzuki"}, scrapertest.TitleTags(w, tags.TagTypeProducer))
+	assert.Equal(t, "Sen to Chihiro no Kamikakushi", scrapertest.PropText(w.TitleProps, tags.TagPropertyOriginalTitle))
+}
+
+func TestShowNetworkIsACredit(t *testing.T) {
+	t.Parallel()
+	w, _ := showWrite(decodeItem(t, map[string]any{"title": "Show", "network": "HBO"}), &scraper.UnmappedValues{})
+	assert.Contains(t, scrapertest.TitleTags(w, tags.TagTypeCredit), string(tags.NormalizeCompanyName("HBO")))
+}
+
+func TestAlbumFormats(t *testing.T) {
+	t.Parallel()
+	album := decodeItem(t, map[string]any{
+		"title": "Live Hits", "Format": []map[string]any{{"tag": "Album"}},
+		"Subformat": []map[string]any{{"tag": "Live"}, {"tag": "Compilation"}},
+	})
+	w, _ := albumWrite(album, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{"album", "live", "compilation"}, scrapertest.TitleTags(w, tags.TagTypeAlbumType))
+}

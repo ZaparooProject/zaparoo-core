@@ -157,6 +157,8 @@ var TagRules = map[TagType]TagRule{
 	TagTypeResolution:    {Kind: KindClosed},
 	TagTypeHDR:           {Kind: KindClosed},
 	TagTypeAudioChannels: {Kind: KindClosed},
+	TagTypeShowStatus:    {Kind: KindClosed},
+	TagTypeAlbumType:     {Kind: KindClosed},
 	TagTypeVideoCodec:    {Kind: KindClosed},
 	TagTypeAudioCodec:    {Kind: KindClosed},
 	TagTypeAudioLang:     {Kind: KindClosed},
@@ -197,6 +199,9 @@ var TagRules = map[TagType]TagRule{
 	TagTypeAlbumArtist: {Kind: KindFreeText},
 	TagTypeAlbum:       {Kind: KindFreeText},
 	TagTypeDesigner:    {Kind: KindFreeText},
+	TagTypeCollection:  {Kind: KindFreeText},
+	TagTypeComposer:    {Kind: KindFreeText},
+	TagTypeProducer:    {Kind: KindFreeText},
 }
 
 // FreeTextTypes lists the free-text tag types, the only ones whose values
@@ -205,7 +210,7 @@ func FreeTextTypes() []TagType {
 	return []TagType{
 		TagTypeDeveloper, TagTypePublisher, TagTypeCredit, TagTypeMusicStyle,
 		TagTypeDirector, TagTypeWriter, TagTypeCast, TagTypeArtist, TagTypeAlbumArtist,
-		TagTypeAlbum, TagTypeDesigner,
+		TagTypeAlbum, TagTypeDesigner, TagTypeCollection, TagTypeComposer, TagTypeProducer,
 	}
 }
 

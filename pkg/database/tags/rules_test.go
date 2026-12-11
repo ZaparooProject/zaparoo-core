@@ -111,8 +111,8 @@ func TestFreeTextTypesAreOnlyNames(t *testing.T) {
 	}
 	sort.Strings(free)
 	assert.Equal(t, []string{
-		"album", "albumartist", "artist", "cast", "credit", "designer", "developer", "director",
-		"musicstyle", "publisher", "writer",
+		"album", "albumartist", "artist", "cast", "collection", "composer", "credit", "designer",
+		"developer", "director", "musicstyle", "producer", "publisher", "writer",
 	}, free)
 
 	listed := make([]string, 0, len(FreeTextTypes()))

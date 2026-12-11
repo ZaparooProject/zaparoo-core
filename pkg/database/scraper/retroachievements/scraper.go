@@ -494,12 +494,15 @@ func newListIndex(list []listEntry, mediaType slugs.MediaType) *listIndex {
 				idx.byHash[h] = e
 			}
 		}
-		// A subset is an extra achievement set listed as its own game; it is
-		// only matched by hash.
+		// A subset is an extra achievement set listed as its own game, and a
+		// "~Z~" page is a retired one; both are only matched by hash.
 		if isSubset(string(e.Title)) {
 			continue
 		}
 		title, labels := splitTitle(string(e.Title))
+		if slices.Contains(labels, retiredLabel) {
+			continue
+		}
 		slug := slugs.Slugify(mediaType, filetitle.Parse(title, false, mediaType))
 		if slug == "" {
 			continue

@@ -189,6 +189,11 @@ const (
 	TagTypeAchievements  TagType = "achievements"  // Achievement service with a set for the file
 	TagTypePinball       TagType = "pinball"       // Pinball machine type (electromechanical, solidstate)
 	TagTypeDesigner      TagType = "designer"      // Game designer, free text
+	TagTypeCollection    TagType = "collection"    // Film, show or music collection, free text
+	TagTypeComposer      TagType = "composer"      // Composer of a song or score, free text
+	TagTypeProducer      TagType = "producer"      // Producer of a film, show or song, free text
+	TagTypeShowStatus    TagType = "showstatus"    // Whether a TV show is continuing, ended or cancelled
+	TagTypeAlbumType     TagType = "albumtype"     // MusicBrainz release group type (album, ep, live)
 	TagTypeUser          TagType = "user"
 )
 
@@ -978,6 +983,50 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagSearchFranchiseViewtifulJoe, TagSearchFranchiseVirtuaTennis, TagSearchFranchiseWarhammer,
 		TagSearchFranchiseWipeout, TagSearchFranchiseWorms, TagSearchFranchiseXyanide, TagSearchFranchiseYs,
 		TagSearchFranchiseYuGiOh,
+		TagSearchFranchiseAceDriver, TagSearchFranchiseAeroFighters, TagSearchFranchiseArtOfFighting,
+		TagSearchFranchiseAshitaNoJoe, TagSearchFranchiseBaseballStars, TagSearchFranchiseBattleGear,
+		TagSearchFranchiseBeatmania, TagSearchFranchiseBigBuckHunter, TagSearchFranchiseBirdieKing,
+		TagSearchFranchiseBishiBashi, TagSearchFranchiseBlockade, TagSearchFranchiseBloodyRoar,
+		TagSearchFranchiseBombJack, TagSearchFranchiseBurgerTime, TagSearchFranchiseChaseHQ,
+		TagSearchFranchiseClubKart, TagSearchFranchiseCookieBibi, TagSearchFranchiseCosmicMonsters,
+		TagSearchFranchiseCrownGolf, TagSearchFranchiseCruisnUSA, TagSearchFranchiseDanceDanceRevolution,
+		TagSearchFranchiseDanceManiax, TagSearchFranchiseDarwin, TagSearchFranchiseDaytonaUSA,
+		TagSearchFranchiseDeadOrAlive, TagSearchFranchiseDefender, TagSearchFranchiseDenshaDeGO,
+		TagSearchFranchiseDerbyOwnersClub, TagSearchFranchiseDinosaurKing, TagSearchFranchiseDoubleDragon,
+		TagSearchFranchiseDragonBallZ, TagSearchFranchiseDragonTreasure, TagSearchFranchiseDrumMania,
+		TagSearchFranchiseDynamiteBaseball, TagSearchFranchiseESPRaDe, TagSearchFranchiseETouchMahjong,
+		TagSearchFranchiseF355Challenge, TagSearchFranchiseFishermansBait, TagSearchFranchiseFlyingShark,
+		TagSearchFranchiseGallopRacer, TagSearchFranchiseGalsPanic, TagSearchFranchiseGeeBee,
+		TagSearchFranchiseGoldenTee, TagSearchFranchiseGuiltyGear, TagSearchFranchiseHardDrivin,
+		TagSearchFranchiseHeadOn, TagSearchFranchiseHiddenCatch, TagSearchFranchiseIbara,
+		TagSearchFranchiseIdolJanshiSuchiPai, TagSearchFranchiseInitialD, TagSearchFranchiseInvinco,
+		TagSearchFranchiseJanputer, TagSearchFranchiseJikkyouPowerfulProYakyuu, TagSearchFranchiseJoeMac,
+		TagSearchFranchiseJurassicPark, TagSearchFranchiseKeyOfAvalon, TagSearchFranchiseKeyboardmania,
+		TagSearchFranchiseKillerInstinct, TagSearchFranchiseKosodateQuizMyAngel, TagSearchFranchiseLaserQuiz,
+		TagSearchFranchiseLastFortress, TagSearchFranchiseLogicPro, TagSearchFranchiseMagicalDrop,
+		TagSearchFranchiseMahjongCafe, TagSearchFranchiseMahjongHourouki, TagSearchFranchiseMahjongTripleWars,
+		TagSearchFranchiseMayjinsen, TagSearchFranchiseMeltyBlood, TagSearchFranchiseMidnightLanding,
+		TagSearchFranchiseMoonCresta, TagSearchFranchiseMrDriller, TagSearchFranchiseMushihimeSama,
+		TagSearchFranchiseMushiking, TagSearchFranchiseNBAJam, TagSearchFranchiseNightGal,
+		TagSearchFranchiseOjankoYakata, TagSearchFranchiseOperationWolf, TagSearchFranchisePacaPacaPassion,
+		TagSearchFranchiseParaParaParadise, TagSearchFranchisePointBlank, TagSearchFranchisePolePosition,
+		TagSearchFranchisePopnMusic, TagSearchFranchisePsyvariar, TagSearchFranchisePumpItUp,
+		TagSearchFranchisePunchOut, TagSearchFranchisePuzzleBobble, TagSearchFranchisePuzzleDama,
+		TagSearchFranchiseQuarterback, TagSearchFranchiseQuizard, TagSearchFranchiseRaiden,
+		TagSearchFranchiseRastan, TagSearchFranchiseRayforce, TagSearchFranchiseRealMahjongHaihai,
+		TagSearchFranchiseRidgeRacer, TagSearchFranchiseRocknTread, TagSearchFranchiseSNKVsCapcom,
+		TagSearchFranchiseSegaNetworkTaisenMahjong, TagSearchFranchiseSengoku,
+		TagSearchFranchiseShakattoTambourine, TagSearchFranchiseShimasho, TagSearchFranchiseShootoutPool,
+		TagSearchFranchiseSilentScope, TagSearchFranchiseSorcerStriker, TagSearchFranchiseSoulCalibur,
+		TagSearchFranchiseSpaceHarrier, TagSearchFranchiseSpikeout, TagSearchFranchiseStarHorse,
+		TagSearchFranchiseStrikers1945, TagSearchFranchiseSuperRealMahjong, TagSearchFranchiseSuperSidekicks,
+		TagSearchFranchiseSuperVolleyball, TagSearchFranchiseTaikoNoTatsujin, TagSearchFranchiseTaisenHotGimmick,
+		TagSearchFranchiseTaisenMahjongFinalRomance, TagSearchFranchiseTank, TagSearchFranchiseThunderLightning,
+		TagSearchFranchiseTimeCrisis, TagSearchFranchiseTornadoBaseball, TagSearchFranchiseTrackField,
+		TagSearchFranchiseTrivialPursuit, TagSearchFranchiseVaporTrail, TagSearchFranchiseVirtuaCop,
+		TagSearchFranchiseVirtuaStriker, TagSearchFranchiseVirtualOn, TagSearchFranchiseWanganMidnight,
+		TagSearchFranchiseWinningRun, TagSearchFranchiseWonderLeague, TagSearchFranchiseWorldClubChampionFootball,
+		TagSearchFranchiseWorldHeroes, TagSearchFranchiseWorldSeries, TagSearchFranchiseXevious,
 
 		// Featured characters - notable characters appearing in the game
 		TagSearchFeatureAlien, TagSearchFeatureAsterix, TagSearchFeatureBatman, TagSearchFeatureCompatihero,
@@ -1206,6 +1255,26 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 
 	TagTypeAlbum: {
 		// Free text: album titles, normalised by NormalizePersonName.
+	},
+	TagTypeCollection: {
+		// Free text: collection names, normalised by NormalizePersonName.
+	},
+	TagTypeComposer: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
+	TagTypeProducer: {
+		// Free text: people, normalised by NormalizePersonName.
+	},
+	TagTypeShowStatus: {
+		TagShowStatusContinuing, TagShowStatusEnded, TagShowStatusCancelled, TagShowStatusUpcoming,
+	},
+	TagTypeAlbumType: {
+		// MusicBrainz primary types
+		TagAlbumTypeAlbum, TagAlbumTypeSingle, TagAlbumTypeEP, TagAlbumTypeBroadcast, TagAlbumTypeOther,
+		// MusicBrainz secondary types
+		TagAlbumTypeCompilation, TagAlbumTypeSoundtrack, TagAlbumTypeSpokenWord, TagAlbumTypeInterview,
+		TagAlbumTypeAudiobook, TagAlbumTypeAudioDrama, TagAlbumTypeLive, TagAlbumTypeRemix,
+		TagAlbumTypeDJMix, TagAlbumTypeMixtape, TagAlbumTypeDemo, TagAlbumTypeFieldRecording,
 	},
 
 	TagTypeBuildDate: {
@@ -1442,10 +1511,11 @@ var CanonicalTagDefinitions = map[TagType][]TagValue{
 		TagPropertyTMDBID,
 		TagPropertyIMDBID,
 		TagPropertyTVDBID, TagPropertyAniDBID, TagPropertyTVmazeID,
+		TagPropertyOriginalTitle, TagPropertyTrailer,
 		TagPropertyMusicBrainzID,
 		TagPropertyImagePoster,
 		TagPropertyImageBanner,
-		TagPropertyImageClearart, TagPropertyImageSquare, TagPropertyImageIcon,
+		TagPropertyImageClearart, TagPropertyImageSquare, TagPropertyImageIcon, TagPropertyImageLandscape,
 	},
 
 	// Age ratings: board:level, no parent value. A source's newer rating from

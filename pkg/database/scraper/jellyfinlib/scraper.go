@@ -148,12 +148,34 @@ func load(list loader, write mapper) sourceLoader {
 
 //nolint:gochecknoglobals // Fixed loaders.
 var (
-	loadMovies  = load((*jellyfin.HTTPClient).LibraryMovies, movieWrite)
 	loadShows   = load((*jellyfin.HTTPClient).LibraryShows, showWrite)
 	loadSongs   = load((*jellyfin.HTTPClient).LibrarySongs, songWrite)
 	loadAlbums  = load((*jellyfin.HTTPClient).LibraryAlbums, albumWrite)
 	loadArtists = load((*jellyfin.HTTPClient).LibraryArtists, artistWrite)
 )
+
+// loadMovies reads every movie and the library's TMDb collections, which
+// name the collection a film carries only by ID. A failed collection list
+// fails the load: writing the films without it would withdraw their
+// collections.
+func loadMovies(ctx context.Context, c *jellyfin.HTTPClient, server string) (*libraryserver.Source, error) {
+	items, err := c.LibraryMovies(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the client labels its errors
+	}
+	collections, err := c.LibraryCollections(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the client labels its errors
+	}
+	var sum uint64
+	for id, name := range collections {
+		sum += libraryserver.ItemDigest("collection"+id, name)
+	}
+	return libraryserver.NewSource(server, items, itemID,
+		func(m *jellyfin.LibraryItem, u *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
+			return movieWriteIn(m, collections, u)
+		}, sum), nil
+}
 
 // loadEpisodes reads every episode and the series they belong to, whose
 // genres, studios, rating and art every episode shares.

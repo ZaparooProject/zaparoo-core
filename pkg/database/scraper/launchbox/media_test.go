@@ -206,3 +206,18 @@ func TestImageStem(t *testing.T) {
 	assert.Equal(t, "1234", imageStem(&image{fileName: "ab.png", crc: "1234"}))
 	assert.Equal(t, "ab-cd", imageStem(&image{fileName: "AB-CD.png", crc: "x"}))
 }
+
+func TestSquareAndIconKinds(t *testing.T) {
+	t.Parallel()
+	square := kindNamed(t, config.ScraperMediaSquare)
+	im, ok := pickFirst([]image{{fileName: "s.png", kind: "Square"}}, square, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "s.png", im.fileName)
+	assert.Equal(t, tags.TagPropertyImageSquare, square.property)
+
+	icon := kindNamed(t, config.ScraperMediaIcon)
+	im, ok = pickFirst([]image{{fileName: "i.png", kind: "Icon"}}, icon, nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "i.png", im.fileName)
+	assert.Equal(t, tags.TagPropertyImageIcon, icon.property)
+}

@@ -77,7 +77,7 @@ var mediaUserTagTypes = []tags.TagType{
 var mediaUserImageKinds = []string{
 	"image", "boxart", "boxart3d", "boxartside", "boxartback", "screenshot", "thumbnail",
 	"marquee", "wheel", "fanart", "titleshot", "map", "bezel", "mix", "physical", "flyer", "cabinet",
-	"poster", "banner", "clearart", "square", "icon",
+	"poster", "banner", "clearart", "square", "icon", "landscape",
 }
 
 // mediaFieldEdit is one user-edited field a media.meta.update sets or resets.
