@@ -196,3 +196,36 @@ func TestTitlePropClaims_MaintenanceRemovesClaims(t *testing.T) {
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&violations))
 	assert.Zero(t, violations)
 }
+
+func TestTitlePropClaims_OverriddenSiblingWriteClaimsNothing(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupScrapeBulkTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	// Title 2's trailer came from before claims were recorded.
+	_, err := db.sql.Load().ExecContext(ctx, `
+		INSERT INTO Tags (DBID, TypeDBID, Tag) VALUES (20, 3, 'trailer');
+		INSERT INTO MediaTitleProperties (MediaTitleDBID, TypeTagDBID, Text) VALUES (2, 20, 'https://example.com/x');`)
+	require.NoError(t, err)
+
+	// The batch's last write puts the legacy value back, so the batch
+	// changed nothing and the earlier sibling's write was overridden.
+	require.NoError(t, db.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{
+		propTarget(2, 2, "test", "trailer", "https://example.com/y"),
+		propTarget(3, 2, "test", "trailer", "https://example.com/x"),
+	}))
+	assert.Equal(t, []string{"trailer=https://example.com/x"}, titlePropertyTexts(t, db, 2))
+	assert.Zero(t, countRows(t, db, "MediaTitlePropertyWriters"))
+
+	require.NoError(t, db.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{propTarget(2, 2, "test")}))
+	assert.Equal(t, []string{"trailer=https://example.com/x"}, titlePropertyTexts(t, db, 2),
+		"the legacy value stays unowned")
+
+	require.NoError(t, db.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{
+		propTarget(2, 2, "test", "trailer", "https://example.com/y"),
+		propTarget(3, 2, "test", "trailer", "https://example.com/z"),
+	}))
+	assert.Equal(t, []string{"3"}, queryStrings(t, db, `SELECT MediaDBID FROM MediaTitlePropertyWriters`),
+		"only the write that set the stored value claims it")
+}

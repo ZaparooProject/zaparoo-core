@@ -206,6 +206,10 @@ func (c *titlePropClaims) claim(ctx context.Context, tx *sql.Tx) ([]titleProp, e
 		SELECT ?, ?, ?, ? WHERE EXISTS (
 			SELECT 1 FROM MediaTitleProperties WHERE MediaTitleDBID = ? AND TypeTagDBID = ?)`}
 	defer insert.close()
+	after, err := c.storedUnowned(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	kept := make(map[titlePropClaim]struct{}, len(c.prev))
 	for i := range c.want {
 		claim, value := c.want[i].claim, c.want[i].value
@@ -213,10 +217,14 @@ func (c *titlePropClaims) claim(ctx context.Context, tx *sql.Tx) ([]titleProp, e
 			kept[claim] = struct{}{}
 			continue
 		}
-		old, existed := c.before[claim.titleProp]
-		_, owned := c.owned[claim.titleProp]
-		if existed && !owned && old.text == value.text && sameBlob(old.blob, value.blob) {
-			continue
+		if old, unowned := c.unownedBefore(claim.titleProp); unowned {
+			// The batch's last write to the property decides its value, so
+			// the stored value says whether the batch changed it, and a write
+			// it overrode put nothing there.
+			stored, ok := after[claim.titleProp]
+			if !ok || sameValue(stored, old) || !sameValue(stored, value) {
+				continue
+			}
 		}
 		if _, err := insert.exec(ctx, claim.title, claim.typeTag, claim.source, claim.media,
 			claim.title, claim.typeTag); err != nil {
@@ -272,6 +280,65 @@ func withdrawTitleProps(ctx context.Context, tx *sql.Tx, lost []titleProp) error
 		}
 	}
 	return nil
+}
+
+// unownedBefore returns the value a property held before the batch when no
+// source claimed it.
+func (c *titlePropClaims) unownedBefore(key titleProp) (titlePropValue, bool) {
+	old, existed := c.before[key]
+	if !existed {
+		return titlePropValue{}, false
+	}
+	if _, owned := c.owned[key]; owned {
+		return titlePropValue{}, false
+	}
+	return old, true
+}
+
+// storedUnowned reads, after the batch's writes, the values of the
+// properties the batch wants to claim that no source claimed before it.
+func (c *titlePropClaims) storedUnowned(ctx context.Context, tx *sql.Tx) (map[titleProp]titlePropValue, error) {
+	stmt := lazyStmt{tx: tx, query: `
+		SELECT Text, BlobDBID FROM MediaTitleProperties WHERE MediaTitleDBID = ? AND TypeTagDBID = ?`}
+	defer stmt.close()
+	after := make(map[titleProp]titlePropValue)
+	for i := range c.want {
+		key := c.want[i].claim.titleProp
+		if _, held := c.prev[c.want[i].claim]; held {
+			continue
+		}
+		if _, done := after[key]; done {
+			continue
+		}
+		if _, unowned := c.unownedBefore(key); !unowned {
+			continue
+		}
+		if stmt.stmt == nil {
+			prepared, err := tx.PrepareContext(ctx, stmt.query)
+			if err != nil {
+				return nil, fmt.Errorf("prepare: %w", err)
+			}
+			stmt.stmt = prepared
+		}
+		var value titlePropValue
+		var blob sql.NullInt64
+		err := stmt.stmt.QueryRowContext(ctx, key.title, key.typeTag).Scan(&value.text, &blob)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read stored title property: %w", err)
+		}
+		if blob.Valid {
+			value.blob = &blob.Int64
+		}
+		after[key] = value
+	}
+	return after, nil
+}
+
+func sameValue(a, b titlePropValue) bool {
+	return a.text == b.text && sameBlob(a.blob, b.blob)
 }
 
 func sameBlob(a, b *int64) bool {
