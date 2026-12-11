@@ -972,6 +972,465 @@ EOF
     pass "remove integration after failed fresh installation"
 }
 
+# Stands in for the macOS tools install_macos uses. State lives in files under
+# MAC_STATE so command substitutions see the same app and process state.
+setup_mac_fakes() {
+    MAC_STATE="$1"
+    MAC_APPS_DIR="${MAC_STATE}/Applications"
+    MAC_LOG="${MAC_STATE}/calls.log"
+    mkdir -p "${MAC_APPS_DIR}"
+    : > "${MAC_LOG}"
+    FAKE_TEAM="LYZZF7F2CZ"
+    FAKE_BUNDLE_ID="org.zaparoo.core"
+    FAKE_SPCTL_RC=0
+    FAKE_QUIT_STOPS=true
+    uname() { echo Darwin; }
+    sleep() { :; }
+    curl() {
+        local output_path=""
+        printf 'curl %s\n' "$*" >> "${MAC_LOG}"
+        while [ $# -gt 0 ]; do
+            if [ "$1" = "-o" ]; then
+                output_path="$2"
+                shift 2
+            else
+                shift
+            fi
+        done
+        if [ -n "${output_path}" ]; then
+            printf 'zip archive' > "${output_path}"
+        fi
+    }
+    ditto() {
+        printf 'ditto %s\n' "$*" >> "${MAC_LOG}"
+        if [ "$1" = "-x" ]; then
+            make_fake_mac_app "$4/Zaparoo Core.app" new "${FAKE_BUNDLE_ID}" 2.23.0
+            return 0
+        fi
+        cp -R "$1" "$2"
+    }
+    codesign() {
+        printf 'codesign %s\n' "$*" >> "${MAC_LOG}"
+        case "$1" in
+            --verify) return 0 ;;
+            -dv) printf 'Identifier=org.zaparoo.core\nTeamIdentifier=%s\n' "${FAKE_TEAM}" >&2 ;;
+        esac
+    }
+    spctl() {
+        printf 'spctl %s\n' "$*" >> "${MAC_LOG}"
+        return "${FAKE_SPCTL_RC}"
+    }
+    defaults() {
+        cat "$2.$3" 2>/dev/null
+    }
+    osascript() {
+        printf 'osascript %s\n' "$*" >> "${MAC_LOG}"
+        if [ "${FAKE_QUIT_STOPS}" = true ]; then
+            rm -f "${MAC_STATE}/running"
+        fi
+    }
+    ps() {
+        printf '  99 /Users/dev/zaparoo/Zaparoo Core.app/Contents/MacOS/Zaparoo Core\n'
+        if [ -e "${MAC_STATE}/running" ]; then
+            printf '  123 %s/Zaparoo Core.app/Contents/MacOS/Zaparoo Core\n' "${MAC_APPS_DIR}"
+        fi
+    }
+    kill() {
+        printf 'kill %s\n' "$*" >> "${MAC_LOG}"
+        rm -f "${MAC_STATE}/running"
+    }
+    open() {
+        printf 'open %s\n' "$*" >> "${MAC_LOG}"
+    }
+}
+
+make_fake_mac_app() {
+    local app="$1"
+    mkdir -p "${app}/Contents/MacOS"
+    printf '%s' "$2" > "${app}/Contents/MacOS/marker"
+    printf '%s\n' "$3" > "${app}/Contents/Info.CFBundleIdentifier"
+    printf '%s\n' "$4" > "${app}/Contents/Info.CFBundleShortVersionString"
+}
+
+test_macos_requirements_skip_openssl_and_sha256sum() {
+    local output
+    output="$(
+        MODE=install
+        uname() { echo Darwin; }
+        openssl() { echo "LibreSSL 3.3.6"; }
+        curl() { :; }
+        ditto() { :; }
+        codesign() { :; }
+        spctl() { :; }
+        osascript() { :; }
+        open() { :; }
+        defaults() { :; }
+        check_requirements 2>&1
+    )" || fail "macOS requirements demanded OpenSSL 3 or sha256sum: ${output}"
+    assert_contains "${output}" "All requirements met" "macOS requirements"
+    if output="$(
+        MODE=install
+        uname() { echo Darwin; }
+        curl() { :; }
+        ditto() { :; }
+        codesign() { :; }
+        osascript() { :; }
+        open() { :; }
+        defaults() { :; }
+        check_requirements 2>&1
+    )"; then
+        fail "macOS requirements passed without spctl"
+    fi
+    assert_contains "${output}" "spctl is required" "missing spctl message"
+    if output="$(
+        MODE=install
+        uname() { echo Linux; }
+        detect_linux_distro() { echo generic; }
+        openssl() { echo "LibreSSL 3.3.6"; }
+        curl() { :; }
+        check_requirements 2>&1
+    )"; then
+        fail "Linux requirements passed without OpenSSL 3"
+    fi
+    assert_contains "${output}" "OpenSSL 3.0 or newer is required" "Linux OpenSSL requirement"
+    pass "require Apple tools, not OpenSSL 3 or sha256sum, on macOS"
+}
+
+test_sha256_of_falls_back_to_shasum() {
+    local fake_bin="${TEST_TMP}/bin-shasum"
+    local output
+    mkdir -p "${fake_bin}"
+    ln -sf "$(command -v awk)" "${fake_bin}/awk"
+    cat > "${fake_bin}/shasum" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" > "${SHASUM_LOG}"
+printf 'abc123  %s\n' "$3"
+EOF
+    chmod +x "${fake_bin}/shasum"
+    output="$(PATH="${fake_bin}"; SHASUM_LOG="${TEST_TMP}/shasum.log" sha256_of /some/file)"
+    assert_equal "abc123" "${output}" "shasum fallback digest"
+    assert_equal "-a 256 /some/file" "$(cat "${TEST_TMP}/shasum.log")" "shasum algorithm"
+    printf 'hello' > "${TEST_TMP}/sha-input"
+    assert_equal "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" \
+        "$(sha256_of "${TEST_TMP}/sha-input")" "sha256sum digest"
+    pass "hash with shasum when sha256sum is missing"
+}
+
+test_macos_resolve_version_without_openssl3() {
+    local fixture_dir="${TEST_TMP}/fixtures-mac-resolve"
+    local fake_bin="${TEST_TMP}/bin-mac-resolve"
+    local curl_log="${TEST_TMP}/mac-resolve-curl.log"
+    local output
+    make_metadata_fakes "${fixture_dir}" "${fake_bin}"
+    printf 'archive checksums\n' > "${fixture_dir}/checksums.txt"
+    printf 'signature' > "${fixture_dir}/checksums.txt.sig"
+    printf '{\n  "tag_name": "v2.23.0"\n}\n' > "${fixture_dir}/release.json"
+    export FIXTURE_DIR="${fixture_dir}"
+
+    : > "${curl_log}"
+    output="$(
+        PATH="${fake_bin}:${PATH}"
+        uname() { echo Darwin; }
+        openssl() { echo "LibreSSL 3.3.6"; }
+        curl() { printf '%s\n' "$*" >> "${curl_log}"; command curl "$@"; }
+        TMP_DIR=""
+        CHANNEL="stable"
+        ZAPAROO_VERSION=""
+        resolve_version
+        printf 'version=%s checksums=[%s]\n' "${VERSION}" "${SIGNED_CHECKSUMS}"
+    )" || fail "macOS without OpenSSL 3 could not resolve a version"
+    assert_contains "${output}" "version=2.23.0 checksums=[]" "macOS resolved version"
+    assert_contains "${output}" "code signature and notarization will be verified" "macOS fallback notice"
+    if grep -q checksums "${curl_log}"; then
+        fail "macOS without OpenSSL 3 downloaded checksums: $(cat "${curl_log}")"
+    fi
+
+    : > "${curl_log}"
+    output="$(
+        PATH="${fake_bin}:${PATH}"
+        uname() { echo Darwin; }
+        openssl() {
+            case "$1" in
+                (version) echo "OpenSSL 3.4.0 22 Oct 2024" ;;
+                (pkeyutl) printf 'pkeyutl\n' >> "${curl_log}" ;;
+            esac
+        }
+        curl() { printf '%s\n' "$*" >> "${curl_log}"; command curl "$@"; }
+        TMP_DIR=""
+        CHANNEL="stable"
+        ZAPAROO_VERSION=""
+        resolve_version >/dev/null
+        printf 'checksums=%s\n' "${SIGNED_CHECKSUMS}"
+    )" || fail "macOS with OpenSSL 3 could not resolve a version"
+    assert_contains "${output}" "checksums=/" "macOS signed checksums path"
+    assert_contains "$(cat "${curl_log}")" "checksums.txt.sig" "macOS signature download"
+    assert_contains "$(cat "${curl_log}")" "pkeyutl" "macOS signature verification"
+
+    if (
+        PATH="${fake_bin}:${PATH}"
+        uname() { echo Darwin; }
+        openssl() {
+            case "$1" in
+                version) echo "OpenSSL 3.4.0 22 Oct 2024" ;;
+                *) return 1 ;;
+            esac
+        }
+        TMP_DIR=""
+        CHANNEL="stable"
+        resolve_version
+    ) >/dev/null 2>&1; then
+        fail "macOS with OpenSSL 3 accepted a bad checksum signature"
+    fi
+
+    if output="$(
+        PATH="${fake_bin}:${PATH}"
+        uname() { echo Linux; }
+        openssl() {
+            case "$1" in
+                (version) echo "LibreSSL 3.3.6" ;;
+                (*) return 1 ;;
+            esac
+        }
+        TMP_DIR=""
+        CHANNEL="stable"
+        resolve_version 2>&1
+    )"; then
+        fail "Linux skipped signed checksum verification without OpenSSL 3"
+    fi
+    assert_contains "${output}" "signature verification failed" "Linux signature failure"
+    unset FIXTURE_DIR
+    pass "skip signed checksums only on macOS without OpenSSL 3"
+}
+
+test_macos_install_replaces_verified_app() {
+    local state="${TEST_TMP}/mac-install"
+    local output target log
+    output="$(
+        setup_mac_fakes "${state}"
+        target="${MAC_APPS_DIR}/Zaparoo Core.app"
+        make_fake_mac_app "${target}" old org.zaparoo.core 2.22.0
+        make_fake_mac_app "${state}/dev/Zaparoo Core.app" dev org.zaparoo.core 0.0.0
+        touch "${state}/running"
+        printf 'zip archive' > "${state}/zip"
+        TMP_DIR="${state}/tmp"
+        mkdir -p "${TMP_DIR}"
+        SIGNED_CHECKSUMS="${state}/checksums.txt"
+        printf '%s  zaparoo-macapp_universal-2.23.0.zip\n' "$(sha256_of "${state}/zip")" > "${SIGNED_CHECKSUMS}"
+        VERSION="2.23.0"
+        VERSION_TAG="v2.23.0"
+        DRY_RUN=false
+        install_macos 2>&1
+    )" || fail "macOS install failed: ${output}"
+    target="${state}/Applications/Zaparoo Core.app"
+    log="$(cat "${state}/calls.log")"
+    assert_equal "new" "$(cat "${target}/Contents/MacOS/marker")" "installed app replaced"
+    assert_equal "dev" "$(cat "${state}/dev/Zaparoo Core.app/Contents/MacOS/marker")" "development copy untouched"
+    if [ -e "${target}.old" ] || [ -e "${target}.new" ]; then
+        fail "macOS install left staging bundles behind"
+    fi
+    assert_contains "${output}" "Updating Zaparoo Core 2.22.0 to 2.23.0" "version report"
+    assert_contains "${log}" "/download/v2.23.0/zaparoo-macapp_universal-2.23.0.zip" "download URL"
+    assert_contains "${log}" "codesign --verify --deep --strict" "strict signature check"
+    assert_contains "${log}" "spctl -a -t exec" "Gatekeeper check"
+    assert_contains "${log}" 'tell application id "org.zaparoo.core" to quit' "graceful quit"
+    assert_contains "${log}" "open ${target}" "app opened"
+    if grep -q '^kill' "${state}/calls.log"; then
+        fail "macOS install killed an app that quit"
+    fi
+    local verified_line replaced_line quit_line
+    verified_line="$(grep -n '^spctl' "${state}/calls.log" | cut -d: -f1)"
+    quit_line="$(grep -n '^osascript' "${state}/calls.log" | cut -d: -f1)"
+    replaced_line="$(grep -n "^ditto .*Zaparoo Core.app.new" "${state}/calls.log" | cut -d: -f1)"
+    if [ "${verified_line}" -gt "${quit_line}" ] || [ "${quit_line}" -gt "${replaced_line}" ]; then
+        fail "macOS install touched the installed app before verification: ${log}"
+    fi
+    if (
+        setup_mac_fakes "${state}-tampered"
+        TMP_DIR="${state}-tampered/tmp"
+        mkdir -p "${TMP_DIR}"
+        SIGNED_CHECKSUMS="${state}-tampered/checksums.txt"
+        printf '%064d  zaparoo-macapp_universal-2.23.0.zip\n' 0 > "${SIGNED_CHECKSUMS}"
+        VERSION="2.23.0"
+        VERSION_TAG="v2.23.0"
+        DRY_RUN=false
+        install_macos
+    ) >/dev/null 2>&1; then
+        fail "macOS install accepted an archive with the wrong checksum"
+    fi
+    if grep -q '^ditto' "${state}-tampered/calls.log"; then
+        fail "macOS install extracted an archive that failed its checksum"
+    fi
+    pass "install a verified macOS app over the old one"
+}
+
+test_macos_install_kills_only_the_target_app() {
+    local state="${TEST_TMP}/mac-kill"
+    local output
+    output="$(
+        setup_mac_fakes "${state}"
+        FAKE_QUIT_STOPS=false
+        make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.23.0
+        touch "${state}/running"
+        TMP_DIR="${state}/tmp"
+        mkdir -p "${TMP_DIR}"
+        SIGNED_CHECKSUMS=""
+        VERSION="2.23.0"
+        VERSION_TAG="v2.23.0"
+        DRY_RUN=false
+        install_macos 2>&1
+    )" || fail "macOS install failed: ${output}"
+    assert_contains "$(cat "${state}/calls.log")" "kill 123" "stuck app killed"
+    if grep -q 'kill.*99' "${state}/calls.log"; then
+        fail "macOS install killed a development copy outside the target bundle"
+    fi
+    assert_contains "${output}" "Replacing installed Zaparoo Core 2.23.0 with 2.23.0" "reinstall report"
+    pass "stop only the target bundle's processes when quit hangs"
+}
+
+test_macos_install_rejects_bad_signatures() {
+    local state case_name
+    for case_name in team spctl bundle downgrade; do
+        state="${TEST_TMP}/mac-reject-${case_name}"
+        if (
+            setup_mac_fakes "${state}"
+            case "${case_name}" in
+                team) FAKE_TEAM="AAAAAAAAAA" ;;
+                spctl) FAKE_SPCTL_RC=3 ;;
+                bundle) FAKE_BUNDLE_ID="com.example.other" ;;
+            esac
+            if [ "${case_name}" = downgrade ]; then
+                make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.24.0
+            else
+                make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.22.0
+            fi
+            touch "${state}/running"
+            TMP_DIR="${state}/tmp"
+            mkdir -p "${TMP_DIR}"
+            SIGNED_CHECKSUMS=""
+            VERSION="2.23.0"
+            VERSION_TAG="v2.23.0"
+            DRY_RUN=false
+            install_macos
+        ) >/dev/null 2>&1; then
+            fail "macOS install accepted a ${case_name} failure"
+        fi
+        assert_equal "old" "$(cat "${state}/Applications/Zaparoo Core.app/Contents/MacOS/marker")" \
+            "${case_name} failure left the installed app"
+        if grep -Eq '^(osascript|kill|open)|\.app\.new' "${state}/calls.log"; then
+            fail "${case_name} failure touched the running app: $(cat "${state}/calls.log")"
+        fi
+    done
+    pass "refuse a wrong team, bundle ID, Gatekeeper rejection or downgrade"
+}
+
+test_macos_dry_run_changes_nothing() {
+    local state="${TEST_TMP}/mac-dry-run"
+    local output
+    output="$(
+        setup_mac_fakes "${state}"
+        make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.22.0
+        touch "${state}/running"
+        VERSION="2.23.0"
+        VERSION_TAG="v2.23.0"
+        DRY_RUN=true
+        install_macos 2>&1
+        uninstall_macos 2>&1
+    )" || fail "macOS dry run failed: ${output}"
+    assert_contains "${output}" "[DRY-RUN] Would install to:" "dry-run install report"
+    assert_contains "${output}" "[DRY-RUN] Would remove:" "dry-run uninstall report"
+    assert_equal "" "$(cat "${state}/calls.log")" "dry-run tool calls"
+    assert_equal "old" "$(cat "${state}/Applications/Zaparoo Core.app/Contents/MacOS/marker")" "dry-run app"
+    pass "change nothing in a macOS dry run"
+}
+
+test_macos_uninstall_keeps_user_data() {
+    local state="${TEST_TMP}/mac-uninstall"
+    local data_dir="${HOME}/Library/Application Support/zaparoo"
+    local output
+    mkdir -p "${data_dir}"
+    printf 'db' > "${data_dir}/user.db"
+    output="$(
+        setup_mac_fakes "${state}"
+        make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.22.0
+        mkdir -p "${MAC_APPS_DIR}/Other.app"
+        touch "${state}/running"
+        DRY_RUN=false
+        unset XDG_DATA_HOME XDG_CONFIG_HOME
+        uninstall_macos 2>&1
+    )" || fail "macOS uninstall failed: ${output}"
+    if [ -e "${state}/Applications/Zaparoo Core.app" ]; then
+        fail "macOS uninstall left the app bundle"
+    fi
+    [ -d "${state}/Applications/Other.app" ] || fail "macOS uninstall removed another app"
+    [ -f "${data_dir}/user.db" ] || fail "macOS uninstall removed user data"
+    assert_contains "$(cat "${state}/calls.log")" "osascript" "running app quit before removal"
+    assert_contains "${output}" "user data in ${data_dir} was kept" "kept data report"
+    pass "remove only the macOS app bundle on uninstall"
+}
+
+test_macos_status_report() {
+    local state="${TEST_TMP}/mac-status"
+    local output
+    output="$(
+        setup_mac_fakes "${state}"
+        make_fake_mac_app "${MAC_APPS_DIR}/Zaparoo Core.app" old org.zaparoo.core 2.22.0
+        touch "${state}/running"
+        curl() { printf '{"status":"ok"}\n'; }
+        status_macos 2>&1
+    )" || fail "macOS status failed: ${output}"
+    assert_contains "${output}" "App: ${state}/Applications/Zaparoo Core.app" "status path"
+    assert_contains "${output}" "Installed version: 2.22.0" "status version"
+    assert_contains "${output}" "Running: yes" "status running"
+    assert_contains "${output}" "API health: ok" "status health"
+    if output="$(
+        setup_mac_fakes "${state}-missing"
+        curl() { return 7; }
+        status_macos 2>&1
+    )"; then
+        fail "macOS status reported success without an app or API"
+    fi
+    assert_contains "${output}" "Installed version: not installed" "status missing app"
+    assert_contains "${output}" "Running: no" "status not running"
+    assert_contains "${output}" "API health: unavailable" "status missing API"
+    pass "report macOS app, process and API status"
+}
+
+test_main_routes_macos_modes() {
+    local mode output
+    for mode in install status uninstall repair; do
+        output="$(
+            uname() { echo Darwin; }
+            check_requirements() { :; }
+            resolve_version() { echo "called resolve_version"; VERSION=2.23.0; }
+            install_macos() { echo "called install_macos"; }
+            status_macos() { echo "called status_macos"; }
+            uninstall_macos() { echo "called uninstall_macos"; }
+            install_linux_generic() { echo "called install_linux_generic"; }
+            main "${mode}" 2>&1
+        )" || true
+        case "${mode}" in
+            install)
+                assert_contains "${output}" "called resolve_version" "macOS install resolves a version"
+                assert_contains "${output}" "called install_macos" "macOS install route"
+                assert_contains "${output}" "runs from the menu bar" "macOS quick start"
+                if [[ "${output}" == *"zaparoo -help"* ]]; then
+                    fail "macOS quick start told users to run zaparoo"
+                fi
+                ;;
+            repair)
+                assert_contains "${output}" "supported only on SteamOS" "macOS repair refusal"
+                ;;
+            *)
+                assert_contains "${output}" "called ${mode}_macos" "macOS ${mode} route"
+                ;;
+        esac
+        if [ "${mode}" != install ] && [[ "${output}" == *"called install_macos"* ]]; then
+            fail "macOS ${mode} fell through to install"
+        fi
+    done
+    pass "route macOS install, status, uninstall and repair"
+}
+
 test_parse_modes_and_channel
 test_stdin_execution
 test_inherited_tmp_dir_is_preserved
@@ -1009,5 +1468,16 @@ test_status_does_not_mutate_selected_version
 test_muos_extracts_without_tar_gzip
 test_batocera_package_checksum
 test_failed_install_removes_integration
+
+test_macos_requirements_skip_openssl_and_sha256sum
+test_sha256_of_falls_back_to_shasum
+test_macos_resolve_version_without_openssl3
+test_macos_install_replaces_verified_app
+test_macos_install_kills_only_the_target_app
+test_macos_install_rejects_bad_signatures
+test_macos_dry_run_changes_nothing
+test_macos_uninstall_keeps_user_data
+test_macos_status_report
+test_main_routes_macos_modes
 
 printf '1..%d\n' "${TESTS_RUN}"

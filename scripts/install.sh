@@ -48,6 +48,14 @@ DECKY_PLUGIN_PATH="${DECKY_HOME}/plugins/Zaparoo"
 DECKY_SERVICE="plugin_loader.service"
 DECKY_MAX_ARCHIVE_BYTES=20971520
 DECKY_MINIMUM_CORE_VERSION="2.17.0"
+SIGNED_CHECKSUMS=""
+# Apple Developer ID team that signs Zaparoo Core.app. Pinned so a bundle
+# signed and notarized under any other team is refused.
+MAC_TEAM_ID="LYZZF7F2CZ"
+MAC_BUNDLE_ID="org.zaparoo.core"
+MAC_APP_NAME="Zaparoo Core.app"
+MAC_APPS_DIR="${MAC_APPS_DIR:-/Applications}"
+MAC_QUIT_ATTEMPTS=30
 
 # ============================================================================
 # Color and Output Functions
@@ -434,6 +442,19 @@ check_requirements() {
     info "Checking requirements..."
 
     require_command curl
+
+    # macOS verifies the app with Apple's code signature and notarization
+    # when OpenSSL 3 is missing (it ships LibreSSL), and hashes with shasum
+    # when sha256sum is missing (before macOS 26).
+    if [ "$(detect_os)" = "macos" ]; then
+        local command_name
+        for command_name in ditto codesign spctl osascript open defaults; do
+            require_command "${command_name}"
+        done
+        success "All requirements met"
+        return 0
+    fi
+
     require_command tar
 
     if [ "${MODE}" = "install" ]; then
@@ -465,6 +486,14 @@ signed_checksum_for() {
     awk -v filename="${filename}" '$2 == filename { print $1; exit }' "${SIGNED_CHECKSUMS}"
 }
 
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{ print $1 }'
+    else
+        shasum -a 256 "$1" | awk '{ print $1 }'
+    fi
+}
+
 verify_file_checksum() {
     local path="$1"
     local filename="$2"
@@ -475,7 +504,7 @@ verify_file_checksum() {
         error "Signed checksum is missing for ${filename}"
         return 1
     fi
-    actual="$(sha256sum "${path}" | awk '{ print $1 }')"
+    actual="$(sha256_of "${path}")"
     if [ "${actual}" != "${expected}" ]; then
         error "Checksum verification failed for ${filename}"
         return 1
@@ -487,20 +516,27 @@ resolve_version() {
     local requested selected release_api release_metadata
 
     ensure_tmp_dir
-    SIGNED_CHECKSUMS="${TMP_DIR}/checksums.txt"
-    local signature_path="${TMP_DIR}/checksums.txt.sig"
-    local public_key_path="${TMP_DIR}/update-signing.pem"
+    if [ "$(detect_os)" = "macos" ] && ! openssl_version_supported; then
+        # macOS ships LibreSSL, which cannot verify Ed25519 signatures. The
+        # app bundle carries its own Developer ID signature and notarization.
+        SIGNED_CHECKSUMS=""
+        info "OpenSSL 3 is not available; Apple's code signature and notarization will be verified instead"
+    else
+        SIGNED_CHECKSUMS="${TMP_DIR}/checksums.txt"
+        local signature_path="${TMP_DIR}/checksums.txt.sig"
+        local public_key_path="${TMP_DIR}/update-signing.pem"
 
-    info "Loading signed release checksums..."
-    curl --fail --silent --show-error --location "${UPDATE_BASE_URL}/checksums.txt" -o "${SIGNED_CHECKSUMS}" || \
-        abort "Failed to download signed checksums"
-    curl --fail --silent --show-error --location "${UPDATE_BASE_URL}/checksums.txt.sig" -o "${signature_path}" || \
-        abort "Failed to download checksum signature"
-    printf '%s\n' "${UPDATE_PUBLIC_KEY}" > "${public_key_path}"
+        info "Loading signed release checksums..."
+        curl --fail --silent --show-error --location "${UPDATE_BASE_URL}/checksums.txt" -o "${SIGNED_CHECKSUMS}" || \
+            abort "Failed to download signed checksums"
+        curl --fail --silent --show-error --location "${UPDATE_BASE_URL}/checksums.txt.sig" -o "${signature_path}" || \
+            abort "Failed to download checksum signature"
+        printf '%s\n' "${UPDATE_PUBLIC_KEY}" > "${public_key_path}"
 
-    if ! openssl pkeyutl -verify -pubin -inkey "${public_key_path}" -rawin \
-        -in "${SIGNED_CHECKSUMS}" -sigfile "${signature_path}" >/dev/null 2>&1; then
-        abort "Release checksum signature verification failed"
+        if ! openssl pkeyutl -verify -pubin -inkey "${public_key_path}" -rawin \
+            -in "${SIGNED_CHECKSUMS}" -sigfile "${signature_path}" >/dev/null 2>&1; then
+            abort "Release checksum signature verification failed"
+        fi
     fi
 
     requested="${ZAPAROO_VERSION:-}"
@@ -1908,11 +1944,273 @@ install_batocera() {
 # macOS Installation
 # ============================================================================
 
-install_macos() {
-    # TODO: Implement macOS installation: download the Zaparoo Core.app
-    # bundle, copy it to /Applications and clear the quarantine attribute.
+mac_app_target() {
+    printf '%s/%s\n' "${MAC_APPS_DIR}" "${MAC_APP_NAME}"
+}
 
-    abort "macOS installation not yet implemented. Please download manually from https://zaparoo.org/download"
+mac_bundle_value() {
+    local app="$1"
+    local key="$2"
+    defaults read "${app}/Contents/Info" "${key}" 2>/dev/null || true
+}
+
+mac_installed_version() {
+    local target
+    target="$(mac_app_target)"
+    if [ -d "${target}" ]; then
+        mac_bundle_value "${target}" CFBundleShortVersionString
+    fi
+}
+
+# PIDs of processes whose executable lives inside the given bundle. Matching
+# the path, not a process name, leaves a development copy running elsewhere
+# alone.
+mac_app_pids() {
+    local app="$1"
+    local pid command_path
+    ps -axww -o pid=,comm= 2>/dev/null | while read -r pid command_path; do
+        case "${command_path}" in
+            "${app}/"*) printf '%s\n' "${pid}" ;;
+        esac
+    done || true
+}
+
+mac_wait_for_exit() {
+    local app="$1"
+    local attempts="$2"
+    local attempt=0
+    while [ "${attempt}" -lt "${attempts}" ]; do
+        if [ -z "$(mac_app_pids "${app}")" ]; then
+            return 0
+        fi
+        sleep 0.5
+        attempt=$((attempt + 1))
+    done
+    [ -z "$(mac_app_pids "${app}")" ]
+}
+
+mac_quit_app() {
+    local app="$1"
+    local pids
+    pids="$(mac_app_pids "${app}")"
+    if [ -z "${pids}" ]; then
+        return 1
+    fi
+
+    info "Quitting Zaparoo Core..."
+    # The bundle sets LSMultipleInstancesProhibited, so the one running
+    # instance of this bundle ID is the copy found above.
+    osascript -e "tell application id \"${MAC_BUNDLE_ID}\" to quit" >/dev/null 2>&1 || true
+    if mac_wait_for_exit "${app}" "${MAC_QUIT_ATTEMPTS}"; then
+        return 0
+    fi
+
+    warn "Zaparoo Core did not quit; stopping it"
+    pids="$(mac_app_pids "${app}")"
+    # shellcheck disable=SC2086 # One PID per word.
+    [ -z "${pids}" ] || kill ${pids} 2>/dev/null || true
+    if mac_wait_for_exit "${app}" 10; then
+        return 0
+    fi
+    pids="$(mac_app_pids "${app}")"
+    # shellcheck disable=SC2086 # One PID per word.
+    [ -z "${pids}" ] || kill -9 ${pids} 2>/dev/null || true
+    mac_wait_for_exit "${app}" 10 || abort "Could not stop the running Zaparoo Core"
+    return 0
+}
+
+mac_verify_app() {
+    local app="$1"
+    local team bundle_id
+
+    if ! codesign --verify --deep --strict "${app}" >/dev/null 2>&1; then
+        error "Code signature verification failed for ${MAC_APP_NAME}"
+        return 1
+    fi
+    # codesign -d reports on stderr.
+    team="$(codesign -dv "${app}" 2>&1 >/dev/null | sed -n 's/^TeamIdentifier=//p' | head -n 1)" || true
+    if [ "${team}" != "${MAC_TEAM_ID}" ]; then
+        error "${MAC_APP_NAME} is signed by team ${team:-unknown}, expected ${MAC_TEAM_ID}"
+        return 1
+    fi
+    bundle_id="$(mac_bundle_value "${app}" CFBundleIdentifier)"
+    if [ "${bundle_id}" != "${MAC_BUNDLE_ID}" ]; then
+        error "${MAC_APP_NAME} has bundle ID ${bundle_id:-unknown}, expected ${MAC_BUNDLE_ID}"
+        return 1
+    fi
+    if ! spctl -a -t exec "${app}" >/dev/null 2>&1; then
+        error "Gatekeeper rejected ${MAC_APP_NAME}"
+        return 1
+    fi
+    return 0
+}
+
+# Copies the new bundle beside the target first, so a failed copy never
+# touches the installed app, then swaps it in and restores the old one if the
+# swap fails.
+mac_replace_app() {
+    local source_app="$1"
+    local target="$2"
+    local staged="${target}.new"
+    local previous="${target}.old"
+
+    rm -rf "${staged}" "${previous}"
+    if ! ditto "${source_app}" "${staged}"; then
+        rm -rf "${staged}"
+        return 1
+    fi
+    if [ -e "${target}" ] && ! mv "${target}" "${previous}"; then
+        rm -rf "${staged}"
+        return 1
+    fi
+    if ! mv "${staged}" "${target}"; then
+        rm -rf "${staged}"
+        if [ -e "${previous}" ]; then
+            mv "${previous}" "${target}" || error "Could not restore the previous ${MAC_APP_NAME} from ${previous}"
+        fi
+        return 1
+    fi
+    rm -rf "${previous}"
+    return 0
+}
+
+install_macos() {
+    local target current relation archive_name download_url archive_path extract_dir app was_running=false
+
+    target="$(mac_app_target)"
+    current="$(mac_installed_version)"
+    if [ -n "${current}" ]; then
+        # The bundle version carries only the release numbers (a prerelease
+        # drops its suffix, a development build is 0.0.0), so compare those.
+        relation="$(upgrade_relation "${current}" "${VERSION%%[-+]*}")"
+        if [ "${relation}" -gt 0 ]; then
+            abort "Installed Zaparoo Core ${current} is newer than selected ${VERSION}; refusing to downgrade"
+        elif [ "${relation}" -eq 0 ]; then
+            info "Replacing installed Zaparoo Core ${current} with ${VERSION}"
+        else
+            info "Updating Zaparoo Core ${current} to ${VERSION}"
+        fi
+    elif [ -e "${target}" ]; then
+        info "Replacing ${target} (version unknown) with ${VERSION}"
+    fi
+
+    archive_name="zaparoo-macapp_universal-${VERSION}.zip"
+    download_url="${BASE_URL}/download/${VERSION_TAG}/${archive_name}"
+    info "Downloading Zaparoo Core ${VERSION}..."
+    info "URL: ${download_url}"
+
+    if [ "$DRY_RUN" = true ]; then
+        info "[DRY-RUN] Would download and verify: ${archive_name}"
+        info "[DRY-RUN] Would verify the code signature, team ${MAC_TEAM_ID} and notarization"
+        info "[DRY-RUN] Would quit Zaparoo Core if it is running"
+        info "[DRY-RUN] Would install to: ${target}"
+        info "[DRY-RUN] Would open Zaparoo Core"
+        return 0
+    fi
+
+    if [ ! -d "${MAC_APPS_DIR}" ] || [ ! -w "${MAC_APPS_DIR}" ]; then
+        abort "Cannot write to ${MAC_APPS_DIR}; run the installer from an administrator account"
+    fi
+
+    ensure_tmp_dir
+    archive_path="${TMP_DIR}/${archive_name}"
+    extract_dir="${TMP_DIR}/extract-macos"
+
+    if ! curl --fail --progress-bar --location "${download_url}" -o "${archive_path}"; then
+        abort "Failed to download from ${download_url}"
+    fi
+    if [ -n "${SIGNED_CHECKSUMS}" ]; then
+        verify_file_checksum "${archive_path}" "${archive_name}" || abort "Downloaded archive verification failed"
+        success "Downloaded and verified ${archive_name}"
+    else
+        success "Downloaded ${archive_name}"
+    fi
+
+    info "Extracting archive..."
+    rm -rf "${extract_dir}"
+    mkdir -p "${extract_dir}"
+    ditto -x -k "${archive_path}" "${extract_dir}" || abort "Failed to extract archive"
+    app="${extract_dir}/${MAC_APP_NAME}"
+    if [ -L "${app}" ] || [ ! -d "${app}" ]; then
+        abort "Could not find ${MAC_APP_NAME} in archive"
+    fi
+
+    info "Verifying code signature and notarization..."
+    mac_verify_app "${app}" || abort "Verification failed; the installed app was not changed"
+    success "Verified Developer ID signature (${MAC_TEAM_ID}) and notarization"
+
+    if mac_quit_app "${target}"; then
+        was_running=true
+    fi
+
+    # The quarantine attribute is left alone: curl sets none, and the app is
+    # notarized, so stripping it would only bypass Gatekeeper for no gain.
+    info "Installing to ${target}..."
+    if ! mac_replace_app "${app}" "${target}"; then
+        if [ "${was_running}" = true ] && [ -d "${target}" ]; then
+            open "${target}" >/dev/null 2>&1 || true
+        fi
+        abort "Failed to install ${target}"
+    fi
+    success "Installed Zaparoo Core ${VERSION} to ${target}"
+
+    open "${target}" || warn "Could not open Zaparoo Core; start it from ${MAC_APPS_DIR}"
+}
+
+mac_user_data_dirs() {
+    local data_dir="${XDG_DATA_HOME:-${HOME}/Library/Application Support}/zaparoo"
+    local config_dir="${XDG_CONFIG_HOME:-${HOME}/Library/Application Support}/zaparoo"
+    if [ "${data_dir}" = "${config_dir}" ]; then
+        printf '%s\n' "${data_dir}"
+    else
+        printf '%s and %s\n' "${data_dir}" "${config_dir}"
+    fi
+}
+
+uninstall_macos() {
+    local target
+    target="$(mac_app_target)"
+    if [ ! -e "${target}" ]; then
+        warn "Zaparoo Core is not installed in ${MAC_APPS_DIR}"
+        return 0
+    fi
+    if [ "$DRY_RUN" = true ]; then
+        info "[DRY-RUN] Would quit Zaparoo Core if it is running"
+        info "[DRY-RUN] Would remove: ${target}"
+        return 0
+    fi
+    mac_quit_app "${target}" || true
+    rm -rf "${target}" || abort "Failed to remove ${target}"
+    success "Zaparoo Core removed; user data in $(mac_user_data_dirs) was kept"
+}
+
+status_macos() {
+    local target current health
+    target="$(mac_app_target)"
+    current="$(mac_installed_version)"
+    info "Zaparoo macOS status"
+    printf "  App: %s\n" "${target}"
+    if [ -e "${target}" ]; then
+        printf "  Installed version: %s\n" "${current:-unknown}"
+    else
+        printf "  Installed version: not installed\n"
+    fi
+    if [ -n "$(mac_app_pids "${target}")" ]; then
+        printf "  Running: yes\n"
+    else
+        printf "  Running: no\n"
+    fi
+    health="$(curl --fail --silent --show-error -H 'Accept: application/json' \
+        "http://127.0.0.1:7497/health" 2>/dev/null || true)"
+    if core_health_ok "${health}"; then
+        printf "  API health: ok\n"
+    elif core_api_available; then
+        printf "  API health: responding but not ready\n"
+        return 1
+    else
+        printf "  API health: unavailable\n"
+        return 1
+    fi
 }
 
 # ============================================================================
@@ -2094,6 +2392,22 @@ main() {
         esac
     fi
 
+    if [ "${os_type}" = "macos" ]; then
+        case "${MODE}" in
+            status)
+                status_macos
+                return
+                ;;
+            uninstall)
+                uninstall_macos
+                return
+                ;;
+            repair)
+                abort "Repair mode is currently supported only on SteamOS"
+                ;;
+        esac
+    fi
+
     case "${os_type}" in
         linux) install_linux_generic ;;
         macos) install_macos ;;
@@ -2108,9 +2422,13 @@ main() {
     else
         success "Zaparoo Core ${MODE} completed successfully!"
         printf "\n"
-        info "Quick start:"
-        printf "  %szaparoo%s          - Start Zaparoo Core\n" "${BOLD}" "${RESET}"
-        printf "  %szaparoo -help%s    - Show help\n" "${BOLD}" "${RESET}"
+        if [ "${os_type}" = "macos" ]; then
+            info "Zaparoo Core is in ${MAC_APPS_DIR} and runs from the menu bar"
+        else
+            info "Quick start:"
+            printf "  %szaparoo%s          - Start Zaparoo Core\n" "${BOLD}" "${RESET}"
+            printf "  %szaparoo -help%s    - Show help\n" "${BOLD}" "${RESET}"
+        fi
     fi
     printf "\n"
     info "For more information, visit: https://zaparoo.org"
