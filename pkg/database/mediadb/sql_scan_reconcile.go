@@ -1431,7 +1431,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 	// Dedupe within the statement: the NOT EXISTS anti-join only sees rows
 	// already in the table, not other rows of the same INSERT ... SELECT.
 	seenTypes := map[string]struct{}{}
-	typeRows := make([]canonicalTypeRow, 0, len(tags.CanonicalTagDefinitions)+2)
+	typeRows := make([]canonicalTypeRow, 0, len(tags.CanonicalTagDefinitions())+2)
 	addType := func(tagType tags.TagType) {
 		name := string(tagType)
 		if _, ok := seenTypes[name]; ok {
@@ -1440,7 +1440,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 		seenTypes[name] = struct{}{}
 		typeRows = append(typeRows, canonicalTypeRow{name, tags.IsExclusiveType(tagType)})
 	}
-	for tagType := range tags.CanonicalTagDefinitions {
+	for tagType := range tags.CanonicalTagDefinitions() {
 		addType(tagType)
 	}
 
@@ -1454,7 +1454,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 		seenTags[key] = struct{}{}
 		tagRows = append(tagRows, canonicalTagRow{typeName: typeName, value: value})
 	}
-	for tagType, values := range tags.CanonicalTagDefinitions {
+	for tagType, values := range tags.CanonicalTagDefinitions() {
 		for _, value := range values {
 			addTag(string(tagType), tags.PadTagValue(strings.ToLower(string(value))))
 		}

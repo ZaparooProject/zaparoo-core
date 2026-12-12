@@ -31,7 +31,7 @@ func TestEveryMappedSystemExists(t *testing.T) {
 	for _, id := range SupportedSystems() {
 		_, err := systemdefs.GetSystem(id)
 		require.NoError(t, err, id)
-		require.NotEmpty(t, playlists[id], id)
+		require.NotEmpty(t, playlists()[id], id)
 	}
 }
 

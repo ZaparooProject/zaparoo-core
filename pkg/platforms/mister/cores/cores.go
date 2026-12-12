@@ -24,6 +24,7 @@ package cores
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/catalog"
@@ -39,19 +40,20 @@ type (
 // type aliases above.
 var ErrLaunchesDirectly = catalog.ErrLaunchesDirectly
 
-// Systems is retained for compatibility. Canonical definitions live in the
-// dependency-light catalog package.
-var Systems = func() map[string]Core {
+// Systems returns every core definition by system ID. Canonical definitions
+// live in the dependency-light catalog package. The table is built on first
+// use rather than at startup, which every process would otherwise pay for.
+var Systems = sync.OnceValue(func() map[string]Core {
 	all := catalog.All()
 	systems := make(map[string]Core, len(all))
 	for _, core := range all {
 		systems[core.ID] = core
 	}
 	return systems
-}()
+})
 
-// CoreGroups is retained for compatibility. Canonical groups live in catalog.
-var CoreGroups = catalog.Groups()
+// CoreGroups returns the core groups. Canonical groups live in catalog.
+var CoreGroups = sync.OnceValue(catalog.Groups)
 
 func PathToMGLDef(system *Core, path string) (*MGLParams, error) {
 	return catalog.PathToMGLDef(system, path) //nolint:wrapcheck // Compatibility wrapper preserves the catalog error.
@@ -59,7 +61,7 @@ func PathToMGLDef(system *Core, path string) (*MGLParams, error) {
 
 // GetCore looks up an exact system definition by ID.
 func GetCore(id string) (*Core, error) {
-	if system, ok := Systems[id]; ok {
+	if system, ok := Systems()[id]; ok {
 		return &system, nil
 	}
 	return nil, fmt.Errorf("%w: %s", systemdefs.ErrUnknownSystem, id)
@@ -67,20 +69,20 @@ func GetCore(id string) (*Core, error) {
 
 func GetGroup(groupID string) (Core, error) {
 	var merged Core
-	if _, ok := CoreGroups[groupID]; !ok {
+	if _, ok := CoreGroups()[groupID]; !ok {
 		return merged, fmt.Errorf("no system group found for %s", groupID)
 	}
 
-	if len(CoreGroups[groupID]) < 1 {
+	if len(CoreGroups()[groupID]) < 1 {
 		return merged, fmt.Errorf("no systems in %s", groupID)
-	} else if len(CoreGroups[groupID]) == 1 {
-		return CoreGroups[groupID][0], nil
+	} else if len(CoreGroups()[groupID]) == 1 {
+		return CoreGroups()[groupID][0], nil
 	}
 
-	merged = CoreGroups[groupID][0]
+	merged = CoreGroups()[groupID][0]
 	merged.Slots = make([]Slot, 0)
-	for i := range CoreGroups[groupID] {
-		merged.Slots = append(merged.Slots, CoreGroups[groupID][i].Slots...)
+	for i := range CoreGroups()[groupID] {
+		merged.Slots = append(merged.Slots, CoreGroups()[groupID][i].Slots...)
 	}
 
 	return merged, nil
@@ -92,9 +94,9 @@ func LookupCore(id string) (*Core, error) {
 		return &system, nil
 	}
 
-	for key := range Systems {
+	for key := range Systems() {
 		if strings.EqualFold(key, id) {
-			core := Systems[key]
+			core := Systems()[key]
 			return &core, nil
 		}
 	}

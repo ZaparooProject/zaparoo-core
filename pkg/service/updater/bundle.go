@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,9 +55,16 @@ const (
 // that is running.
 var ErrBundleSignature = errors.New("app bundle signature was rejected")
 
+// The patterns are compiled on first use: the {0,254} repetition compiles to
+// a large program, which cost every process about 15 ms of startup on a MiSTer
+// although only a macOS bundle install reads them.
 var (
-	teamIDPattern     = regexp.MustCompile(`^[A-Z0-9]{10}$`)
-	identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$`)
+	teamIDPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	})
+	identifierPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$`)
+	})
 )
 
 // appBundle is a running macOS app bundle.
@@ -171,9 +179,9 @@ func (id signingIdentity) trusted() error {
 		return errors.New("it is ad-hoc signed")
 	case id.TeamID == "":
 		return errors.New("it has no signing team")
-	case !teamIDPattern.MatchString(id.TeamID):
+	case !teamIDPattern().MatchString(id.TeamID):
 		return fmt.Errorf("its signing team %q is not a team identifier", id.TeamID)
-	case !identifierPattern.MatchString(id.Identifier):
+	case !identifierPattern().MatchString(id.Identifier):
 		return fmt.Errorf("its signing identifier %q is not a bundle identifier", id.Identifier)
 	default:
 		return nil

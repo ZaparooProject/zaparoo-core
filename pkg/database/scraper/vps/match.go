@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/go-slugs/filetitle"
@@ -41,12 +42,16 @@ const (
 )
 
 // idPattern is a VPS game ID: short and URL-safe.
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+var idPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+})
 
 // fileNamePattern reads the name, manufacturer and year of a table file
 // named the way virtual pinball tables are, such as
 // "Attack from Mars (Bally 1995) VPW 2.0".
-var fileNamePattern = regexp.MustCompile(`^(.+?)\s*\(([^()]+?)\s+((?:19|20)\d{2})\)`)
+var fileNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(.+?)\s*\(([^()]+?)\s+((?:19|20)\d{2})\)`)
+})
 
 // game is one VPS game, its text cleaned.
 type game struct {
@@ -119,7 +124,7 @@ func newIndex(raw []rawGame) *index {
 func cleanGame(r *rawGame) *game {
 	id := strings.TrimSpace(r.ID)
 	name := cleanText(r.Name)
-	if !idPattern.MatchString(id) || name == "" {
+	if !idPattern().MatchString(id) || name == "" {
 		return nil
 	}
 	g := &game{
@@ -184,7 +189,7 @@ func readFacts(mediaProps, titleProps []database.MediaProperty, found []database
 	for _, props := range [][]database.MediaProperty{mediaProps, titleProps} {
 		for i := range props {
 			if f.vpsID == "" && props[i].TypeTag == vpsIDProperty {
-				if id := strings.TrimSpace(props[i].Text); idPattern.MatchString(id) {
+				if id := strings.TrimSpace(props[i].Text); idPattern().MatchString(id) {
 					f.vpsID = id
 				}
 			}
@@ -236,7 +241,7 @@ func (idx *index) match(row *pendingRow, facts *rowFacts) *game {
 			return g
 		}
 	}
-	if m := fileNamePattern.FindStringSubmatch(fileStem(row.Path)); m != nil {
+	if m := fileNamePattern().FindStringSubmatch(fileStem(row.Path)); m != nil {
 		year, err := strconv.Atoi(m[3])
 		if err == nil {
 			if g := idx.byKey[matchKey(titleSlug(m[1]), makerKey(m[2]), year)]; g != nil {

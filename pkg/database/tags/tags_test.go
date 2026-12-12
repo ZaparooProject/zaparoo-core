@@ -163,7 +163,7 @@ func TestCanonicalTagDefinitionsCoverage(t *testing.T) {
 
 	for _, tagType := range allTypes {
 		t.Run(string(tagType), func(t *testing.T) {
-			tags, exists := CanonicalTagDefinitions[tagType]
+			tags, exists := CanonicalTagDefinitions()[tagType]
 			assert.True(t, exists, "TagType %s must exist in CanonicalTagDefinitions", tagType)
 
 			// MameParent and Patch use dynamic values, but all others should have predefined tags.
@@ -179,7 +179,7 @@ func TestTagValueFormat(t *testing.T) {
 	// Valid characters: lowercase letters, numbers, colon (for hierarchy), dash (for multi-word)
 	validTagPattern := regexp.MustCompile(`^[a-z0-9][a-z0-9:\-]*[a-z0-9]$|^[a-z0-9]$`)
 
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tag := range tags {
 			tagStr := string(tag)
 			t.Run(string(tagType)+"/"+tagStr, func(t *testing.T) {
@@ -230,7 +230,7 @@ func TestTagValueFormat(t *testing.T) {
 
 // TestTagHierarchyFormat verifies hierarchical tags are properly formed
 func TestTagHierarchyFormat(t *testing.T) {
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tag := range tags {
 			tagStr := string(tag)
 			if strings.Contains(tagStr, ":") {
@@ -260,7 +260,7 @@ func TestTagHierarchyFormat(t *testing.T) {
 
 // TestTagUniqueness verifies no duplicate tags within each type
 func TestTagUniqueness(t *testing.T) {
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		t.Run(string(tagType), func(t *testing.T) {
 			seen := make(map[string]bool)
 			duplicates := []string{}
@@ -281,7 +281,7 @@ func TestTagUniqueness(t *testing.T) {
 
 // TestTagValueConsistency verifies tags follow consistent patterns
 func TestTagValueConsistency(t *testing.T) {
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tag := range tags {
 			tagStr := string(tag)
 			t.Run(string(tagType)+"/"+tagStr, func(t *testing.T) {
@@ -324,7 +324,7 @@ func TestTagValueConsistency(t *testing.T) {
 func TestSpecificTagTypeRules(t *testing.T) {
 	t.Run("Year tags", func(t *testing.T) {
 		yearPattern := regexp.MustCompile(`^\d{4}$|^\d{2,3}x{1,2}$`)
-		tags := CanonicalTagDefinitions[TagTypeYear]
+		tags := CanonicalTagDefinitions()[TagTypeYear]
 
 		for _, tag := range tags {
 			tagStr := string(tag)
@@ -334,7 +334,7 @@ func TestSpecificTagTypeRules(t *testing.T) {
 	})
 
 	t.Run("Player count tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypePlayers]
+		tags := CanonicalTagDefinitions()[TagTypePlayers]
 		playerNumPattern := regexp.MustCompile(`^\d{1,2}$`)
 
 		// "simultaneous" is the arcade counterpart of "alt": a catalog states
@@ -356,7 +356,7 @@ func TestSpecificTagTypeRules(t *testing.T) {
 	})
 
 	t.Run("Disc number tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeDisc]
+		tags := CanonicalTagDefinitions()[TagTypeDisc]
 		numRegex := regexp.MustCompile(`^\d+$`)
 
 		for _, tag := range tags {
@@ -368,7 +368,7 @@ func TestSpecificTagTypeRules(t *testing.T) {
 	})
 
 	t.Run("DiscTotal tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeDiscTotal]
+		tags := CanonicalTagDefinitions()[TagTypeDiscTotal]
 		numRegex := regexp.MustCompile(`^\d+$`)
 
 		for _, tag := range tags {
@@ -386,7 +386,7 @@ func TestSpecificTagTypeRules(t *testing.T) {
 	})
 
 	t.Run("Language tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeLang]
+		tags := CanonicalTagDefinitions()[TagTypeLang]
 
 		for _, tag := range tags {
 			// Should be 2-7 characters (ISO codes and variants like "zh-trad", "pt-br")
@@ -398,7 +398,7 @@ func TestSpecificTagTypeRules(t *testing.T) {
 	})
 
 	t.Run("Region tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeRegion]
+		tags := CanonicalTagDefinitions()[TagTypeRegion]
 
 		for _, tag := range tags {
 			// Should be 2-12 characters (ISO country codes or multi-country regions like "world", "scandinavia")
@@ -417,7 +417,7 @@ func TestNoReservedCharacters(t *testing.T) {
 		"<", ">", "=", "+", "~", "`", "^", "%", "\\", "/", "'", "\"",
 	}
 
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tag := range tags {
 			for _, char := range reservedChars {
 				assert.NotContains(t, tag, char,
@@ -445,7 +445,7 @@ func TestTagSorting(t *testing.T) {
 
 		numRegex := regexp.MustCompile(`^\d+$`)
 		for tagType := range numericTypes {
-			tags := CanonicalTagDefinitions[tagType]
+			tags := CanonicalTagDefinitions()[tagType]
 
 			// Extract pure numeric tags
 			numericTags := []string{}
@@ -476,7 +476,7 @@ func TestTagSorting(t *testing.T) {
 
 // TestNoWhitespace verifies no accidental whitespace in tags
 func TestNoWhitespace(t *testing.T) {
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tag := range tags {
 			tagStr := string(tag)
 			t.Run(string(tagType)+"/"+tagStr, func(t *testing.T) {
@@ -502,7 +502,7 @@ func TestTagCount(t *testing.T) {
 	totalTags := 0
 	tagCounts := make(map[TagType]int)
 
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		count := len(tags)
 		tagCounts[tagType] = count
 		totalTags += count
@@ -526,7 +526,7 @@ func TestTagCount(t *testing.T) {
 
 // TestHierarchicalConsistency verifies hierarchical tags have their parent tags
 func TestHierarchicalConsistency(t *testing.T) {
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		// Build a set of all tags for quick lookup
 		tagSet := make(map[string]bool)
 		for _, tag := range tags {
@@ -557,7 +557,7 @@ func TestHierarchicalConsistency(t *testing.T) {
 // TestSpecialCases verifies edge cases and special tags
 func TestSpecialCases(t *testing.T) {
 	t.Run("3D tags handle leading digit", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeSearch]
+		tags := CanonicalTagDefinitions()[TagTypeSearch]
 		has3DTags := false
 
 		for _, tag := range tags {
@@ -574,7 +574,7 @@ func TestSpecialCases(t *testing.T) {
 	})
 
 	t.Run("Numbered chip tags", func(t *testing.T) {
-		tags := CanonicalTagDefinitions[TagTypeEmbedded]
+		tags := CanonicalTagDefinitions()[TagTypeEmbedded]
 
 		for _, tag := range tags {
 			tagStr := string(tag)
@@ -587,7 +587,7 @@ func TestSpecialCases(t *testing.T) {
 	})
 
 	t.Run("Hyphenated TOSEC tags", func(t *testing.T) {
-		copyrightTags := CanonicalTagDefinitions[TagTypeCopyright]
+		copyrightTags := CanonicalTagDefinitions()[TagTypeCopyright]
 
 		hasHyphenated := false
 		for _, tag := range copyrightTags {
@@ -671,7 +671,7 @@ func TestCanonicalTagStringGlobalUniqueness(t *testing.T) {
 	totalTags := 0
 
 	// Iterate through all canonical tag definitions
-	for tagType, tags := range CanonicalTagDefinitions {
+	for tagType, tags := range CanonicalTagDefinitions() {
 		for _, tagValue := range tags {
 			// Create CanonicalTag and get its String() output
 			canonicalTag := CanonicalTag{
@@ -697,7 +697,7 @@ func TestCanonicalTagStringGlobalUniqueness(t *testing.T) {
 	}
 
 	// Report findings
-	t.Logf("Checked %d canonical tags across %d tag types", totalTags, len(CanonicalTagDefinitions))
+	t.Logf("Checked %d canonical tags across %d tag types", totalTags, len(CanonicalTagDefinitions()))
 	t.Logf("Found %d unique composite keys (type:value)", len(seen))
 
 	// Assert no duplicates exist

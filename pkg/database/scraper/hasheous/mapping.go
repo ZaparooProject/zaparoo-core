@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -71,28 +72,30 @@ const (
 
 // genreTags maps IGDB genre IDs onto genre values, parent first. MOBA came out
 // of real-time strategy, and the vocabulary files strategy under sim.
-var genreTags = map[int64][]tags.TagValue{
-	2:  {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
-	4:  {tags.TagGameGenreFighting},
-	5:  {tags.TagGameGenreShooting},
-	7:  {tags.TagGameGenreRhythm},
-	8:  {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	9:  {tags.TagGameGenrePuzzle},
-	10: {tags.TagGameGenreRacing},
-	11: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	12: {tags.TagGameGenreRPG},
-	13: {tags.TagGameGenreSim},
-	14: {tags.TagGameGenreSports},
-	15: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	16: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	26: {tags.TagGameGenreQuiz},
-	30: {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
-	31: {tags.TagGameGenreAdventure},
-	33: {tags.TagGameGenreArcade},
-	34: {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
-	35: {tags.TagGameGenreBoard},
-	36: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-}
+var genreTags = sync.OnceValue(func() map[int64][]tags.TagValue {
+	return map[int64][]tags.TagValue{
+		2:  {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
+		4:  {tags.TagGameGenreFighting},
+		5:  {tags.TagGameGenreShooting},
+		7:  {tags.TagGameGenreRhythm},
+		8:  {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		9:  {tags.TagGameGenrePuzzle},
+		10: {tags.TagGameGenreRacing},
+		11: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		12: {tags.TagGameGenreRPG},
+		13: {tags.TagGameGenreSim},
+		14: {tags.TagGameGenreSports},
+		15: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		16: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		26: {tags.TagGameGenreQuiz},
+		30: {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
+		31: {tags.TagGameGenreAdventure},
+		33: {tags.TagGameGenreArcade},
+		34: {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
+		35: {tags.TagGameGenreBoard},
+		36: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+	}
+})
 
 // genreNames are IGDB's genre names, for the unmapped report.
 var genreNames = map[int64]string{
@@ -100,12 +103,14 @@ var genreNames = map[int64]string{
 }
 
 // themeNames are IGDB's theme names, looked up in the theme vocabulary.
-var themeNames = map[int64]string{
-	17: "Fantasy", 18: "Science fiction", 19: "Horror", 20: "Thriller", 21: "Survival",
-	22: "Historical", 23: "Stealth", 27: "Comedy", 28: "Business", 31: "Drama",
-	32: "Non-fiction", 33: "Sandbox", 35: "Kids", 38: "Open world", 39: "Warfare",
-	42: "Erotic", 43: "Mystery", 44: "Romance",
-}
+var themeNames = sync.OnceValue(func() map[int64]string {
+	return map[int64]string{
+		17: "Fantasy", 18: "Science fiction", 19: "Horror", 20: "Thriller", 21: "Survival",
+		22: "Historical", 23: "Stealth", 27: "Comedy", 28: "Business", 31: "Drama",
+		32: "Non-fiction", 33: "Sandbox", 35: "Kids", 38: "Open world", 39: "Warfare",
+		42: "Erotic", 43: "Mystery", 44: "Romance",
+	}
+})
 
 // themeGenres are IGDB themes that are genres in Core's vocabulary.
 var themeGenres = map[int64][]tags.TagValue{
@@ -144,20 +149,22 @@ var perspectiveTags = map[int64]tagPair{
 var datSources = []string{"NoIntros", "Redump", "TOSEC", "MAMEArcade", "MAMEMess", "FBNeo", "WHDLoad"}
 
 // idProperties maps a cross ID's source onto its property.
-var idProperties = map[string]tags.TagValue{
-	"IGDB":              tags.TagPropertyIGDBID,
-	"TheGamesDb":        tags.TagPropertyTheGamesDBID,
-	"RetroAchievements": tags.TagPropertyRetroAchievementsID,
-	"GiantBomb":         tags.TagPropertyGiantBombID,
-	"Steam":             tags.TagPropertySteamID,
-	"GOG":               tags.TagPropertyGOGID,
-	"EpicGameStore":     tags.TagPropertyEpicID,
-	"Wikipedia":         tags.TagPropertyWikipedia,
-	"SteamGridDb":       tags.TagPropertySteamGridDBID,
-	"ScreenScraper":     tags.TagPropertyScreenScraperID,
-	"LaunchBox":         tags.TagPropertyLaunchBoxID,
-	"MobyGames":         tags.TagPropertyMobyGamesID,
-}
+var idProperties = sync.OnceValue(func() map[string]tags.TagValue {
+	return map[string]tags.TagValue{
+		"IGDB":              tags.TagPropertyIGDBID,
+		"TheGamesDb":        tags.TagPropertyTheGamesDBID,
+		"RetroAchievements": tags.TagPropertyRetroAchievementsID,
+		"GiantBomb":         tags.TagPropertyGiantBombID,
+		"Steam":             tags.TagPropertySteamID,
+		"GOG":               tags.TagPropertyGOGID,
+		"EpicGameStore":     tags.TagPropertyEpicID,
+		"Wikipedia":         tags.TagPropertyWikipedia,
+		"SteamGridDb":       tags.TagPropertySteamGridDBID,
+		"ScreenScraper":     tags.TagPropertyScreenScraperID,
+		"LaunchBox":         tags.TagPropertyLaunchBoxID,
+		"MobyGames":         tags.TagPropertyMobyGamesID,
+	}
+})
 
 // tagPair is one tag a table writes.
 type tagPair struct {
@@ -338,7 +345,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				continue
 			}
 			id := strings.TrimSpace(string(m.ID))
-			prop, known := idProperties[m.Source]
+			prop, known := idProperties()[m.Source]
 			switch {
 			case known && validID(m.Source, id):
 				props.add(prop, id)
@@ -377,7 +384,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 			addCompany(tags.TagTypePublisher, name)
 		}
 		for _, id := range g.Genres.ids() {
-			values, ok := genreTags[id]
+			values, ok := genreTags()[id]
 			if !ok {
 				var pairs []tagPair
 				pairs, ok = genreContextTags(g, id)
@@ -399,9 +406,9 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				}
 				continue
 			}
-			v, ok := tags.LookupTheme(themeNames[id])
+			v, ok := tags.LookupTheme(themeNames()[id])
 			if !ok {
-				note(tags.TagTypeTheme, igdbName(themeNames, id))
+				note(tags.TagTypeTheme, igdbName(themeNames(), id))
 				continue
 			}
 			for _, tv := range tags.WithThemeParent(v) {

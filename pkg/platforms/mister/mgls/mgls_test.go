@@ -836,7 +836,7 @@ func TestGenerateMgl_NoMatchingSlot(t *testing.T) {
 func TestGenerateMgl_NeoGeoNeoMatchesZip(t *testing.T) {
 	t.Parallel()
 
-	core := cores.Systems["NeoGeo"]
+	core := cores.Systems()["NeoGeo"]
 	paths := []string{
 		"/media/fat/games/NEOGEO/mslug.neo",
 		"/media/fat/games/NEOGEO/MSLUG.NEO",

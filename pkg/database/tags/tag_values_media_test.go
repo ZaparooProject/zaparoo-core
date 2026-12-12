@@ -189,7 +189,7 @@ func TestLookupCountry(t *testing.T) {
 		assert.Equal(t, want, got, raw)
 		assert.True(t, IsValidTagValue(TagTypeCountry, string(got)), raw)
 	}
-	assert.Len(t, countryValues, 254, "249 ISO 3166-1 countries and 5 former ones")
+	assert.Len(t, countryValues(), 254, "249 ISO 3166-1 countries and 5 former ones")
 	_, ok := LookupCountry("CS")
 	assert.False(t, ok, "an ambiguous retired two-letter code resolves to nothing")
 }
@@ -254,7 +254,7 @@ func TestParseCertification(t *testing.T) {
 
 func TestFilmRatingsAreAgeRatings(t *testing.T) {
 	t.Parallel()
-	for _, v := range filmRatingValues {
+	for _, v := range filmRatings().values {
 		assert.True(t, IsCanonicalValue(TagTypeAgeRating, v), v)
 	}
 	// Boards shared with games keep their game levels.

@@ -56,15 +56,15 @@ func TestGenreTableCoversCatver(t *testing.T) {
 
 func TestGenreTableValuesAreCanonical(t *testing.T) {
 	t.Parallel()
-	for key, values := range genreTable {
+	for key, values := range genreTable() {
 		assert.NotEmpty(t, values, key)
 		for _, v := range values {
 			assert.True(t, tags.IsCanonicalValue(tags.TagTypeGenre, v), "%s: %s", key, v)
 		}
-		_, dropped := notGenres[key]
+		_, dropped := notGenres()[key]
 		assert.False(t, dropped, "%s is both mapped and dropped", key)
 	}
-	for key, reason := range notGenres {
+	for key, reason := range notGenres() {
 		assert.NotEmpty(t, reason, key)
 	}
 	assert.True(t, tags.IsCanonicalValue(tags.TagTypeTheme, themeErotic))

@@ -22,6 +22,7 @@ package gamedatabase
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 )
@@ -54,20 +55,22 @@ const (
 // (its region, language, revision, disc, prototype or bootleg status, or the
 // re-release it came from) and is left to the filename parser, which knows
 // which file it is looking at.
-var titleTypes = map[tags.TagType]struct{}{
-	tags.TagTypeGenre:         {},
-	tags.TagTypePlayers:       {},
-	tags.TagTypeInput:         {},
-	tags.TagTypeAddon:         {},
-	tags.TagTypeEmbedded:      {},
-	tags.TagTypeSave:          {},
-	tags.TagTypeCompatibility: {},
-	tags.TagTypeBased:         {},
-	tags.TagTypeSearch:        {},
-	tags.TagTypePort:          {},
-	tags.TagTypeArcadeBoard:   {},
-	tags.TagTypeMultigame:     {},
-}
+var titleTypes = sync.OnceValue(func() map[tags.TagType]struct{} {
+	return map[tags.TagType]struct{}{
+		tags.TagTypeGenre:         {},
+		tags.TagTypePlayers:       {},
+		tags.TagTypeInput:         {},
+		tags.TagTypeAddon:         {},
+		tags.TagTypeEmbedded:      {},
+		tags.TagTypeSave:          {},
+		tags.TagTypeCompatibility: {},
+		tags.TagTypeBased:         {},
+		tags.TagTypeSearch:        {},
+		tags.TagTypePort:          {},
+		tags.TagTypeArcadeBoard:   {},
+		tags.TagTypeMultigame:     {},
+	}
+})
 
 // variantTypes are the upstream tags that mark a row as something other than
 // a game's original retail release: a prototype, an unlicensed copy, an
@@ -85,33 +88,35 @@ var variantTypes = map[string]struct{}{
 // tokenRecoveries rewrites the tags upstream wrote wrongly, keyed by the tag
 // exactly as written. An empty replacement drops the tag: it is a stray
 // fragment that says nothing.
-var tokenRecoveries = map[string][]string{
-	// The "#" was left off.
-	"lang:en":                {"#lang:en"},
-	"lang:es":                {"#lang:es"},
-	"lang:en:fr:de:es:it:sv": {"#lang:en:fr:de:es:it:sv"},
-	"port:arcade":            {"#port:arcade"},
-	// The "#input:" prefix was lost.
-	"joystick>8:buttons>2": {"#input:joystick>8:buttons>2"},
-	// A stray character in an otherwise plain tag.
-	"#players:2;coop": {"#players:2:coop"},
-	"#genre:action>platformer:adventure:shooting>>rail": {"#genre:action>platformer:adventure:shooting>rail"},
-	"@reboxed:banprestobest":                            {"#reboxed:banprestobest"},
+var tokenRecoveries = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		// The "#" was left off.
+		"lang:en":                {"#lang:en"},
+		"lang:es":                {"#lang:es"},
+		"lang:en:fr:de:es:it:sv": {"#lang:en:fr:de:es:it:sv"},
+		"port:arcade":            {"#port:arcade"},
+		// The "#input:" prefix was lost.
+		"joystick>8:buttons>2": {"#input:joystick>8:buttons>2"},
+		// A stray character in an otherwise plain tag.
+		"#players:2;coop": {"#players:2:coop"},
+		"#genre:action>platformer:adventure:shooting>>rail": {"#genre:action>platformer:adventure:shooting>rail"},
+		"@reboxed:banprestobest":                            {"#reboxed:banprestobest"},
 
-	// A repeat of part of the genre tag beside it.
-	"action:fighting>melee": {},
-	// Notes that are not tags.
-	"[b]":          {},
-	"qsound":       {},
-	"1lghost.zip":  {},
-	"(1993-03-17)": {},
-	"(1994-07-21)": {},
-	"(1994-08-09)": {},
-	"(1994-08-15)": {},
-	"(1994-08-17)": {},
-	"(1994-08-25)": {},
-	"(1994-08-26)": {},
-}
+		// A repeat of part of the genre tag beside it.
+		"action:fighting>melee": {},
+		// Notes that are not tags.
+		"[b]":          {},
+		"qsound":       {},
+		"1lghost.zip":  {},
+		"(1993-03-17)": {},
+		"(1994-07-21)": {},
+		"(1994-08-09)": {},
+		"(1994-08-15)": {},
+		"(1994-08-17)": {},
+		"(1994-08-25)": {},
+		"(1994-08-26)": {},
+	}
+})
 
 // valueRenames maps an upstream value to the Core value for the same thing.
 var valueRenames = map[typedValue]typedValue{
@@ -158,22 +163,24 @@ var bareSkips = map[string]struct{}{
 
 // idRecoveries repairs the IDs upstream wrote with stray capitals, spaces or
 // punctuation, keyed by the ID exactly as written.
-var idRecoveries = map[string]string{
-	"gigawing (Phoenix Edition)":                "gigawing",
-	"greatmahoudaisakusen (Phoenix Edition)":    "greatmahoudaisakusen",
-	"space beam":                                "spacebeam",
-	"swatspecialweaponsandtactics.":             "swatspecialweaponsandtactics",
-	"tatakaeramenmanSakuretsuchoujinhyakunigei": "tatakaeramenmansakuretsuchoujinhyakunigei",
-	"Porter":                "porter",
-	"yomihon yumegoyomitk2": "yomihonyumegoyomitk2",
-	"crayonshinchandensetsuwoyobuomakenomiyakoshockgahn!": "crayonshinchandensetsuwoyobuomakenomiyakoshockgahn",
-	"Thunderbirdsgbc":                          "thunderbirdsgbc",
-	"Majuuou":                                  "majuuou",
-	"Sonicslastman2sfc":                        "sonicslastman2sfc",
-	"takedanobuhironosuperlLeaguesoccer":       "takedanobuhironosuperlleaguesoccer",
-	"macsBasicriflemarksmanship":               "macsbasicriflemarksmanship",
-	"turfwind 96takeyutakakyousoubaikuseigame": "turfwind96takeyutakakyousoubaikuseigame",
-}
+var idRecoveries = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"gigawing (Phoenix Edition)":                "gigawing",
+		"greatmahoudaisakusen (Phoenix Edition)":    "greatmahoudaisakusen",
+		"space beam":                                "spacebeam",
+		"swatspecialweaponsandtactics.":             "swatspecialweaponsandtactics",
+		"tatakaeramenmanSakuretsuchoujinhyakunigei": "tatakaeramenmansakuretsuchoujinhyakunigei",
+		"Porter":                "porter",
+		"yomihon yumegoyomitk2": "yomihonyumegoyomitk2",
+		"crayonshinchandensetsuwoyobuomakenomiyakoshockgahn!": "crayonshinchandensetsuwoyobuomakenomiyakoshockgahn",
+		"Thunderbirdsgbc":                          "thunderbirdsgbc",
+		"Majuuou":                                  "majuuou",
+		"Sonicslastman2sfc":                        "sonicslastman2sfc",
+		"takedanobuhironosuperlLeaguesoccer":       "takedanobuhironosuperlleaguesoccer",
+		"macsBasicriflemarksmanship":               "macsbasicriflemarksmanship",
+		"turfwind 96takeyutakakyousoubaikuseigame": "turfwind96takeyutakakyousoubaikuseigame",
+	}
+})
 
 // idSkips are IDs with no single obvious repair: an empty or placeholder
 // cell, a romanisation with a macron where the rest of the data spells the
@@ -240,17 +247,19 @@ func regionValues(cell string) (values []tags.TagValue, unknown []string) {
 	return values, unknown
 }
 
-var datasetIDPattern = regexp.MustCompile(`^[a-z0-9]{1,96}$`)
+var datasetIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9]{1,96}$`)
+})
 
 // validDatasetID validates catalog identifiers independently of user-facing tags.
 func validDatasetID(id string) bool {
-	return datasetIDPattern.MatchString(id)
+	return datasetIDPattern().MatchString(id)
 }
 
 // datasetID returns a row's game ID in the form Core stores, repairing the
 // IDs listed in idRecoveries. ok is false for a row with no usable ID.
 func datasetID(raw string) (id string, ok bool) {
-	if fixed, listed := idRecoveries[raw]; listed {
+	if fixed, listed := idRecoveries()[raw]; listed {
 		raw = fixed
 	}
 	if !validDatasetID(raw) {

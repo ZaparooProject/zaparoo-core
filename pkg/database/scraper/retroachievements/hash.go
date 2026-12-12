@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/filehash"
@@ -404,18 +405,22 @@ func hashText(b []byte) string {
 // system's games from; a set in one is hashed with the folder's name.
 //
 //nolint:gochecknoglobals // Static lookup table.
-var arcadeFolders = map[string]bool{
-	"nes": true, "fds": true, "sms": true, "msx": true, "ngp": true, "pce": true, "chf": true,
-	"sgx": true, "tg16": true, "msx1": true, "neocd": true, "coleco": true, "sg1000": true,
-	"genesis": true, "gamegear": true, "megadriv": true, "pcengine": true, "channelf": true,
-	"spectrum": true, "megadrive": true, "supergrafx": true, "zxspectrum": true,
-	"mastersystem": true, "colecovision": true,
-}
+var arcadeFolders = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"nes": true, "fds": true, "sms": true, "msx": true, "ngp": true, "pce": true, "chf": true,
+		"sgx": true, "tg16": true, "msx1": true, "neocd": true, "coleco": true, "sg1000": true,
+		"genesis": true, "gamegear": true, "megadriv": true, "pcengine": true, "channelf": true,
+		"spectrum": true, "megadrive": true, "supergrafx": true, "zxspectrum": true,
+		"mastersystem": true, "colecovision": true,
+	}
+})
 
 // setNamePattern is a MAME set name.
 //
 //nolint:gochecknoglobals // Compiled once.
-var setNamePattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+var setNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+})
 
 // mraSetName is the MAME set a MiSTer descriptor loads, from the platform's
 // cache or else the file. A descriptor naming no valid set returns "".
@@ -429,7 +434,7 @@ func (r *run) mraSetName(p string) string {
 	if name == "" {
 		name = mra.ReadSetName(r.fs, p)
 	}
-	if !setNamePattern.MatchString(name) {
+	if !setNamePattern().MatchString(name) {
 		return ""
 	}
 	return name
@@ -456,7 +461,7 @@ func arcadeName(p string) string {
 		return stem
 	}
 	parent = strings.ToLower(parent)
-	if arcadeFolders[parent] && len(parent)+len(stem)+1 < 128 {
+	if arcadeFolders()[parent] && len(parent)+len(stem)+1 < 128 {
 		return parent + "_" + stem
 	}
 	return stem

@@ -1729,7 +1729,7 @@ func misterCoreBacked(launcherID, systemID string) bool {
 	if cores.GlobalRBFCache.AltCorePaths(launcherID) != nil {
 		return true
 	}
-	system, ok := cores.Systems[systemID]
+	system, ok := cores.Systems()[systemID]
 	return ok && system.RBF != ""
 }
 
@@ -1792,7 +1792,7 @@ func misterExpectedCorePath(cfg *config.Instance, launcherID, systemID string) s
 	if paths := cores.GlobalRBFCache.AltCorePaths(launcherID); len(paths) > 0 {
 		return paths[0]
 	}
-	if system, ok := cores.Systems[systemID]; ok {
+	if system, ok := cores.Systems()[systemID]; ok {
 		return system.RBF
 	}
 	return systemID

@@ -149,7 +149,7 @@ func scrapeLinkTestTarget(t *testing.T, db *MediaDB, target *database.Media) {
 
 func TestLinkedMediaCopiesEveryPropertyDecided(t *testing.T) {
 	t.Parallel()
-	for _, value := range tags.CanonicalTagDefinitions[tags.TagTypeProperty] {
+	for _, value := range tags.CanonicalTagDefinitions()[tags.TagTypeProperty] {
 		_, decided := linkedMediaCopiesProperty[value]
 		assert.True(t, decided, "property %q must be classified for linked media", value)
 	}

@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
@@ -40,7 +41,9 @@ var (
 )
 
 // ipdbIDPattern is an IPDB machine number.
-var ipdbIDPattern = regexp.MustCompile(`^[1-9]\d{0,9}$`)
+var ipdbIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[1-9]\d{0,9}$`)
+})
 
 // originalMaker is the manufacturer VPS gives tables made for virtual
 // pinball rather than copied from a real machine.
@@ -56,58 +59,60 @@ var pinballTypes = map[string]tags.TagValue{
 
 // boards maps VPS's MPU names, folded by boardKey, onto arcade boards.
 // "Intel Celeron" names a PC, not a pinball board, so it is left out.
-var boards = map[string]tags.TagValue{
-	"atari generation/system 1":        tags.TagArcadeBoardAtariPinballGen1,
-	"atari generation/system 2":        tags.TagArcadeBoardAtariPinballGen2,
-	"atari generation/system 3":        tags.TagArcadeBoardAtariPinballGen3,
-	"bally mpu as-2518-17":             tags.TagArcadeBoardBallyAS251717,
-	"bally mpu as-2518-35":             tags.TagArcadeBoardBallyAS251735,
-	"bally mpu as-2518-133":            tags.TagArcadeBoardBallyAS2518133,
-	"bally mpu a084-91786-ah06 (6803)": tags.TagArcadeBoardBally6803,
-	"capcom a0015405":                  tags.TagArcadeBoardCapcomA0015405,
-	"dataeast/sega version 1":          tags.TagArcadeBoardDataEastVersion1,
-	"dataeast/sega version 2":          tags.TagArcadeBoardDataEastVersion2,
-	"dataeast/sega version 3":          tags.TagArcadeBoardDataEastVersion3,
-	"dataeast/sega version 3b":         tags.TagArcadeBoardDataEastVersion3B,
-	"game plan mpu-2":                  tags.TagArcadeBoardGamePlanMPU2,
-	"gottlieb system 1":                tags.TagArcadeBoardGottliebSystem1,
-	"gottlieb system 80":               tags.TagArcadeBoardGottliebSystem80,
-	"gottlieb system 80a":              tags.TagArcadeBoardGottliebSystem80A,
-	"gottlieb system 80b":              tags.TagArcadeBoardGottliebSystem80B,
-	"gottlieb system 3":                tags.TagArcadeBoardGottliebSystem3,
-	"multimorphic p3-roc":              tags.TagArcadeBoardMultimorphicP3ROC,
-	"pinheck system":                   tags.TagArcadeBoardPinheckSystem,
-	"playmatic mpu 4":                  tags.TagArcadeBoardPlaymaticMPU4,
-	"playmatic mpu 5":                  tags.TagArcadeBoardPlaymaticMPU5,
-	"recel system iii":                 tags.TagArcadeBoardRecelSystem3,
-	"sega/stern whitestar":             tags.TagArcadeBoardSegaWhitestar,
-	"stern s.a.m. board system":        tags.TagArcadeBoardSternSAM,
-	"stern spike system":               tags.TagArcadeBoardSternSPIKE,
-	"stern spike 2 system":             tags.TagArcadeBoardSternSPIKE2,
-	"stern whitestar (modified)":       tags.TagArcadeBoardSternWhitestar,
-	"stern m-100 mpu":                  tags.TagArcadeBoardSternElectronicsM100,
-	"stern m-200 mpu":                  tags.TagArcadeBoardSternElectronicsM200,
-	"williams system 3":                tags.TagArcadeBoardWilliamsSystem3,
-	"williams system 4":                tags.TagArcadeBoardWilliamsSystem4,
-	"williams system 6":                tags.TagArcadeBoardWilliamsSystem6,
-	"williams system 6a":               tags.TagArcadeBoardWilliamsSystem6A,
-	"williams system 7":                tags.TagArcadeBoardWilliamsSystem7,
-	"williams system 8":                tags.TagArcadeBoardWilliamsSystem8,
-	"williams system 9":                tags.TagArcadeBoardWilliamsSystem9,
-	"williams system 11":               tags.TagArcadeBoardWilliamsSystem11,
-	"williams system 11a":              tags.TagArcadeBoardWilliamsSystem11A,
-	"williams system 11b":              tags.TagArcadeBoardWilliamsSystem11B,
-	"williams system 11c":              tags.TagArcadeBoardWilliamsSystem11C,
-	"williams wpc (alpha numeric)":     tags.TagArcadeBoardWilliamsWPCAlpha,
-	"williams wpc (dot matrix)":        tags.TagArcadeBoardWilliamsWPCDotMatrix,
-	"williams wpc (fliptronics 1)":     tags.TagArcadeBoardWilliamsWPCFliptronics1,
-	"williams wpc (fliptronics 2)":     tags.TagArcadeBoardWilliamsWPCFliptronics2,
-	"williams wpc (dcs)":               tags.TagArcadeBoardWilliamsWPCDCS,
-	"williams wpc security (wpc-s)":    tags.TagArcadeBoardWilliamsWPCS,
-	"williams wpc-95":                  tags.TagArcadeBoardWilliamsWPC95,
-	"zaccaria generation 1":            tags.TagArcadeBoardZaccariaGen1,
-	"zaccaria generation 2":            tags.TagArcadeBoardZaccariaGen2,
-}
+var boards = sync.OnceValue(func() map[string]tags.TagValue {
+	return map[string]tags.TagValue{
+		"atari generation/system 1":        tags.TagArcadeBoardAtariPinballGen1,
+		"atari generation/system 2":        tags.TagArcadeBoardAtariPinballGen2,
+		"atari generation/system 3":        tags.TagArcadeBoardAtariPinballGen3,
+		"bally mpu as-2518-17":             tags.TagArcadeBoardBallyAS251717,
+		"bally mpu as-2518-35":             tags.TagArcadeBoardBallyAS251735,
+		"bally mpu as-2518-133":            tags.TagArcadeBoardBallyAS2518133,
+		"bally mpu a084-91786-ah06 (6803)": tags.TagArcadeBoardBally6803,
+		"capcom a0015405":                  tags.TagArcadeBoardCapcomA0015405,
+		"dataeast/sega version 1":          tags.TagArcadeBoardDataEastVersion1,
+		"dataeast/sega version 2":          tags.TagArcadeBoardDataEastVersion2,
+		"dataeast/sega version 3":          tags.TagArcadeBoardDataEastVersion3,
+		"dataeast/sega version 3b":         tags.TagArcadeBoardDataEastVersion3B,
+		"game plan mpu-2":                  tags.TagArcadeBoardGamePlanMPU2,
+		"gottlieb system 1":                tags.TagArcadeBoardGottliebSystem1,
+		"gottlieb system 80":               tags.TagArcadeBoardGottliebSystem80,
+		"gottlieb system 80a":              tags.TagArcadeBoardGottliebSystem80A,
+		"gottlieb system 80b":              tags.TagArcadeBoardGottliebSystem80B,
+		"gottlieb system 3":                tags.TagArcadeBoardGottliebSystem3,
+		"multimorphic p3-roc":              tags.TagArcadeBoardMultimorphicP3ROC,
+		"pinheck system":                   tags.TagArcadeBoardPinheckSystem,
+		"playmatic mpu 4":                  tags.TagArcadeBoardPlaymaticMPU4,
+		"playmatic mpu 5":                  tags.TagArcadeBoardPlaymaticMPU5,
+		"recel system iii":                 tags.TagArcadeBoardRecelSystem3,
+		"sega/stern whitestar":             tags.TagArcadeBoardSegaWhitestar,
+		"stern s.a.m. board system":        tags.TagArcadeBoardSternSAM,
+		"stern spike system":               tags.TagArcadeBoardSternSPIKE,
+		"stern spike 2 system":             tags.TagArcadeBoardSternSPIKE2,
+		"stern whitestar (modified)":       tags.TagArcadeBoardSternWhitestar,
+		"stern m-100 mpu":                  tags.TagArcadeBoardSternElectronicsM100,
+		"stern m-200 mpu":                  tags.TagArcadeBoardSternElectronicsM200,
+		"williams system 3":                tags.TagArcadeBoardWilliamsSystem3,
+		"williams system 4":                tags.TagArcadeBoardWilliamsSystem4,
+		"williams system 6":                tags.TagArcadeBoardWilliamsSystem6,
+		"williams system 6a":               tags.TagArcadeBoardWilliamsSystem6A,
+		"williams system 7":                tags.TagArcadeBoardWilliamsSystem7,
+		"williams system 8":                tags.TagArcadeBoardWilliamsSystem8,
+		"williams system 9":                tags.TagArcadeBoardWilliamsSystem9,
+		"williams system 11":               tags.TagArcadeBoardWilliamsSystem11,
+		"williams system 11a":              tags.TagArcadeBoardWilliamsSystem11A,
+		"williams system 11b":              tags.TagArcadeBoardWilliamsSystem11B,
+		"williams system 11c":              tags.TagArcadeBoardWilliamsSystem11C,
+		"williams wpc (alpha numeric)":     tags.TagArcadeBoardWilliamsWPCAlpha,
+		"williams wpc (dot matrix)":        tags.TagArcadeBoardWilliamsWPCDotMatrix,
+		"williams wpc (fliptronics 1)":     tags.TagArcadeBoardWilliamsWPCFliptronics1,
+		"williams wpc (fliptronics 2)":     tags.TagArcadeBoardWilliamsWPCFliptronics2,
+		"williams wpc (dcs)":               tags.TagArcadeBoardWilliamsWPCDCS,
+		"williams wpc security (wpc-s)":    tags.TagArcadeBoardWilliamsWPCS,
+		"williams wpc-95":                  tags.TagArcadeBoardWilliamsWPC95,
+		"zaccaria generation 1":            tags.TagArcadeBoardZaccariaGen1,
+		"zaccaria generation 2":            tags.TagArcadeBoardZaccariaGen2,
+	}
+})
 
 // boardKey folds case and spacing out of an MPU name.
 func boardKey(raw string) string {
@@ -126,50 +131,52 @@ type tagValue struct {
 // TODO: Recreation, Relaxation, Happiness, Fictional, People, Nostalgia,
 // Hypergamy, Audiovisual Immersion and Activities have no value; a mood type
 // would take Relaxation and Happiness.
-var themeTags = map[string][]tagValue{
-	"movie":               {{tags.TagTypeBased, tags.TagBasedMovie}},
-	"tvshow":              {{tags.TagTypeBased, tags.TagBasedTV}},
-	"televisionseries":    {{tags.TagTypeBased, tags.TagBasedTV}},
-	"television":          {{tags.TagTypeBased, tags.TagBasedTV}},
-	"videogame":           {{tags.TagTypeBased, tags.TagBasedVideoGame}},
-	"gameconsole":         {{tags.TagTypeBased, tags.TagBasedVideoGame}},
-	"animation":           {{tags.TagTypeBased, tags.TagBasedCartoon}},
-	"cartoon":             {{tags.TagTypeBased, tags.TagBasedCartoon}},
-	"comics":              {{tags.TagTypeBased, tags.TagBasedComics}},
-	"anime":               {{tags.TagTypeBased, tags.TagBasedManganime}},
-	"celebrities":         {{tags.TagTypeBased, tags.TagBasedCelebrity}},
-	"toyfranchise":        {{tags.TagTypeBased, tags.TagBasedToy}},
-	"licensedtheme":       {{tags.TagTypeBased, tags.TagBasedBased}},
-	"licensed":            {{tags.TagTypeBased, tags.TagBasedBased}},
-	"fictionalcharacters": {{tags.TagTypeBased, tags.TagBasedBased}},
-	"tribute":             {{tags.TagTypeBased, tags.TagBasedBased}},
-	"psychedelic":         {{tags.TagTypeArt, tags.TagArtPsychedelic}},
-	"psychedelicart":      {{tags.TagTypeArt, tags.TagArtPsychedelic}},
-	"flowerpower":         {{tags.TagTypeArt, tags.TagArtPsychedelic}},
-	"lsd":                 {{tags.TagTypeArt, tags.TagArtPsychedelic}},
-	"flipperless":         {{tags.TagTypePinball, tags.TagPinballFlipperless}},
-	"bagatelle":           {{tags.TagTypePinball, tags.TagPinballFlipperless}},
-	"testing": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameTest},
-	},
-	"calibration": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameTest},
-	},
-	"example": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
-	},
-	"tutorial": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
-	},
-	"educational": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
-	},
-	"talkingclock": {
-		{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameApplication},
-	},
-	"pokemon": {{tags.TagTypeSearch, tags.TagSearchFranchisePokemon}},
-	"pinball": {},
-}
+var themeTags = sync.OnceValue(func() map[string][]tagValue {
+	return map[string][]tagValue{
+		"movie":               {{tags.TagTypeBased, tags.TagBasedMovie}},
+		"tvshow":              {{tags.TagTypeBased, tags.TagBasedTV}},
+		"televisionseries":    {{tags.TagTypeBased, tags.TagBasedTV}},
+		"television":          {{tags.TagTypeBased, tags.TagBasedTV}},
+		"videogame":           {{tags.TagTypeBased, tags.TagBasedVideoGame}},
+		"gameconsole":         {{tags.TagTypeBased, tags.TagBasedVideoGame}},
+		"animation":           {{tags.TagTypeBased, tags.TagBasedCartoon}},
+		"cartoon":             {{tags.TagTypeBased, tags.TagBasedCartoon}},
+		"comics":              {{tags.TagTypeBased, tags.TagBasedComics}},
+		"anime":               {{tags.TagTypeBased, tags.TagBasedManganime}},
+		"celebrities":         {{tags.TagTypeBased, tags.TagBasedCelebrity}},
+		"toyfranchise":        {{tags.TagTypeBased, tags.TagBasedToy}},
+		"licensedtheme":       {{tags.TagTypeBased, tags.TagBasedBased}},
+		"licensed":            {{tags.TagTypeBased, tags.TagBasedBased}},
+		"fictionalcharacters": {{tags.TagTypeBased, tags.TagBasedBased}},
+		"tribute":             {{tags.TagTypeBased, tags.TagBasedBased}},
+		"psychedelic":         {{tags.TagTypeArt, tags.TagArtPsychedelic}},
+		"psychedelicart":      {{tags.TagTypeArt, tags.TagArtPsychedelic}},
+		"flowerpower":         {{tags.TagTypeArt, tags.TagArtPsychedelic}},
+		"lsd":                 {{tags.TagTypeArt, tags.TagArtPsychedelic}},
+		"flipperless":         {{tags.TagTypePinball, tags.TagPinballFlipperless}},
+		"bagatelle":           {{tags.TagTypePinball, tags.TagPinballFlipperless}},
+		"testing": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameTest},
+		},
+		"calibration": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameTest},
+		},
+		"example": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
+		},
+		"tutorial": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
+		},
+		"educational": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameEducational},
+		},
+		"talkingclock": {
+			{tags.TagTypeGenre, tags.TagGameGenreNotAGame}, {tags.TagTypeGenre, tags.TagGameGenreNotAGameApplication},
+		},
+		"pokemon": {{tags.TagTypeSearch, tags.TagSearchFranchisePokemon}},
+		"pinball": {},
+	}
+})
 
 // themeNames maps VPS themes, folded by lookupKey, that stand for several of
 // the vocabulary's themes, each named as the vocabulary names it.
@@ -233,7 +240,7 @@ func ipdbID(raw string) string {
 		return ""
 	}
 	id := u.Query().Get("id")
-	if !ipdbIDPattern.MatchString(id) {
+	if !ipdbIDPattern().MatchString(id) {
 		return ""
 	}
 	return id
@@ -284,7 +291,7 @@ func (r *run) buildMetadata(g *game) *database.ScrapeWrite {
 		}
 	}
 	if g.mpu != "" {
-		if v, ok := boards[boardKey(g.mpu)]; ok {
+		if v, ok := boards()[boardKey(g.mpu)]; ok {
 			title.add(tags.TagTypeArcadeBoard, v, "")
 		} else {
 			note(tags.TagTypeArcadeBoard, g.mpu)
@@ -304,7 +311,7 @@ func (r *run) buildMetadata(g *game) *database.ScrapeWrite {
 // addTheme maps one VPS theme onto tags.
 func (r *run) addTheme(title *tagSet, theme string) {
 	key := lookupKey(theme)
-	if values, ok := themeTags[key]; ok {
+	if values, ok := themeTags()[key]; ok {
 		for _, tv := range values {
 			title.add(tv.t, tv.v, "")
 		}
