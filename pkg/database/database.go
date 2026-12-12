@@ -1663,6 +1663,10 @@ type UserDBI interface {
 	UpsertMediaUserData(data *MediaUserData) error
 	DeleteMediaUserData(systemID, path string) error
 	ListMediaUserData() ([]MediaUserData, error)
+	// ListHiddenMediaUserData returns only the rows with IsHidden set.
+	ListHiddenMediaUserData() ([]MediaUserData, error)
+	// HasMediaUserData reports whether any row exists, without reading them.
+	HasMediaUserData() (bool, error)
 	ListMediaUserFlagTimes(flag MediaUserFlag) ([]MediaUserFlagTime, error)
 	GetMediaUserDataForPaths(refs []MediaUserRef) (map[MediaUserRef]MediaUserData, error)
 
@@ -1673,6 +1677,11 @@ type UserDBI interface {
 	DeleteMediaUserField(systemID, slug string, paths []string, field string) error
 
 	// Library sync bookkeeping for personal state.
+	//
+	// LibraryStateGeneration changes whenever MediaUserData or
+	// LibraryStateSync may have changed, so a state pass can keep what it
+	// read while the value stays the same.
+	LibraryStateGeneration() uint64
 	ListLibraryStateSync() ([]LibraryStateSyncRow, error)
 	UpsertLibraryStateSync(rows []LibraryStateSyncRow) error
 	DeleteLibraryStateSync(identityKeys []string) error

@@ -937,6 +937,15 @@ func ContainerExtensions(pl Platform) []string {
 	return DefaultContainerExtensions()
 }
 
+// StartPreFinisher is implemented by platforms whose StartPre leaves slow,
+// self-contained setup running so it overlaps the service opening its
+// databases. The service calls FinishStartPre once they are open, before
+// anything else uses the platform, and fails startup on its error as it does
+// on StartPre's.
+type StartPreFinisher interface {
+	FinishStartPre() error
+}
+
 // ServiceBinaryDirProvider is implemented by platforms whose DataDir sits on
 // a filesystem that cannot execute files, such as a FAT share mounted without
 // exec bits. The background service runs from a copy of the binary in the

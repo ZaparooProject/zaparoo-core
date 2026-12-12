@@ -158,9 +158,6 @@ func resetAuthLinkState(t *testing.T) {
 		activeAuthLink = nil
 		authLinkStarting = false
 		authLinkMu.Unlock()
-		// A poll that outlives its test logs through the global logger the
-		// next test may swap, a data race.
-		authLinkPolls.Wait()
 	})
 	authLinkMu.Lock()
 	activeAuthLink = nil

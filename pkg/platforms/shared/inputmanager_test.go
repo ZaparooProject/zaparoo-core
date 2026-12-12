@@ -140,6 +140,11 @@ func TestInitDevices_KeyboardError(t *testing.T) {
 		NewKeyboard: func() (KeyboardDevice, error) {
 			return nil, expectedErr
 		},
+		// The gamepad is created beside the keyboard, so without a mock this
+		// would make a real uinput gamepad on the test machine.
+		NewGamepad: func() (GamepadDevice, error) {
+			return &mockGamepad{}, nil
+		},
 	}
 
 	err = input.InitDevices(cfg, true)
