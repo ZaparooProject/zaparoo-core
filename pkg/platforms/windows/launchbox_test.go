@@ -236,7 +236,7 @@ func TestLaunchBoxPlatformMappingReverse(t *testing.T) {
 func TestLaunchBoxPipeServerIsConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	assert.NotNil(t, server)
 	assert.False(t, server.IsConnected())
 }
@@ -244,7 +244,7 @@ func TestLaunchBoxPipeServerIsConnected(t *testing.T) {
 func TestLaunchBoxPipeServerLaunchGameNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	err := server.LaunchGame("test-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
@@ -321,7 +321,7 @@ func TestGetPlatformsCommandJSONSerialization(t *testing.T) {
 func TestLaunchBoxPipeServerRequestPlatformsNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	err := server.RequestPlatforms()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
@@ -333,7 +333,7 @@ func TestLaunchBoxPipeServerRequestPlatformsNotConnected(t *testing.T) {
 func TestLaunchBoxPipeServerRequestGamesForPlatformSyncNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	_, err := server.RequestGamesForPlatformSync(context.Background(), "Nintendo Entertainment System")
