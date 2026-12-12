@@ -180,7 +180,6 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 			SlugWordCount INTEGER NOT NULL,
 			SecondarySlug TEXT
 		) WITHOUT ROWID`,
-		`CREATE INDEX IF NOT EXISTS ` + schema + `scanstage_slug_idx ON ScanStage(Slug)`,
 		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanStageTags (
 			Path    TEXT NOT NULL,
 			TagType TEXT NOT NULL,
@@ -224,6 +223,12 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 			PRIMARY KEY (MediaDBID, TagDBID)
 		) WITHOUT ROWID`,
 	}...)
+	if schema == "" {
+		// Only the scratch stage builds its slug index at reconcile. The main
+		// schema's is kept, as its migration made it, so staging into the main
+		// file never changes its schema.
+		statements = append(statements, scanStageSlugIndexDDL(schema))
+	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("failed to ensure scan staging schema: %w", err)
@@ -232,12 +237,81 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 	return nil
 }
 
+// scanInsertTitlesSQL adds a title for every staged slug the system lacks.
+// Its per-slug MIN(Path) lookup is what the stage's slug index is for.
+const scanInsertTitlesSQL = `
+	INSERT INTO MediaTitles (SystemDBID, Slug, Name, SlugLength, SlugWordCount, SecondarySlug)
+	SELECT ?, s.Slug, s.TitleName, s.SlugLength, s.SlugWordCount, NULLIF(s.SecondarySlug, '')
+	FROM ScanStage s
+	WHERE s.Path = (SELECT MIN(s2.Path) FROM ScanStage s2 WHERE s2.Slug = s.Slug)
+	  AND NOT EXISTS (
+		SELECT 1 FROM MediaTitles t WHERE t.SystemDBID = ? AND t.Slug = s.Slug
+	  )`
+
+// scanStageSlugIndex is the index reconcile looks staged rows up by slug with.
+const scanStageSlugIndex = "scanstage_slug_idx"
+
+func scanStageSlugIndexDDL(schema string) string {
+	return "CREATE INDEX IF NOT EXISTS " + schema + scanStageSlugIndex + " ON ScanStage(Slug)"
+}
+
+// sqlBuildScanStageSlugIndex builds the scratch stage's slug index once the
+// stage is loaded. Staging writes rows in path order, which is not slug order,
+// so an index kept up while staging took its inserts at random leaves, and
+// once it outgrew the scratch cache its pages were written again and again.
+// Built here it is one sorted pass: staging 60,000 files took 31% fewer write
+// calls to commit, and on the MiSTer test device the 66,000-file C64 folder
+// spent 37 s less committing and reconciling. Nothing reads the index before
+// reconcile. A stage in the main schema keeps the index the migration made, so
+// this does nothing there.
+func sqlBuildScanStageSlugIndex(ctx context.Context, db sqlQueryable) error {
+	if _, scratch := db.(scanScratchQueryable); !scratch {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, scanStageSlugIndexDDL(scanScratchSchema+".")); err != nil {
+		return fmt.Errorf("failed to build scan stage slug index: %w", err)
+	}
+	return nil
+}
+
+// sqlDropScanStageSlugIndex drops the scratch stage's slug index so the next
+// system stages without it. A scratch file without the index is left alone:
+// dropping nothing must not write.
+func sqlDropScanStageSlugIndex(ctx context.Context, db sqlQueryable) error {
+	if _, scratch := db.(scanScratchQueryable); !scratch {
+		return nil
+	}
+	var present bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+scanScratchSchema+
+		".sqlite_master WHERE type = 'index' AND name = ?)", scanStageSlugIndex).Scan(&present)
+	if err == nil && present {
+		_, err = db.ExecContext(ctx, "DROP INDEX IF EXISTS "+scanScratchSchema+"."+scanStageSlugIndex)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to drop scan stage slug index: %w", err)
+	}
+	return nil
+}
+
 // sqlClearScanStage empties all scanner staging tables. Called before staging a
 // system (clearing any rows a crashed run left behind) and after its reconcile.
 func sqlClearScanStage(ctx context.Context, db sqlQueryable) error {
+	// Dropped before the rows go, so the delete has no index to clear.
+	if err := sqlDropScanStageSlugIndex(ctx, db); err != nil {
+		return err
+	}
 	for _, table := range scanStagingTables {
 		start := time.Now()
-		if _, err := db.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+		// An empty table is left alone: deleting from it still rewrites its
+		// root page and the file header, and the stage is empty at the start
+		// of nearly every system. On a card mounted sync every one of those
+		// writes is flushed; clearing an empty stage cost 19 write calls.
+		var hasRows bool
+		err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+table+")").Scan(&hasRows)
+		if err == nil && hasRows {
+			_, err = db.ExecContext(ctx, "DELETE FROM "+table)
+		}
+		if err != nil {
 			if sqlErrorIsMissingScanStage(err) {
 				// Expected at the first clear of every run: the scratch file
 				// is deleted when the previous run ends.
@@ -741,17 +815,17 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 			Msg("scan reconcile fresh system: skipping pre-existing-state steps")
 	}
 
+	indexStart := clock.Now()
+	err = sqlBuildScanStageSlugIndex(ctx, db)
+	recordStep("index stage slugs", clock.Since(indexStart))
+	if err != nil {
+		return stats, err
+	}
+
 	// New titles: one row per staged slug not yet present for this system. The
 	// per-slug representative row is the lowest path, so multi-file titles pick
 	// their metadata deterministically.
-	stats.TitlesInserted, err = execStep("insert titles", `
-		INSERT INTO MediaTitles (SystemDBID, Slug, Name, SlugLength, SlugWordCount, SecondarySlug)
-		SELECT ?, s.Slug, s.TitleName, s.SlugLength, s.SlugWordCount, NULLIF(s.SecondarySlug, '')
-		FROM ScanStage s
-		WHERE s.Path = (SELECT MIN(s2.Path) FROM ScanStage s2 WHERE s2.Slug = s.Slug)
-		  AND NOT EXISTS (
-			SELECT 1 FROM MediaTitles t WHERE t.SystemDBID = ? AND t.Slug = s.Slug
-		  )`, systemDBID, systemDBID)
+	stats.TitlesInserted, err = execStep("insert titles", scanInsertTitlesSQL, systemDBID, systemDBID)
 	if err != nil {
 		return stats, err
 	}

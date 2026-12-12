@@ -780,16 +780,18 @@ func clearMediaTagsForTagDBIDs(ctx context.Context, db *sql.DB, tagDBIDs []int64
 	if _, err := db.ExecContext(ctx, `DELETE FROM MediaTags WHERE TagDBID IN (`+placeholders+`)`, args...); err != nil {
 		return fmt.Errorf("failed to delete media tag links: %w", err)
 	}
+	// The tags removed here are scrape run markers, which the canonical
+	// vocabulary never holds, so its seeding stamp stays valid. Dropping it
+	// after every scrape made the next index seed and prune the whole
+	// vocabulary again: 6 s of each update on the MiSTer test device.
 	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders.
-	res, err := db.ExecContext(ctx, `
+	if _, err := db.ExecContext(ctx, `
 		DELETE FROM Tags
 		WHERE DBID IN (`+placeholders+`)
 		  AND NOT EXISTS (SELECT 1 FROM MediaTags WHERE MediaTags.TagDBID = Tags.DBID)
-	`, args...)
-	if err != nil {
+	`, args...); err != nil {
 		return fmt.Errorf("failed to delete unreferenced tags: %w", err)
 	}
-	invalidateCanonicalTagVocabStampIfDeleted(ctx, db, res)
 	return nil
 }
 
@@ -924,6 +926,7 @@ func (db *MediaDB) UpsertMediaTags(ctx context.Context, mediaDBID int64, tagInfo
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	err := upsertTags(ctx, db.sql.Load(), tagInfos, func(tx *sql.Tx, typeDBID int64) error {
 		_, err := tx.ExecContext(ctx,
 			`DELETE FROM MediaTags WHERE MediaDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`,
@@ -951,6 +954,7 @@ func (db *MediaDB) UpsertMediaTitleTags(ctx context.Context, mediaTitleDBID int6
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	err := upsertTags(ctx, db.sql.Load(), tagInfos, func(tx *sql.Tx, typeDBID int64) error {
 		const q = `DELETE FROM MediaTitleTags` +
 			` WHERE MediaTitleDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`
@@ -1654,6 +1658,7 @@ func (db *MediaDB) UpsertMediaTitleProperties(
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	invalidateCoverIndex := containsImageProperty(props)
 	if invalidateCoverIndex {
 		clearCoverAvailabilityCacheFor(db.sql.Load())
@@ -1748,6 +1753,7 @@ func (db *MediaDB) UpsertMediaProperties(ctx context.Context, mediaDBID int64, p
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	invalidateCoverIndex := containsImageProperty(props)
 	if invalidateCoverIndex {
 		clearCoverAvailabilityCacheFor(db.sql.Load())
@@ -2138,6 +2144,7 @@ func (db *MediaDB) ApplyScrapeResult(
 		return err
 	}
 	target = accepted[0]
+	defer db.noteMetadataWrite()
 
 	tx, err := db.sql.Load().BeginTx(ctx, nil)
 	if err != nil {
@@ -2212,6 +2219,7 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	if len(targets) == 0 {
 		return nil
 	}
+	defer db.noteMetadataWrite()
 
 	beginStart := time.Now()
 	tx, err := db.sql.Load().BeginTx(ctx, nil)
@@ -2777,6 +2785,7 @@ func (db *MediaDB) DeleteMediaTitleProperty(ctx context.Context, mediaTitleDBID,
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	defer clearCoverAvailabilityCacheFor(db.sql.Load())
 	_, err := db.sql.Load().ExecContext(ctx,
@@ -2797,6 +2806,7 @@ func (db *MediaDB) DeleteMediaProperty(ctx context.Context, mediaDBID, typeTagDB
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	defer clearCoverAvailabilityCacheFor(db.sql.Load())
 	_, err := db.sql.Load().ExecContext(ctx,

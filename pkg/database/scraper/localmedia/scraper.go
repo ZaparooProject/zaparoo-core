@@ -828,7 +828,11 @@ func (s *scraperImpl) availableDirsByRoot(ctx context.Context, roots []string) m
 // root holding them, which are the directories folder artwork can describe.
 type directoryCollector struct {
 	directories map[string]struct{}
-	roots       []string
+	// parents holds the folders of the media already added. Every file in
+	// one folder records the same folders above it, and a system's media
+	// mostly shares a few folders, so each folder is resolved once.
+	parents map[string]struct{}
+	roots   []string
 	// rootAbsolute holds each root resolved once: filepath.Abs on a relative
 	// root is a getwd syscall, so resolving it per row would charge a system
 	// its row count in syscalls for an answer that never changes. An empty
@@ -839,6 +843,7 @@ type directoryCollector struct {
 func newDirectoryCollector(roots []string) *directoryCollector {
 	c := &directoryCollector{
 		directories:  make(map[string]struct{}),
+		parents:      make(map[string]struct{}),
 		roots:        roots,
 		rootAbsolute: make([]string, len(roots)),
 	}
@@ -852,6 +857,12 @@ func newDirectoryCollector(roots []string) *directoryCollector {
 
 // add records the directories above one present media path.
 func (c *directoryCollector) add(path string) {
+	if parent, ok := plainFileParent(path); ok {
+		if _, done := c.parents[parent]; done {
+			return
+		}
+		c.parents[parent] = struct{}{}
+	}
 	for rootIndex, root := range c.roots {
 		if platforms.IsSourcePath(root) {
 			relative := sourceRelativeSegments(path, root)
@@ -887,6 +898,24 @@ func (c *directoryCollector) add(path string) {
 	}
 }
 
+// plainFileParent returns the folder part of a file path whose last element
+// is a plain name, the case in which everything add records follows from the
+// folder alone. Source paths and names such as ".." are left to add in full.
+func plainFileParent(path string) (string, bool) {
+	if platforms.IsSourcePath(path) {
+		return "", false
+	}
+	sep := strings.LastIndexAny(path, "/"+string(filepath.Separator))
+	if sep < 0 {
+		return "", false
+	}
+	switch path[sep+1:] {
+	case "", ".", "..":
+		return "", false
+	}
+	return path[:sep], true
+}
+
 func (c *directoryCollector) paths() []string {
 	paths := make([]string, 0, len(c.directories))
 	for path := range c.directories {
@@ -904,8 +933,12 @@ func (c *directoryCollector) paths() []string {
 // system whose roots mix a real folder and a source root (both lookup
 // against both on, like art living on a different drive than the rom) still
 // works as one search.
+//
+// lookups is fallbackNames as esmedia.PrepareArtworkLookups takes them apart,
+// prepared once by the caller for every artwork type it searches.
 func (s *scraperImpl) findArtworkFile(
-	ctx context.Context, roots, candidates, fallbackNames []string, availableDirs map[string]map[string]string,
+	ctx context.Context, roots, candidates, fallbackNames []string, lookups *esmedia.ArtworkLookups,
+	availableDirs map[string]map[string]string,
 ) *esmedia.File {
 	for _, root := range roots {
 		dirs := availableDirs[root]
@@ -918,7 +951,7 @@ func (s *scraperImpl) findArtworkFile(
 				file = findSourceFile(ctx, s.listings, fallbackNames, candidates, dirs)
 			}
 		} else {
-			file = esmedia.FindFileIn(s.fs, s.dirNames, fallbackNames, candidates, dirs)
+			file = esmedia.FindPreparedIn(s.fs, s.dirNames, lookups, candidates, dirs)
 		}
 		if file != nil {
 			return file
@@ -957,9 +990,11 @@ func (s *scraperImpl) directoryPropsForPath(
 	}
 
 	props := make([]database.DirectoryProperty, 0)
+	lookups := esmedia.PrepareArtworkLookups(fallbackNames)
 	for _, propValue := range artworkPropertyOrder {
 		file := s.findArtworkFile(
-			ctx, roots, esmedia.DirectoryArtworkDirCandidates(string(propValue)), fallbackNames, availableDirs,
+			ctx, roots, esmedia.DirectoryArtworkDirCandidates(string(propValue)), fallbackNames, &lookups,
+			availableDirs,
 		)
 		if file == nil {
 			continue
@@ -995,9 +1030,10 @@ func (s *scraperImpl) mediaPropsForNames(
 	}
 
 	props := make([]database.MediaProperty, 0)
+	lookups := esmedia.PrepareArtworkLookups(fallbackNames)
 	for _, propValue := range artworkPropertyOrder {
 		file := s.findArtworkFile(
-			ctx, roots, esmedia.ArtworkDirCandidates[string(propValue)], fallbackNames, availableDirs,
+			ctx, roots, esmedia.ArtworkDirCandidates[string(propValue)], fallbackNames, &lookups, availableDirs,
 		)
 		if file == nil {
 			continue

@@ -103,7 +103,7 @@ func reapplyMediaUserDataCountingWrites(
 				mediaIDs = append(mediaIDs, media.DBID)
 			}
 		}
-		existing, tErr := db.GetMediaTagsByMediaDBIDs(ctx, mediaIDs)
+		existing, tErr := db.GetMediaUserTags(ctx, mediaIDs)
 		if tErr != nil {
 			return applied, 0, fmt.Errorf("failed to read user tags for system %q: %w", systemID, tErr)
 		}

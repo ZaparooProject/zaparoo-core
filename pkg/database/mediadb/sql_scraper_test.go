@@ -959,6 +959,38 @@ func TestGetScrapeRunMediaIDs(t *testing.T) {
 	assert.Equal(t, 1, remainingRunTags, "only the unrelated run marker should remain")
 }
 
+// Clearing a run's markers removes only scrape run tags, which the canonical
+// vocabulary never holds, so the vocabulary's seeding stamp survives and the
+// next index does not seed and prune the whole vocabulary again.
+func TestClearScrapeRunMarkers_KeepsVocabularyStamp(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.NoError(t, mediaDB.SeedCanonicalTagDefinitions(ctx))
+	stamp := func() int {
+		var count int
+		require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM DBConfig WHERE Name = ?", DBConfigCanonicalTagVocabHash).Scan(&count))
+		return count
+	}
+	require.Equal(t, 1, stamp(), "seeding records the vocabulary stamp")
+
+	require.NoError(t, mediaDB.UpsertMediaTags(ctx, 1, []database.TagInfo{{
+		Type: string(tags.ScraperRunType("test")),
+		Tag:  "run-1",
+	}}))
+	require.NoError(t, mediaDB.ClearScrapeRunMarkers(ctx, "test", "run-1"))
+
+	var markers int
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM Tags t JOIN TagTypes tt ON t.TypeDBID = tt.DBID
+		WHERE tt.Type = 'scraper-run.test'`).Scan(&markers))
+	assert.Zero(t, markers, "the run marker tag is gone")
+	assert.Equal(t, 1, stamp(), "the vocabulary stamp is kept")
+}
+
 func TestScrapeRunMarkers_EmptyRunIDIsNoop(t *testing.T) {
 	t.Parallel()
 	mediaDB, cleanup := setupScraperTestDB(t)

@@ -2090,6 +2090,14 @@ type MediaDBI interface {
 	// RecomputeVersionGroups rebuilds which titles are versions of one game
 	// for the given systems, or every system when none are given.
 	RecomputeVersionGroups(ctx context.Context, systemIDs []string) error
+	// RecomputeVersionCounts counts again the given systems, or every system
+	// when none are given, whose version counts are missing or stale, without
+	// regrouping them.
+	RecomputeVersionCounts(ctx context.Context, systemIDs []string) error
+	// MetadataWrites counts the calls that may have written media tags,
+	// properties or version keys. Two equal readings mean none ran between
+	// them.
+	MetadataWrites() uint64
 	// GetTitleVersionGroups returns the version group of each given title. A
 	// title linked to no other is its own group.
 	GetTitleVersionGroups(ctx context.Context, titleDBIDs []int64) (map[int64]int64, error)
@@ -2131,6 +2139,12 @@ type MediaDBI interface {
 	) ([]TagSharingTitle, error)
 	// GetUserTagMedia returns every user tag on a present media row.
 	GetUserTagMedia(ctx context.Context) ([]UserTagMedia, error)
+	// GetMediaUserTags returns the user tags of the given media rows, present
+	// or missing, keyed by media DBID.
+	GetMediaUserTags(ctx context.Context, mediaDBIDs []int64) (map[int64][]TagInfo, error)
+	// GetMediaTagsOfType returns the tags of one type that the given media
+	// rows carry, keyed by media DBID.
+	GetMediaTagsOfType(ctx context.Context, mediaDBIDs []int64, tagType string) (map[int64][]TagInfo, error)
 	// MediaTitleCountEstimate returns roughly how many titles the index
 	// holds. It never undercounts.
 	MediaTitleCountEstimate(ctx context.Context) (int64, error)
