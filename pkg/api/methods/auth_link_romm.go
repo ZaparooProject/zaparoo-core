@@ -119,10 +119,10 @@ func startRomMAuthLink(env *requests.RequestEnv, serverURL string) (any, error) 
 		redactAuthLinkStatus(&payload)
 		notifications.AuthLinkStatus(deps.ns, &payload)
 	}
-	go func() {
+	authLinkPolls.Go(func() {
 		defer cancel()
 		pollRomMLink(linkCtx, session, deps, client, link.DeviceCode, interval)
-	}()
+	})
 
 	log.Info().Msg("settings.auth.link started for a RomM server")
 	return status, nil
