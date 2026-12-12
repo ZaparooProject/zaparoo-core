@@ -44,7 +44,7 @@ require (
 	github.com/hbollon/go-edlib v1.8.0
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/klauspost/compress v1.20.5
-	github.com/mackerelio/go-osstat v0.2.8
+	github.com/mackerelio/go-osstat v0.2.9
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/miekg/dns v1.1.74
 	github.com/nixinwang/dialog v0.0.0-20240524023314-b4bad92eff4d
