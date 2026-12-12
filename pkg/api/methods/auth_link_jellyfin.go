@@ -138,10 +138,10 @@ func startJellyfinAuthLink(env *requests.RequestEnv, serverURL string) (any, err
 		redactAuthLinkStatus(&payload)
 		notifications.AuthLinkStatus(deps.ns, &payload)
 	}
-	go func() {
+	authLinkPolls.Go(func() {
 		defer cancel()
 		pollJellyfinLink(linkCtx, session, deps, client, clock, qc.Secret, expiresAt)
-	}()
+	})
 
 	log.Info().Msg("settings.auth.link started for a Jellyfin server")
 	return status, nil
