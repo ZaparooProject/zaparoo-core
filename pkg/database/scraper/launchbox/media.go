@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -53,7 +54,9 @@ const imageTries = 3
 // stem and an image extension.
 //
 //nolint:gochecknoglobals // Compiled once.
-var imageNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.(?i:jpe?g|png|gif|webp|bmp)$`)
+var imageNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.(?i:jpe?g|png|gif|webp|bmp)$`)
+})
 
 // kind is one media kind: the image types that fill it, best first.
 type kind struct {
@@ -115,37 +118,39 @@ var kinds = []kind{
 // that country's images.
 //
 //nolint:gochecknoglobals // Static mapping table.
-var regionValues = map[string]tags.TagValue{
-	"north america":   tags.TagRegionUS,
-	"united states":   tags.TagRegionUS,
-	"world":           tags.TagRegionWorld,
-	"japan":           tags.TagRegionJP,
-	"europe":          tags.TagRegionEU,
-	"united kingdom":  tags.TagRegionGB,
-	"germany":         tags.TagRegionDE,
-	"spain":           tags.TagRegionES,
-	"france":          tags.TagRegionFR,
-	"australia":       tags.TagRegionAU,
-	"oceania":         tags.TagRegionAU,
-	"south america":   tags.TagRegionBR,
-	"italy":           tags.TagRegionIT,
-	"china":           tags.TagRegionCN,
-	"korea":           tags.TagRegionKR,
-	"asia":            tags.TagRegionAsia,
-	"brazil":          tags.TagRegionBR,
-	"russia":          tags.TagRegionRU,
-	"the netherlands": tags.TagRegionNL,
-	"canada":          tags.TagRegionCA,
-	"sweden":          tags.TagRegionSE,
-	"hong kong":       tags.TagRegionHK,
-	"finland":         tags.TagRegionFI,
-	"norway":          tags.TagRegionNO,
-	"greece":          tags.TagRegionGR,
-}
+var regionValues = sync.OnceValue(func() map[string]tags.TagValue {
+	return map[string]tags.TagValue{
+		"north america":   tags.TagRegionUS,
+		"united states":   tags.TagRegionUS,
+		"world":           tags.TagRegionWorld,
+		"japan":           tags.TagRegionJP,
+		"europe":          tags.TagRegionEU,
+		"united kingdom":  tags.TagRegionGB,
+		"germany":         tags.TagRegionDE,
+		"spain":           tags.TagRegionES,
+		"france":          tags.TagRegionFR,
+		"australia":       tags.TagRegionAU,
+		"oceania":         tags.TagRegionAU,
+		"south america":   tags.TagRegionBR,
+		"italy":           tags.TagRegionIT,
+		"china":           tags.TagRegionCN,
+		"korea":           tags.TagRegionKR,
+		"asia":            tags.TagRegionAsia,
+		"brazil":          tags.TagRegionBR,
+		"russia":          tags.TagRegionRU,
+		"the netherlands": tags.TagRegionNL,
+		"canada":          tags.TagRegionCA,
+		"sweden":          tags.TagRegionSE,
+		"hong kong":       tags.TagRegionHK,
+		"finland":         tags.TagRegionFI,
+		"norway":          tags.TagRegionNO,
+		"greece":          tags.TagRegionGR,
+	}
+})
 
 // regionOf is an image's region value, "" for none or an unknown one.
 func regionOf(raw string) tags.TagValue {
-	return regionValues[strings.ToLower(strings.TrimSpace(raw))]
+	return regionValues()[strings.ToLower(strings.TrimSpace(raw))]
 }
 
 // candidates are a kind's images, best first. A kind's types come in turn, so
@@ -158,7 +163,7 @@ func candidates(images []image, k *kind, rowRegions, defaults []tags.TagValue) [
 		start := len(out)
 		for i := range images {
 			im := &images[i]
-			if strings.EqualFold(im.kind, typ) && imageNamePattern.MatchString(im.fileName) {
+			if strings.EqualFold(im.kind, typ) && imageNamePattern().MatchString(im.fileName) {
 				out = append(out, *im)
 			}
 		}
@@ -283,7 +288,7 @@ func (r *run) storeImage(ctx context.Context, relDir, kindName string, im *image
 // imageStem names an image by its checksum, or its file name without the
 // extension when it has none.
 func imageStem(im *image) string {
-	if crc := strings.TrimSpace(im.crc); digitsPattern.MatchString(crc) {
+	if crc := strings.TrimSpace(im.crc); digitsPattern().MatchString(crc) {
 		return crc
 	}
 	stem, _, _ := strings.Cut(im.fileName, ".")

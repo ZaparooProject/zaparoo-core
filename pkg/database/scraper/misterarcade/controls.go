@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 )
@@ -35,29 +36,31 @@ import (
 // Phrases in ignoredControls name a control family whose canonical value
 // requires a detail the catalog did not give; they are dropped rather than
 // resolved to the nearest guess.
-var controlValues = map[string][]tags.TagValue{ //nolint:gochecknoglobals // Static mapping table.
-	"8-way":            {tags.TagInputJoystick8},
-	"8-way double":     {tags.TagInputJoystick8, tags.TagInputJoystickDouble},
-	"4-way":            {tags.TagInputJoystick4},
-	"4-way diagonal":   {tags.TagInputJoystick4},
-	"2-way horizontal": {tags.TagInputJoystick2H},
-	"2-way vertical":   {tags.TagInputJoystick2V},
-	"rotary joystick":  {tags.TagInputJoystickRotary},
-	"rotary":           {tags.TagInputJoystickRotary},
-	"twin stick":       {tags.TagInputStickTwin},
-	"double joystick":  {tags.TagInputJoystickDouble},
-	"double joysticks": {tags.TagInputJoystickDouble},
-	"optical stick":    {tags.TagInputOptical},
-	"trackball":        {tags.TagInputTrackball},
-	"spinner":          {tags.TagInputSpinner},
-	"dial":             {tags.TagInputDial},
-	"paddle":           {tags.TagInputPaddle},
-	"wheel":            {tags.TagInputWheel},
-	"lightgun":         {tags.TagInputLightgun},
-	"mahjong":          {tags.TagInputKeyboardMahjong},
-	"pedal":            {tags.TagInputPedals1},
-	"pedals":           {tags.TagInputPedals1},
-}
+var controlValues = sync.OnceValue(func() map[string][]tags.TagValue {
+	return map[string][]tags.TagValue{ //nolint:gochecknoglobals // Static mapping table.
+		"8-way":            {tags.TagInputJoystick8},
+		"8-way double":     {tags.TagInputJoystick8, tags.TagInputJoystickDouble},
+		"4-way":            {tags.TagInputJoystick4},
+		"4-way diagonal":   {tags.TagInputJoystick4},
+		"2-way horizontal": {tags.TagInputJoystick2H},
+		"2-way vertical":   {tags.TagInputJoystick2V},
+		"rotary joystick":  {tags.TagInputJoystickRotary},
+		"rotary":           {tags.TagInputJoystickRotary},
+		"twin stick":       {tags.TagInputStickTwin},
+		"double joystick":  {tags.TagInputJoystickDouble},
+		"double joysticks": {tags.TagInputJoystickDouble},
+		"optical stick":    {tags.TagInputOptical},
+		"trackball":        {tags.TagInputTrackball},
+		"spinner":          {tags.TagInputSpinner},
+		"dial":             {tags.TagInputDial},
+		"paddle":           {tags.TagInputPaddle},
+		"wheel":            {tags.TagInputWheel},
+		"lightgun":         {tags.TagInputLightgun},
+		"mahjong":          {tags.TagInputKeyboardMahjong},
+		"pedal":            {tags.TagInputPedals1},
+		"pedals":           {tags.TagInputPedals1},
+	}
+})
 
 // ignoredControls are the catalog's control phrases that deliberately write
 // nothing: a throw count with no axis ("2", "2-way"), a bare "stick",
@@ -76,7 +79,9 @@ var ignoredControls = map[string]struct{}{ //nolint:gochecknoglobals // Static l
 // controlSeparators splits a control column into phrases. A comma always
 // separates, and so does a spaced hyphen — but only a spaced one, because the
 // joystick phrases spell their throw count with a bare hyphen ("8-way").
-var controlSeparators = regexp.MustCompile(`\s*,\s*|\s+-\s+|\s*/\s*`) //nolint:gochecknoglobals // Compiled once.
+var controlSeparators = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\s*,\s*|\s+-\s+|\s*/\s*`)
+}) //nolint:gochecknoglobals // Compiled once.
 
 // controlTags resolves the two control columns to canonical input values,
 // preserving first-seen order and dropping duplicates. Unrecognized phrases,
@@ -85,12 +90,12 @@ var controlSeparators = regexp.MustCompile(`\s*,\s*|\s+-\s+|\s*/\s*`) //nolint:g
 func controlTags(columns ...string) (values []tags.TagValue, unknown []string) {
 	seen := make(map[tags.TagValue]struct{})
 	for _, column := range columns {
-		for _, phrase := range controlSeparators.Split(field(column), -1) {
+		for _, phrase := range controlSeparators().Split(field(column), -1) {
 			phrase = strings.ToLower(strings.Join(strings.Fields(phrase), " "))
 			if phrase == "" {
 				continue
 			}
-			mapped, known := controlValues[phrase]
+			mapped, known := controlValues()[phrase]
 			if !known {
 				if _, ignored := ignoredControls[phrase]; !ignored {
 					unknown = append(unknown, phrase)
@@ -134,7 +139,9 @@ const maxPlayers = 16
 // "2-4 (alternating)".
 //
 //nolint:gochecknoglobals // Compiled once.
-var playerPattern = regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?(?:\s*\(([^)]*)\))?$`)
+var playerPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?(?:\s*\(([^)]*)\))?$`)
+})
 
 // playerTags resolves the player column to every supported count plus the play
 // mode. A range writes each count in it, because players is an additive type
@@ -147,7 +154,7 @@ func playerTags(players string) (values []tags.TagValue, ok bool) {
 	if raw == "" {
 		return nil, true
 	}
-	match := playerPattern.FindStringSubmatch(raw)
+	match := playerPattern().FindStringSubmatch(raw)
 	if match == nil {
 		return nil, false
 	}

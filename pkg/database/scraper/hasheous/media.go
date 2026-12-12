@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -44,9 +45,13 @@ const imageMaxBytes = 16 << 20
 
 var (
 	// imageIDPattern is an IGDB image ID.
-	imageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	imageIDPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	})
 	// logoPattern is the Hasheous image path a Logo attribute links to.
-	logoPattern = regexp.MustCompile(`^/api/v1/images/[A-Za-z0-9_-]{1,128}$`)
+	logoPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^/api/v1/images/[A-Za-z0-9_-]{1,128}$`)
+	})
 )
 
 // image is one picture to download: its kind, the property it fills, a
@@ -63,7 +68,7 @@ type image struct {
 func images(reply *lookupReply, game *igdbDetails) []image {
 	var out []image
 	addIGDB := func(kind string, property tags.TagValue, id string) {
-		if !imageIDPattern.MatchString(id) {
+		if !imageIDPattern().MatchString(id) {
 			return
 		}
 		out = append(out, image{
@@ -79,7 +84,7 @@ func images(reply *lookupReply, game *igdbDetails) []image {
 	if reply != nil {
 		for i := range reply.Attributes {
 			a := &reply.Attributes[i]
-			if a.AttributeName != "Logo" || a.Link == nil || !logoPattern.MatchString(*a.Link) {
+			if a.AttributeName != "Logo" || a.Link == nil || !logoPattern().MatchString(*a.Link) {
 				continue
 			}
 			id := strings.TrimPrefix(*a.Link, "/api/v1/images/")

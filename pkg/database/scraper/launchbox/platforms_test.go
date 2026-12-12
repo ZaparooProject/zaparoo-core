@@ -39,7 +39,7 @@ func TestSystemPlatformsAreUniqueAndKnown(t *testing.T) {
 		}
 		seen[platform] = systemID
 	}
-	for systemID, extra := range extraPlatforms {
+	for systemID, extra := range extraPlatforms() {
 		_, err := systemdefs.GetSystem(systemID)
 		require.NoError(t, err, systemID)
 		assert.NotEmpty(t, extra, systemID)

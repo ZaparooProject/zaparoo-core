@@ -153,10 +153,10 @@ func TestBoardsCoverVPS(t *testing.T) {
 		"Williams WPC (Fliptronics 1)", "Williams WPC (Fliptronics 2)", "Williams WPC Security (WPC-S)",
 		"Williams WPC-95", "Zaccaria Generation 1", "Zaccaria Generation 2",
 	} {
-		_, ok := boards[boardKey(mpu)]
+		_, ok := boards()[boardKey(mpu)]
 		assert.True(t, ok, mpu)
 	}
-	for key, v := range boards {
+	for key, v := range boards() {
 		assert.Equal(t, key, boardKey(key), "keys are folded")
 		assert.True(t, tags.IsValidTagValue(tags.TagTypeArcadeBoard, string(v)), key)
 	}
@@ -167,7 +167,7 @@ func TestMappingTablesAreValid(t *testing.T) {
 	for key, v := range pinballTypes {
 		assert.True(t, tags.IsValidTagValue(tags.TagTypePinball, string(v)), key)
 	}
-	for key, values := range themeTags {
+	for key, values := range themeTags() {
 		assert.Equal(t, key, lookupKey(key), "keys are folded")
 		for _, tv := range values {
 			assert.True(t, tags.IsValidTagValue(tv.t, string(tv.v)), "%s: %s:%s", key, tv.t, tv.v)

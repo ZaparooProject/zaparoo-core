@@ -22,6 +22,7 @@ package tags
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // ageRatingBoards lists each rating board's levels. A value is stored as
@@ -63,7 +64,7 @@ var ageRatingBoards = []struct {
 }
 
 // ageRatingValues lists every age rating value.
-var ageRatingValues = func() []TagValue {
+var ageRatingValues = sync.OnceValue(func() []TagValue {
 	var out []TagValue
 	seen := make(map[TagValue]struct{})
 	add := func(v TagValue) {
@@ -78,11 +79,11 @@ var ageRatingValues = func() []TagValue {
 		}
 	}
 	// Film and TV ratings; see filmRatingCountries.
-	for _, v := range filmRatingValues {
+	for _, v := range filmRatings().values {
 		add(v)
 	}
 	return out
-}()
+})
 
 // ageRatingBoardAliases folds boards that were renamed into the current one.
 var ageRatingBoardAliases = map[string]string{
@@ -97,7 +98,9 @@ var ageRatingLevelAliases = map[string]string{
 	"grac:19":   "grac:18", // the adults-only level, written 19+ after Korean law's age of majority
 }
 
-var reAgeLevelPlus = regexp.MustCompile(`^\+?(\d+)\+?$`)
+var reAgeLevelPlus = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\+?(\d+)\+?$`)
+})
 
 // LookupAgeRating maps a board name and its level, as a source writes them
 // ("ESRB", "E10+"; "JV", "+12 ans"), onto an age rating value. Levels that
@@ -109,7 +112,7 @@ func LookupAgeRating(board, level string) (value TagValue, ok bool) {
 	}
 	l := strings.ToLower(strings.TrimSpace(level))
 	l = strings.TrimSpace(strings.TrimSuffix(l, " ans"))
-	if m := reAgeLevelPlus.FindStringSubmatch(l); m != nil {
+	if m := reAgeLevelPlus().FindStringSubmatch(l); m != nil {
 		l = m[1]
 	}
 	l = strings.ReplaceAll(l, "+", "plus")

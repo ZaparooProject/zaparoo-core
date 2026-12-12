@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
@@ -33,118 +34,120 @@ import (
 // values. A game may list several, split on commas and slashes.
 //
 //nolint:gochecknoglobals // Static mapping table.
-var genreTable = map[string][]tags.TagValue{
-	"action":                {tags.TagGameGenreAction},
-	"action adventure":      {tags.TagGameGenreAction, tags.TagGameGenreAdventure},
-	"action-adventure":      {tags.TagGameGenreAction, tags.TagGameGenreAdventure},
-	"action rpg":            {tags.TagGameGenreRPG, tags.TagGameGenreRPGAction},
-	"action role-playing":   {tags.TagGameGenreRPG, tags.TagGameGenreRPGAction},
-	"adventure":             {tags.TagGameGenreAdventure},
-	"point and click":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
-	"point-and-click":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
-	"visual novel":          {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
-	"survival horror":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureSurvivalHorror},
-	"text adventure":        {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureText},
-	"arcade":                {tags.TagGameGenreArcade},
-	"beat 'em up":           {tags.TagGameGenreBrawler},
-	"beat em up":            {tags.TagGameGenreBrawler},
-	"brawler":               {tags.TagGameGenreBrawler},
-	"board game":            {tags.TagGameGenreBoard},
-	"card game":             {tags.TagGameGenreBoard, tags.TagGameGenreBoardCards},
-	"chess":                 {tags.TagGameGenreBoard, tags.TagGameGenreBoardChess},
-	"mahjong":               {tags.TagGameGenreBoard, tags.TagGameGenreBoardMahjong},
-	"party":                 {tags.TagGameGenreBoard, tags.TagGameGenreBoardParty},
-	"fighting":              {tags.TagGameGenreFighting},
-	"minigames":             {tags.TagGameGenreMinigames},
-	"mini-games":            {tags.TagGameGenreMinigames},
-	"pinball":               {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
-	"casino":                {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
-	"gambling":              {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
-	"platformer":            {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"platforming":           {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"platform":              {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"2d platforming":        {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"3d platforming":        {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"2d platformer":         {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"3d platformer":         {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"metroidvania":          {tags.TagGameGenreAction, tags.TagGameGenreActionMetroidvania},
-	"run and gun":           {tags.TagGameGenreAction, tags.TagGameGenreActionRunAndGun},
-	"run 'n' gun":           {tags.TagGameGenreAction, tags.TagGameGenreActionRunAndGun},
-	"hack and slash":        {tags.TagGameGenreAction, tags.TagGameGenreActionHackAndSlash},
-	"maze":                  {tags.TagGameGenreAction, tags.TagGameGenreActionMaze},
-	"breakout":              {tags.TagGameGenreAction, tags.TagGameGenreActionBlockbreaker},
-	"roguelike":             {tags.TagGameGenreAction, tags.TagGameGenreActionRoguelite},
-	"roguelite":             {tags.TagGameGenreAction, tags.TagGameGenreActionRoguelite},
-	"puzzle":                {tags.TagGameGenrePuzzle},
-	"quiz":                  {tags.TagGameGenreQuiz},
-	"trivia":                {tags.TagGameGenreQuiz},
-	"racing":                {tags.TagGameGenreRacing},
-	"driving":               {tags.TagGameGenreRacing, tags.TagGameGenreRacingDriving},
-	"kart racing":           {tags.TagGameGenreRacing, tags.TagGameGenreSportsKarting},
-	"rpg":                   {tags.TagGameGenreRPG},
-	"role-playing":          {tags.TagGameGenreRPG},
-	"role-playing game":     {tags.TagGameGenreRPG},
-	"role playing game":     {tags.TagGameGenreRPG},
-	"jrpg":                  {tags.TagGameGenreRPG, tags.TagGameGenreRPGJapanese},
-	"strategy rpg":          {tags.TagGameGenreRPG, tags.TagGameGenreRPGStrategy},
-	"tactical rpg":          {tags.TagGameGenreRPG, tags.TagGameGenreRPGStrategy},
-	"dungeon crawler":       {tags.TagGameGenreRPG, tags.TagGameGenreRPGDungeonCrawler},
-	"rhythm":                {tags.TagGameGenreRhythm},
-	"music":                 {tags.TagGameGenreRhythm},
-	"shoot 'em up":          {tags.TagGameGenreShmup},
-	"shoot em up":           {tags.TagGameGenreShmup},
-	"shmup":                 {tags.TagGameGenreShmup},
-	"shooter":               {tags.TagGameGenreShooting},
-	"shooting":              {tags.TagGameGenreShooting},
-	"first-person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingFPS},
-	"first person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingFPS},
-	"third-person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingTPS},
-	"light gun":             {tags.TagGameGenreShooting, tags.TagGameGenreShootingGallery},
-	"lightgun":              {tags.TagGameGenreShooting, tags.TagGameGenreShootingGallery},
-	"rail shooter":          {tags.TagGameGenreShooting, tags.TagGameGenreShootingRail},
-	"simulation":            {tags.TagGameGenreSim},
-	"strategy":              {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	"real-time strategy":    {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	"turn-based strategy":   {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	"tactics":               {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	"flight simulator":      {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
-	"flight simulation":     {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
-	"life simulation":       {tags.TagGameGenreSim, tags.TagGameGenreSimLife},
-	"dating sim":            {tags.TagGameGenreSim, tags.TagGameGenreSimDate},
-	"fishing":               {tags.TagGameGenreSim, tags.TagGameGenreSimFishing},
-	"management":            {tags.TagGameGenreSim, tags.TagGameGenreSimManagement},
-	"god game":              {tags.TagGameGenreSim, tags.TagGameGenreSimGod},
-	"vehicle simulation":    {tags.TagGameGenreSim, tags.TagGameGenreSimVehicle},
-	"sports":                {tags.TagGameGenreSports},
-	"baseball":              {tags.TagGameGenreSports, tags.TagGameGenreSportsBaseball},
-	"basketball":            {tags.TagGameGenreSports, tags.TagGameGenreSportsBasketball},
-	"boxing":                {tags.TagGameGenreSports, tags.TagGameGenreSportsBoxing},
-	"football":              {tags.TagGameGenreSports, tags.TagGameGenreSportsFootball},
-	"golf":                  {tags.TagGameGenreSports, tags.TagGameGenreSportsGolf},
-	"hockey":                {tags.TagGameGenreSports, tags.TagGameGenreSportsHockey},
-	"ice hockey":            {tags.TagGameGenreSports, tags.TagGameGenreSportsHockey},
-	"soccer":                {tags.TagGameGenreSports, tags.TagGameGenreSportsSoccer},
-	"tennis":                {tags.TagGameGenreSports, tags.TagGameGenreSportsTennis},
-	"wrestling":             {tags.TagGameGenreSports, tags.TagGameGenreSportsWrestling},
-	"skateboarding":         {tags.TagGameGenreSports, tags.TagGameGenreSportsSkateboarding},
-	"snowboarding":          {tags.TagGameGenreSports, tags.TagGameGenreSportsSnowboarding},
-	"educational":           {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
-	"education":             {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
-	"edutainment":           {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
-	"compilation":           nil,
-	"miscellaneous":         nil,
-	"misc":                  nil,
-	"other":                 nil,
-	"n/a":                   nil,
-	"none":                  nil,
-	"unknown":               nil,
-	"various":               nil,
-	"puzzle-platformer":     {tags.TagGameGenrePuzzle, tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"puzzle platformer":     {tags.TagGameGenrePuzzle, tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"vertical shmup":        {tags.TagGameGenreShmup, tags.TagGameGenreShmupVertical},
-	"horizontal shmup":      {tags.TagGameGenreShmup, tags.TagGameGenreShmupHorizontal},
-	"vertical shoot 'em up": {tags.TagGameGenreShmup, tags.TagGameGenreShmupVertical},
-}
+var genreTable = sync.OnceValue(func() map[string][]tags.TagValue {
+	return map[string][]tags.TagValue{
+		"action":                {tags.TagGameGenreAction},
+		"action adventure":      {tags.TagGameGenreAction, tags.TagGameGenreAdventure},
+		"action-adventure":      {tags.TagGameGenreAction, tags.TagGameGenreAdventure},
+		"action rpg":            {tags.TagGameGenreRPG, tags.TagGameGenreRPGAction},
+		"action role-playing":   {tags.TagGameGenreRPG, tags.TagGameGenreRPGAction},
+		"adventure":             {tags.TagGameGenreAdventure},
+		"point and click":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
+		"point-and-click":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
+		"visual novel":          {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
+		"survival horror":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureSurvivalHorror},
+		"text adventure":        {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureText},
+		"arcade":                {tags.TagGameGenreArcade},
+		"beat 'em up":           {tags.TagGameGenreBrawler},
+		"beat em up":            {tags.TagGameGenreBrawler},
+		"brawler":               {tags.TagGameGenreBrawler},
+		"board game":            {tags.TagGameGenreBoard},
+		"card game":             {tags.TagGameGenreBoard, tags.TagGameGenreBoardCards},
+		"chess":                 {tags.TagGameGenreBoard, tags.TagGameGenreBoardChess},
+		"mahjong":               {tags.TagGameGenreBoard, tags.TagGameGenreBoardMahjong},
+		"party":                 {tags.TagGameGenreBoard, tags.TagGameGenreBoardParty},
+		"fighting":              {tags.TagGameGenreFighting},
+		"minigames":             {tags.TagGameGenreMinigames},
+		"mini-games":            {tags.TagGameGenreMinigames},
+		"pinball":               {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
+		"casino":                {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
+		"gambling":              {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
+		"platformer":            {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"platforming":           {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"platform":              {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"2d platforming":        {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"3d platforming":        {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"2d platformer":         {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"3d platformer":         {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"metroidvania":          {tags.TagGameGenreAction, tags.TagGameGenreActionMetroidvania},
+		"run and gun":           {tags.TagGameGenreAction, tags.TagGameGenreActionRunAndGun},
+		"run 'n' gun":           {tags.TagGameGenreAction, tags.TagGameGenreActionRunAndGun},
+		"hack and slash":        {tags.TagGameGenreAction, tags.TagGameGenreActionHackAndSlash},
+		"maze":                  {tags.TagGameGenreAction, tags.TagGameGenreActionMaze},
+		"breakout":              {tags.TagGameGenreAction, tags.TagGameGenreActionBlockbreaker},
+		"roguelike":             {tags.TagGameGenreAction, tags.TagGameGenreActionRoguelite},
+		"roguelite":             {tags.TagGameGenreAction, tags.TagGameGenreActionRoguelite},
+		"puzzle":                {tags.TagGameGenrePuzzle},
+		"quiz":                  {tags.TagGameGenreQuiz},
+		"trivia":                {tags.TagGameGenreQuiz},
+		"racing":                {tags.TagGameGenreRacing},
+		"driving":               {tags.TagGameGenreRacing, tags.TagGameGenreRacingDriving},
+		"kart racing":           {tags.TagGameGenreRacing, tags.TagGameGenreSportsKarting},
+		"rpg":                   {tags.TagGameGenreRPG},
+		"role-playing":          {tags.TagGameGenreRPG},
+		"role-playing game":     {tags.TagGameGenreRPG},
+		"role playing game":     {tags.TagGameGenreRPG},
+		"jrpg":                  {tags.TagGameGenreRPG, tags.TagGameGenreRPGJapanese},
+		"strategy rpg":          {tags.TagGameGenreRPG, tags.TagGameGenreRPGStrategy},
+		"tactical rpg":          {tags.TagGameGenreRPG, tags.TagGameGenreRPGStrategy},
+		"dungeon crawler":       {tags.TagGameGenreRPG, tags.TagGameGenreRPGDungeonCrawler},
+		"rhythm":                {tags.TagGameGenreRhythm},
+		"music":                 {tags.TagGameGenreRhythm},
+		"shoot 'em up":          {tags.TagGameGenreShmup},
+		"shoot em up":           {tags.TagGameGenreShmup},
+		"shmup":                 {tags.TagGameGenreShmup},
+		"shooter":               {tags.TagGameGenreShooting},
+		"shooting":              {tags.TagGameGenreShooting},
+		"first-person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingFPS},
+		"first person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingFPS},
+		"third-person shooter":  {tags.TagGameGenreShooting, tags.TagGameGenreShootingTPS},
+		"light gun":             {tags.TagGameGenreShooting, tags.TagGameGenreShootingGallery},
+		"lightgun":              {tags.TagGameGenreShooting, tags.TagGameGenreShootingGallery},
+		"rail shooter":          {tags.TagGameGenreShooting, tags.TagGameGenreShootingRail},
+		"simulation":            {tags.TagGameGenreSim},
+		"strategy":              {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		"real-time strategy":    {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		"turn-based strategy":   {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		"tactics":               {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		"flight simulator":      {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
+		"flight simulation":     {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
+		"life simulation":       {tags.TagGameGenreSim, tags.TagGameGenreSimLife},
+		"dating sim":            {tags.TagGameGenreSim, tags.TagGameGenreSimDate},
+		"fishing":               {tags.TagGameGenreSim, tags.TagGameGenreSimFishing},
+		"management":            {tags.TagGameGenreSim, tags.TagGameGenreSimManagement},
+		"god game":              {tags.TagGameGenreSim, tags.TagGameGenreSimGod},
+		"vehicle simulation":    {tags.TagGameGenreSim, tags.TagGameGenreSimVehicle},
+		"sports":                {tags.TagGameGenreSports},
+		"baseball":              {tags.TagGameGenreSports, tags.TagGameGenreSportsBaseball},
+		"basketball":            {tags.TagGameGenreSports, tags.TagGameGenreSportsBasketball},
+		"boxing":                {tags.TagGameGenreSports, tags.TagGameGenreSportsBoxing},
+		"football":              {tags.TagGameGenreSports, tags.TagGameGenreSportsFootball},
+		"golf":                  {tags.TagGameGenreSports, tags.TagGameGenreSportsGolf},
+		"hockey":                {tags.TagGameGenreSports, tags.TagGameGenreSportsHockey},
+		"ice hockey":            {tags.TagGameGenreSports, tags.TagGameGenreSportsHockey},
+		"soccer":                {tags.TagGameGenreSports, tags.TagGameGenreSportsSoccer},
+		"tennis":                {tags.TagGameGenreSports, tags.TagGameGenreSportsTennis},
+		"wrestling":             {tags.TagGameGenreSports, tags.TagGameGenreSportsWrestling},
+		"skateboarding":         {tags.TagGameGenreSports, tags.TagGameGenreSportsSkateboarding},
+		"snowboarding":          {tags.TagGameGenreSports, tags.TagGameGenreSportsSnowboarding},
+		"educational":           {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
+		"education":             {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
+		"edutainment":           {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
+		"compilation":           nil,
+		"miscellaneous":         nil,
+		"misc":                  nil,
+		"other":                 nil,
+		"n/a":                   nil,
+		"none":                  nil,
+		"unknown":               nil,
+		"various":               nil,
+		"puzzle-platformer":     {tags.TagGameGenrePuzzle, tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"puzzle platformer":     {tags.TagGameGenrePuzzle, tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"vertical shmup":        {tags.TagGameGenreShmup, tags.TagGameGenreShmupVertical},
+		"horizontal shmup":      {tags.TagGameGenreShmup, tags.TagGameGenreShmupHorizontal},
+		"vertical shoot 'em up": {tags.TagGameGenreShmup, tags.TagGameGenreShmupVertical},
+	}
+})
 
 // genreThemes are genres that name a subject rather than a kind of game.
 //
@@ -157,11 +160,15 @@ var genreThemes = map[string]string{
 
 // titleLabel is a tilde-wrapped label RetroAchievements puts in a title,
 // such as "~Hack~". Labels can stack and can appear anywhere in the title.
-var titleLabel = regexp.MustCompile(`~([^~]{1,32})~`)
+var titleLabel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`~([^~]{1,32})~`)
+})
 
 // subsetPattern marks a subset, an extra achievement set for a game that is
 // listed as its own entry: "Game [Subset - Bonus]".
-var subsetPattern = regexp.MustCompile(`(?i)\[\s*subset\b[^\]]*\]`)
+var subsetPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\[\s*subset\b[^\]]*\]`)
+})
 
 // homebrewConsoles are the consoles RetroAchievements counts every game of
 // as homebrew: Arduboy, WASM-4 and Uzebox.
@@ -186,13 +193,15 @@ var prefixTags = map[string]tags.CanonicalTag{
 
 // yearPattern finds a four-digit year in a release date, which the server
 // writes either as "1992-06-02" or as "June 2, 1992".
-var yearPattern = regexp.MustCompile(`\b(1[89]\d\d|20\d\d)\b`)
+var yearPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(1[89]\d\d|20\d\d)\b`)
+})
 
 // splitTitle returns a title, with HTML entities decoded, without its tilde
 // labels, and the labels lowercased.
 func splitTitle(raw string) (title string, labels []string) {
 	raw = html.UnescapeString(raw)
-	matches := titleLabel.FindAllStringSubmatch(raw, -1)
+	matches := titleLabel().FindAllStringSubmatch(raw, -1)
 	if len(matches) == 0 {
 		return strings.TrimSpace(raw), nil
 	}
@@ -200,12 +209,12 @@ func splitTitle(raw string) (title string, labels []string) {
 	for _, m := range matches {
 		labels = append(labels, strings.ToLower(strings.TrimSpace(m[1])))
 	}
-	return strings.Join(strings.Fields(titleLabel.ReplaceAllString(raw, " ")), " "), labels
+	return strings.Join(strings.Fields(titleLabel().ReplaceAllString(raw, " ")), " "), labels
 }
 
 // isSubset reports whether an entry is a subset, never matched by title.
 func isSubset(title string) bool {
-	return subsetPattern.MatchString(title)
+	return subsetPattern().MatchString(title)
 }
 
 func cleanText(s flexString) string {
@@ -311,7 +320,7 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 		addCompany(tags.TagTypeDeveloper, game.Developer)
 		for _, g := range splitList(cleanText(game.Genre)) {
 			key := strings.ToLower(g)
-			if values, ok := genreTable[key]; ok {
+			if values, ok := genreTable()[key]; ok {
 				for _, v := range values {
 					title.add(tags.TagTypeGenre, v, "")
 				}
@@ -328,7 +337,7 @@ func (r *run) buildMetadata(entry *listEntry, game *gameDetails) *database.Scrap
 			// Genres not in the table are dropped.
 			note(tags.TagTypeGenre, g)
 		}
-		if m := yearPattern.FindString(cleanText(game.Released)); m != "" &&
+		if m := yearPattern().FindString(cleanText(game.Released)); m != "" &&
 			tags.IsValidTagValue(tags.TagTypeYear, m) {
 			title.add(tags.TagTypeYear, tags.TagValue(m), "")
 		}

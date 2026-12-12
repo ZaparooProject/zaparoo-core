@@ -277,32 +277,32 @@ func TestPathToMGLDef(t *testing.T) {
 			name:     "Exact extension match",
 			systemID: "Atari5200",
 			path:     "shooter_game.a52",
-			wantMgl:  Systems["Atari5200"].Slots[0].Mgl,
+			wantMgl:  Systems()["Atari5200"].Slots[0].Mgl,
 		},
 		{
 			name:     "Case-insensitive path",
 			systemID: "NES",
 			path:     "PLATFORMER_GAME.NES",
-			wantMgl:  Systems["NES"].Slots[0].Mgl,
+			wantMgl:  Systems()["NES"].Slots[0].Mgl,
 		},
 		// Regression test: N64 .v64 extension support
 		{
 			name:     "N64 .v64 extension (byte-swapped ROM format)",
 			systemID: "Nintendo64",
 			path:     "mario64.v64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "N64 .n64 extension (standard)",
 			systemID: "Nintendo64",
 			path:     "zelda.n64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "N64 .z64 extension (big-endian)",
 			systemID: "Nintendo64",
 			path:     "goldeneye.z64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "3DO CHD disk slot",
@@ -326,73 +326,73 @@ func TestPathToMGLDef(t *testing.T) {
 			name:     "Multiple extensions - first match wins",
 			systemID: "Atari7800",
 			path:     "game.bin",
-			wantMgl:  Systems["Atari7800"].Slots[0].Mgl,
+			wantMgl:  Systems()["Atari7800"].Slots[0].Mgl,
 		},
 		{
 			name:     "PSX CD format",
 			systemID: "PSX",
 			path:     "rpg_game.cue",
-			wantMgl:  Systems["PSX"].Slots[0].Mgl,
+			wantMgl:  Systems()["PSX"].Slots[0].Mgl,
 		},
 		{
 			name:     "PSX executable format",
 			systemID: "PSX",
 			path:     "homebrew.exe",
-			wantMgl:  Systems["PSX"].Slots[1].Mgl,
+			wantMgl:  Systems()["PSX"].Slots[1].Mgl,
 		},
 		{
 			name:     "Intellivision ROM",
 			systemID: "Intellivision",
 			path:     "Homebrew.ROM",
-			wantMgl:  Systems["Intellivision"].Slots[0].Mgl,
+			wantMgl:  Systems()["Intellivision"].Slots[0].Mgl,
 		},
 		{
 			name:     "PICO-8 PNG cart",
 			systemID: "Pico8",
 			path:     "celeste.p8.png",
-			wantMgl:  Systems["Pico8"].Slots[0].Mgl,
+			wantMgl:  Systems()["Pico8"].Slots[0].Mgl,
 		},
 		{
 			name:     "OpenBOR PAK",
 			systemID: "OpenBOR",
 			path:     "Avengers.pak",
-			wantMgl:  Systems["OpenBOR"].Slots[0].Mgl,
+			wantMgl:  Systems()["OpenBOR"].Slots[0].Mgl,
 		},
 		{
 			name:     "Apple IIGS hard disk",
 			systemID: "AppleIIGS",
 			path:     "GSOS.2mg",
-			wantMgl:  Systems["AppleIIGS"].Slots[0].Mgl,
+			wantMgl:  Systems()["AppleIIGS"].Slots[0].Mgl,
 		},
 		{
 			name:     "Apple IIGS 5.25-inch floppy",
 			systemID: "AppleIIGS",
 			path:     "game.dsk",
-			wantMgl:  Systems["AppleIIGS"].Slots[2].Mgl,
+			wantMgl:  Systems()["AppleIIGS"].Slots[2].Mgl,
 		},
 		{
 			name:     "Apple Lisa hard disk",
 			systemID: "AppleLisa",
 			path:     "profile.vhd",
-			wantMgl:  Systems["AppleLisa"].Slots[0].Mgl,
+			wantMgl:  Systems()["AppleLisa"].Slots[0].Mgl,
 		},
 		{
 			name:     "MegaVGMDrive track",
 			systemID: "MegaVGMDrive",
 			path:     "Streets of Rage.vgm",
-			wantMgl:  Systems["MegaVGMDrive"].Slots[0].Mgl,
+			wantMgl:  Systems()["MegaVGMDrive"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo .neo ROM set",
 			systemID: "NeoGeo",
 			path:     "mslug.neo",
-			wantMgl:  Systems["NeoGeo"].Slots[0].Mgl,
+			wantMgl:  Systems()["NeoGeo"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo uppercase .NEO ROM set",
 			systemID: "NeoGeo",
 			path:     "MSLUG.NEO",
-			wantMgl:  Systems["NeoGeo"].Slots[0].Mgl,
+			wantMgl:  Systems()["NeoGeo"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo .zip has no slot (system hook supplies the file tag)",
@@ -418,7 +418,7 @@ func TestPathToMGLDef(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			sys := Systems[tc.systemID] // Safe copy; map holds value not pointer.
+			sys := Systems()[tc.systemID] // Safe copy; map holds value not pointer.
 			got, err := PathToMGLDef(&sys, tc.path)
 
 			if tc.wantDirect {
@@ -539,22 +539,22 @@ func TestGetGroup(t *testing.T) {
 		{
 			name:      "Two-system group (Atari7800)",
 			groupID:   "Atari7800",
-			wantSlots: len(Systems["Atari7800"].Slots) + len(Systems["Atari2600"].Slots),
+			wantSlots: len(Systems()["Atari7800"].Slots) + len(Systems()["Atari2600"].Slots),
 		},
 		{
 			name:      "Two-system group (Gameboy)",
 			groupID:   "Gameboy",
-			wantSlots: len(Systems["Gameboy"].Slots) + len(Systems["GameboyColor"].Slots),
+			wantSlots: len(Systems()["Gameboy"].Slots) + len(Systems()["GameboyColor"].Slots),
 		},
 		{
 			name:      "Three-system group (NES)",
 			groupID:   "NES",
-			wantSlots: len(Systems["NES"].Slots) + len(Systems["NESMusic"].Slots) + len(Systems["FDS"].Slots),
+			wantSlots: len(Systems()["NES"].Slots) + len(Systems()["NESMusic"].Slots) + len(Systems()["FDS"].Slots),
 		},
 		{
 			name:      "Two-system group (SNES)",
 			groupID:   "SNES",
-			wantSlots: len(Systems["SNES"].Slots) + len(Systems["SNESMusic"].Slots),
+			wantSlots: len(Systems()["SNES"].Slots) + len(Systems()["SNESMusic"].Slots),
 		},
 		{
 			name:    "Unknown group id",
@@ -651,12 +651,12 @@ func TestLookupCore(t *testing.T) {
 			if tc.expectGroup {
 				// For group result we expect the merged group behavior
 				// Check that we have a valid group result
-				if _, ok := CoreGroups[got.ID]; !ok {
+				if _, ok := CoreGroups()[got.ID]; !ok {
 					t.Fatalf("expected a group core, got %+v", got)
 				}
 			} else {
 				// For system result, verify it's a known system
-				if _, ok := Systems[got.ID]; !ok {
+				if _, ok := Systems()[got.ID]; !ok {
 					t.Fatalf("expected a system core, got %+v", got)
 				}
 			}

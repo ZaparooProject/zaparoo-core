@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
@@ -44,44 +45,52 @@ const (
 //nolint:gochecknoglobals // Compiled once.
 var (
 	// yearPattern accepts a plain four-digit year.
-	yearPattern = regexp.MustCompile(`^\d{4}$`)
+	yearPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\d{4}$`)
+	})
 	// datePattern reads the year of a YYYY-MM-DD release date.
-	datePattern = regexp.MustCompile(`^(\d{4})-\d{2}-\d{2}`)
+	datePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(\d{4})-\d{2}-\d{2}`)
+	})
 	// digitsPattern is a Steam app ID.
-	digitsPattern = regexp.MustCompile(`^\d{1,12}$`)
+	digitsPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\d{1,12}$`)
+	})
 )
 
 // genreTable maps LaunchBox genres onto genre values. A genre that is a
 // subject rather than a kind of game maps to a theme in genreThemes.
 //
 //nolint:gochecknoglobals // Static mapping table.
-var genreTable = map[string][]tags.TagValue{
-	"action":       {tags.TagGameGenreAction},
-	"adventure":    {tags.TagGameGenreAdventure},
-	"shooter":      {tags.TagGameGenreShooting},
-	"platform":     {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	"puzzle":       {tags.TagGameGenrePuzzle},
-	"role-playing": {tags.TagGameGenreRPG},
-	"strategy":     {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	"sports":       {tags.TagGameGenreSports},
-	"racing":       {tags.TagGameGenreRacing},
-	"education":    {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
-	"fighting":     {tags.TagGameGenreFighting},
-	"board game":   {tags.TagGameGenreBoard},
-	"construction and management simulation": {
-		tags.TagGameGenreSim, tags.TagGameGenreSimManagement,
-	},
-	"visual novel":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
-	"casino":             {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
-	"pinball":            {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
-	"beat 'em up":        {tags.TagGameGenreBrawler},
-	"life simulation":    {tags.TagGameGenreSim, tags.TagGameGenreSimLife},
-	"music":              {tags.TagGameGenreRhythm},
-	"flight simulator":   {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
-	"quiz":               {tags.TagGameGenreQuiz},
-	"vehicle simulation": {tags.TagGameGenreSim, tags.TagGameGenreSimVehicle},
-	"party":              {tags.TagGameGenreBoard, tags.TagGameGenreBoardParty},
-}
+var genreTable = sync.OnceValue(func() map[string][]tags.TagValue {
+	return map[string][]tags.TagValue{
+		"action":       {tags.TagGameGenreAction},
+		"adventure":    {tags.TagGameGenreAdventure},
+		"shooter":      {tags.TagGameGenreShooting},
+		"platform":     {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		"puzzle":       {tags.TagGameGenrePuzzle},
+		"role-playing": {tags.TagGameGenreRPG},
+		"strategy":     {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		"sports":       {tags.TagGameGenreSports},
+		"racing":       {tags.TagGameGenreRacing},
+		"education":    {tags.TagGameGenreNotAGame, tags.TagGameGenreNotAGameEducational},
+		"fighting":     {tags.TagGameGenreFighting},
+		"board game":   {tags.TagGameGenreBoard},
+		"construction and management simulation": {
+			tags.TagGameGenreSim, tags.TagGameGenreSimManagement,
+		},
+		"visual novel":       {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
+		"casino":             {tags.TagGameGenreParlor, tags.TagGameGenreParlorCasino},
+		"pinball":            {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
+		"beat 'em up":        {tags.TagGameGenreBrawler},
+		"life simulation":    {tags.TagGameGenreSim, tags.TagGameGenreSimLife},
+		"music":              {tags.TagGameGenreRhythm},
+		"flight simulator":   {tags.TagGameGenreSim, tags.TagGameGenreSimFlight},
+		"quiz":               {tags.TagGameGenreQuiz},
+		"vehicle simulation": {tags.TagGameGenreSim, tags.TagGameGenreSimVehicle},
+		"party":              {tags.TagGameGenreBoard, tags.TagGameGenreBoardParty},
+	}
+})
 
 // genreThemes are LaunchBox genres that name a subject.
 //
@@ -110,31 +119,33 @@ var releaseTypes = map[string]tags.CanonicalTag{
 // A flight stick is an analogue stick, as MAME files it.
 //
 //nolint:gochecknoglobals // Static mapping table.
-var controllerValues = map[string][]tags.TagValue{
-	"8-way joystick":              {tags.TagInputJoystick8},
-	"4-way joystick":              {tags.TagInputJoystick4},
-	"horizontal joystick":         {tags.TagInputJoystick2H},
-	"vertical joystick":           {tags.TagInputJoystick2V},
-	"4-way diagonal joystick":     {tags.TagInputJoystick4},
-	"16-way joystick":             {tags.TagInputJoystick16},
-	"half 8-way joystick":         {tags.TagInputJoystick5},
-	"double half 8-way joysticks": {tags.TagInputJoystickDouble, tags.TagInputJoystick5},
-	"triple horizontal joystick":  {tags.TagInputJoystickTriple, tags.TagInputJoystick2H},
-	"triple 16-way joysticks":     {tags.TagInputJoystickTriple, tags.TagInputJoystick16},
-	"generic flight stick":        {tags.TagInputStick},
-	"generic mouse":               {tags.TagInputMouse},
-	"generic keypad":              {tags.TagInputKeypad},
-	"half 4-way joystick":         {tags.TagInputJoystick3},
-	"double 8-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick8},
-	"double 4-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick4},
-	"double horizontal joysticks": {tags.TagInputJoystickDouble, tags.TagInputJoystick2H},
-	"double vertical joysticks":   {tags.TagInputJoystickDouble, tags.TagInputJoystick2V},
-	"generic keyboard":            {tags.TagInputKeyboard},
-	"generic paddle":              {tags.TagInputPaddle},
-	"generic light gun":           {tags.TagInputLightgun},
-	"generic trackball":           {tags.TagInputTrackball},
-	"generic wheel":               {tags.TagInputWheel},
-}
+var controllerValues = sync.OnceValue(func() map[string][]tags.TagValue {
+	return map[string][]tags.TagValue{
+		"8-way joystick":              {tags.TagInputJoystick8},
+		"4-way joystick":              {tags.TagInputJoystick4},
+		"horizontal joystick":         {tags.TagInputJoystick2H},
+		"vertical joystick":           {tags.TagInputJoystick2V},
+		"4-way diagonal joystick":     {tags.TagInputJoystick4},
+		"16-way joystick":             {tags.TagInputJoystick16},
+		"half 8-way joystick":         {tags.TagInputJoystick5},
+		"double half 8-way joysticks": {tags.TagInputJoystickDouble, tags.TagInputJoystick5},
+		"triple horizontal joystick":  {tags.TagInputJoystickTriple, tags.TagInputJoystick2H},
+		"triple 16-way joysticks":     {tags.TagInputJoystickTriple, tags.TagInputJoystick16},
+		"generic flight stick":        {tags.TagInputStick},
+		"generic mouse":               {tags.TagInputMouse},
+		"generic keypad":              {tags.TagInputKeypad},
+		"half 4-way joystick":         {tags.TagInputJoystick3},
+		"double 8-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick8},
+		"double 4-way joysticks":      {tags.TagInputJoystickDouble, tags.TagInputJoystick4},
+		"double horizontal joysticks": {tags.TagInputJoystickDouble, tags.TagInputJoystick2H},
+		"double vertical joysticks":   {tags.TagInputJoystickDouble, tags.TagInputJoystick2V},
+		"generic keyboard":            {tags.TagInputKeyboard},
+		"generic paddle":              {tags.TagInputPaddle},
+		"generic light gun":           {tags.TagInputLightgun},
+		"generic trackball":           {tags.TagInputTrackball},
+		"generic wheel":               {tags.TagInputWheel},
+	}
+})
 
 // mameStatus maps a set's driver status onto its mamestatus value.
 //
@@ -228,7 +239,7 @@ func buildMetadata(
 	}
 	b.titleProp(tags.TagPropertyDescription, g.rec.Overview)
 	b.titleProp(tags.TagPropertyLaunchBoxID, strconv.FormatInt(g.id, 10))
-	if steam := strings.TrimSpace(g.rec.SteamAppID); digitsPattern.MatchString(steam) && steam != "0" {
+	if steam := strings.TrimSpace(g.rec.SteamAppID); digitsPattern().MatchString(steam) && steam != "0" {
 		b.titleProp(tags.TagPropertySteamID, steam)
 	}
 	if link := strings.TrimSpace(g.rec.WikipediaURL); validWikipedia(link) {
@@ -270,10 +281,10 @@ func gameTags(b *writeBuilder, g *gameRec) {
 
 // releaseYear is the year of the release date, else the release year.
 func releaseYear(g *gameRec) string {
-	if m := datePattern.FindStringSubmatch(strings.TrimSpace(g.ReleaseDate)); m != nil {
+	if m := datePattern().FindStringSubmatch(strings.TrimSpace(g.ReleaseDate)); m != nil {
 		return m[1]
 	}
-	if year := strings.TrimSpace(g.ReleaseYear); yearPattern.MatchString(year) {
+	if year := strings.TrimSpace(g.ReleaseYear); yearPattern().MatchString(year) {
 		return year
 	}
 	return ""
@@ -297,7 +308,7 @@ func genre(b *writeBuilder, raw string) {
 		return
 	}
 	k := strings.ToLower(raw)
-	if values, ok := genreTable[k]; ok {
+	if values, ok := genreTable()[k]; ok {
 		for _, v := range values {
 			b.title(tags.TagTypeGenre, v)
 		}
@@ -419,7 +430,7 @@ func mameTitleTags(b *writeBuilder, m *mameRec) {
 			b.title(tags.TagTypePlayers, v)
 		}
 	}
-	if year := strings.TrimSpace(m.Year); !b.types[tags.TagTypeYear] && yearPattern.MatchString(year) {
+	if year := strings.TrimSpace(m.Year); !b.types[tags.TagTypeYear] && yearPattern().MatchString(year) {
 		b.title(tags.TagTypeYear, tags.TagValue(year))
 	}
 	if !b.types[tags.TagTypeDeveloper] {
@@ -437,7 +448,7 @@ func mameTitleTags(b *writeBuilder, m *mameRec) {
 		}
 	}
 	for _, name := range m.controllers {
-		values, ok := controllerValues[strings.ToLower(name)]
+		values, ok := controllerValues()[strings.ToLower(name)]
 		if !ok {
 			b.note(tags.TagTypeInput, name)
 			continue

@@ -377,8 +377,8 @@ func (c *RBFCache) BuildFromRBFs(rbfFiles []RBFInfo) {
 		})
 	}
 
-	for systemID := range Systems {
-		system := Systems[systemID]
+	for systemID := range Systems() {
+		system := Systems()[systemID]
 		if system.RBF == "" {
 			continue
 		}

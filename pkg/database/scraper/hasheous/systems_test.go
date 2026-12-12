@@ -29,7 +29,7 @@ import (
 
 func TestPlatformIDsAreValid(t *testing.T) {
 	t.Parallel()
-	for coreID, igdbID := range platformIDs {
+	for coreID, igdbID := range platformIDs() {
 		_, err := systemdefs.GetSystem(coreID)
 		require.NoError(t, err, "unknown Core system %q", coreID)
 		assert.Positive(t, igdbID, "system %q", coreID)
