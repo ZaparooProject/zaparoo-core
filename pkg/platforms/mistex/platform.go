@@ -271,7 +271,6 @@ func LaunchMenu() error {
 		}
 	}()
 
-	// TODO: hardcoded for xilinx variant, should read pref from mister.ini
 	if _, err := fmt.Fprintf(cmd, "load_core %s\n", filepath.Join(misterconfig.SDRootDir, "menu.bit")); err != nil {
 		log.Warn().Err(err).Msg("failed to write to command")
 	}

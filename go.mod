@@ -8,7 +8,7 @@ require (
 	github.com/KarpelesLab/gowebp v0.1.1
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/RoaringBitmap/roaring/v2 v2.32.1
+	github.com/RoaringBitmap/roaring/v2 v2.33.3
 	github.com/ZaparooProject/go-gameid v0.2.0
 	github.com/ZaparooProject/go-pn532 v0.29.0
 	github.com/ZaparooProject/go-slugs v0.1.1
@@ -44,7 +44,7 @@ require (
 	github.com/hbollon/go-edlib v1.8.0
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/klauspost/compress v1.20.5
-	github.com/mackerelio/go-osstat v0.2.8
+	github.com/mackerelio/go-osstat v0.2.9
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/miekg/dns v1.1.74
 	github.com/nixinwang/dialog v0.0.0-20240524023314-b4bad92eff4d
@@ -62,7 +62,7 @@ require (
 	github.com/spf13/afero v1.15.0
 	github.com/stretchr/testify v1.12.1
 	go.bug.st/serial v1.8.0
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.1
 	go.uber.org/goleak v1.3.0
 	golang.design/x/clipboard v0.11.0
 	golang.org/x/image v0.48.0

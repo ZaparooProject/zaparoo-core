@@ -2159,11 +2159,13 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			Extensions: []string{".bin"},
 			Launch:     launch(pl, systemdefs.SystemVC4000),
 		},
+		// The core loads a game's .art overlay from beside its ROM by itself,
+		// so overlays are not games.
 		{
 			ID:         systemdefs.SystemVectrex,
 			SystemID:   systemdefs.SystemVectrex,
 			Folders:    []string{"VECTREX"},
-			Extensions: []string{".vec", ".bin", ".rom"}, // TODO: overlays (.ovr)
+			Extensions: []string{".vec", ".bin", ".rom"},
 			Launch:     launch(pl, systemdefs.SystemVectrex),
 		},
 		{
@@ -2347,11 +2349,13 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			Extensions: []string{".c10"},
 			Launch:     launch(pl, systemdefs.SystemAliceMC10),
 		},
+		// .eXX files are expansion ROM pages the core loads into the system,
+		// not games.
 		{
 			ID:         systemdefs.SystemAmstrad,
 			SystemID:   systemdefs.SystemAmstrad,
 			Folders:    []string{"Amstrad"},
-			Extensions: []string{".dsk", ".cdt", ".sna"}, // TODO: globbing support? for .e??
+			Extensions: []string{".dsk", ".cdt", ".sna"},
 			Launch:     launch(pl, systemdefs.SystemAmstrad),
 		},
 		{

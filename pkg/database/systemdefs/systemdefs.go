@@ -715,7 +715,9 @@ var Systems = map[string]System{
 		Fallbacks: []string{SystemGameboy},
 	},
 	SystemGameboy2P: {
-		// TODO: Split 2P core into GB and GBC?
+		// One system for both GB and GBC games: MiSTer's two-player core
+		// plays both from one folder, and the ID is stored in media
+		// databases, mappings and written tokens.
 		ID: SystemGameboy2P,
 	},
 	SystemGameCube: {

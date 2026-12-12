@@ -7,8 +7,10 @@ set -euo pipefail
 LIB_NAME=$1
 PREFIX_ROOT=$2
 EXTRA_CONFIGURE_ARGS=$3
-TARGETS_CSV=$4
-HOSTS_CSV=$5
+# Podman keeps the quotes of a quoted ARG default (ARG TARGETS="a b") in the
+# value, where Docker drops them, so they are stripped here.
+TARGETS_CSV=${4//\"/}
+HOSTS_CSV=${5//\"/}
 
 # Keep release hardening explicit; sanitizer builds override the complete policy.
 NATIVE_CFLAGS=${NATIVE_CFLAGS:--Os -fstack-protector-strong -fno-omit-frame-pointer}
