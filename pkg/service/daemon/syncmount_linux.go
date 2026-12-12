@@ -21,13 +21,5 @@ package daemon
 
 import "golang.org/x/sys/unix"
 
-// mountWritesSync reports whether dir is on a filesystem mounted sync, where
-// every write call reaches the disk before it returns. A directory that
-// cannot be checked is taken not to be.
-func mountWritesSync(dir string) bool {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return false
-	}
-	return st.Flags&unix.ST_SYNCHRONOUS != 0
-}
+// syncMountFlag is the Statfs flag set on a filesystem mounted sync.
+const syncMountFlag = unix.ST_SYNCHRONOUS

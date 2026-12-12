@@ -1619,6 +1619,16 @@ func TestStopActiveLauncher_StillStopsALoadingSystemCore(t *testing.T) {
 	}
 }
 
+// useTestPlayerInput gives p a Main command interface on a memory filesystem,
+// so StartPre releasing player input never writes to a live Main on the test
+// host.
+func useTestPlayerInput(t *testing.T, p *Platform) {
+	t.Helper()
+	input, _ := newTestPlayerInput(t, inputCapabilities(testMainPID), "")
+	p.playerInput = input
+	p.PlayerGamepad = input
+}
+
 // startPreKeyboard is a keyboard that presses nothing.
 type startPreKeyboard struct{}
 
@@ -1644,6 +1654,7 @@ func TestStartPre_LoadsCABundlesWhileCreatingInputDevices(t *testing.T) {
 
 	release := make(chan struct{})
 	p := NewPlatform()
+	useTestPlayerInput(t, p)
 	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
 		<-release
 		select {
@@ -1676,6 +1687,7 @@ func TestFinishStartPre_ReportsKeyboardFailure(t *testing.T) {
 	require.NoError(t, err)
 
 	p := NewPlatform()
+	useTestPlayerInput(t, p)
 	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
 		return nil, errors.New("no uinput")
 	}
