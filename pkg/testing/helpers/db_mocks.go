@@ -1395,15 +1395,16 @@ func (m *MockUserDBI) RecoverFromCorruption() (database.RestoreInfo, error) {
 // MockMediaDBI is a mock implementation of the MediaDBI interface using testify/mock
 type MockMediaDBI struct {
 	mock.Mock
-	mediaWriteArbiter     atomic.Pointer[database.MediaWriteArbiter]
-	ScrapeImageSystems    []string
-	browseListings        database.BrowseListingCache
-	TransactionCount      int
-	OperationsOutsideTxn  int
-	ActiveTransaction     bool
-	Optimizing            bool
-	BrowseCacheRebuilding bool
-	ScrapeImageChangesAll bool
+	mediaWriteArbiter       atomic.Pointer[database.MediaWriteArbiter]
+	ScrapeImageSystems      []string
+	browseListings          database.BrowseListingCache
+	unstubbedMetadataWrites atomic.Uint64
+	TransactionCount        int
+	OperationsOutsideTxn    int
+	ActiveTransaction       bool
+	Optimizing              bool
+	BrowseCacheRebuilding   bool
+	ScrapeImageChangesAll   bool
 }
 
 // trackDatabaseOperation tracks whether operations happen inside or outside transactions
@@ -3028,6 +3029,33 @@ func (m *MockMediaDBI) RecomputeVersionGroups(ctx context.Context, systemIDs []s
 	return nil
 }
 
+func (m *MockMediaDBI) RecomputeVersionCounts(ctx context.Context, systemIDs []string) error {
+	if !m.hasExpectedCall("RecomputeVersionCounts") {
+		return nil
+	}
+	if err := m.Called(ctx, systemIDs).Error(0); err != nil {
+		return fmt.Errorf("mock RecomputeVersionCounts failed: %w", err)
+	}
+	return nil
+}
+
+// MetadataWrites reads a new count on every call when unstubbed, so code that
+// skips work when nothing was written still does it against the mock. A stub
+// may return a uint64 or a func() uint64 read at each call.
+func (m *MockMediaDBI) MetadataWrites() uint64 {
+	if !m.hasExpectedCall("MetadataWrites") {
+		return m.unstubbedMetadataWrites.Add(1)
+	}
+	switch count := m.Called().Get(0).(type) {
+	case uint64:
+		return count
+	case func() uint64:
+		return count()
+	default:
+		return 0
+	}
+}
+
 // GetTitleVersionGroups answers every title as its own group when unstubbed,
 // which is what a library with no linked titles returns.
 func (m *MockMediaDBI) GetTitleFacetTags(
@@ -3077,6 +3105,40 @@ func (m *MockMediaDBI) FindTitlesSharingTags(
 		return nil, fmt.Errorf("mock FindTitlesSharingTags failed: %w", err)
 	}
 	return candidates, nil
+}
+
+func (m *MockMediaDBI) GetMediaTagsOfType(
+	ctx context.Context, mediaDBIDs []int64, tagType string,
+) (map[int64][]database.TagInfo, error) {
+	if !m.hasExpectedCall("GetMediaTagsOfType") {
+		return map[int64][]database.TagInfo{}, nil
+	}
+	args := m.Called(ctx, mediaDBIDs, tagType)
+	tagged, ok := args.Get(0).(map[int64][]database.TagInfo)
+	if !ok && args.Get(0) != nil {
+		return nil, fmt.Errorf("mock GetMediaTagsOfType returned %T, want map[int64][]database.TagInfo", args.Get(0))
+	}
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock GetMediaTagsOfType failed: %w", err)
+	}
+	return tagged, nil
+}
+
+func (m *MockMediaDBI) GetMediaUserTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	if !m.hasExpectedCall("GetMediaUserTags") {
+		return map[int64][]database.TagInfo{}, nil
+	}
+	args := m.Called(ctx, mediaDBIDs)
+	tagged, ok := args.Get(0).(map[int64][]database.TagInfo)
+	if !ok && args.Get(0) != nil {
+		return nil, fmt.Errorf("mock GetMediaUserTags returned %T, want map[int64][]database.TagInfo", args.Get(0))
+	}
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock GetMediaUserTags failed: %w", err)
+	}
+	return tagged, nil
 }
 
 func (m *MockMediaDBI) GetUserTagMedia(ctx context.Context) ([]database.UserTagMedia, error) {

@@ -218,6 +218,9 @@ func sqlRecomputeVersionCounts(
 	return counted, written, nil
 }
 
+// versionCountUpdateChunk is how many titles one count update writes.
+const versionCountUpdateChunk = 500
+
 func sqlRecomputeSystemVersionCounts(ctx context.Context, conn *sql.DB, system int64) (int, error) {
 	rows, err := sqlVersionCountRows(ctx, conn, system)
 	if err != nil {
@@ -265,16 +268,21 @@ func sqlRecomputeSystemVersionCounts(ctx context.Context, conn *sql.DB, system i
 			_ = tx.Rollback()
 		}
 	}()
-	if len(changes) > 0 {
-		stmt, prepErr := tx.PrepareContext(ctx, `UPDATE MediaTitles SET VersionCount = ? WHERE DBID = ?`)
-		if prepErr != nil {
-			return 0, fmt.Errorf("store version counts: prepare update: %w", prepErr)
+	// Counts are written a chunk of titles per statement: a first index
+	// changes the count of every title with versions, 51,000 of them on the
+	// MiSTer test device, and one statement per title spent most of the
+	// write in statement overhead rather than in the rows.
+	for chunk := range slices.Chunk(changes, versionCountUpdateChunk) {
+		args := make([]any, 0, 2*len(chunk))
+		for i := range chunk {
+			args = append(args, chunk[i].title, chunk[i].count)
 		}
-		defer func() { _ = stmt.Close() }()
-		for i := range changes {
-			if _, err = stmt.ExecContext(ctx, changes[i].count, changes[i].title); err != nil {
-				return 0, fmt.Errorf("store version count of title %d: %w", changes[i].title, err)
-			}
+		//nolint:gosec // Only "(?,?)" placeholder groups are interpolated.
+		query := `UPDATE MediaTitles SET VersionCount = v.column2
+			FROM (VALUES ` + prepareVariadic("(?,?)", ",", len(chunk)) + `) AS v
+			WHERE MediaTitles.DBID = v.column1`
+		if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+			return 0, fmt.Errorf("store version counts of %d titles: %w", len(chunk), err)
 		}
 	}
 	if _, err = tx.ExecContext(ctx,

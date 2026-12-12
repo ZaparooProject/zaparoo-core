@@ -196,7 +196,6 @@ func TestClearScanStage_RecreatesMissingScratchTables(t *testing.T) {
 		require.Zero(t, inMain, "%s must not shadow the scratch table", table)
 	}
 	for _, index := range []string{
-		"scanstage_slug_idx",
 		"scanstagetags_type_tag_path_idx",
 		"scanstageproperties_property_idx",
 	} {
@@ -206,6 +205,11 @@ func TestClearScanStage_RecreatesMissingScratchTables(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, index, name)
 	}
+	// The slug index is built at reconcile, not with the tables.
+	var slugIndexes int
+	require.NoError(t, inspect.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM scan.sqlite_master WHERE name = 'scanstage_slug_idx'").Scan(&slugIndexes))
+	require.Zero(t, slugIndexes)
 }
 
 // newUpsertStagedMediaTestDB builds a minimal schema covering only the

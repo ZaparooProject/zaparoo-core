@@ -61,6 +61,7 @@ type userFieldsSync struct {
 func (db *MediaDB) SyncMediaUserFields(
 	ctx context.Context, want *database.MediaUserTitleFields,
 ) (database.MediaUserFieldsSync, error) {
+	defer db.noteMetadataWrite()
 	result, err := db.syncMediaUserFieldsTx(ctx, want)
 	if err != nil {
 		return database.MediaUserFieldsSync{}, err

@@ -720,6 +720,42 @@ func PublishScrapePauseStatus(ns chan<- models.Notification, paused, throttled b
 
 var scrapingStatusInstance = &scrapingStatus{}
 
+// queuedScrapeRuns holds the run IDs this process gave to scrape jobs it
+// queued and has not started. A job with one of them has written nothing, so
+// resuming it needs none of the cleanup for writes lost across a restart.
+var queuedScrapeRuns = &scrapeRunSet{runs: make(map[string]struct{})}
+
+type scrapeRunSet struct {
+	runs map[string]struct{}
+	mu   syncutil.Mutex
+}
+
+func (s *scrapeRunSet) add(runID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs[runID] = struct{}{}
+}
+
+func (s *scrapeRunSet) remove(runID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.runs, runID)
+}
+
+func (s *scrapeRunSet) has(runID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.runs[runID]
+	return ok
+}
+
+// ScrapeRunQueuedHere reports whether runID names a scrape job this process
+// queued and has not started yet. Such a job has no writes from before a
+// restart that would need marking for cleanup.
+func ScrapeRunQueuedHere(runID string) bool {
+	return runID != "" && queuedScrapeRuns.has(runID)
+}
+
 // ClearScrapingStatus resets the global scraping status — used for testing.
 func ClearScrapingStatus() {
 	scrapingStatusInstance.clear()
@@ -866,6 +902,10 @@ func startMediaScrapeOperation(
 		return nil, fmt.Errorf("failed to persist scraping operation: %w", err)
 	}
 	runID := operation.RunID
+	// A job carried over from before a restart may have written before it
+	// stopped, and nothing in this process counted those writes.
+	carriedOver := resume && !ScrapeRunQueuedHere(runID)
+	queuedScrapeRuns.remove(runID)
 	params.Systems, params.Force = operation.Systems, operation.Force
 
 	// Use app-scoped context — scraping outlives the API request.
@@ -900,6 +940,7 @@ func startMediaScrapeOperation(
 		defer cancelFunc()
 		defer db.MediaDB.BackgroundOperationDone()
 
+		metadataWrites := db.MediaDB.MetadataWrites()
 		if startErr == nil {
 			startErr = s.Scrape(scrapeCtx, env.Config, env.Platform, afero.NewOsFs(), env.Database, opts, nil, ch)
 		}
@@ -1038,9 +1079,8 @@ func startMediaScrapeOperation(
 			if operation.Scope != nil {
 				groupSystems = []string{operation.Scope.SystemID}
 			}
-			if groupErr := db.MediaDB.RecomputeVersionGroups(env.State.GetContext(), groupSystems); groupErr != nil {
-				log.Warn().Err(groupErr).Str("scraper", scraperID).Msg("failed to regroup versions after scrape")
-			}
+			regroupScrapedVersions(env.State.GetContext(), db.MediaDB, scraperID, groupSystems,
+				carriedOver || db.MediaDB.MetadataWrites() != metadataWrites)
 			if refreshStoredScrapedCounts(env.State.GetContext(), db.MediaDB) && terminal != nil {
 				// The terminal count was read before this refresh and may have come
 				// from a stale fallback; the refreshed value is the settled one.
@@ -1128,11 +1168,35 @@ func startMediaScrapeOperation(
 			if operation.Scope != nil {
 				params.Systems = []string{operation.Scope.SystemID}
 			}
+			// A queued job has not run before, so it wrote nothing until now.
+			carriedOver = false
+			metadataWrites = db.MediaDB.MetadataWrites()
 			ch = startQueuedScraper(scrapeCtx, env, &operation)
 		}
 	}()
 
 	return NoContent{}, nil
+}
+
+// regroupScrapedVersions regroups the systems a scraper run covered. A run
+// that wrote no tag, property or version key, linked-media copy included,
+// cannot have changed a group, and a regroup of a large library costs seconds
+// on a MiSTer for every scraper in the queue after an index; such a run only
+// counts again the systems whose version counts are stale, which a regroup
+// would also have done.
+func regroupScrapedVersions(
+	ctx context.Context, mediaDB database.MediaDBI, scraperID string, systems []string, wrote bool,
+) {
+	if !wrote {
+		log.Debug().Str("scraper", scraperID).Msg("scraper wrote no metadata; version groups unchanged")
+		if err := mediaDB.RecomputeVersionCounts(ctx, systems); err != nil {
+			log.Warn().Err(err).Str("scraper", scraperID).Msg("failed to recount versions after scrape")
+		}
+		return
+	}
+	if err := mediaDB.RecomputeVersionGroups(ctx, systems); err != nil {
+		log.Warn().Err(err).Str("scraper", scraperID).Msg("failed to regroup versions after scrape")
+	}
 }
 
 // checkpointScrapingWAL flushes the WAL after a scraper run. It returns true when the

@@ -208,10 +208,18 @@ const (
 type scanProducers map[string][]string
 
 func (p scanProducers) add(files []platforms.ScanResult, producer string) {
+	// Most results have a single producer, so they share one list instead of
+	// each allocating its own. Its capacity is its length, so appending a
+	// second producer to it copies rather than writing into the shared list.
+	only := []string{producer}
 	for i := range files {
 		key := scanResultIdentity(files[i].Path)
-		if !slices.Contains(p[key], producer) {
-			p[key] = append(p[key], producer)
+		existing := p[key]
+		switch {
+		case len(existing) == 0:
+			p[key] = only
+		case !slices.Contains(existing, producer):
+			p[key] = append(existing, producer)
 		}
 	}
 }
@@ -1000,6 +1008,23 @@ func getSharedRootScanResults(
 	pauser *syncutil.Pauser,
 	onWalk func(walkUpdate),
 ) (map[string][]platforms.ScanResult, error) {
+	return walkSharedRoot(ctx, cfg, platform, nil, systemIDs, path, pauser, onWalk)
+}
+
+// walkSharedRoot is getSharedRootScanResults with the launcher matcher an
+// index run built once. A nil matcher is built for this walk alone: building
+// one prepares every launcher's folders, which an index run of 168 systems
+// would otherwise repeat for each folder it walks.
+func walkSharedRoot(
+	ctx context.Context,
+	cfg *config.Instance,
+	platform platforms.Platform,
+	matcher *helpers.LauncherMatcher,
+	systemIDs []string,
+	path string,
+	pauser *syncutil.Pauser,
+	onWalk func(walkUpdate),
+) (map[string][]platforms.ScanResult, error) {
 	if len(systemIDs) == 0 {
 		return map[string][]platforms.ScanResult{}, nil
 	}
@@ -1007,7 +1032,7 @@ func getSharedRootScanResults(
 		merged := make(map[string][]platforms.ScanResult, len(systemIDs))
 		for start := 0; start < len(systemIDs); start += maxSharedRootSystems {
 			chunk := systemIDs[start:min(start+maxSharedRootSystems, len(systemIDs))]
-			part, err := getSharedRootScanResults(ctx, cfg, platform, chunk, path, pauser, onWalk)
+			part, err := walkSharedRoot(ctx, cfg, platform, matcher, chunk, path, pauser, onWalk)
 			if err != nil {
 				return nil, err
 			}
@@ -1090,7 +1115,9 @@ func getSharedRootScanResults(
 		NumWorkers: directoryWalkWorkers(platform.Settings().ResourceConstrained, pauser),
 	}
 
-	matcher := helpers.NewLauncherMatcher(cfg, platform)
+	if matcher == nil {
+		matcher = helpers.NewLauncherMatcher(cfg, platform)
+	}
 
 	// Resolved once per root rather than per entry: one statfs, and the answer
 	// cannot change under the walk.
@@ -1772,8 +1799,13 @@ func NewNamesIndexWithSources(
 			anyScanners = append(anyScanners, &allLaunchers[i])
 		}
 	}
+	// Virtual media is evaluated once per run: deciding what is available can
+	// list core folders, and doing that again for every system cost about 8%
+	// of an unchanged update's CPU on the MiSTer test device.
+	launchableMedia := make(map[string][]launchables.VirtualMedia)
 	for _, item := range launchables.Media(cfg, platform) {
 		systemsWithScanners[item.SystemID] = true
+		launchableMedia[item.SystemID] = append(launchableMedia[item.SystemID], item)
 	}
 
 	existingSystems, getExistingSystemsErr := db.GetAllSystems()
@@ -2015,13 +2047,18 @@ func NewNamesIndexWithSources(
 	pendingSharer := func(other string) bool {
 		return !visitedSystems[other] && !completedSystems[other] && !skippedSystems[other]
 	}
+	// One matcher serves every walk of the run, as the run's launcher cache does.
+	var walkMatcher *helpers.LauncherMatcher
 	walkSystemPath := func(systemID, systemPath string, onWalk func(walkUpdate)) ([]platforms.ScanResult, error) {
 		if waiting, ok := sharedWalks.take(systemPath, systemID); ok {
 			return waiting, nil
 		}
 		others := sharedWalks.sharers(systemPath, systemID, pathSystems[systemPath], pendingSharer)
 		walkFor := append([]string{systemID}, others...)
-		byID, walkErr := getSharedRootScanResults(ctx, cfg, platform, walkFor, systemPath, pauser, onWalk)
+		if walkMatcher == nil {
+			walkMatcher = helpers.NewLauncherMatcher(cfg, platform)
+		}
+		byID, walkErr := walkSharedRoot(ctx, cfg, platform, walkMatcher, walkFor, systemPath, pauser, onWalk)
 		if walkErr != nil {
 			return nil, walkErr
 		}
@@ -2297,7 +2334,7 @@ func NewNamesIndexWithSources(
 		// rows with zaparoo:// paths, so search, browse, paging, and missing-state
 		// handling stay in one place.
 		launchableStart := len(files)
-		for _, item := range launchables.MediaForSystem(cfg, platform, systemID) {
+		for _, item := range launchableMedia[systemID] {
 			files = append(files, platforms.ScanResult{
 				Path:  item.ZapScript(),
 				Name:  item.Name,
@@ -2308,12 +2345,12 @@ func NewNamesIndexWithSources(
 
 		files = coalesceScanResults(systemID, files)
 		if sourceCollector != nil {
+			sourceLaunchers := make([]*platforms.Launcher, 0, len(sysLaunchers)+len(anyScanners))
 			for i := range sysLaunchers {
-				sourceCollector.record(systemID, files, &sysLaunchers[i], successfulSources, filesystemIncomplete)
+				sourceLaunchers = append(sourceLaunchers, &sysLaunchers[i])
 			}
-			for _, launcher := range anyScanners {
-				sourceCollector.record(systemID, files, launcher, successfulSources, filesystemIncomplete)
-			}
+			sourceLaunchers = append(sourceLaunchers, anyScanners...)
+			sourceCollector.record(systemID, files, sourceLaunchers, successfulSources, filesystemIncomplete)
 		}
 
 		if len(files) == 0 {
@@ -2388,6 +2425,17 @@ func NewNamesIndexWithSources(
 				Int("directories", len(prefixPolicyByDir)).
 				Msg("calculated directory prefix policies")
 		}
+
+		// Staged rows are keyed by path, so they are staged in path order.
+		// Walk order is folder by folder, but the members of an archive come
+		// in whatever order the archive lists them, and inserting those at
+		// random spots of a staging table larger than its page cache wrote
+		// each page to disk many times over: 25 times the write calls for
+		// 20,000 unordered archive members in a disk-backed test, and 17 KiB
+		// written per file for the archive-packed C64 folder on the MiSTer
+		// test device against 7 KiB elsewhere. Reconcile reads the stage in
+		// path order whatever order it was written in.
+		slices.SortFunc(files, func(a, b platforms.ScanResult) int { return strings.Compare(a.Path, b.Path) })
 
 		collectDur += time.Since(collectStart)
 

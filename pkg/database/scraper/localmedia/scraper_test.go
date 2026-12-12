@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -236,6 +237,40 @@ func TestIndexedDirectoryPaths_DedupesAncestorsAndSkipsMissing(t *testing.T) {
 		filepath.ToSlash(filepath.Join(root, "RPGs")),
 		filepath.ToSlash(filepath.Join(root, "RPGs", "Game")),
 	}, paths)
+}
+
+// Every file in one folder records the same folders, so a folder is resolved
+// once; files elsewhere, under a second root or outside every root, still
+// record what they did.
+func TestDirectoryCollector_FilesSharingAFolder(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	second := t.TempDir()
+	outside := filepath.Join(filepath.Dir(root), "Outside")
+	c := newDirectoryCollector([]string{root, second})
+	for _, path := range []string{
+		filepath.Join(outside, "Game.nes"),
+		filepath.Join(outside, "Other.nes"),
+		filepath.Join(root, "A", "B", "One.nes"),
+		filepath.Join(root, "A", "B", "Two.nes"),
+		filepath.Join(root, "A", "C", "Three.nes"),
+		root + string(filepath.Separator) + filepath.Join("A", "B", "..", "D", "Four.nes"),
+		filepath.Join(second, "Pack.zip", "Inner", "Five.nes"),
+		filepath.Join(second, "Pack.zip", "Inner", "Six.nes"),
+	} {
+		c.add(path)
+	}
+	slash := func(parts ...string) string { return filepath.ToSlash(filepath.Join(parts...)) }
+	assert.Equal(t, []string{
+		slash(root, "A"), slash(root, "A", "B"), slash(root, "A", "C"), slash(root, "A", "D"),
+		slash(second, "Pack.zip"), slash(second, "Pack.zip", "Inner"),
+	}, sortedStrings(c.paths()))
+}
+
+func sortedStrings(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
 }
 
 func TestOrderedScrapeSystemIDs(t *testing.T) {

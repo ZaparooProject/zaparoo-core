@@ -274,7 +274,10 @@ type MediaDB struct {
 	// created for the current scratch database (or the main schema when there
 	// is none), so batch transactions skip re-running their DDL. Cleared
 	// whenever the scratch file is removed.
-	scanStagingEnsured   atomic.Bool
+	scanStagingEnsured atomic.Bool
+	// metadataWrites counts the calls that may have written media tags,
+	// properties or version keys; see MetadataWrites.
+	metadataWrites       atomic.Uint64
 	walAutoCheckpointSet atomic.Bool
 	inTransaction        bool
 	// scanScratch is set while the open transaction's connection has the
@@ -5116,6 +5119,7 @@ func (db *MediaDB) DeleteMediaTag(mediaDBID, tagDBID int64) error {
 		return ErrNullSQL
 	}
 
+	defer db.noteMetadataWrite()
 	err := sqlDeleteMediaTag(db.ctx, db.conn(), mediaDBID, tagDBID)
 	if err == nil {
 		if db.inTransaction {
