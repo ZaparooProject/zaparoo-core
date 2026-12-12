@@ -62,11 +62,7 @@ func corruptMediaDBPages(t *testing.T, dataDir string) {
 	require.NoError(t, err)
 	require.NoError(t, f.Sync())
 
-	for _, sidecar := range []string{
-		path + "-wal",
-		path + "-shm",
-		filepath.Join(dataDir, config.CacheDir, config.MediaDbFile+".schema_version.json"),
-	} {
+	for _, sidecar := range []string{path + "-wal", path + "-shm"} {
 		if err := os.Remove(sidecar); err != nil {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		}

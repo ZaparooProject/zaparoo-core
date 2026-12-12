@@ -723,9 +723,16 @@ func vouchingLaunchers(platformLaunchers []platforms.Launcher, cache *helpers.La
 	}
 	all := slices.Clone(platformLaunchers)
 	cached := cache.GetAllLaunchers()
+	// MiSTer has a few hundred launchers on each side, so matching IDs by
+	// scanning the list for each one is tens of thousands of comparisons.
+	have := make(map[string]struct{}, len(all))
+	for i := range all {
+		have[all[i].ID] = struct{}{}
+	}
 	for i := range cached {
 		id := cached[i].ID
-		if !slices.ContainsFunc(all, func(p platforms.Launcher) bool { return p.ID == id }) {
+		if _, ok := have[id]; !ok {
+			have[id] = struct{}{}
 			all = append(all, cached[i])
 		}
 	}

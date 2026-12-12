@@ -90,3 +90,37 @@ func TestMediaHiddenPreferencePreservesOtherIntent(t *testing.T) {
 	assert.True(t, row.IsFavorite)
 	assert.False(t, row.IsHidden)
 }
+
+// Startup only needs the hidden rows and whether any row exists, so neither
+// reads the others.
+func TestListHiddenMediaUserDataAndHasMediaUserData(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	t.Cleanup(cleanup)
+
+	has, err := db.HasMediaUserData()
+	require.NoError(t, err)
+	assert.False(t, has)
+	hidden, err := db.ListHiddenMediaUserData()
+	require.NoError(t, err)
+	assert.Empty(t, hidden)
+
+	favorite := filepath.Join("roms", "NES", "Favorite.nes")
+	folder := filepath.Join("roms", "NES", "Hacks")
+	require.NoError(t, db.SetMediaUserFavorite("NES", favorite, true))
+	require.NoError(t, db.SetMediaUserHidden("NES", folder, true))
+
+	has, err = db.HasMediaUserData()
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	hidden, err = db.ListHiddenMediaUserData()
+	require.NoError(t, err)
+	require.Len(t, hidden, 1)
+	assert.Equal(t, "roms/NES/Hacks", hidden[0].Path)
+	assert.True(t, hidden[0].IsHidden)
+
+	all, err := db.ListMediaUserData()
+	require.NoError(t, err)
+	assert.Len(t, all, 2)
+}

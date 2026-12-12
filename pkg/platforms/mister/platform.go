@@ -138,20 +138,22 @@ type Platform struct {
 	tracker             *tracker.Tracker
 	uidMap              map[string]string
 	stopMappingsWatcher func() error
-	cmdMappings         map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
-	lastScan            *tokens.Token
-	stopTracker         func() error
-	setActiveMedia      func(*models.ActiveMedia)
-	trackedProcess      *os.Process
-	textMap             map[string]string
-	consoleManager      *MiSTerConsoleManager
-	stopRequestedProc   *os.Process
-	battery             *batteryBoard
-	launchShortCore     func(string) error
-	launchBasicFile     func(string) error
-	launchCoreAtRBF     func(cores.RBFInfo) error
-	launchSystemCore    func(*config.Instance, platforms.Platform, *cores.Core) error
-	closeConsole        func() error
+	// tlsDone is closed once StartPre's CA bundle load has finished.
+	tlsDone           chan struct{}
+	cmdMappings       map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
+	lastScan          *tokens.Token
+	stopTracker       func() error
+	setActiveMedia    func(*models.ActiveMedia)
+	trackedProcess    *os.Process
+	textMap           map[string]string
+	consoleManager    *MiSTerConsoleManager
+	stopRequestedProc *os.Process
+	battery           *batteryBoard
+	launchShortCore   func(string) error
+	launchBasicFile   func(string) error
+	launchCoreAtRBF   func(cores.RBFInfo) error
+	launchSystemCore  func(*config.Instance, platforms.Platform, *cores.Core) error
+	closeConsole      func() error
 	// consoleGlyphs caches what the widget console's font can draw, once
 	// it has been read.
 	consoleGlyphs i18n.CanDraw
@@ -276,11 +278,17 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
 	startPreStart := time.Now()
-	configureTLSRootFallback()
-
-	if err := p.InitDevices(cfg, true); err != nil {
-		return fmt.Errorf("failed to initialize input devices: %w", err)
-	}
+	// Loading the CA bundles takes about half a second of CPU here and
+	// creating the uinput devices is mostly a fixed wait. Both run while the
+	// service opens its databases, and FinishStartPre waits for them before
+	// anything can use the network or press input.
+	p.StartDevices(cfg, true)
+	tlsDone := make(chan struct{})
+	p.tlsDone = tlsDone
+	go func() {
+		defer close(tlsDone)
+		configureTLSRootFallback()
+	}()
 	// A previous Core run may have exited with a player button pressed.
 	if p.playerInput.Available() {
 		if err := p.playerInput.ReleaseAll(); err != nil {
@@ -359,6 +367,18 @@ func configureTLSRootFallback() {
 	}
 
 	log.Info().Str("path", usedPath).Msg("configured MiSTer TLS CA fallback bundle")
+}
+
+// FinishStartPre waits for the CA bundles and input devices StartPre began
+// loading and creating.
+func (p *Platform) FinishStartPre() error {
+	if p.tlsDone != nil {
+		<-p.tlsDone
+	}
+	if err := p.WaitDevices(); err != nil {
+		return fmt.Errorf("failed to initialize input devices: %w", err)
+	}
+	return nil
 }
 
 func (p *Platform) StartPost(

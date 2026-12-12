@@ -41,6 +41,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/cores"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -1616,4 +1617,75 @@ func TestStopActiveLauncher_StillStopsALoadingSystemCore(t *testing.T) {
 			require.ErrorIs(t, err, platforms.ErrStopFailed, "the stop must reach the core on its way")
 		})
 	}
+}
+
+// startPreKeyboard is a keyboard that presses nothing.
+type startPreKeyboard struct{}
+
+func (startPreKeyboard) KeyDown(_ int) error { return nil }
+func (startPreKeyboard) KeyUp(_ int) error   { return nil }
+func (startPreKeyboard) Close() error        { return nil }
+
+// Loading the CA bundles and creating the uinput devices run while the service
+// opens its databases: StartPre starts both, and FinishStartPre waits for them.
+func TestStartPre_LoadsCABundlesWhileCreatingInputDevices(t *testing.T) {
+	restoreTLSRootFallbackHooks(t)
+
+	tlsLoading := make(chan struct{})
+	configureTLSDefaults = func(_ []string) (string, error) {
+		close(tlsLoading)
+		return "", nil
+	}
+	configureZapLinkHTTPTransport = func() {}
+	configureInstallerHTTPTransport = func() {}
+
+	cfg, err := config.NewConfig(t.TempDir(), config.BaseDefaults)
+	require.NoError(t, err)
+
+	release := make(chan struct{})
+	p := NewPlatform()
+	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
+		<-release
+		select {
+		case <-tlsLoading:
+			return startPreKeyboard{}, nil
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("CA bundles were not loaded while the keyboard was being created")
+		}
+	}
+	p.NewGamepad = func() (shared.GamepadDevice, error) {
+		return nil, errors.New("no gamepad in this test")
+	}
+
+	// StartPre returns while the keyboard is still being created.
+	require.NoError(t, p.StartPre(cfg))
+	close(release)
+	require.NoError(t, p.FinishStartPre())
+	require.NoError(t, p.Stop())
+}
+
+// A keyboard that cannot be created fails startup from FinishStartPre, as it
+// did from StartPre.
+func TestFinishStartPre_ReportsKeyboardFailure(t *testing.T) {
+	restoreTLSRootFallbackHooks(t)
+	configureTLSDefaults = func(_ []string) (string, error) { return "", nil }
+	configureZapLinkHTTPTransport = func() {}
+	configureInstallerHTTPTransport = func() {}
+
+	cfg, err := config.NewConfig(t.TempDir(), config.BaseDefaults)
+	require.NoError(t, err)
+
+	p := NewPlatform()
+	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
+		return nil, errors.New("no uinput")
+	}
+	p.NewGamepad = func() (shared.GamepadDevice, error) {
+		return nil, errors.New("no gamepad in this test")
+	}
+
+	require.NoError(t, p.StartPre(cfg))
+	err = p.FinishStartPre()
+	require.ErrorContains(t, err, "failed to initialize input devices")
+	require.ErrorContains(t, err, "no uinput")
+	require.NoError(t, p.Stop())
 }

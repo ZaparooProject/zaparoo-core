@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -71,6 +72,9 @@ type UserDB struct {
 	sql      database.Conn
 	dbPath   string
 	mappings enabledMappingsCache
+	// libraryState counts writes to the tables a Library sync state pass
+	// reads, and handle swaps; see LibraryStateGeneration.
+	libraryState atomic.Uint64
 	// drainTimeout overrides how long closeAndDrain waits; zero uses
 	// connDrainTimeout. Set only by tests to avoid multi-second waits.
 	drainTimeout time.Duration
@@ -125,6 +129,7 @@ func (db *UserDB) Open() error {
 		}
 	}
 	db.sql.Store(sqlInstance)
+	db.noteLibraryStateChange()
 	return nil
 }
 
@@ -164,6 +169,7 @@ func (db *UserDB) openMigratedDatabase() error {
 		return err
 	}
 	db.sql.Store(sqlInstance)
+	db.noteLibraryStateChange()
 	return nil
 }
 
@@ -180,6 +186,7 @@ func (db *UserDB) Truncate() error {
 		return ErrNullSQL
 	}
 	defer db.mappings.invalidate()
+	defer db.noteLibraryStateChange()
 	return sqlTruncate(db.ctx, db.sql.Load())
 }
 
@@ -197,8 +204,9 @@ func (db *UserDB) MigrateUp() error {
 	return sqlMigrateUp(db.sql.Load(), db.dbPathForSidecar())
 }
 
-// dbPathForSidecar returns the on-disk DB path for sidecar lookup, or ""
-// when no path is available (test instances that bypass Open).
+// dbPathForSidecar returns the on-disk DB path, used to find and remove the
+// legacy schema version sidecar, or "" when no path is available (test
+// instances that bypass Open).
 func (db *UserDB) dbPathForSidecar() string {
 	return db.dbPath
 }
@@ -271,6 +279,7 @@ func (db *UserDB) closeAndDrain() error {
 // This method should only be used in tests to set up in-memory databases.
 func (db *UserDB) SetSQLForTesting(ctx context.Context, sqlDB *sql.DB, platform platforms.Platform) error {
 	db.sql.Store(sqlDB)
+	defer db.noteLibraryStateChange()
 	db.pl = platform
 	db.ctx = ctx
 

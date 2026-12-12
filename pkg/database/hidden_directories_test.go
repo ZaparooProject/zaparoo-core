@@ -131,6 +131,13 @@ func (f failingHiddenUserDB) ListMediaUserData() ([]database.MediaUserData, erro
 	return f.UserDBI.ListMediaUserData() //nolint:wrapcheck // test passthrough
 }
 
+func (f failingHiddenUserDB) ListHiddenMediaUserData() ([]database.MediaUserData, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.UserDBI.ListHiddenMediaUserData() //nolint:wrapcheck // test passthrough
+}
+
 func (f failingHiddenUserDB) SetMediaUserHidden(systemID, path string, hidden bool) error {
 	if f.setErr != nil {
 		return f.setErr

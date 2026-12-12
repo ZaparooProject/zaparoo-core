@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -92,9 +91,6 @@ var (
 	authLinkMu       syncutil.Mutex
 	activeAuthLink   *authLinkSession
 	authLinkStarting bool
-	// authLinkPolls tracks the polling goroutines, so a test can wait for a
-	// cancelled link to stop before it changes shared state.
-	authLinkPolls sync.WaitGroup
 )
 
 // authLinkDeps are the long-lived dependencies the polling goroutine
@@ -207,10 +203,10 @@ func HandleSettingsAuthLink(env requests.RequestEnv, fetchWK wellKnownFetcher) (
 		redactAuthLinkStatus(&payload)
 		notifications.AuthLinkStatus(deps.ns, &payload)
 	}
-	authLinkPolls.Go(func() {
+	go func() {
 		defer cancel()
 		pollDeviceLink(linkCtx, session, deps, baseURL, created.DeviceCode, interval)
-	})
+	}()
 
 	log.Info().Msg("settings.auth.link started")
 	return status, nil
