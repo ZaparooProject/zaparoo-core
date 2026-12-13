@@ -248,6 +248,8 @@ const mediaUserTagsSQL = `SELECT mt.MediaDBID, t.Tag, t.DisplayName FROM TagType
 // missing, keyed by media DBID. Every index run asks this about each file the
 // user flagged; reading all of those files' tags to find the user ones took
 // about 9 s of each run over 2,000 flagged files on the MiSTer test device.
+// Each call reads every user tag link, so a caller asks once for all the rows
+// it needs rather than once per system.
 func (db *MediaDB) GetMediaUserTags(
 	ctx context.Context, mediaDBIDs []int64,
 ) (map[int64][]database.TagInfo, error) {

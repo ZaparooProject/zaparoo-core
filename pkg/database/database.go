@@ -2140,7 +2140,8 @@ type MediaDBI interface {
 	// GetUserTagMedia returns every user tag on a present media row.
 	GetUserTagMedia(ctx context.Context) ([]UserTagMedia, error)
 	// GetMediaUserTags returns the user tags of the given media rows, present
-	// or missing, keyed by media DBID.
+	// or missing, keyed by media DBID. Each call reads every user tag link, so
+	// a caller asks once for all the rows it needs.
 	GetMediaUserTags(ctx context.Context, mediaDBIDs []int64) (map[int64][]TagInfo, error)
 	// GetMediaTagsOfType returns the tags of one type that the given media
 	// rows carry, keyed by media DBID.

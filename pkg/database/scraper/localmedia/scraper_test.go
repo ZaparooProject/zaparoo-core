@@ -267,6 +267,33 @@ func TestDirectoryCollector_FilesSharingAFolder(t *testing.T) {
 	}, sortedStrings(c.paths()))
 }
 
+// A launcher can list one file as a root ahead of a folder root holding it.
+// The file matches its own root, which records nothing, so its siblings must
+// still reach the folder root and record their folder, whichever file comes
+// first and whichever root is listed first.
+func TestDirectoryCollector_FileRootBeforeItsFolderRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	fileRoot := filepath.Join(root, "A", "Game1.nes")
+	sibling := filepath.Join(root, "A", "Game2.nes")
+	want := []string{filepath.ToSlash(filepath.Join(root, "A"))}
+	for _, tc := range []struct {
+		name  string
+		roots []string
+		paths []string
+	}{
+		{name: "file root first", roots: []string{fileRoot, root}, paths: []string{fileRoot, sibling}},
+		{name: "file root first, sibling first", roots: []string{fileRoot, root}, paths: []string{sibling, fileRoot}},
+		{name: "folder root first", roots: []string{root, fileRoot}, paths: []string{fileRoot, sibling}},
+	} {
+		c := newDirectoryCollector(tc.roots)
+		for _, path := range tc.paths {
+			c.add(path)
+		}
+		assert.Equal(t, want, sortedStrings(c.paths()), tc.name)
+	}
+}
+
 func sortedStrings(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)

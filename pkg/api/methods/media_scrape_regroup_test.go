@@ -39,19 +39,24 @@ import (
 )
 
 // regroupJob is one scraper in a queue run by runRegroupQueue: whether it
-// writes metadata, and whether the user cancels the run while it scrapes.
+// writes metadata, whether the user cancels the run while it scrapes, and,
+// for a job behind the first, whether its run is one carried over from
+// before a restart rather than one this process queued.
 type regroupJob struct {
-	id     string
-	system string
-	writes bool
-	cancel bool
+	id          string
+	system      string
+	writes      bool
+	cancel      bool
+	carriedOver bool
 }
 
-// regroupCalls is what the post-scrape step did for each system.
+// regroupCalls is what the post-scrape step did for each system, and the
+// runs still reported as only queued once their scraper had started.
 type regroupCalls struct {
-	regrouped []string
-	recounted []string
-	mu        syncutil.Mutex
+	regrouped     []string
+	recounted     []string
+	queuedRunning []string
+	mu            syncutil.Mutex
 }
 
 // runRegroupQueue runs jobs as one queue resumed from op's stored state and
@@ -97,8 +102,13 @@ func runRegroupQueue(t *testing.T, runID string, jobs []regroupJob) *regroupCall
 	for _, job := range jobs {
 		scrapers[job.id] = platforms.Scraper{ID: job.id, SupportsFillMissing: true, Scrape: func(
 			ctx context.Context, _ *config.Instance, _ platforms.Platform, _ afero.Fs, _ *database.Database,
-			_ scraper.ScrapeOptions, _ platforms.ScraperCustomOptions, ch chan<- scraper.ScrapeUpdate,
+			opts scraper.ScrapeOptions, _ platforms.ScraperCustomOptions, ch chan<- scraper.ScrapeUpdate,
 		) error {
+			if ScrapeRunQueuedHere(opts.RunID) {
+				calls.mu.Lock()
+				calls.queuedRunning = append(calls.queuedRunning, opts.RunID)
+				calls.mu.Unlock()
+			}
 			go func() {
 				if job.writes {
 					writes.Add(1)
@@ -117,8 +127,13 @@ func runRegroupQueue(t *testing.T, runID string, jobs []regroupJob) *regroupCall
 		FillMissing: true, Systems: []string{jobs[0].system},
 	}
 	for _, job := range jobs[1:] {
+		pendingRunID := job.id + "-run"
+		if !job.carriedOver {
+			queuedScrapeRuns.add(pendingRunID)
+			t.Cleanup(func() { queuedScrapeRuns.remove(pendingRunID) })
+		}
 		op.Pending = append(op.Pending, database.ScrapeJob{
-			ScraperID: job.id, RunID: job.id + "-run", FillMissing: true, Systems: []string{job.system},
+			ScraperID: job.id, RunID: pendingRunID, FillMissing: true, Systems: []string{job.system},
 		})
 	}
 	db.On("GetScrapingOperation").Return(op, true, nil).Once()
@@ -150,6 +165,25 @@ func TestScrapeQueueRegroupsOnlyAfterWrites(t *testing.T) {
 	})
 	require.Equal(t, []string{"Pinball", "NES"}, calls.regrouped)
 	require.Equal(t, []string{"Arcade"}, calls.recounted)
+	require.Empty(t, calls.queuedRunning, "a job promoted from the queue has started")
+	require.False(t, ScrapeRunQueuedHere("second-run"))
+	require.False(t, ScrapeRunQueuedHere("third-run"))
+}
+
+// An index folds a run that was in flight back into the queue, where it can
+// land behind another job. A run carried over from before a restart keeps its
+// run ID there and is regrouped when its turn comes, even if its replay
+// writes nothing.
+func TestScrapeQueueRegroupsPromotedCarriedOverRun(t *testing.T) {
+	queuedScrapeRuns.add("queued-run")
+	t.Cleanup(func() { queuedScrapeRuns.remove("queued-run") })
+	calls := runRegroupQueue(t, "queued-run", []regroupJob{
+		{id: "first", system: "Pinball"},
+		{id: "second", system: "Arcade", carriedOver: true},
+		{id: "third", system: "NES"},
+	})
+	require.Equal(t, []string{"Arcade"}, calls.regrouped)
+	require.Equal(t, []string{"Pinball", "NES"}, calls.recounted)
 }
 
 // A job carried over from before a restart may have written before Core

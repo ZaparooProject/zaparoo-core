@@ -1168,8 +1168,11 @@ func startMediaScrapeOperation(
 			if operation.Scope != nil {
 				params.Systems = []string{operation.Scope.SystemID}
 			}
-			// A queued job has not run before, so it wrote nothing until now.
-			carriedOver = false
+			// A job this process queued has not run, so it wrote nothing until
+			// now. Any other job may be a run an index folded back into the
+			// queue after it wrote before a restart.
+			carriedOver = !ScrapeRunQueuedHere(runID)
+			queuedScrapeRuns.remove(runID)
 			metadataWrites = db.MediaDB.MetadataWrites()
 			ch = startQueuedScraper(scrapeCtx, env, &operation)
 		}

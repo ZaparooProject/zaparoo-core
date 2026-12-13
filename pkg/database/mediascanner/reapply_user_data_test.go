@@ -266,3 +266,58 @@ func TestReapplyMediaUserDataWithoutBatchSupport(t *testing.T) {
 		assert.True(t, mediaHasUserTag(ctx, t, mediaDB, "NES", path, tags.TagUserDisliked))
 	}
 }
+
+// userTagReadCounter counts the user tag reads re-apply makes.
+type userTagReadCounter struct {
+	database.MediaDBI
+	reads int
+}
+
+func (c *userTagReadCounter) GetMediaUserTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	c.reads++
+	return c.MediaDBI.GetMediaUserTags(ctx, mediaDBIDs) //nolint:wrapcheck // test passthrough
+}
+
+// Each user tag read walks every user tag link in the library, so re-apply
+// reads them once for all systems rather than once per system.
+func TestReapplyMediaUserDataReadsUserTagsOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mediaDB, mediaCleanup := testhelpers.NewInMemoryMediaDB(t)
+	t.Cleanup(mediaCleanup)
+	userDB, userCleanup := testhelpers.NewInMemoryUserDB(t)
+	t.Cleanup(userCleanup)
+
+	nesPath := filepath.Join("roms", "NES", "One.nes")
+	snesPath := filepath.Join("roms", "SNES", "Two.sfc")
+	genesisPath := filepath.Join("roms", "Genesis", "Three.md")
+	indexMediaPaths(t, mediaDB, "NES", nesPath)
+	indexMediaPaths(t, mediaDB, "SNES", snesPath)
+	indexMediaPaths(t, mediaDB, "Genesis", genesisPath)
+	require.NoError(t, userDB.UpsertMediaUserData(&database.MediaUserData{
+		SystemID: "NES", Path: nesPath, IsFavorite: true,
+	}))
+	require.NoError(t, userDB.UpsertMediaUserData(&database.MediaUserData{
+		SystemID: "SNES", Path: snesPath, IsLiked: true,
+	}))
+	require.NoError(t, userDB.UpsertMediaUserData(&database.MediaUserData{
+		SystemID: "Genesis", Path: genesisPath, IsHidden: true,
+	}))
+	// The second system's flag is already in place and must not be rewritten.
+	snesID := mediaDBIDForPath(ctx, t, mediaDB, "SNES", snesPath)
+	require.NoError(t, mediaDB.UpdateMediaTags(ctx, snesID, nil, []database.MediaTagRef{
+		{Type: string(tags.TagTypeUser), Tag: string(tags.TagUserLiked)},
+	}))
+
+	counter := &userTagReadCounter{MediaDBI: mediaDB}
+	applied, tagWrites, err := reapplyMediaUserDataCountingWrites(ctx, counter, userDB)
+	require.NoError(t, err)
+	assert.Equal(t, 3, applied)
+	assert.Equal(t, 2, tagWrites, "only the files missing their flag are written")
+	assert.Equal(t, 1, counter.reads)
+	assert.True(t, mediaHasFavorite(ctx, t, mediaDB, "NES", nesPath))
+	assert.True(t, mediaHasUserTag(ctx, t, mediaDB, "SNES", snesPath, tags.TagUserLiked))
+	assert.True(t, mediaHasUserTag(ctx, t, mediaDB, "Genesis", genesisPath, tags.TagUserHidden))
+}

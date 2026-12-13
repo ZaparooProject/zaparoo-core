@@ -857,12 +857,22 @@ func newDirectoryCollector(roots []string) *directoryCollector {
 
 // add records the directories above one present media path.
 func (c *directoryCollector) add(path string) {
-	if parent, ok := plainFileParent(path); ok {
+	parent, memo := plainFileParent(path)
+	if memo {
 		if _, done := c.parents[parent]; done {
 			return
 		}
+	}
+	if c.collect(path) && memo {
 		c.parents[parent] = struct{}{}
 	}
+}
+
+// collect records the directories between path and the first root holding
+// it. It reports false when that root is the file itself: a sibling in the
+// same folder skips that root and can reach an ancestor root that collects
+// the folder, so the folder must not count as done.
+func (c *directoryCollector) collect(path string) bool {
 	for rootIndex, root := range c.roots {
 		if platforms.IsSourcePath(root) {
 			relative := sourceRelativeSegments(path, root)
@@ -872,7 +882,7 @@ func (c *directoryCollector) add(path string) {
 			for _, dir := range sourceAncestorDirectories(path, root) {
 				c.directories[dir] = struct{}{}
 			}
-			return
+			return true
 		}
 		resolved := esmedia.ResolvePath(path, root)
 		if resolved == "" {
@@ -880,27 +890,32 @@ func (c *directoryCollector) add(path string) {
 		}
 		rootAbs := c.rootAbsolute[rootIndex]
 		if rootAbs == "" {
-			return
+			return true
+		}
+		if resolved == rootAbs {
+			return false
 		}
 		dir := filepath.Dir(resolved)
 		for dir != rootAbs && esmedia.PathWithinRoot(dir, rootAbs) {
 			if dir == "." || dir == string(filepath.Separator) {
-				return
+				return true
 			}
 			c.directories[filepath.ToSlash(filepath.Clean(dir))] = struct{}{}
 			parent := filepath.Dir(dir)
 			if parent == dir {
-				return
+				return true
 			}
 			dir = parent
 		}
-		return
+		return true
 	}
+	return true
 }
 
 // plainFileParent returns the folder part of a file path whose last element
 // is a plain name, the case in which everything add records follows from the
-// folder alone. Source paths and names such as ".." are left to add in full.
+// folder alone, unless a root is the file itself. Source paths and names such
+// as ".." are left to add in full.
 func plainFileParent(path string) (string, bool) {
 	if platforms.IsSourcePath(path) {
 		return "", false
