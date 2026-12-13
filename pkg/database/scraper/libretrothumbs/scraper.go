@@ -145,7 +145,7 @@ func (r *run) wait(ctx context.Context) error {
 // systems are the requested (or all indexed) systems libretro has thumbnails for.
 func (r *run) systems() ([]string, error) {
 	if r.opts.Scope != nil {
-		if _, ok := playlists[r.opts.Scope.SystemID]; ok {
+		if _, ok := playlists()[r.opts.Scope.SystemID]; ok {
 			return []string{r.opts.Scope.SystemID}, nil
 		}
 		return nil, nil
@@ -156,7 +156,7 @@ func (r *run) systems() ([]string, error) {
 	}
 	var ids []string
 	for _, id := range indexed {
-		if _, ok := playlists[id]; !ok {
+		if _, ok := playlists()[id]; !ok {
 			continue
 		}
 		if len(r.opts.Systems) > 0 && !slices.Contains(r.opts.Systems, id) {
@@ -239,7 +239,7 @@ func (r *run) thumbnails(
 			names = []string{title, names[0]}
 		}
 	}
-	for _, playlist := range playlists[systemID] {
+	for _, playlist := range playlists()[systemID] {
 		ix := indexes[playlist]
 		if ix == nil {
 			continue
@@ -345,7 +345,7 @@ func (r *run) scrapeSystem(
 	}
 	indexes := make(map[string]*index)
 	var indexErr error
-	for _, playlist := range playlists[systemID] {
+	for _, playlist := range playlists()[systemID] {
 		ix, err := r.client.index(ctx, playlist)
 		if err != nil {
 			indexErr = err

@@ -43,6 +43,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/groovyproxy"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
@@ -1035,6 +1036,10 @@ func startServiceWithOptions(
 		return nil, fmt.Errorf("api startup failed: %w", apiErr)
 	}
 	log.Debug().Dur("duration", time.Since(apiReadyStarted)).Msg("API service reported ready")
+	// The tag tables are built on first use, so the launcher process and
+	// startup up to here skip them. Build them as soon as the API is up, so
+	// a scan that arrives during the rest of startup finds them ready.
+	backgroundWG.Go(tags.Prewarm)
 
 	if opts == nil {
 		log.Info().Msg("starting mDNS discovery service")

@@ -82,7 +82,7 @@ func TestLookupFranchiseRefusesWhatIsNotAFranchise(t *testing.T) {
 func TestEveryFranchiseIsFoundByItsOwnName(t *testing.T) {
 	t.Parallel()
 	count := 0
-	for _, value := range CanonicalTagDefinitions[TagTypeSearch] {
+	for _, value := range CanonicalTagDefinitions()[TagTypeSearch] {
 		name, ok := strings.CutPrefix(string(value), "franchise:")
 		if !ok {
 			continue
@@ -99,7 +99,7 @@ func TestEveryFranchiseIsFoundByItsOwnName(t *testing.T) {
 func TestFranchiseSpellingsDoNotConflict(t *testing.T) {
 	t.Parallel()
 	seen := make(map[string]TagValue)
-	for spelling, value := range franchiseSpellings {
+	for spelling, value := range franchiseSpellings() {
 		assert.True(t, IsCanonicalValue(TagTypeSearch, value), "%q maps to %s", spelling, value)
 		assert.True(t, strings.HasPrefix(string(value), "franchise:"), "%q maps to %s", spelling, value)
 		key := lookupKey(spelling)

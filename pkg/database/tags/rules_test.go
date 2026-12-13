@@ -74,7 +74,7 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 	for name, tagType := range declared {
 		_, hasRule := TagRules[tagType]
 		assert.True(t, hasRule, "%s (%q) has no entry in TagRules", name, tagType)
-		_, hasDefinition := CanonicalTagDefinitions[tagType]
+		_, hasDefinition := CanonicalTagDefinitions()[tagType]
 		assert.True(t, hasDefinition, "%s (%q) has no entry in CanonicalTagDefinitions", name, tagType)
 	}
 
@@ -86,7 +86,7 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 		_, ok := values[tagType]
 		assert.True(t, ok, "TagRules names %q, which is not a declared TagType", tagType)
 	}
-	for tagType := range CanonicalTagDefinitions {
+	for tagType := range CanonicalTagDefinitions() {
 		_, ok := values[tagType]
 		assert.True(t, ok, "CanonicalTagDefinitions names %q, which is not a declared TagType", tagType)
 	}
@@ -130,7 +130,7 @@ func TestClosedTypesListTheirValues(t *testing.T) {
 	for tagType, rule := range TagRules {
 		switch rule.Kind {
 		case KindClosed:
-			assert.NotEmpty(t, CanonicalTagDefinitions[tagType], "closed type %q lists no values", tagType)
+			assert.NotEmpty(t, CanonicalTagDefinitions()[tagType], "closed type %q lists no values", tagType)
 		case KindFormat:
 			assert.NotNil(t, rule.Format, "format type %q has no format rule", tagType)
 		case KindFreeText:
@@ -143,7 +143,7 @@ func TestClosedTypesListTheirValues(t *testing.T) {
 // listed value its own rule refuses could never be stored.
 func TestEveryCanonicalValueIsAccepted(t *testing.T) {
 	t.Parallel()
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		for _, value := range values {
 			require.NoError(t, ValidateTagValue(tagType, string(value)))
 			require.NoError(t, ValidateTagValue(tagType, PadTagValue(string(value))),

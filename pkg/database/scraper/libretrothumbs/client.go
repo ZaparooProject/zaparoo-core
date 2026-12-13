@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -194,14 +195,16 @@ func (c *client) writeFile(path string, data []byte) error {
 	return nil
 }
 
-var indexEntry = regexp.MustCompile(`href="([^"/?]+)\.png"`)
+var indexEntry = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`href="([^"/?]+)\.png"`)
+})
 
 // parseIndex reads the thumbnail names from the server's directory listing.
 // A name is rejected, not just its raw href: unescaping can turn an encoded
 // separator or ".." into a real one, and a rejected name is later joined
 // onto a local directory to read or write a file.
 func parseIndex(listing []byte) []string {
-	matches := indexEntry.FindAllSubmatch(listing, -1)
+	matches := indexEntry().FindAllSubmatch(listing, -1)
 	names := make([]string, 0, len(matches))
 	for _, m := range matches {
 		name, err := url.PathUnescape(string(m[1]))

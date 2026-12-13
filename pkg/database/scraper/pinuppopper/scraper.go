@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -367,7 +368,7 @@ func (s *scraperImpl) buildWrite(table *pinup.Table, emu *pinup.Emulator, runID 
 	addTitleTag(database.TagInfo{Type: string(tags.TagTypeGenre), Tag: string(tags.TagGameGenreParlorPinball)})
 	addTitleTag(database.TagInfo{Type: string(tags.TagTypeGenre), Tag: string(tags.TagGameGenreParlor)})
 	for _, theme := range strings.FieldsFunc(table.Theme, isThemeSeparator) {
-		if feature, ok := featureByTheme[lookupKey(theme)]; ok {
+		if feature, ok := featureByTheme()[lookupKey(theme)]; ok {
 			addTitleTag(database.TagInfo{Type: string(tags.TagTypeSearch), Tag: string(feature)})
 		}
 	}
@@ -445,15 +446,15 @@ const featurePrefix = "feature:"
 
 // featureByTheme indexes the vocabulary's search features by their bare name,
 // so a Popper theme of "Spider-Man" finds feature:spiderman.
-var featureByTheme = func() map[string]tags.TagValue {
+var featureByTheme = sync.OnceValue(func() map[string]tags.TagValue {
 	byName := make(map[string]tags.TagValue)
-	for _, value := range tags.CanonicalTagDefinitions[tags.TagTypeSearch] {
+	for _, value := range tags.CanonicalTagDefinitions()[tags.TagTypeSearch] {
 		if name, ok := strings.CutPrefix(string(value), featurePrefix); ok {
 			byName[lookupKey(name)] = value
 		}
 	}
 	return byName
-}()
+})
 
 func isThemeSeparator(r rune) bool {
 	return r == ',' || r == ';' || r == '/'

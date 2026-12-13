@@ -96,11 +96,11 @@ var unstableNightlyCores = []unstableNightlyCore{
 }
 
 // systemsByStockCore indexes every system by its stock core's RBF name,
-// lowercased. Built once: cores.Systems is a static table, and CreateLaunchers
+// lowercased. Built once: cores.Systems() is a static table, and CreateLaunchers
 // runs on every Launchers call.
 var systemsByStockCore = sync.OnceValue(func() map[string][]string {
-	index := make(map[string][]string, len(cores.Systems))
-	for systemID, core := range cores.Systems {
+	index := make(map[string][]string, len(cores.Systems()))
+	for systemID, core := range cores.Systems() {
 		if core.RBF == "" {
 			continue
 		}

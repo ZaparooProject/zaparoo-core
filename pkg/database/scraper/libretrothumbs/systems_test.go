@@ -73,7 +73,7 @@ func TestSystemsForDatabaseReturnsCopy(t *testing.T) {
 func TestSharedDatabasesHaveOwners(t *testing.T) {
 	t.Parallel()
 	shared := make(map[string]int)
-	for _, names := range playlists {
+	for _, names := range playlists() {
 		for _, name := range names {
 			shared[name]++
 		}
@@ -85,7 +85,7 @@ func TestSharedDatabasesHaveOwners(t *testing.T) {
 	}
 	for name, owners := range databaseOwners {
 		for _, id := range owners {
-			assert.Contains(t, playlists[id], name, "%s does not list %s", id, name)
+			assert.Contains(t, playlists()[id], name, "%s does not list %s", id, name)
 		}
 	}
 }

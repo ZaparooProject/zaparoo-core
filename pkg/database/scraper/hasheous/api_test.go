@@ -150,7 +150,7 @@ func TestDATRegion(t *testing.T) {
 
 func TestMappingTablesHoldValidValues(t *testing.T) {
 	t.Parallel()
-	for id, values := range genreTags {
+	for id, values := range genreTags() {
 		for _, v := range values {
 			assert.True(t, tags.IsValidTagValue(tags.TagTypeGenre, string(v)), "genre %d: %s", id, v)
 		}
@@ -168,15 +168,15 @@ func TestMappingTablesHoldValidValues(t *testing.T) {
 	for id, p := range perspectiveTags {
 		assert.True(t, tags.IsValidTagValue(p.Type, string(p.Value)), "perspective %d: %s", id, p.Value)
 	}
-	for id, name := range themeNames {
+	for id, name := range themeNames() {
 		_, ok := tags.LookupTheme(name)
 		assert.True(t, ok, "theme %d: %s", id, name)
 		assert.NotContains(t, themeGenres, id, "theme %d is in both tables", id)
 	}
-	for id := range genreTags {
+	for id := range genreTags() {
 		assert.NotContains(t, genreNames, id, "genre %d is mapped and listed as unmapped", id)
 	}
-	for source, v := range idProperties {
+	for source, v := range idProperties() {
 		assert.Contains(t, tags.PropertyTypeTag(v), "property:", source)
 	}
 }
@@ -268,7 +268,7 @@ func TestGenreContextTags(t *testing.T) {
 
 func TestMOBAIsStrategy(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []tags.TagValue{tags.TagGameGenreSim, tags.TagGameGenreSimStrategy}, genreTags[36])
+	assert.Equal(t, []tags.TagValue{tags.TagGameGenreSim, tags.TagGameGenreSimStrategy}, genreTags()[36])
 	assert.NotContains(t, genreNames, int64(36))
 }
 

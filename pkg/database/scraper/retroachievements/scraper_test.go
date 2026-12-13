@@ -647,6 +647,6 @@ func TestScrapeMatchDropsOnlyCheckedKinds(t *testing.T) {
 
 func TestWASM4Console(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, console{72, hashWhole}, consoles[systemdefs.SystemWASM4],
+	assert.Equal(t, console{72, hashWhole}, consoles()[systemdefs.SystemWASM4],
 		"rcheevos hashes a WASM-4 cart as the whole file")
 }

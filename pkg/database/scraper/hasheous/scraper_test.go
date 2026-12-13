@@ -854,5 +854,5 @@ func TestSupportedSystemsSorted(t *testing.T) {
 	got := SupportedSystems()
 	assert.True(t, slices.IsSorted(got))
 	assert.Contains(t, got, systemdefs.SystemNES)
-	assert.Len(t, got, len(platformIDs))
+	assert.Len(t, got, len(platformIDs()))
 }

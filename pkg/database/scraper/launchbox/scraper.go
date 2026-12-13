@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/go-slugs"
@@ -65,7 +66,9 @@ type SetNameCache = mame.SetNameCache
 // setNamePattern is a MAME set name.
 //
 //nolint:gochecknoglobals // Compiled once.
-var setNamePattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+var setNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+})
 
 // NewPlatformScraper returns the LaunchBox scraper. cache may be nil. It
 // downloads from a public server, so it only runs when asked and is never an
@@ -94,11 +97,11 @@ func ArchiveDir(pl platforms.Platform) string {
 
 // SupportedSystems are the systems a LaunchBox platform covers.
 func SupportedSystems() []string {
-	ids := make([]string, 0, len(systemPlatforms)+len(extraPlatforms))
-	for id := range systemPlatforms {
+	ids := make([]string, 0, len(systemPlatforms())+len(extraPlatforms()))
+	for id := range systemPlatforms() {
 		ids = append(ids, id)
 	}
-	for id := range extraPlatforms {
+	for id := range extraPlatforms() {
 		ids = append(ids, id)
 	}
 	for _, id := range mame.SupportedSystems() {
@@ -660,7 +663,7 @@ func (r *run) setName(p string) (name string, archive bool) {
 	default:
 		return "", false
 	}
-	if !setNamePattern.MatchString(name) {
+	if !setNamePattern().MatchString(name) {
 		return "", false
 	}
 	return name, archive

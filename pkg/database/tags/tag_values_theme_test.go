@@ -33,7 +33,7 @@ var reHandWrittenValue = regexp.MustCompile(`^[a-z0-9]+(:[a-z0-9]+)?$`)
 func TestThemeValuesAreTwoLevelsAndRunTogether(t *testing.T) {
 	t.Parallel()
 	seen := map[TagValue]bool{}
-	for _, v := range themeValues {
+	for _, v := range themeValues() {
 		assert.Regexp(t, reHandWrittenValue, string(v))
 		assert.False(t, seen[v], "duplicate theme %s", v)
 		seen[v] = true
@@ -41,7 +41,7 @@ func TestThemeValuesAreTwoLevelsAndRunTogether(t *testing.T) {
 			assert.True(t, seen[TagValue(parent)], "%s listed before its parent", v)
 		}
 	}
-	assert.Len(t, seen, len(CanonicalTagDefinitions[TagTypeTheme]))
+	assert.Len(t, seen, len(CanonicalTagDefinitions()[TagTypeTheme]))
 }
 
 func TestThemeListedNamesDoNotCollide(t *testing.T) {
@@ -54,7 +54,7 @@ func TestThemeListedNamesDoNotCollide(t *testing.T) {
 		}
 		owner[key] = value
 	}
-	for _, n := range themeTree {
+	for _, n := range themeTree() {
 		for _, name := range n.names {
 			check(name, n.value)
 		}
@@ -144,7 +144,7 @@ func TestLookupAgeRating(t *testing.T) {
 func TestAgeRatingValuesAreCanonical(t *testing.T) {
 	t.Parallel()
 	re := regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	for _, v := range ageRatingValues {
+	for _, v := range ageRatingValues() {
 		assert.Regexp(t, re, string(v))
 		assert.True(t, IsCanonicalValue(TagTypeAgeRating, v))
 	}

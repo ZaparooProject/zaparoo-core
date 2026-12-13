@@ -212,7 +212,7 @@ func (r *run) wait(ctx context.Context) error {
 // systems are the requested (or all indexed) systems Hasheous covers.
 func (r *run) systems() ([]string, error) {
 	if r.opts.Scope != nil {
-		if _, ok := platformIDs[r.opts.Scope.SystemID]; ok {
+		if _, ok := platformIDs()[r.opts.Scope.SystemID]; ok {
 			return []string{r.opts.Scope.SystemID}, nil
 		}
 		return nil, nil
@@ -223,7 +223,7 @@ func (r *run) systems() ([]string, error) {
 	}
 	var ids []string
 	for _, id := range indexed {
-		if _, ok := platformIDs[id]; !ok {
+		if _, ok := platformIDs()[id]; !ok {
 			continue
 		}
 		if len(r.opts.Systems) > 0 && !slices.Contains(r.opts.Systems, id) {

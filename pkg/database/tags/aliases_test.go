@@ -64,7 +64,7 @@ func TestAliasMapNoCycles(t *testing.T) {
 // deprecatedTagAliases exists in CanonicalTagDefinitions.
 func TestAliasTargetsExistInCanonicalDefs(t *testing.T) {
 	validTags := make(map[string]bool)
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		for _, value := range values {
 			validTags[string(tagType)+":"+string(value)] = true
 		}

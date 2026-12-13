@@ -391,7 +391,7 @@ func validateAdvertisedName(field, name string, maxBytes int) error {
 // canonicalTagList lowercases a region or language list and refuses a value
 // the tag set does not define, or one listed twice.
 func canonicalTagList(field string, tagType tags.TagType, in []string) ([]string, error) {
-	known := tags.CanonicalTagDefinitions[tagType]
+	known := tags.CanonicalTagDefinitions()[tagType]
 	out := make([]string, 0, len(in))
 	for _, v := range in {
 		value := strings.ToLower(strings.TrimSpace(v))

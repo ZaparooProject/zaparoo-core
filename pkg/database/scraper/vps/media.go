@@ -30,6 +30,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -47,7 +48,9 @@ const imageMaxBytes = 32 << 20
 
 // imageNamePattern is an image file name VPS gives: URL-safe, with an image
 // extension.
-var imageNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}\.(?:webp|png|jpg|jpeg)$`)
+var imageNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}\.(?:webp|png|jpg|jpeg)$`)
+})
 
 // staticMimes are the image types kept.
 var staticMimes = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true}
@@ -88,7 +91,7 @@ func (r *run) imageURL(raw string) (addr, name string, ok bool) {
 		return "", "", false
 	}
 	name = path.Base(u.Path)
-	if !imageNamePattern.MatchString(name) {
+	if !imageNamePattern().MatchString(name) {
 		return "", "", false
 	}
 	return r.imagesURL + "/" + name, name, true

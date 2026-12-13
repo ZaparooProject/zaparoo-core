@@ -22,6 +22,7 @@ package misterarcade
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
@@ -82,7 +83,9 @@ func (b *writeBuilder) media(tagType tags.TagType, value tags.TagValue) {
 }
 
 // yearPattern accepts only a plain four-digit year.
-var yearPattern = regexp.MustCompile(`^\d{4}$`) //nolint:gochecknoglobals // Compiled once.
+var yearPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\d{4}$`)
+}) //nolint:gochecknoglobals // Compiled once.
 
 // buildWrite maps one catalog entry onto the write that enriches a media row.
 // Catalog values with no tag mapping are dropped and noted in unmapped, which
@@ -107,7 +110,7 @@ func buildWrite(entry *Entry, runID string, unmapped *scraper.UnmappedValues) *d
 func titleTags(b *writeBuilder, entry *Entry) {
 	// Only a plain four-digit year is a release year: the catalog writes an
 	// unknown one as "19xx", which is not a claim about the decade.
-	if year := field(entry.Year); yearPattern.MatchString(year) {
+	if year := field(entry.Year); yearPattern().MatchString(year) {
 		b.title(tags.TagTypeYear, tags.TagValue(year))
 	} else if year != "" {
 		b.note(tags.TagTypeYear, year)
@@ -128,7 +131,7 @@ func titleTags(b *writeBuilder, entry *Entry) {
 	if board := field(entry.Platform); board != "" {
 		if value, ok := tags.LookupArcadeBoard(board); ok {
 			b.title(tags.TagTypeArcadeBoard, value)
-		} else if _, skip := boardSkips[skipKey(board)]; !skip {
+		} else if _, skip := boardSkips()[skipKey(board)]; !skip {
 			b.note(tags.TagTypeArcadeBoard, board)
 		}
 	}

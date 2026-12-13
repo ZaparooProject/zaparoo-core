@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -52,7 +53,9 @@ type SetNameCache = mame.SetNameCache
 // setNamePattern is a MAME set name as the service accepts it.
 //
 //nolint:gochecknoglobals // Compiled once.
-var setNamePattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+var setNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+})
 
 // NewPlatformScraper returns the ArcadeDB scraper. cache may be nil. It talks
 // to a public server, so it only runs when asked and is never an automatic
@@ -477,7 +480,7 @@ func (r *run) setName(path string) (name string, archive bool) {
 	default:
 		return "", false
 	}
-	if !setNamePattern.MatchString(name) {
+	if !setNamePattern().MatchString(name) {
 		return "", false
 	}
 	return name, archive

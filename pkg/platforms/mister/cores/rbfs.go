@@ -226,8 +226,8 @@ func SystemsWithRBF() map[string]RBFInfo {
 	}
 
 	for _, rbfFile := range rbfFiles {
-		for systemID := range Systems {
-			system := Systems[systemID]
+		for systemID := range Systems() {
+			system := Systems()[systemID]
 			shortName := system.RBF
 
 			if strings.Contains(shortName, "/") {

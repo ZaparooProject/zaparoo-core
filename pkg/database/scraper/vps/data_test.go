@@ -243,7 +243,7 @@ func FuzzParseGames(f *testing.F) {
 		idx := newIndex(games)
 		for id, g := range idx.byID {
 			require.Equal(t, id, g.id)
-			require.True(t, idPattern.MatchString(g.id))
+			require.True(t, idPattern().MatchString(g.id))
 			require.LessOrEqual(t, len(g.name), maxTextLen)
 			require.LessOrEqual(t, len(g.themes), maxListLen)
 			require.LessOrEqual(t, len(g.tableFiles), maxFiles)

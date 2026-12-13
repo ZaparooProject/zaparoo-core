@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -45,7 +46,9 @@ const imageMaxBytes = 16 << 20
 
 // imagePathPattern is an image path the server gives, such as
 // "/Images/012345.png".
-var imagePathPattern = regexp.MustCompile(`^/Images/[A-Za-z0-9_-]{1,64}\.(?:png|jpg|jpeg|gif|webp)$`)
+var imagePathPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^/Images/[A-Za-z0-9_-]{1,64}\.(?:png|jpg|jpeg|gif|webp)$`)
+})
 
 // image is one picture to download.
 type image struct {
@@ -64,7 +67,7 @@ func images(game *gameDetails) []image {
 	var out []image
 	add := func(kind string, property tags.TagValue, raw flexString) {
 		p := strings.TrimSpace(string(raw))
-		if !imagePathPattern.MatchString(p) {
+		if !imagePathPattern().MatchString(p) {
 			return
 		}
 		id := strings.TrimSuffix(path.Base(p), path.Ext(p))
