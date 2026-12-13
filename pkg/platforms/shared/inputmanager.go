@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -78,6 +79,10 @@ type InputManager struct {
 	kbd           KeyboardDevice
 	gpd           GamepadDevice
 	gamepadErr    error
+	// devicesDone is closed once StartDevices has finished creating the
+	// devices, and devicesErr is the keyboard's creation error.
+	devicesDone   chan struct{}
+	devicesErr    error
 	keyboardDelay time.Duration
 	gamepadDelay  time.Duration
 	sequenceMu    syncutil.Mutex
@@ -104,6 +109,16 @@ func (l *InputManager) gamepadUnavailable() error {
 // InitDevices initializes keyboard and optionally gamepad based on config.
 // gamepadEnabledByDefault controls the default when config doesn't specify.
 func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault bool) error {
+	l.StartDevices(cfg, gamepadEnabledByDefault)
+	return l.WaitDevices()
+}
+
+// StartDevices begins creating the keyboard and, when enabled, the gamepad,
+// and returns without waiting for them. Creating a Linux uinput device waits
+// 200 ms for the system to register it, so both are created at once, and a
+// platform can do other startup work before WaitDevices. Nothing may press
+// input until WaitDevices has returned.
+func (l *InputManager) StartDevices(cfg *config.Instance, gamepadEnabledByDefault bool) {
 	newKbd := l.NewKeyboard
 	if newKbd == nil {
 		newKbd = newPlatformKeyboard
@@ -113,40 +128,70 @@ func (l *InputManager) InitDevices(cfg *config.Instance, gamepadEnabledByDefault
 		newGpd = newPlatformGamepad
 	}
 
-	kbd, err := newKbd()
-	if err != nil {
-		return fmt.Errorf("failed to create keyboard: %w", err)
-	}
-	l.kbd = kbd
 	l.keyboardDelay = DefaultInputDelay
 	// Player input presses gamepad buttons without the virtual gamepad, so
 	// the hold length cannot depend on it.
 	l.gamepadDelay = DefaultInputDelay
-
-	l.gamepadErr = nil
 	gamepadEnabled := cfg.VirtualGamepadEnabled(gamepadEnabledByDefault)
 	cfg.RecordGamepadAtStart(gamepadEnabledByDefault, gamepadEnabled)
-	if gamepadEnabled {
-		gpd, err := newGpd()
-		if err != nil {
+
+	done := make(chan struct{})
+	l.devicesDone = done
+	l.devicesErr = nil
+	go func() {
+		defer close(done)
+		var gpd GamepadDevice
+		var gpdErr error
+		var wg sync.WaitGroup
+		if gamepadEnabled {
+			wg.Go(func() { gpd, gpdErr = newGpd() })
+		}
+		kbd, kbdErr := newKbd()
+		wg.Wait()
+
+		if kbdErr != nil {
+			if gpd != nil {
+				if err := gpd.Close(); err != nil {
+					log.Warn().Err(err).Msg("error closing gamepad after keyboard creation failed")
+				}
+			}
+			l.devicesErr = fmt.Errorf("failed to create keyboard: %w", kbdErr)
+			return
+		}
+
+		l.inputMu.Lock()
+		l.kbd = kbd
+		l.gpd = gpd
+		l.gamepadErr = gpdErr
+		l.inputMu.Unlock()
+		if gpdErr != nil {
 			// The virtual gamepad is optional, and on Windows it needs a
 			// driver installed separately from Core. Losing it must not stop
 			// the service from starting, so the error is kept and reported by
 			// the commands that actually need a gamepad.
-			l.gamepadErr = err
-			log.Warn().Err(err).Msg("virtual gamepad unavailable")
-		} else {
-			l.gpd = gpd
+			log.Warn().Err(gpdErr).Msg("virtual gamepad unavailable")
 		}
+		log.Debug().Msg("input devices initialized successfully")
+	}()
+}
+
+// WaitDevices waits for the devices StartDevices began creating, and returns
+// the error that stops the keyboard from existing. A gamepad that could not be
+// created is not an error here; the commands that need it report it.
+func (l *InputManager) WaitDevices() error {
+	if l.devicesDone == nil {
+		return nil
 	}
-
-	log.Debug().Msg("input devices initialized successfully")
-
-	return nil
+	<-l.devicesDone
+	return l.devicesErr
 }
 
 // CloseDevices releases all held input before closing keyboard and gamepad devices.
 func (l *InputManager) CloseDevices() {
+	// Devices still being created would be left open after the close.
+	if err := l.WaitDevices(); err != nil {
+		log.Debug().Err(err).Msg("input devices were not created")
+	}
 	l.closeInputDevices()
 }
 

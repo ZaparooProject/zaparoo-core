@@ -64,9 +64,9 @@ func SyncHiddenDirectories(ctx context.Context, userDB UserDBI, mediaDB MediaDBI
 }
 
 func projectHiddenDirectories(ctx context.Context, userDB UserDBI, mediaDB MediaDBI) (bool, error) {
-	rows, err := userDB.ListMediaUserData()
+	rows, err := userDB.ListHiddenMediaUserData()
 	if err != nil {
-		return false, fmt.Errorf("failed to list media user data: %w", err)
+		return false, fmt.Errorf("failed to list hidden media user data: %w", err)
 	}
 	return projectHiddenDirectoryRows(ctx, mediaDB, rows)
 }

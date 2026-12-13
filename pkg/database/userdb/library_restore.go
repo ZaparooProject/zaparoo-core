@@ -31,6 +31,7 @@ import (
 // transaction, so a restore never leaves rows from one database beside a
 // cursor from another.
 func (db *UserDB) ReplaceLibrarySyncBookkeeping(bookkeeping *database.LibrarySyncBookkeeping) error {
+	defer db.noteLibraryStateChange()
 	conn := db.sql.Load()
 	if conn == nil {
 		return ErrNullSQL

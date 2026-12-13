@@ -67,6 +67,7 @@ import (
 // MockUserDBI is a mock implementation of the UserDBI interface using testify/mock
 type MockUserDBI struct {
 	mock.Mock
+	libraryStateGeneration atomic.Uint64
 }
 
 // GenericDBI methods
@@ -296,6 +297,26 @@ func (m *MockUserDBI) DeleteMediaUserData(systemID, path string) error {
 		return fmt.Errorf("mock UserDBI delete media user data failed: %w", err)
 	}
 	return nil
+}
+
+func (m *MockUserDBI) ListHiddenMediaUserData() ([]database.MediaUserData, error) {
+	args := m.Called()
+	data, ok := args.Get(0).([]database.MediaUserData)
+	if !ok {
+		data = nil
+	}
+	if err := args.Error(1); err != nil {
+		return data, fmt.Errorf("mock UserDBI list hidden media user data failed: %w", err)
+	}
+	return data, nil
+}
+
+func (m *MockUserDBI) HasMediaUserData() (bool, error) {
+	args := m.Called()
+	if err := args.Error(1); err != nil {
+		return args.Bool(0), fmt.Errorf("mock UserDBI has media user data failed: %w", err)
+	}
+	return args.Bool(0), nil
 }
 
 func (m *MockUserDBI) ListMediaUserData() ([]database.MediaUserData, error) {
@@ -1077,6 +1098,20 @@ func (m *MockUserDBI) ClearDeckSync() error {
 func (m *MockUserDBI) ReplaceLibrarySyncBookkeeping(bookkeeping *database.LibrarySyncBookkeeping) error {
 	args := m.Called(bookkeeping)
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+// LibraryStateGeneration returns the stubbed value when a test sets one.
+// Otherwise it changes on every call, since a mock cannot tell when its
+// rows change, so a state pass never keeps what it read from one.
+func (m *MockUserDBI) LibraryStateGeneration() uint64 {
+	if m.hasExpectedCall("LibraryStateGeneration") {
+		args := m.Called()
+		if generation, ok := args.Get(0).(uint64); ok {
+			return generation
+		}
+		return 0
+	}
+	return m.libraryStateGeneration.Add(1)
 }
 
 func (m *MockUserDBI) ListLibraryStateSync() ([]database.LibraryStateSyncRow, error) {
@@ -3679,6 +3714,8 @@ func NewMockUserDBI() *MockUserDBI {
 	// projection. Default to an empty list so tests exercising NewNamesIndex
 	// don't each need to stub it; tests can override with their own expectation.
 	m.On("ListMediaUserData").Return([]database.MediaUserData{}, nil).Maybe()
+	m.On("ListHiddenMediaUserData").Return([]database.MediaUserData{}, nil).Maybe()
+	m.On("HasMediaUserData").Return(false, nil).Maybe()
 	m.On("ListMediaUserFlagTimes", mock.Anything).Return([]database.MediaUserFlagTime{}, nil).Maybe()
 	m.On("ListMediaUserFields").Return([]database.MediaUserField{}, nil).Maybe()
 	m.On("GetMediaUserDataForPaths", mock.Anything).

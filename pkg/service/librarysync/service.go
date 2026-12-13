@@ -118,11 +118,13 @@ type Service struct {
 	gate          PassGate
 	deckSem       chan struct{}
 	savedSem      chan struct{}
-	resolvePace   time.Duration
-	lastDeckPull  atomic.Int64
-	inventoryMu   syncutil.Mutex
-	stateMu       syncutil.Mutex
-	restoreMu     syncutil.Mutex
+	// stateCache is what the last clean state pass read, kept under stateMu.
+	stateCache   *stateCache
+	resolvePace  time.Duration
+	lastDeckPull atomic.Int64
+	inventoryMu  syncutil.Mutex
+	stateMu      syncutil.Mutex
+	restoreMu    syncutil.Mutex
 }
 
 // New returns a Service.

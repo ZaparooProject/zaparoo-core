@@ -219,24 +219,30 @@ func makeDatabase(
 
 	// migrate old boltdb mappings if required
 	log.Debug().Msg("checking for boltdb migration")
+	stepStarted := time.Now()
 	err = boltmigration.MaybeMigrate(pl, userDB)
 	if err != nil {
 		log.Error().Err(err).Msg("error migrating old boltdb mappings")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("boltdb migration checked")
 
 	// One-time import of favorites/launcher overrides that older versions wrote
 	// only to media.db, so they live in UserDB (the source of truth) and survive a
 	// future media.db rebuild. media.db is still there to retry from next boot, so a
 	// failure here is only logged.
+	stepStarted = time.Now()
 	if err := backfillMediaUserData(ctx, db, nil); err != nil {
 		log.Warn().Err(err).Msg("failed to backfill media user data into the user database")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("media user data backfill checked")
 	// Either database may have been replaced since they last agreed on which
 	// folders are hidden. UserDB holds the truth, so a failure only leaves the
 	// projection stale until the next sync.
+	stepStarted = time.Now()
 	if err := database.SyncHiddenDirectories(ctx, db.UserDB, db.MediaDB); err != nil {
 		log.Warn().Err(err).Msg("failed to project hidden directories into the media database")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("hidden directories synced")
 
 	repairBrowseSortIndex(mediaDB)
 
@@ -437,11 +443,13 @@ func backfillMediaUserData(ctx context.Context, db *database.Database, rescued [
 		return nil
 	}
 
-	existing, err := db.UserDB.ListMediaUserData()
+	// Only whether a row exists matters here, and reading them all took about
+	// 0.6 s at startup on a MiSTer with 2,000 of them.
+	existing, err := db.UserDB.HasMediaUserData()
 	if err != nil {
 		return fmt.Errorf("reading media user data from user database: %w", err)
 	}
-	if len(existing) > 0 {
+	if existing {
 		return nil
 	}
 	// A restored user database with no media user data is the user's data, not

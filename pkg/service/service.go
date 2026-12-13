@@ -724,6 +724,20 @@ func startServiceWithOptions(
 		return nil, startupFailure(true, headline, detail, err)
 	}
 	log.Debug().Dur("duration", time.Since(databaseStarted)).Msg("databases opened")
+	if finisher, ok := pl.(platforms.StartPreFinisher); ok {
+		finishStarted := time.Now()
+		if finishErr := finisher.FinishStartPre(); finishErr != nil {
+			log.Error().Err(finishErr).Msg("platform start pre error")
+			closeDatabase(db)
+			return nil, startupFailure(
+				true,
+				"Zaparoo could not start",
+				"Zaparoo could not start platform support for this device.",
+				fmt.Errorf("platform start pre failed: %w", finishErr),
+			)
+		}
+		log.Debug().Dur("duration", time.Since(finishStarted)).Msg("platform pre start finished")
+	}
 	backupManager := backupsvc.NewManager(cfg, pl, db).WithCoordinator(st.BackupCoordinator())
 	if recoveryErr := backupManager.RecoverRestore(st.GetContext()); recoveryErr != nil {
 		closeDatabase(db)

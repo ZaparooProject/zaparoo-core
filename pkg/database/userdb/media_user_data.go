@@ -85,6 +85,7 @@ func (db *UserDB) GetMediaUserData(systemID, path string) (database.MediaUserDat
 // flag set and no launcher override carries no user intent, so it is deleted
 // rather than persisted. A row holding a forbidden flag pair is refused.
 func (db *UserDB) UpsertMediaUserData(data *database.MediaUserData) error {
+	defer db.noteLibraryStateChange()
 	conn := db.sql.Load()
 	normalized := *data
 	normalized.Path = pathutil.CanonicalMediaPath(data.Path)
@@ -107,6 +108,7 @@ func (db *UserDB) UpsertMediaUserData(data *database.MediaUserData) error {
 // conditional delete, run in one transaction so two concurrent edits to the
 // same path cannot read-modify-write over each other.
 func (db *UserDB) SetMediaUserFlag(systemID, path string, flag database.MediaUserFlag, value bool) error {
+	defer db.noteLibraryStateChange()
 	upsert, err := mediaUserFlagUpsertSQL(flag)
 	if err != nil {
 		return err
@@ -121,6 +123,7 @@ func (db *UserDB) SetMediaUserFlag(systemID, path string, flag database.MediaUse
 // is. Each write follows SetMediaUserFlag's rules, in order, and the
 // preferences revision advances once.
 func (db *UserDB) SetMediaUserFlags(writes []database.MediaUserFlagWrite) error {
+	defer db.noteLibraryStateChange()
 	if len(writes) == 0 {
 		return nil
 	}
@@ -273,6 +276,7 @@ func (db *UserDB) SetMediaUserHidden(systemID, path string, hidden bool) error {
 // launcher-override intent for a media path without disturbing the flags on the
 // same row. See SetMediaUserFlag for the concurrency guarantee.
 func (db *UserDB) SetMediaUserLauncherOverride(systemID, path, launcherID string) error {
+	defer db.noteLibraryStateChange()
 	return mediaUserDataColumnWrite(db.ctx, db.sql.Load(), `
 		insert into MediaUserData(
 			SystemID, Path, IsFavorite, LauncherOverride, CreatedAt, UpdatedAt
@@ -288,6 +292,7 @@ func (db *UserDB) SetMediaUserLauncherOverride(systemID, path, launcherID string
 // user intent is meaningless. Empty tags are significant and replace stale
 // tags; callers must skip this method when lookup fails.
 func (db *UserDB) SetMediaUserSnapshot(systemID, path, mediaName, slug string, tags []string) error {
+	defer db.noteLibraryStateChange()
 	return sqlSetMediaUserSnapshot(
 		db.ctx, db.sql.Load(), systemID, pathutil.CanonicalMediaPath(path),
 		mediaName, slug, database.EncodeTagStrings(tags),
@@ -297,6 +302,7 @@ func (db *UserDB) SetMediaUserSnapshot(systemID, path, mediaName, slug string, t
 // DeleteMediaUserData removes the user-data row for (SystemID, Path). Deleting a
 // row that does not exist is not an error.
 func (db *UserDB) DeleteMediaUserData(systemID, path string) error {
+	defer db.noteLibraryStateChange()
 	return mediaUserDataTx(db.ctx, db.sql.Load(), time.Now().Unix(), func(tx *sql.Tx) error {
 		return sqlDeleteMediaUserData(db.ctx, tx, systemID, pathutil.CanonicalMediaPath(path))
 	})
@@ -305,7 +311,24 @@ func (db *UserDB) DeleteMediaUserData(systemID, path string) error {
 // ListMediaUserData returns every user-data row, used by the reindex re-apply
 // step to re-materialize the media.db projection.
 func (db *UserDB) ListMediaUserData() ([]database.MediaUserData, error) {
-	return sqlListMediaUserData(db.ctx, db.sql.Load())
+	return sqlListMediaUserData(db.ctx, db.sql.Load(), "")
+}
+
+// ListHiddenMediaUserData returns the rows that hide their path. Reading every
+// row costs about 0.3 ms each on a MiSTer, so callers that only need the
+// hidden ones ask for those.
+func (db *UserDB) ListHiddenMediaUserData() ([]database.MediaUserData, error) {
+	return sqlListMediaUserData(db.ctx, db.sql.Load(), " where IsHidden = 1")
+}
+
+// HasMediaUserData reports whether any user-data row exists.
+func (db *UserDB) HasMediaUserData() (bool, error) {
+	var exists bool
+	err := db.sql.Load().QueryRowContext(db.ctx, `select exists(select 1 from MediaUserData);`).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("failed to check for media user data: %w", err)
+	}
+	return exists, nil
 }
 
 // scanMediaUserData reads one row selected with mediaUserDataColumns.
@@ -524,10 +547,12 @@ func sqlDeleteMediaUserData(ctx context.Context, tx *sql.Tx, systemID, path stri
 }
 
 // sqlListMediaUserData reads every row.
-func sqlListMediaUserData(ctx context.Context, db *sql.DB) ([]database.MediaUserData, error) {
+// sqlListMediaUserData reads the rows the where clause, a constant, selects;
+// an empty one reads them all.
+func sqlListMediaUserData(ctx context.Context, db *sql.DB, where string) ([]database.MediaUserData, error) {
 	list := make([]database.MediaUserData, 0)
 
-	q, err := db.PrepareContext(ctx, `select`+mediaUserDataColumns+` from MediaUserData;`)
+	q, err := db.PrepareContext(ctx, `select`+mediaUserDataColumns+` from MediaUserData`+where+`;`)
 	if err != nil {
 		return list, fmt.Errorf("failed to prepare list media user data statement: %w", err)
 	}
