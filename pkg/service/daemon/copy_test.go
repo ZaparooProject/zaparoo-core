@@ -32,6 +32,7 @@ import (
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 // writeCountingFs counts the write calls made to the files it opens.
@@ -103,11 +104,50 @@ func TestCopyServiceBinary_CopiesExactlyWithoutASyncMount(t *testing.T) {
 	assert.Equal(t, data, copied)
 }
 
-func TestMountWritesSync_TempDirIsNotSync(t *testing.T) {
+func TestStatfsWritesSync_DecodesSyncFlag(t *testing.T) {
 	t.Parallel()
-	// Test machines do not mount their temporary directory sync, so this
-	// only checks that the probe answers rather than reporting every
-	// filesystem as sync.
-	assert.False(t, mountWritesSync(t.TempDir()))
+
+	// Statfs_t.Flags has a different integer type on each platform, so the
+	// cases set flags from untyped constants.
+	tests := []struct {
+		name  string
+		sync  bool
+		other bool
+		want  bool
+	}{
+		{name: "no flags", want: false},
+		{name: "sync", sync: true, want: true},
+		{name: "every other flag", other: true, want: false},
+		{name: "sync among others", sync: true, other: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			statfs := func(path string, st *unix.Statfs_t) error {
+				assert.Equal(t, "/data", path)
+				if tt.sync {
+					st.Flags |= syncMountFlag
+				}
+				if tt.other {
+					st.Flags |= 0xffff &^ syncMountFlag
+				}
+				return nil
+			}
+			assert.Equal(t, tt.want, statfsWritesSync(statfs, "/data"))
+		})
+	}
+}
+
+func TestStatfsWritesSync_StatfsErrorIsNotSync(t *testing.T) {
+	t.Parallel()
+	statfs := func(_ string, st *unix.Statfs_t) error {
+		st.Flags = syncMountFlag
+		return unix.EACCES
+	}
+	assert.False(t, statfsWritesSync(statfs, "/data"))
+}
+
+func TestMountWritesSync_MissingPathIsNotSync(t *testing.T) {
+	t.Parallel()
 	assert.False(t, mountWritesSync(filepath.Join(t.TempDir(), "missing")))
 }
