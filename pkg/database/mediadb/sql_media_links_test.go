@@ -867,3 +867,29 @@ func TestMediaResetsDeleteRowsKeyedByMedia(t *testing.T) {
 		})
 	}
 }
+
+// Copying scraped data onto a link is a write a regroup reads, so it moves
+// the metadata write counter; a sync with nothing to copy does not.
+func TestMediaLinks_SyncCountsAsMetadataWriteOnlyWhenItCopies(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	targetPath := arcadeLinkPath("ASO.mra")
+	aliasPath := arcadeLinkPath("_Organized", "_1 A-E", "ASO.mra")
+	indexLinkTestMedia(t, db, database.ScanReconcileOpts{},
+		stagedLinkTestMedia(targetPath, "ASO", ""),
+		stagedLinkTestMedia(aliasPath, "ASO", targetPath),
+	)
+	require.NoError(t, db.SyncLinkedMedia(ctx, nil, nil))
+	before := db.MetadataWrites()
+	require.NoError(t, db.SyncLinkedMedia(ctx, nil, nil))
+	assert.Equal(t, before, db.MetadataWrites(), "a sync that copied nothing")
+
+	scrapeLinkTestTarget(t, db, linkTestMedia(t, db, targetPath))
+	scraped := db.MetadataWrites()
+	require.Greater(t, scraped, before)
+	require.NoError(t, db.SyncLinkedMedia(ctx, nil, nil))
+	assert.Greater(t, db.MetadataWrites(), scraped, "a sync that copied the scrape onto the link")
+}

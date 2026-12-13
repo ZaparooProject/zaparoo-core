@@ -1012,9 +1012,15 @@ func checkAndResumeScraping(
 	}
 
 	// Writes commit incrementally, so artwork may have changed before the
-	// interruption even though no terminal invalidation ran.
-	invalidateInterruptedScrapeThumbnails(operation.Systems)
-	markInterruptedScrapeTags(st.GetContext(), db.MediaDB, operation.Systems, false)
+	// interruption even though no terminal invalidation ran. A job this
+	// process queued after an index has not run, so it wrote nothing: marking
+	// its systems stale made the first scraper after every index rebuild the
+	// tag cache of every system it covers, 26 to 40 s on the MiSTer test
+	// device.
+	if !methods.ScrapeRunQueuedHere(operation.RunID) {
+		invalidateInterruptedScrapeThumbnails(operation.Systems)
+		markInterruptedScrapeTags(st.GetContext(), db.MediaDB, operation.Systems, false)
+	}
 	// A scrape queued behind an index waits here as pending and has not run
 	// yet; only one that was running when Core stopped was interrupted.
 	if operation.Version == 1 && operation.Status == mediadb.IndexingStatusPending {

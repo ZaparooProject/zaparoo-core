@@ -219,6 +219,7 @@ func (db *MediaDB) ReplaceDirectoryProperties(
 		return false, fmt.Errorf("replace directory properties: commit: %w", err)
 	}
 	changed = true
+	db.noteMetadataWrite()
 	db.recordScrapeImageSystem(systemID)
 	return true, nil
 }

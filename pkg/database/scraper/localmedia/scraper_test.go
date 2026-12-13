@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -236,6 +237,67 @@ func TestIndexedDirectoryPaths_DedupesAncestorsAndSkipsMissing(t *testing.T) {
 		filepath.ToSlash(filepath.Join(root, "RPGs")),
 		filepath.ToSlash(filepath.Join(root, "RPGs", "Game")),
 	}, paths)
+}
+
+// Every file in one folder records the same folders, so a folder is resolved
+// once; files elsewhere, under a second root or outside every root, still
+// record what they did.
+func TestDirectoryCollector_FilesSharingAFolder(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	second := t.TempDir()
+	outside := filepath.Join(filepath.Dir(root), "Outside")
+	c := newDirectoryCollector([]string{root, second})
+	for _, path := range []string{
+		filepath.Join(outside, "Game.nes"),
+		filepath.Join(outside, "Other.nes"),
+		filepath.Join(root, "A", "B", "One.nes"),
+		filepath.Join(root, "A", "B", "Two.nes"),
+		filepath.Join(root, "A", "C", "Three.nes"),
+		root + string(filepath.Separator) + filepath.Join("A", "B", "..", "D", "Four.nes"),
+		filepath.Join(second, "Pack.zip", "Inner", "Five.nes"),
+		filepath.Join(second, "Pack.zip", "Inner", "Six.nes"),
+	} {
+		c.add(path)
+	}
+	slash := func(parts ...string) string { return filepath.ToSlash(filepath.Join(parts...)) }
+	assert.Equal(t, []string{
+		slash(root, "A"), slash(root, "A", "B"), slash(root, "A", "C"), slash(root, "A", "D"),
+		slash(second, "Pack.zip"), slash(second, "Pack.zip", "Inner"),
+	}, sortedStrings(c.paths()))
+}
+
+// A launcher can list one file as a root ahead of a folder root holding it.
+// The file matches its own root, which records nothing, so its siblings must
+// still reach the folder root and record their folder, whichever file comes
+// first and whichever root is listed first.
+func TestDirectoryCollector_FileRootBeforeItsFolderRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	fileRoot := filepath.Join(root, "A", "Game1.nes")
+	sibling := filepath.Join(root, "A", "Game2.nes")
+	want := []string{filepath.ToSlash(filepath.Join(root, "A"))}
+	for _, tc := range []struct {
+		name  string
+		roots []string
+		paths []string
+	}{
+		{name: "file root first", roots: []string{fileRoot, root}, paths: []string{fileRoot, sibling}},
+		{name: "file root first, sibling first", roots: []string{fileRoot, root}, paths: []string{sibling, fileRoot}},
+		{name: "folder root first", roots: []string{root, fileRoot}, paths: []string{fileRoot, sibling}},
+	} {
+		c := newDirectoryCollector(tc.roots)
+		for _, path := range tc.paths {
+			c.add(path)
+		}
+		assert.Equal(t, want, sortedStrings(c.paths()), tc.name)
+	}
+}
+
+func sortedStrings(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
 }
 
 func TestOrderedScrapeSystemIDs(t *testing.T) {

@@ -138,3 +138,65 @@ func BenchmarkScrapeLoopWrites_5k(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkScrapeRows_FewArtwork_20k times a first media-folder scrape of a
+// 20,000-game system packed in one archive whose media folder holds art for
+// one game in a hundred: what a first scrape after a first index spends on a
+// large system, nearly all of it looking for art that is not there.
+func BenchmarkScrapeRows_FewArtwork_20k(b *testing.B) {
+	level := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.Disabled)
+	b.Cleanup(func() { zerolog.SetGlobalLevel(level) })
+
+	const rows = 20_000
+	mediaDB, cleanup := helpers.NewInMemoryMediaDB(b)
+	b.Cleanup(cleanup)
+	root := b.TempDir()
+	for _, dir := range []string{"covers", "screenshots"} {
+		require.NoError(b, os.MkdirAll(filepath.Join(root, "media", dir, "Pack.zip"), 0o750))
+	}
+	require.NoError(b, mediaDB.BeginTransaction(false))
+	system, err := mediaDB.InsertSystem(database.System{SystemID: "NES", Name: "NES"})
+	require.NoError(b, err)
+	for i := range rows {
+		name := fmt.Sprintf("Game %06d (USA)", i)
+		folder := fmt.Sprintf("%c", 'A'+i%26)
+		title, insertErr := mediaDB.InsertMediaTitle(&database.MediaTitle{
+			SystemDBID: system.DBID, Slug: fmt.Sprintf("game%06d", i), Name: name,
+		})
+		require.NoError(b, insertErr)
+		parent := filepath.ToSlash(filepath.Join(root, "Pack.zip", folder))
+		_, insertErr = mediaDB.InsertMedia(database.Media{
+			SystemDBID: system.DBID, MediaTitleDBID: title.DBID,
+			Path: parent + "/" + name + ".nes", ParentDir: parent + "/",
+		})
+		require.NoError(b, insertErr)
+		if i%100 == 0 {
+			art := filepath.Join(root, "media", "covers", "Pack.zip", folder, name+".png")
+			require.NoError(b, os.MkdirAll(filepath.Dir(art), 0o750))
+			require.NoError(b, os.WriteFile(art, nil, 0o600))
+		}
+	}
+	require.NoError(b, mediaDB.CommitTransaction())
+	scrapeSystem := scraper.ScrapeSystem{ID: "NES", DBID: system.DBID, ROMPaths: []string{root}}
+
+	s := &scraperImpl{db: mediaDB, fs: afero.NewOsFs()}
+	b.ReportAllocs()
+	for b.Loop() {
+		// Force finds the same art on every round; the rows' writes are
+		// a hundredth of the work.
+		opts := scraper.ScrapeOptions{Pauser: syncutil.NewPauser(), Force: true}
+		ch := make(chan scraper.ScrapeUpdate, 64)
+		go s.scrapeLoop(context.Background(), opts, []scraper.ScrapeSystem{scrapeSystem}, ch)
+		var last scraper.ScrapeUpdate
+		for u := range ch {
+			if u.Err != nil || u.FatalErr != nil {
+				b.Fatalf("scrape failed: %v %v", u.Err, u.FatalErr)
+			}
+			last = u
+		}
+		if last.Matched != rows/100 {
+			b.Fatalf("matched %d rows, want %d", last.Matched, rows/100)
+		}
+	}
+}

@@ -683,8 +683,14 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 		Version: 1, ScraperID: first.ScraperID, Systems: first.Systems, RunID: first.RunID,
 		FillMissing: true, Scope: scope, Pending: jobs[1:],
 	}
+	// The jobs behind the first have not run, so none needs the regroup a
+	// run carried over from before a restart gets.
+	for i := range operation.Pending {
+		queuedScrapeRuns.add(operation.Pending[i].RunID)
+	}
 	if _, startErr := startMediaScrapeOperation(env, operation, nil, false); startErr != nil {
 		for i := range jobs {
+			queuedScrapeRuns.remove(jobs[i].RunID)
 			jobs[i].RunID = ""
 		}
 		if queueErr := enqueueScrapeJobs(env.Database.MediaDB, jobs, scrapers); queueErr != nil {

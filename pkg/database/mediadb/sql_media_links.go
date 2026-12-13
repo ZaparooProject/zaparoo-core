@@ -587,6 +587,7 @@ func (db *MediaDB) SyncLinkedMedia(
 	if !result.changed() {
 		return nil
 	}
+	db.noteMetadataWrite()
 
 	if len(result.propertySystems) > 0 {
 		clearCoverAvailabilityCacheFor(conn)

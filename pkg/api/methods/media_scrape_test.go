@@ -1690,6 +1690,42 @@ func TestScrapeQueueSortsWaitingJobsWithNewOnes(t *testing.T) {
 	require.Equal(t, "mister-docs", stored.Pending[1].ScraperID)
 }
 
+// A job this process queued has not run, so resuming it at the head of the
+// queue needs no cleanup for writes lost to a restart; a job carried over from
+// an earlier run does.
+func TestScrapeRunQueuedHereOnlyForJobsQueuedHere(t *testing.T) {
+	ClearScrapingStatus()
+	t.Cleanup(ClearScrapingStatus)
+	db := testhelpers.NewMockMediaDBI()
+	carried := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending,
+		ScraperID: "manual", RunID: "carried-over", FillMissing: true, Systems: []string{"SNES"},
+	}
+	db.On("GetScrapingOperation").Return(carried, true, nil).Once()
+	var stored database.ScrapingOperation
+	db.On("SetScrapingOperation", assertmock.Anything).Run(func(args assertmock.Arguments) {
+		var ok bool
+		stored, ok = args.Get(0).(database.ScrapingOperation)
+		require.True(t, ok)
+	}).Return(nil).Once()
+	db.On("SetScrapingStatus", mediadb.IndexingStatusPending).Return(nil).Once()
+	job := database.ScrapeJob{ScraperID: "local", FillMissing: true, Systems: []string{"NES"}}
+	require.NoError(t, enqueueScrapeJobs(db, []database.ScrapeJob{job}, nil))
+	require.Len(t, stored.Pending, 1)
+	// The queue is sorted by scraper ID, so the new job runs first.
+	require.Equal(t, "local", stored.ScraperID)
+	require.Equal(t, "carried-over", stored.Pending[0].RunID)
+	queued := stored.RunID
+	t.Cleanup(func() { queuedScrapeRuns.remove(queued) })
+
+	assert.True(t, ScrapeRunQueuedHere(queued), "a run queued here has not started")
+	assert.False(t, ScrapeRunQueuedHere("carried-over"), "a run carried over may have written")
+	assert.False(t, ScrapeRunQueuedHere(""))
+	queuedScrapeRuns.remove(queued)
+	assert.False(t, ScrapeRunQueuedHere(queued), "a run that has started is no longer only queued")
+	db.AssertExpectations(t)
+}
+
 func TestScrapeQueuePreservesAndDeduplicatesPendingWork(t *testing.T) {
 	ClearScrapingStatus()
 	t.Cleanup(ClearScrapingStatus)

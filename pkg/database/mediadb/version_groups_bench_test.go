@@ -117,3 +117,29 @@ func BenchmarkRecomputeVersionGroups_System(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkRecomputeVersionCounts_StaleSystem measures recounting one system
+// of 2000 titles of two files each whose counts were all cleared, as the
+// first index of a library leaves every system.
+func BenchmarkRecomputeVersionCounts_StaleSystem(b *testing.B) {
+	mediaDB, cleanup := setupBenchDisambMultiSystemDB(b, 25, 2000)
+	defer cleanup()
+	ctx := context.Background()
+	conn := mediaDB.sql.Load()
+	var system int64
+	require.NoError(b, conn.QueryRowContext(ctx,
+		`SELECT DBID FROM Systems WHERE SystemID = 'Bench1'`).Scan(&system))
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		_, err := conn.ExecContext(ctx, `UPDATE MediaTitles SET VersionCount = NULL WHERE SystemDBID = ?`, system)
+		require.NoError(b, err)
+		_, err = conn.ExecContext(ctx, `UPDATE Systems SET VersionCountsState = 2 WHERE DBID = ?`, system)
+		require.NoError(b, err)
+		b.StartTimer()
+		counted, written, err := sqlRecomputeVersionCounts(ctx, conn, []int64{system})
+		if err != nil || counted != 1 || written == 0 {
+			b.Fatalf("recount: counted %d, written %d, err %v", counted, written, err)
+		}
+	}
+}
