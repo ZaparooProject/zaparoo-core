@@ -96,9 +96,13 @@ func GamePath(launcher string, segments []string) (string, error) {
 // game segments.
 func ParseGamePath(path string) (Target, error) {
 	res, err := virtualpath.ParseVirtualPathSegments(path)
-	if err != nil || !strings.EqualFold(res.Scheme, shared.SchemeGentleman) ||
-		!ValidLauncherPath(res.ID) {
+	switch {
+	case err != nil:
 		return Target{}, fmt.Errorf("%w: %w", ErrInvalidPath, err)
+	case !strings.EqualFold(res.Scheme, shared.SchemeGentleman):
+		return Target{}, fmt.Errorf("%w: scheme is not %s", ErrInvalidPath, shared.SchemeGentleman)
+	case !ValidLauncherPath(res.ID):
+		return Target{}, fmt.Errorf("%w: invalid launcher path", ErrInvalidPath)
 	}
 	return Target{
 		Launcher: res.ID,
@@ -108,8 +112,9 @@ func ParseGamePath(path string) (Target, error) {
 }
 
 // MapSystem maps a Gentleman system string to a Zaparoo system ID. Gentleman's
-// picker offers exactly the Zaparoo system IDs plus "Application"; hand-edited
-// files may hold anything else, which is not indexed.
+// picker offers exactly the Zaparoo system IDs plus "Application". Hand-edited
+// files may hold anything else: a Zaparoo system name or alias still maps, as
+// LookupSystem accepts those, and any other value is not indexed.
 func MapSystem(system string) (string, bool) {
 	s := strings.TrimSpace(system)
 	if s == "" || len(s) > maxSystemLength || virtualpath.ContainsControlChar(s) {

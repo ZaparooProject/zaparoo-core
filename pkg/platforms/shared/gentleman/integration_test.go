@@ -62,6 +62,7 @@ type fakeGentleman struct {
 	session       Session
 	launchStatus  int
 	pidCounter    int
+	closeDelay    time.Duration
 	mu            syncutil.Mutex
 }
 
@@ -196,6 +197,12 @@ func (fg *fakeGentleman) handleSession(w http.ResponseWriter, r *http.Request) {
 
 func (fg *fakeGentleman) handleClose(w http.ResponseWriter, r *http.Request) {
 	fg.record(r)
+	fg.mu.Lock()
+	delay := fg.closeDelay
+	fg.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	fg.mu.Lock()
 	defer fg.mu.Unlock()
 	switch fg.closeBehavior {
@@ -705,4 +712,123 @@ func TestIntegrationLauncherShape(t *testing.T) {
 	assert.NotNil(t, launcher.Scanner)
 	assert.NotNil(t, launcher.Launch)
 	assert.NotNil(t, launcher.Kill)
+}
+
+func TestIntegrationPreflight(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts a launcher in the menu", func(t *testing.T) {
+		t.Parallel()
+		h := newGHarness(t, false)
+		path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+		require.NoError(t, err)
+		require.NoError(t, h.integ.Preflight(h.cfg, path))
+		assert.False(t, h.fake.hitPath("/api/launch"))
+	})
+
+	t.Run("rejects a launcher missing from the menu", func(t *testing.T) {
+		t.Parallel()
+		h := newGHarness(t, false)
+		path, err := GamePath("Removed.json", []string{"Game.nes"})
+		require.NoError(t, err)
+		require.ErrorIs(t, h.integ.Preflight(h.cfg, path), ErrUnknownLauncher)
+		assert.False(t, h.fake.hitPath("/api/launch"))
+	})
+
+	t.Run("rejects a launcher whose system does not map", func(t *testing.T) {
+		t.Parallel()
+		h := newGHarness(t, false)
+		h.fake.mu.Lock()
+		h.fake.launchers = []LauncherInfo{{Path: "Odd.json", System: "NotASystem"}}
+		h.fake.mu.Unlock()
+		path, err := GamePath("Odd.json", []string{"Game.bin"})
+		require.NoError(t, err)
+		require.ErrorIs(t, h.integ.Preflight(h.cfg, path), ErrUnknownLauncher)
+		assert.False(t, h.fake.hitPath("/api/launch"))
+	})
+
+	t.Run("an unreachable server is unavailable", func(t *testing.T) {
+		t.Parallel()
+		h := newGHarness(t, false)
+		h.fake.srv.Close()
+		path, err := GamePath("NES.json", []string{"Game.nes"})
+		require.NoError(t, err)
+		require.ErrorIs(t, h.integ.Preflight(h.cfg, path), platforms.ErrLauncherUnavailable)
+	})
+}
+
+func TestIntegrationLaunchSendsMenuCasing(t *testing.T) {
+	t.Parallel()
+	h := newGHarness(t, false)
+	path, err := GamePath("nes.json", []string{"Super Mario (USA).nes"})
+	require.NoError(t, err)
+	require.NoError(t, h.integ.Launch(h.cfg, path))
+
+	launches := h.fake.launches()
+	require.Len(t, launches, 1)
+	assert.Equal(t, "NES.json", launches[0].Launcher, "the launch must use Gentleman's own launcher path")
+}
+
+func TestIntegrationLaunchAfterStopStartsNoWatcher(t *testing.T) {
+	t.Parallel()
+	h := newGHarness(t, false)
+	h.integ.Stop()
+
+	path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+	require.NoError(t, err)
+	require.NoError(t, h.integ.Launch(h.cfg, path))
+	assert.True(t, h.integ.GameRunning())
+
+	// No watcher was added after Stop, so a second Stop returns at once.
+	stopped := make(chan struct{})
+	go func() {
+		h.integ.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop waited on a watcher started after the integration stopped")
+	}
+}
+
+func TestIntegrationStopGameSlowClose(t *testing.T) {
+	t.Parallel()
+	h := newGHarness(t, false)
+	// A short close wait: the old shared request budget (wait + 2s) ran out
+	// during a close slower than 2s, before the game could be seen exiting.
+	h.integ.deps.CloseTimeout = 10 * time.Millisecond
+	h.fake.mu.Lock()
+	h.fake.closeDelay = 2100 * time.Millisecond
+	h.fake.mu.Unlock()
+
+	path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+	require.NoError(t, err)
+	require.NoError(t, h.integ.Launch(h.cfg, path))
+
+	done := make(chan error, 1)
+	go func() { done <- h.integ.StopGame() }()
+	require.NoError(t, h.driveUntil(t, done, 2))
+	assert.False(t, h.integ.GameRunning())
+}
+
+func TestIntegrationStopGameUsesLaunchServer(t *testing.T) {
+	t.Parallel()
+	h := newGHarness(t, false)
+	path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+	require.NoError(t, err)
+	require.NoError(t, h.integ.Launch(h.cfg, path))
+
+	// server_url moves to another Gentleman after the launch, and Core talks
+	// to it.
+	other := newFakeGentleman(t)
+	h.cfg.SetLauncherServerURL(LauncherID, other.srv.URL)
+	require.NoError(t, h.integ.Available(h.cfg))
+
+	done := make(chan error, 1)
+	go func() { done <- h.integ.StopGame() }()
+	require.NoError(t, h.driveUntil(t, done, 2))
+
+	assert.True(t, h.fake.hitPath("/api/session/close"), "the stop must reach the server running the game")
+	assert.False(t, other.hitPath("/api/session/close"))
 }

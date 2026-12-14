@@ -41,16 +41,17 @@ func NewLauncher(i *Integration) platforms.Launcher {
 		Availability: i.Available,
 		// A scheme match alone would select this launcher for any
 		// gentleman:// path, and DoLaunch stops the running media before
-		// handing the path over. Rejecting an unlaunchable path here keeps
-		// selection from reaching that point, so a bad path leaves the
-		// current game alone.
+		// handing the path over. Rejecting a malformed path here keeps
+		// selection from reaching that point, so such a path leaves the
+		// current game alone. Preflight covers a well-formed path Gentleman
+		// cannot launch.
 		Test: func(_ *config.Instance, path string) bool {
 			_, err := ParseGamePath(path)
 			return err == nil
 		},
-		// Gentleman refusing the game must not cost the media already
-		// running, and DoLaunch stops that before Launch can hear the
-		// refusal.
+		// A missing launcher, an unmapped system or an unreachable server
+		// must not cost the media already running, and DoLaunch stops that
+		// before Launch can hear the refusal.
 		Preflight: func(cfg *config.Instance, path string, _ *platforms.LaunchOptions) error {
 			return i.Preflight(cfg, path)
 		},

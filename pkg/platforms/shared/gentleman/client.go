@@ -274,13 +274,13 @@ func (c *Client) CloseSession(ctx context.Context) (bool, error) {
 }
 
 // do runs one request with a timeout and a bounded body read. A transport
-// failure reports the parent context's error when that context is done,
-// otherwise ErrUnreachable. The response body is never included in errors.
+// failure reports the caller's context error when that context was done
+// before or during the request, otherwise ErrUnreachable. The response body is
+// never included in errors.
 func (c *Client) do(
-	ctx context.Context, method, path string, body []byte, timeout time.Duration, limit int64,
+	parent context.Context, method, path string, body []byte, timeout time.Duration, limit int64,
 ) (statusCode int, payload []byte, err error) {
-	parentErr := ctx.Err()
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	var reader io.Reader
@@ -299,7 +299,7 @@ func (c *Client) do(
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if parentErr != nil {
+		if parentErr := parent.Err(); parentErr != nil {
 			return 0, nil, fmt.Errorf("gentleman request: %w", parentErr)
 		}
 		return 0, nil, fmt.Errorf("%w: %w", ErrUnreachable, err)

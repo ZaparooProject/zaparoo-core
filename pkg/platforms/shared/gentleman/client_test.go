@@ -222,10 +222,11 @@ func TestCloseSession(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		paths = append(paths, r.URL.Path)
+		current := state
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		switch state {
+		switch current {
 		case "ok":
 			_, _ = w.Write([]byte(`{"ok":true,"action":"close","session":{"running":true}}`))
 		case "none":
@@ -237,20 +238,25 @@ func TestCloseSession(t *testing.T) {
 		}
 	})
 
+	setState := func(v string) {
+		mu.Lock()
+		state = v
+		mu.Unlock()
+	}
 	client := newTestClient(t, handler)
 	ctx := context.Background()
 
-	state = "ok"
+	setState("ok")
 	ok, err := client.CloseSession(ctx)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	state = "none"
+	setState("none")
 	ok, err = client.CloseSession(ctx)
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	state = "boom"
+	setState("boom")
 	ok, err = client.CloseSession(ctx)
 	require.Error(t, err)
 	assert.False(t, ok)
@@ -287,4 +293,26 @@ func TestUnreachableWhenServerClosed(t *testing.T) {
 	_, err = client.Status(context.Background())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrUnreachable)
+}
+
+func TestCancelDuringRequestReportsCancellation(t *testing.T) {
+	t.Parallel()
+
+	entered := make(chan struct{})
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+	})
+	client := newTestClient(t, handler)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-entered
+		cancel()
+	}()
+
+	_, err := client.Status(ctx)
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotErrorIs(t, err, ErrUnreachable, "a cancelled request is not an unreachable server")
 }

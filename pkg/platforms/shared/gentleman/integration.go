@@ -57,7 +57,7 @@ var (
 	// after Gentleman was asked to close it.
 	ErrGameRunning = errors.New("gentleman game did not close")
 	// ErrUnknownLauncher is returned when the launch's launcher is not in
-	// Gentleman's menu.
+	// Gentleman's menu, or its system does not map to a Zaparoo system.
 	ErrUnknownLauncher = errors.New("launcher not found in Gentleman")
 )
 
@@ -85,15 +85,18 @@ type launchKey struct {
 // session Gentleman starts for them. It owns ActiveMedia for Gentleman
 // launches, as the launcher has an external lifecycle.
 type Integration struct {
-	client   *Client
-	done     chan struct{}
-	deps     Deps
-	active   launchKey
-	wg       sync.WaitGroup
-	gen      int
-	stopOnce sync.Once
-	mu       syncutil.Mutex
-	stopping bool
+	// activeClient is the client the active launch was started through, so
+	// a stop reaches the server running the game even if server_url changed.
+	activeClient *Client
+	done         chan struct{}
+	deps         Deps
+	active       launchKey
+	wg           sync.WaitGroup
+	gen          int
+	stopOnce     sync.Once
+	mu           syncutil.Mutex
+	stopping     bool
+	stopped      bool
 }
 
 // NewIntegration wires the integration; nil boundaries get real ones.
@@ -119,8 +122,12 @@ func NewIntegration(deps *Deps) *Integration {
 	}
 }
 
-// Stop ends every watcher and forgets the launch it followed.
+// Stop ends every watcher. It does not close the game, which keeps running
+// after Core stops, and launches after Stop start no watcher.
 func (i *Integration) Stop() {
+	i.mu.Lock()
+	i.stopped = true
+	i.mu.Unlock()
 	i.stopOnce.Do(func() {
 		close(i.done)
 	})
@@ -156,10 +163,28 @@ func (i *Integration) connect(ctx context.Context, cfg *config.Instance) (*Clien
 	if err := VerifyStatus(&status); err != nil {
 		return nil, configured, err
 	}
-	i.mu.Lock()
-	i.client = client
-	i.mu.Unlock()
 	return client, configured, nil
+}
+
+// resolveLauncher finds the launcher a target names in Gentleman's menu and
+// the Zaparoo system it maps to. A launcher that is missing, or whose system
+// does not map, is ErrUnknownLauncher.
+func resolveLauncher(ctx context.Context, client *Client, target *Target) (LauncherInfo, string, error) {
+	launchers, err := client.Launchers(ctx)
+	if err != nil {
+		return LauncherInfo{}, "", fmt.Errorf("%w: list Gentleman launchers: %w", platforms.ErrLauncherUnavailable, err)
+	}
+	for _, l := range launchers {
+		if !strings.EqualFold(l.Path, target.Launcher) {
+			continue
+		}
+		systemID, ok := MapSystem(l.System)
+		if !ok {
+			return LauncherInfo{}, "", ErrUnknownLauncher
+		}
+		return l, systemID, nil
+	}
+	return LauncherInfo{}, "", ErrUnknownLauncher
 }
 
 // Available reports whether a Gentleman server answers at the configured
@@ -202,16 +227,22 @@ func (i *Integration) Scan(ctx context.Context, cfg *config.Instance, systemID s
 	return results, nil
 }
 
-// Preflight rejects a launch Gentleman would refuse, before Core stops the
-// media that is running.
+// Preflight rejects a launch that cannot start, before Core stops the media
+// that is running: a malformed path, an unreachable server, or a launcher that
+// is not in Gentleman's menu or has no Zaparoo system.
 func (i *Integration) Preflight(cfg *config.Instance, mediaPath string) error {
-	if _, err := ParseGamePath(mediaPath); err != nil {
+	target, err := ParseGamePath(mediaPath)
+	if err != nil {
 		return fmt.Errorf("%w: %w", platforms.ErrLauncherUnavailable, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), availabilityTimeout)
 	defer cancel()
-	if _, _, err := i.connect(ctx, cfg); err != nil {
+	client, _, err := i.connect(ctx, cfg)
+	if err != nil {
 		return fmt.Errorf("%w: %w", platforms.ErrLauncherUnavailable, err)
+	}
+	if _, _, err := resolveLauncher(ctx, client, &target); err != nil {
+		return err
 	}
 	return nil
 }
@@ -231,28 +262,14 @@ func (i *Integration) Launch(cfg *config.Instance, mediaPath string) error {
 		return fmt.Errorf("%w: %w", platforms.ErrLauncherUnavailable, err)
 	}
 
-	launchers, err := client.Launchers(ctx)
+	launcher, systemID, err := resolveLauncher(ctx, client, &target)
 	if err != nil {
-		return fmt.Errorf("launch Gentleman game: %w", err)
-	}
-	var launcher LauncherInfo
-	found := false
-	for _, l := range launchers {
-		if strings.EqualFold(l.Path, target.Launcher) {
-			launcher = l
-			found = true
-			break
-		}
-	}
-	if !found {
-		return ErrUnknownLauncher
-	}
-	systemID, ok := MapSystem(launcher.System)
-	if !ok {
-		return ErrUnknownLauncher
+		return err
 	}
 
-	res, err := client.Launch(ctx, target.Launcher, target.Game)
+	// Send Gentleman's own spelling of the launcher path; the card's may
+	// differ in case.
+	res, err := client.Launch(ctx, launcher.Path, target.Game)
 	if err != nil {
 		return err
 	}
@@ -274,16 +291,23 @@ func (i *Integration) Launch(cfg *config.Instance, mediaPath string) error {
 	i.gen++
 	key := launchKey{path: mediaPath, gen: i.gen, pid: res.Session.PID}
 	i.active = key
+	i.activeClient = client
 	i.stopping = false
 	if i.deps.SetActiveMedia != nil {
 		i.deps.SetActiveMedia(models.NewActiveMedia(systemID, systemName, mediaPath, name, LauncherID))
 	}
-	i.wg.Add(1)
+	// Once Stop has begun waiting, a new watcher must not be added.
+	startWatch := !i.stopped
+	if startWatch {
+		i.wg.Add(1)
+	}
 	i.mu.Unlock()
 
-	go i.watch(client, key)
+	if startWatch {
+		go i.watch(client, key)
+	}
 
-	log.Info().Str("launcher", target.Launcher).Str("game", target.Game).
+	log.Info().Str("launcher", launcher.Path).Str("game", target.Game).
 		Int("pid", res.Session.PID).Msg("Gentleman game started")
 	return nil
 }
@@ -303,9 +327,7 @@ func (i *Integration) watch(client *Client, key launchKey) {
 			if !i.isActive(key) {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), sessionPollTimeout)
-			session, err := client.Session(ctx)
-			cancel()
+			session, err := pollSession(client)
 			if err != nil {
 				log.Debug().Err(err).Msg("Gentleman session poll failed; keeping media")
 				continue
@@ -318,8 +340,8 @@ func (i *Integration) watch(client *Client, key launchKey) {
 	}
 }
 
-// onExit clears the ActiveMedia for a launch that ended on its own, but only
-// for the run that recorded it. A stop leaves the media to the platform, so
+// onExit clears the ActiveMedia for a launch that ended on its own or whose
+// session Gentleman replaced, but only for the run that recorded it. A stop leaves the media to the platform, so
 // the media is cleared as "stopped" rather than "exited".
 func (i *Integration) onExit(key launchKey) {
 	i.mu.Lock()
@@ -329,6 +351,7 @@ func (i *Integration) onExit(key launchKey) {
 		return
 	}
 	i.active = launchKey{}
+	i.activeClient = nil
 	if i.stopping {
 		return
 	}
@@ -347,7 +370,7 @@ func (i *Integration) onExit(key launchKey) {
 func (i *Integration) StopGame() error {
 	i.mu.Lock()
 	key := i.active
-	client := i.client
+	client := i.activeClient
 	if key == (launchKey{}) || client == nil {
 		i.mu.Unlock()
 		return ErrNoActiveGame
@@ -361,17 +384,19 @@ func (i *Integration) StopGame() error {
 		i.mu.Unlock()
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), i.deps.CloseTimeout+2*time.Second)
-	defer cancel()
-
-	// A natural exit that raced the stop is already over.
-	session, err := client.Session(ctx)
+	// Each request gets its own budget, so slow early requests cannot use up
+	// the time the polls after the close need. Only the deadline below bounds
+	// the wait for the game to exit.
+	session, err := pollSession(client)
 	if err == nil && (!session.Running || (key.pid != 0 && session.PID != key.pid)) {
+		// A natural exit that raced the stop is already over.
 		i.clearActive(key)
 		return nil
 	}
 
-	closed, err := client.CloseSession(ctx)
+	closeCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	closed, err := client.CloseSession(closeCtx)
+	cancel()
 	if err != nil {
 		return fmt.Errorf("close Gentleman session: %w", err)
 	}
@@ -391,7 +416,7 @@ func (i *Integration) StopGame() error {
 		case <-i.done:
 			return ErrGameRunning
 		}
-		session, err := client.Session(ctx)
+		session, err := pollSession(client)
 		if err != nil {
 			log.Debug().Err(err).Msg("Gentleman session poll failed during stop")
 			continue
@@ -403,6 +428,13 @@ func (i *Integration) StopGame() error {
 	}
 }
 
+// pollSession fetches Gentleman's session with its own request budget.
+func pollSession(client *Client) (Session, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionPollTimeout)
+	defer cancel()
+	return client.Session(ctx)
+}
+
 // clearActive forgets the launch if it is still the active one. It does not
 // touch ActiveMedia; the platform clears that once the stop is confirmed.
 func (i *Integration) clearActive(key launchKey) {
@@ -410,6 +442,7 @@ func (i *Integration) clearActive(key launchKey) {
 	defer i.mu.Unlock()
 	if i.active == key {
 		i.active = launchKey{}
+		i.activeClient = nil
 	}
 }
 

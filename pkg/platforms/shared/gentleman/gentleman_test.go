@@ -111,7 +111,8 @@ func TestParseGamePathRejects(t *testing.T) {
 			t.Parallel()
 			_, err := ParseGamePath(p)
 			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrInvalidPath)
+			require.ErrorIs(t, err, ErrInvalidPath)
+			assert.NotContains(t, err.Error(), "%!", "the message must not wrap a nil error")
 		})
 	}
 }

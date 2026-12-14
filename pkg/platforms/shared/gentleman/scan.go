@@ -38,7 +38,7 @@ const maxResultsPerSystem = 200_000
 type GamesFetcher func(gentlemanSystem string) ([]GameEntry, error)
 
 // ScanResults indexes the Gentleman launchers and items that belong to one
-// Zaparoo system. Every game and application becomes a gentleman:// virtual
+// Zaparoo system. Every game, application and shortcut becomes a gentleman:// virtual
 // path; a game reached through two launchers yields two results, one per
 // launcher. Gentleman never exposes absolute ROM paths, so no Source is set.
 func ScanResults(systemID string, launchers []LauncherInfo, fetch GamesFetcher) ([]platforms.ScanResult, error) {

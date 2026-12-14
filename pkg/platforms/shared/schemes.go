@@ -132,7 +132,9 @@ var customSchemes = []string{
 // fileBackedSchemes are the custom schemes whose virtual path names a file:
 // its last segment carries the file's extension, as a filesystem path does.
 // Source media are granted folder paths; Gentleman game paths end in the ROM's
-// file name. Every other custom scheme names a title, which has no extension.
+// file name. Gentleman application and shortcut paths end in the item's name
+// instead, so a dot in that name reads as an extension. Every other custom
+// scheme names a title, which has no extension.
 var fileBackedSchemes = []string{
 	SchemeSource,
 	SchemeGentleman,

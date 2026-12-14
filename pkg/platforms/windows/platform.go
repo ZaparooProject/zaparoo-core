@@ -277,7 +277,7 @@ func (p *Platform) Stop() error {
 		playniteIntegration.Stop()
 	}
 
-	// Stop the Gentleman integration and close its tracked session
+	// Stop the Gentleman integration's watchers; a running game keeps running
 	p.gentlemanMu.Lock()
 	gentlemanIntegration := p.gentleman
 	p.gentlemanMu.Unlock()
