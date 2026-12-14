@@ -42,6 +42,7 @@ const (
 	SchemeGOG        = "gog"
 	SchemePopper     = "popper"
 	SchemePlaynite   = "playnite"
+	SchemeGentleman  = "gentleman"
 	SchemeAndroid    = "android"
 	SchemeRomM       = "romm"
 	SchemeMoonlight  = "moonlight"
@@ -102,6 +103,7 @@ var customSchemes = []string{
 	SchemeGOG,
 	SchemePopper,
 	SchemePlaynite,
+	SchemeGentleman,
 	SchemeAndroid,
 	SchemeRomM,
 	SchemeMoonlight,
@@ -129,9 +131,11 @@ var customSchemes = []string{
 
 // fileBackedSchemes are the custom schemes whose virtual path names a file:
 // its last segment carries the file's extension, as a filesystem path does.
-// Every other custom scheme names a title, which has no extension.
+// Source media are granted folder paths; Gentleman game paths end in the ROM's
+// file name. Every other custom scheme names a title, which has no extension.
 var fileBackedSchemes = []string{
 	SchemeSource,
+	SchemeGentleman,
 }
 
 // standardSchemesForDecoding lists standard URI schemes that should have URL decoding applied
