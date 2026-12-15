@@ -896,6 +896,7 @@ An object:
 | maxResults | number   | No       | Max number of results to return. Default is 100.                                                                               |
 | cursor     | string   | No       | Cursor for pagination. Omit for first page, use `nextCursor` from previous response for subsequent pages with the same scope and sort. |
 | tags       | string[] | No       | Filter results by case-sensitive tags. Maximum 50 tags, each up to 128 characters. Default and `+` filters require matches, `-` excludes matches, and `~` joins alternatives of the same tag type: a result must match at least one `~` filter of every type given, so `~genre:rpg ~genre:platformer ~region:us ~region:jp` means (rpg or platformer) and (us or jp). Can be used without query or systems for tag-only searches. |
+| untagged   | string[] | No       | Tag types the results must carry no tag of, over media and title tags. `["publisher"]` returns the games with no publisher. Combined with `tags` and every other filter. Each entry must be a known tag type. Repeat on subsequent pages. |
 | letter     | string   | No       | Filter results by first character of game name. Supports: A-Z (single letters), "0-9" (numbers), "#" (symbols). Case-insensitive. |
 | sort       | string   | No       | Explicit order: `name-asc`, `name-desc`, `filename-asc`, `filename-desc` or `added-desc`. Name uses the returned display name with SQLite's case-insensitive collation; filename uses full indexed path. `added-desc` orders by when each game got a flag; see [Sorting by date added](#sorting-by-date-added). Omitted preserves legacy database order. |
 | fuzzySystem | boolean | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
@@ -1874,20 +1875,28 @@ Query the media database and return available tags for filtering.
 
 This method returns all available tags (with their types) for the specified systems. Use this to build dynamic filter UIs showing available tag options.
 
+With `tags` or `untagged` set, the call is scoped: it returns the tags of the media those filters match, each with the number of matching media that carry it, the same set a [media.search](#mediasearch) with the same `systems`, `tags` and `untagged` returns. A scoped call can list the publishers of a user's favorites, for example, with `tags: ["user:favorite"]` and `types: ["publisher"]`. Hidden entries are left out as `media.search` leaves them out, and a scoped call is not capped.
+
 #### Parameters
 
 | Key     | Type     | Required | Description                                                                                         |
 | :------ | :------- | :------- | :-------------------------------------------------------------------------------------------------- |
 | systems     | string[] | No       | Case-sensitive list of system IDs to restrict tags to. A missing key or empty list will get all systems. |
 | fuzzySystem | boolean  | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
+| tags        | string[] | No       | Scope the call to the media these tag filters match. Same syntax and rules as `tags` on [media.search](#mediasearch). |
+| untagged    | string[] | No       | Scope the call to media carrying no tag of these types, as `untagged` on [media.search](#mediasearch). |
+| types       | string[] | No       | Return only tags of these types. On a scoped call, also the types counted in the `untagged` result. Each entry must be a known tag type. |
+| rollup      | boolean  | No       | Count hierarchical values under their first segment: `genre:action` and `genre:action:platformer` are both counted as `genre:action`, and a game carrying both counts once. Only on a scoped call; an unscoped call with `rollup` is an invalid params error. |
+| includeHidden | boolean | No      | Count hidden entries on a scoped call. Defaults to `false`. |
 
 #### Result
 
-| Key  | Type                     | Required | Description                    |
-| :--- | :----------------------- | :------- | :----------------------------- |
-| tags | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags.       |
+| Key      | Type                         | Required | Description                    |
+| :------- | :--------------------------- | :------- | :----------------------------- |
+| tags     | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags. On a scoped call, sorted by type, then by value. |
+| untagged | object                       | No       | Scoped calls with `types` only. Maps each requested type to the number of matching media carrying no tag of it. Omitted when no type is requested. |
 
-**Tag Capping:** To prevent large responses, long-tail tag types are capped at 100 entries
+**Tag Capping:** To prevent large responses, long-tail tag types on an unscoped call are capped at 100 entries
 per type. Tags within each type are sorted by usage count (most popular first), then
 alphabetically. Every tag type is either a closed list of canonical values, a strict format,
 or one of the three free-text company types (`developer`, `publisher`, `credit`). Closed
@@ -1903,6 +1912,8 @@ and feature values run long, are capped.
 | :--- | :----- | :------- | :------------------------------------ |
 | tag  | string | Yes      | The tag value.                        |
 | type | string | Yes      | The tag type (e.g., "genre", "year"). |
+| label | string | No      | The tag's display name, when it has one. |
+| count | number | No      | The number of media carrying the tag. On a scoped call, only the matching media. |
 
 #### Example
 

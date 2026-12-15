@@ -50,6 +50,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediascanner"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scummvmnames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
@@ -1336,15 +1337,20 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 
 	// Validate and parse tags parameter - requires type:value format
 	// Supports operator prefixes: "+" (AND), "-" (NOT), "~" (OR)
+	untagged, err := untaggedFilters(params.Untagged)
+	if err != nil {
+		return nil, err
+	}
 	var tagFilters []zapscript.TagFilter
 	if tagParams != nil && len(*tagParams) > 0 {
-		var parseErr error
-		tagFilters, parseErr = filters.ParseTagFilters(*tagParams)
+		parsed, parseErr := filters.ParseTagFilters(*tagParams)
 		if parseErr != nil {
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"failed to parse tag filters: %w", parseErr)
 		}
+		tagFilters = parsed
 	}
+	tagFilters = slices.Concat(tagFilters, untagged)
 
 	var addedFlag database.MediaUserFlag
 	if sortOrder == searchSortAddedDesc {
@@ -1573,7 +1579,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
 	log.Info().Msg("received media tags request")
 
-	var params models.SearchParams
+	var params models.MediaTagsParams
 	if len(env.Params) > 0 {
 		err := json.Unmarshal(env.Params, &params)
 		if err != nil {
@@ -1585,6 +1591,21 @@ func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 			log.Warn().Err(err).Msg("invalid params")
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
+	}
+
+	var types []string
+	if params.Types != nil {
+		if err := validateTagTypes("types", *params.Types); err != nil {
+			return nil, err
+		}
+		types = *params.Types
+	}
+	scoped := (params.Tags != nil && len(*params.Tags) > 0) || (params.Untagged != nil && len(*params.Untagged) > 0)
+	if scoped {
+		return scopedMediaTags(&env, &params, types)
+	}
+	if params.Rollup {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "rollup needs tags or untagged")
 	}
 
 	ctx := env.Context
@@ -1627,10 +1648,90 @@ func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 	if err != nil {
 		return nil, fmt.Errorf("error getting tags: %w", err)
 	}
+	if len(types) > 0 {
+		tagList = slices.DeleteFunc(tagList, func(t database.TagInfo) bool {
+			return !slices.Contains(types, t.Type)
+		})
+	}
 
 	return models.TagsResponse{
 		Tags: capTagsByCategory(tagList, tagsPerCategoryLimit),
 	}, nil
+}
+
+// scopedMediaTags lists the tags of the media a filter matches, each counted
+// once per media, and per requested type how many carry none. The set is
+// bounded by the filter, so it is not capped per type. Hidden media and a
+// locked device's systems are left out as a search with the same filter
+// leaves them out.
+func scopedMediaTags(
+	env *requests.RequestEnv, params *models.MediaTagsParams, types []string,
+) (any, error) {
+	untagged, err := untaggedFilters(params.Untagged)
+	if err != nil {
+		return nil, err
+	}
+	var tagFilters []zapscript.TagFilter
+	if params.Tags != nil && len(*params.Tags) > 0 {
+		tagFilters, err = filters.ParseTagFilters(*params.Tags)
+		if err != nil {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
+		}
+	}
+	_, kioskCapped := kioskScope(env)
+	excludeHidden := kioskCapped || !filters.IncludesHidden(tagFilters, params.IncludeHidden)
+	tagFilters = slices.Concat(tagFilters, untagged)
+
+	narrowed, err := kioskNarrowSystems(env, params.Systems)
+	if err != nil {
+		return nil, err
+	}
+	var systems []systemdefs.System
+	if narrowed != nil && len(*narrowed) > 0 {
+		fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
+		systems, err = resolveSystems(*narrowed, fuzzy)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := env.Database.MediaDB.ScopedTagCounts(env.Context, &database.ScopedTagsQuery{
+		Systems:       systems,
+		Tags:          tagFilters,
+		Types:         types,
+		ExcludeHidden: excludeHidden,
+		Rollup:        params.Rollup,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error getting scoped tags: %w", err)
+	}
+	return models.TagsResponse{Tags: result.Tags, Untagged: result.Untagged}, nil
+}
+
+// validateTagTypes refuses a tag type Core does not define.
+func validateTagTypes(param string, types []string) error {
+	for _, t := range types {
+		if !tags.IsKnownType(tags.TagType(t)) {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s: unknown tag type %q", param, t)
+		}
+	}
+	return nil
+}
+
+// untaggedFilters is the filter list for an untagged param: one filter per
+// type, each keeping media that carry no tag of it.
+func untaggedFilters(raw *[]string) ([]zapscript.TagFilter, error) {
+	if raw == nil || len(*raw) == 0 {
+		return nil, nil
+	}
+	if err := validateTagTypes("untagged", *raw); err != nil {
+		return nil, err
+	}
+	out := make([]zapscript.TagFilter, 0, len(*raw))
+	for _, t := range *raw {
+		out = append(out, filters.Untagged(t))
+	}
+	return out, nil
 }
 
 func HandleMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
