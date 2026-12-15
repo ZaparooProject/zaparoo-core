@@ -551,13 +551,17 @@ func executeTokenZapScript(
 		// paused for it: the new media takes its place.
 		primaryLaunch := launchesPrimaryMedia(cmd, currentPlaylist)
 		endPrimaryLaunch := func() {}
+		releaseIndicator := func() {}
 		if primaryLaunch {
 			endPrimaryLaunch = svc.State.BeginPrimaryLaunch()
+			releaseIndicator = svc.launchIndicator.begin()
 			heldPrimaryLaunch = func() {
 				endPrimaryLaunch()
+				releaseIndicator()
 				resumeBackgroundIfNoMedia(svc)
 			}
 		}
+		indicatorGen, indicatorHad := svc.State.ActiveMediaReadyGeneration()
 		result, err := zapscript.RunCommand(
 			runCtx,
 			svc.Platform, svc.Config,
@@ -613,8 +617,11 @@ func executeTokenZapScript(
 		endPrimaryLaunch()
 		heldPrimaryLaunch = nil
 		if primaryLaunch && (err != nil || beforeErr != nil || !result.MediaChanged || launchesMenu(cmd)) {
+			releaseIndicator()
 			// Nothing took the place of media stopped during the launch.
 			resumeBackgroundIfNoMedia(svc)
+		} else if primaryLaunch {
+			holdLaunchIndicator(svc, releaseIndicator, indicatorGen, indicatorHad)
 		}
 		releaseStopGate()
 		if errors.Is(beforeErr, errSkipCommand) {

@@ -853,6 +853,7 @@ func startServiceWithOptions(
 		ResolvedLaunchGuard: make(chan *resolvedLaunchConfirmation),
 		BackgroundWG:        backgroundWG,
 	}
+	svc.launchIndicator = newLaunchIndicator(pl, clockwork.NewRealClock())
 	if store, ok := db.UserDB.(database.PlaylistMemoryStore); ok {
 		svc.PlaylistMemory = playlistmemory.New(store, func() string {
 			if profile := st.ActiveProfile(); profile != nil {
