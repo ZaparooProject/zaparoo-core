@@ -460,6 +460,9 @@ func TestMGLSlotsMatchCoreMenu(t *testing.T) {
 		{"CDI", "disc.chd", "s", 0},          // S0,CUECHD
 		{"MultiComp", "disk.img", "s", 0},    // S,IMG
 		{"MSX", "card.vhd", "s", 0},          // h0SC0,VHD
+		{"MSX", "game.rom", "f", 3},          // H1F3,ROM
+		{"MSX", "disk.dsk", "s", 1},          // h4S1,DSK
+		{"MSX", "tape.cas", "f", 5},          // HBF5,CAS
 		{"MSX1", "game.rom", "f", 3},         // H1F3,ROM (FC2 is the FW pack)
 		{"Jaguar", "game.jag", "f", 1},       // FS1,JAGJ64ROMBIN
 		{"MacPlus", "floppy.dsk", "s", 2},    // S2,DSK Pri Floppy

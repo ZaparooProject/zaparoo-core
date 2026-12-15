@@ -2516,7 +2516,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:         systemdefs.SystemMSX,
 			SystemID:   systemdefs.SystemMSX,
 			Folders:    []string{"MSX"},
-			Extensions: []string{".vhd"},
+			Extensions: []string{".dsk", ".rom", ".cas", ".vhd"},
 			Launch:     launch(pl, systemdefs.SystemMSX),
 		},
 		{

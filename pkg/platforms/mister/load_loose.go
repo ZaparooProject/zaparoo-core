@@ -37,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/cpcdsk"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/decb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/msxcas"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/trs80cas"
 	"github.com/spf13/afero"
 )
@@ -68,6 +69,12 @@ const (
 	// second. The core does not play the tape at 500 baud: a 13 KB tape loads
 	// in about a second.
 	trs80TapeRate = 4000
+	// msxTapeSettle is how long the MSX takes to boot to BASIC before it takes
+	// keys.
+	msxTapeSettle = 15 * time.Second
+	// msxTapeRate is how fast the MSX core plays a CAS file, in bytes a second:
+	// 2400 baud with a start bit and two stop bits to a byte.
+	msxTapeRate = 200
 )
 
 // chordHold is how long a modifier is held before and after the key it
@@ -359,6 +366,28 @@ func buildTRS80Tape(fs afero.Fs, path string) ([]loadStep, bool, error) {
 	}, true, nil
 }
 
+func buildMSXTape(fs afero.Fs, path string) ([]loadStep, bool, error) {
+	fs, path, err := readableMedia(fs, path)
+	if err != nil {
+		return nil, false, nil //nolint:nilerr // media this reader cannot reach launches as it always has
+	}
+	kind, err := msxcas.ReadKind(fs, path)
+	if err != nil {
+		return nil, false, nil //nolint:nilerr // a tape this reader cannot place launches as it always has
+	}
+	switch kind {
+	case msxcas.Binary:
+		return []loadStep{typeText(`BLOAD"CAS:",R{enter}`)}, true, nil
+	case msxcas.ASCIIBASIC:
+		return []loadStep{typeText(`RUN"CAS:"{enter}`)}, true, nil
+	default:
+		return []loadStep{
+			typeText("CLOAD{enter}"),
+			typeAfter(tapeWait(fs, path, msxTapeRate), "RUN{enter}"),
+		}, true, nil
+	}
+}
+
 // bkProgramStart is where BK0010 programs start: those loaded below it keep
 // their autostart data in front of the code.
 const bkProgramStart = 0o1000
@@ -570,6 +599,17 @@ func loosePlanners(fs afero.Fs) map[string]loadPlanner {
 				// mounts the disk after the machine has started.
 				exts: []string{".dsk", ".jv1", ".jvi"}, build: fixedSteps(),
 				options: []mgls.Setting{mgls.Reset{Delay: 1, Hold: 1}},
+			},
+		),
+		systemdefs.SystemMSX: looseRules(fs,
+			looseRule{
+				exts: []string{".cas"}, settle: msxTapeSettle, build: buildMSXTape,
+				// The commands are typed for a US layout, and the tape must
+				// come from the file, not the ADC.
+				options: []mgls.Setting{
+					mgls.Option{Name: "Keyboard", Value: "US"},
+					mgls.Option{Name: "Tape Input", Value: "File"},
+				},
 			},
 		),
 		systemdefs.SystemBBCMicro: looseRules(fs,

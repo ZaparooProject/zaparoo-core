@@ -2608,6 +2608,9 @@
         "MSX"
       ],
       "extensions": [
+        ".dsk",
+        ".rom",
+        ".cas",
         ".vhd",
         ".mgl"
       ],
@@ -2615,8 +2618,53 @@
         {
           "mgl": {
             "method": "s",
+            "delay": 1,
+            "index": 1
+          },
+          "label": "Drive 1",
+          "extensions": [
+            ".dsk"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 3
+          },
+          "label": "SLOT A",
+          "extensions": [
+            ".rom"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 4
+          },
+          "label": "SLOT B",
+          "extensions": [
+            ".rom"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 5
+          },
+          "label": "Cas File",
+          "extensions": [
+            ".cas"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "s",
             "delay": 1
           },
+          "label": "SD card",
           "extensions": [
             ".vhd"
           ]
@@ -2626,6 +2674,9 @@
     "MSX1": {
       "id": "MSX1",
       "rbf": "_Computer/MSX1",
+      "rbfAliases": [
+        "_Computer/MSX_*"
+      ],
       "folders": [
         "MSX1"
       ],

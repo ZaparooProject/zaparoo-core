@@ -376,6 +376,7 @@ func TestLoadPlanners_CoverTheCoresThatTypeAfterLoading(t *testing.T) {
 	for _, id := range []string{
 		systemdefs.SystemAcornElectron, systemdefs.SystemBBCMicro, systemdefs.SystemC64,
 		systemdefs.SystemAmstrad, systemdefs.SystemZXSpectrum, systemdefs.SystemCoCo2,
+		systemdefs.SystemMSX,
 	} {
 		assert.Contains(t, sets, id)
 	}

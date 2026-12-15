@@ -816,7 +816,7 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 		return RBFInfo{
 			Path:      filepath.Join("media", "fat", dir, name+".rbf"),
 			Filename:  name + ".rbf",
-			ShortName: name,
+			ShortName: stripOfficialDateSuffix(name),
 			MglName:   filepath.Join(dir, name),
 		}
 	}
@@ -868,6 +868,31 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 
 		_, ok := cache.GetBySystemID("FMTowns")
 		assert.False(t, ok)
+	})
+
+	t.Run("MSX1 falls back to the MSX core", func(t *testing.T) {
+		t.Parallel()
+
+		cache := &RBFCache{}
+		cache.BuildFromRBFs([]RBFInfo{rbf("_Computer", "MSX_20261212")})
+
+		got, ok := cache.GetBySystemID("MSX1")
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join("_Computer", "MSX_20261212"), got.MglName)
+	})
+
+	t.Run("installed MSX1 core beats the MSX alias", func(t *testing.T) {
+		t.Parallel()
+
+		cache := &RBFCache{}
+		cache.BuildFromRBFs([]RBFInfo{
+			rbf("_Computer", "MSX_20261212"),
+			rbf("_Computer", "MSX1_20240101"),
+		})
+
+		got, ok := cache.GetBySystemID("MSX1")
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join("_Computer", "MSX1_20240101"), got.MglName)
 	})
 }
 

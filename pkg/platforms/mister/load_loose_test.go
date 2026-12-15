@@ -292,6 +292,92 @@ func TestLoosePlanners_TRS80BasicTapeLoadsThenRuns(t *testing.T) {
 	assert.Equal(t, []string{"{enter}", "CLOAD{enter}", "RUN{enter}"}, stepTexts(plan.steps))
 }
 
+var msxHeader = []byte{0x1F, 0xA6, 0xDE, 0xBA, 0xCC, 0x13, 0x7D, 0x74}
+
+func msxCasImage(kind byte, size int) []byte {
+	data := make([]byte, size)
+	copy(data, msxHeader)
+	for i := 8; i < 18; i++ {
+		data[i] = kind
+	}
+	copy(data[18:], "GAME  ")
+	return data
+}
+
+func TestMSXTape_Binary(t *testing.T) {
+	t.Parallel()
+	fs := memFS(t, map[string][]byte{"/media/fat/games/MSX/game.cas": msxCasImage(0xD0, 64)})
+
+	plan, ok, err := loosePlanners(fs)[systemdefs.SystemMSX](nil, "/media/fat/games/MSX/game.cas")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{`BLOAD"CAS:",R{enter}`}, stepTexts(plan.steps))
+	assert.Equal(t, msxTapeSettle, plan.settle)
+	assert.Equal(t, []mgls.Setting{
+		mgls.Option{Name: "Keyboard", Value: "US"},
+		mgls.Option{Name: "Tape Input", Value: "File"},
+	}, plan.options)
+}
+
+func TestMSXTape_ASCIIBASIC(t *testing.T) {
+	t.Parallel()
+	fs := memFS(t, map[string][]byte{"/media/fat/games/MSX/game.cas": msxCasImage(0xEA, 64)})
+
+	plan, ok, err := loosePlanners(fs)[systemdefs.SystemMSX](nil, "/media/fat/games/MSX/game.cas")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{`RUN"CAS:"{enter}`}, stepTexts(plan.steps))
+}
+
+func TestMSXTape_TokenizedBASICRunsAfterTheTape(t *testing.T) {
+	t.Parallel()
+	fs := memFS(t, map[string][]byte{"/media/fat/games/MSX/game.cas": msxCasImage(0xD3, 2000)})
+
+	plan, ok, err := loosePlanners(fs)[systemdefs.SystemMSX](nil, "/media/fat/games/MSX/game.cas")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{"CLOAD{enter}", "RUN{enter}"}, stepTexts(plan.steps))
+	assert.Equal(t, tapeWait(fs, "/media/fat/games/MSX/game.cas", msxTapeRate), plan.steps[1].pause,
+		"2000 bytes at the core's 200 bytes a second")
+}
+
+func TestMSXTape_UnknownTapeLaunchesPlain(t *testing.T) {
+	t.Parallel()
+	fs := memFS(t, map[string][]byte{"/media/fat/games/MSX/game.cas": msxCasImage(0x00, 64)})
+
+	_, ok, err := loosePlanners(fs)[systemdefs.SystemMSX](nil, "/media/fat/games/MSX/game.cas")
+
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestMSXTape_ZippedTape(t *testing.T) {
+	t.Parallel()
+	fs := memFS(t, map[string][]byte{"/media/fat/games/MSX/pack.zip": zipBytes(t, "game.cas", msxCasImage(0xD0, 64))})
+
+	plan, ok, err := loosePlanners(fs)[systemdefs.SystemMSX](nil, "/media/fat/games/MSX/pack.zip/game.cas")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{`BLOAD"CAS:",R{enter}`}, stepTexts(plan.steps))
+}
+
+func TestMSXTape_OtherMediaHasNoPlan(t *testing.T) {
+	t.Parallel()
+	planners := loosePlanners(memFS(t, nil))
+
+	for _, path := range []string{
+		"/media/fat/games/MSX/game.rom", "/media/fat/games/MSX/disk.dsk", "/media/fat/games/MSX/card.vhd",
+	} {
+		_, ok, err := planners[systemdefs.SystemMSX](nil, path)
+		require.NoError(t, err)
+		assert.False(t, ok, path)
+	}
+}
+
 func TestTapeWait(t *testing.T) {
 	t.Parallel()
 	fs := memFS(t, map[string][]byte{"/small": make([]byte, 100), "/huge": make([]byte, 100<<20)})
