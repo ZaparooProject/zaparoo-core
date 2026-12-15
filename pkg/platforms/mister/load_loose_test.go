@@ -314,8 +314,9 @@ func TestMSXTape_Binary(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []string{`BLOAD"CAS:",R{enter}`}, stepTexts(plan.steps))
 	assert.Equal(t, msxTapeSettle, plan.settle)
+	assert.Equal(t, msxLayout(), plan.layout)
 	assert.Equal(t, []mgls.Setting{
-		mgls.Option{Name: "Keyboard", Value: "US"},
+		mgls.Option{Name: "Keyboard", Value: "Positional"},
 		mgls.Option{Name: "Tape Input", Value: "File"},
 	}, plan.options)
 }
@@ -340,8 +341,8 @@ func TestMSXTape_TokenizedBASICRunsAfterTheTape(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, []string{"CLOAD{enter}", "RUN{enter}"}, stepTexts(plan.steps))
-	assert.Equal(t, tapeWait(fs, "/media/fat/games/MSX/game.cas", msxTapeRate), plan.steps[1].pause,
-		"2000 bytes at the core's 200 bytes a second")
+	assert.Equal(t, msxTapeLeader+10*time.Second+tapeMargin, plan.steps[1].pause,
+		"the leaders, then 2000 bytes at the core's 200 bytes a second")
 }
 
 func TestMSXTape_UnknownTapeLaunchesPlain(t *testing.T) {

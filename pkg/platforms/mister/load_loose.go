@@ -72,9 +72,14 @@ const (
 	// msxTapeSettle is how long the MSX takes to boot to BASIC before it takes
 	// keys.
 	msxTapeSettle = 15 * time.Second
-	// msxTapeRate is how fast the MSX core plays a CAS file, in bytes a second:
-	// 2400 baud with a start bit and two stop bits to a byte.
+	// msxTapeRate is how fast the MSX core plays a CAS file, in bytes a second.
+	// 2400 baud at 11 bits a byte (a start bit, 8 data bits and two stop bits)
+	// is about 218 bytes a second, rounded down so the wait runs long.
 	msxTapeRate = 200
+	// msxTapeLeader is what a load takes beyond its bytes: the leader tones in
+	// front of the header and data blocks. A 64-byte program takes about 14
+	// seconds, and the machine reads no keys until the load ends.
+	msxTapeLeader = 15 * time.Second
 )
 
 // chordHold is how long a modifier is held before and after the key it
@@ -345,7 +350,7 @@ func buildTRS80Tape(fs afero.Fs, path string) ([]loadStep, bool, error) {
 	}
 	program, err := trs80cas.ProgramName(fs, path)
 	if err != nil {
-		return nil, false, nil //nolint:nilerr // a tape this reader cannot place launches as it always has
+		return nil, false, nil //nolint:nilerr // a tape this reader cannot place launches without typed commands
 	}
 	if program.Kind == trs80cas.BASIC {
 		return []loadStep{
@@ -373,7 +378,7 @@ func buildMSXTape(fs afero.Fs, path string) ([]loadStep, bool, error) {
 	}
 	kind, err := msxcas.ReadKind(fs, path)
 	if err != nil {
-		return nil, false, nil //nolint:nilerr // a tape this reader cannot place launches as it always has
+		return nil, false, nil //nolint:nilerr // a tape this reader cannot place launches without typed commands
 	}
 	switch kind {
 	case msxcas.Binary:
@@ -383,7 +388,7 @@ func buildMSXTape(fs afero.Fs, path string) ([]loadStep, bool, error) {
 	default:
 		return []loadStep{
 			typeText("CLOAD{enter}"),
-			typeAfter(tapeWait(fs, path, msxTapeRate), "RUN{enter}"),
+			typeAfter(msxTapeLeader+tapeWait(fs, path, msxTapeRate), "RUN{enter}"),
 		}, true, nil
 	}
 }
@@ -604,10 +609,11 @@ func loosePlanners(fs afero.Fs) map[string]loadPlanner {
 		systemdefs.SystemMSX: looseRules(fs,
 			looseRule{
 				exts: []string{".cas"}, settle: msxTapeSettle, build: buildMSXTape,
-				// The commands are typed for a US layout, and the tape must
-				// come from the file, not the ADC.
+				layout: msxLayout(),
+				// The core's US layout drops Enter, so the keys are typed
+				// positionally. The tape must come from the file, not the ADC.
 				options: []mgls.Setting{
-					mgls.Option{Name: "Keyboard", Value: "US"},
+					mgls.Option{Name: "Keyboard", Value: "Positional"},
 					mgls.Option{Name: "Tape Input", Value: "File"},
 				},
 			},

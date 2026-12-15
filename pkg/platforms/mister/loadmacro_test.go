@@ -81,6 +81,30 @@ func TestKeyTokens(t *testing.T) {
 	}
 }
 
+func TestKeyTokens_LayoutHoldHoldsEveryKey(t *testing.T) {
+	t.Parallel()
+
+	got, err := keyTokens(`R"C:" {delay:1s}{enter}`, msxLayout())
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"{hold:r:100ms}", `{hold:":100ms}`, "{hold:c:100ms}", "{hold:::100ms}", `{hold:":100ms}`,
+		"{hold: :100ms}", "{delay:1s}", "{hold:enter:100ms}",
+	}, got, "letters, symbols and braced keys are held; delays pass through")
+
+	held := keyLayout{symbols: map[rune]string{'"': "{shift+2}"}, hold: 50 * time.Millisecond}
+	got, err = keyTokens(`"`, held)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"{hold:shift+2:50ms}"}, got, "a combination is held whole")
+}
+
+func TestLoadPlan_TypingTimeCountsTheKeyHold(t *testing.T) {
+	t.Parallel()
+
+	plain := loadPlan{steps: []loadStep{typeText("RUN")}}
+	held := loadPlan{steps: []loadStep{typeText("RUN")}, layout: msxLayout()}
+	assert.Equal(t, plain.typingTime()+3*msxKeyHold*loadKeyFudge, held.typingTime())
+}
+
 func TestKeyTokens_LayoutMapsCharactersOntoTheMachineKeyboard(t *testing.T) {
 	t.Parallel()
 

@@ -36,7 +36,7 @@ var header = [8]byte{0x1F, 0xA6, 0xDE, 0xBA, 0xCC, 0x13, 0x7D, 0x74}
 
 const typeBytes = 10
 
-// ErrUnknownFormat is returned when the tape is not a known MSX CAS file.
+// ErrUnknownFormat is returned when the file is not an MSX CAS tape of a known kind.
 var ErrUnknownFormat = errors.New("not an MSX CAS tape of a known kind")
 
 // Kind is what the first file on an MSX tape holds, which decides the

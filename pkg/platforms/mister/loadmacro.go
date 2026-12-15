@@ -64,6 +64,28 @@ var errLoadKeyboardUnavailable = errors.New("platform cannot type")
 // is the key and shift of the machine's own keycap, not of the PC's.
 type keyLayout struct {
 	symbols map[rune]string
+	// hold is how long each key is held down, for a machine that misses the
+	// keyboard sequence's short taps. Zero leaves the sequence's own tap.
+	hold time.Duration
+}
+
+// held wraps each key of tokens in a hold of the layout's length. Delays and
+// other controls pass through.
+func (l keyLayout) held(tokens []string) []string {
+	if l.hold <= 0 {
+		return tokens
+	}
+	for i, token := range tokens {
+		if inputmacro.ClassifyControl(token).Action != inputmacro.ActionNone {
+			continue
+		}
+		name := token
+		if len(name) > 2 && name[0] == '{' && name[len(name)-1] == '}' {
+			name = name[1 : len(name)-1]
+		}
+		tokens[i] = fmt.Sprintf("{hold:%s:%dms}", name, l.hold.Milliseconds())
+	}
+	return tokens
 }
 
 // token returns the keys that type r. Letters are typed unshifted, which is the
@@ -151,7 +173,7 @@ func keyTokens(text string, layout keyLayout) ([]string, error) {
 			return nil, err
 		}
 	}
-	return tokens, nil
+	return layout.held(tokens), nil
 }
 
 // maxMacroDelay bounds an inline delay in step text.
@@ -213,7 +235,7 @@ func checkMacroDelay(value string) error {
 func (p *loadPlan) typingTime() time.Duration {
 	total := p.settle
 	for _, step := range p.steps {
-		total += step.pause + time.Duration(len(step.text))*loadKeyDelay*loadKeyFudge
+		total += step.pause + time.Duration(len(step.text))*(loadKeyDelay+p.layout.hold)*loadKeyFudge
 	}
 	return total
 }
