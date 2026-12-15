@@ -42,6 +42,7 @@ var (
 type launchIndicator struct {
 	indicator platforms.LaunchIndicator
 	clock     clockwork.Clock
+	limit     time.Duration
 	mu        syncutil.Mutex
 	held      int
 	shown     bool
@@ -53,12 +54,12 @@ func newLaunchIndicator(pl platforms.Platform, clock clockwork.Clock) *launchInd
 	if !ok {
 		return nil
 	}
-	return &launchIndicator{indicator: indicator, clock: clock}
+	return &launchIndicator{indicator: indicator, clock: clock, limit: launchIndicatorCap}
 }
 
 // begin counts one launch in progress and returns its release. Release is
 // idempotent and safe on every exit path.
-func (l *launchIndicator) begin() (release func()) {
+func (l *launchIndicator) begin() func() {
 	if l == nil {
 		return func() {}
 	}
@@ -69,21 +70,8 @@ func (l *launchIndicator) begin() (release func()) {
 
 	done := make(chan struct{})
 	released := false
-	go func() {
-		select {
-		case <-l.clock.After(launchIndicatorDelay):
-			l.mu.Lock()
-			if !released && !l.shown {
-				l.shown = true
-				l.indicator.ShowLaunchIndicator()
-			}
-			l.mu.Unlock()
-		case <-done:
-		}
-	}()
-
 	var once sync.Once
-	return func() {
+	release := func() {
 		once.Do(func() {
 			close(done)
 			l.mu.Lock()
@@ -96,6 +84,30 @@ func (l *launchIndicator) begin() (release func()) {
 			}
 		})
 	}
+
+	go func() {
+		select {
+		case <-l.clock.After(launchIndicatorDelay):
+			l.mu.Lock()
+			if !released && !l.shown {
+				l.shown = true
+				l.indicator.ShowLaunchIndicator()
+			}
+			l.mu.Unlock()
+		case <-done:
+			return
+		}
+
+		// The cap runs from the start of the launch, so a long command
+		// cannot keep the pointer busy past it.
+		select {
+		case <-l.clock.After(l.limit - launchIndicatorDelay):
+			release()
+		case <-done:
+		}
+	}()
+
+	return release
 }
 
 // holders reports how many launches are in progress.
@@ -124,7 +136,7 @@ func holdLaunchIndicator(svc *ServiceContext, release func(), genBefore uint64, 
 	go func() {
 		defer release()
 
-		ctx, cancel := context.WithTimeout(svc.State.GetContext(), launchIndicatorCap)
+		ctx, cancel := context.WithTimeout(svc.State.GetContext(), svc.launchIndicator.limit)
 		defer cancel()
 
 		if !published {

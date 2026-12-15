@@ -131,7 +131,7 @@ func (windowsAPI) pointerShowing() bool {
 	if r == 0 {
 		return false
 	}
-	return info.flags == cursorShowing
+	return info.flags&cursorShowing != 0
 }
 
 // arrowBlank reports whether the shared system arrow draws no pixels.

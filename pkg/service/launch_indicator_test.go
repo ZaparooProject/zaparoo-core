@@ -334,11 +334,29 @@ func TestRunTokenZapScript_FailedLaunchReleasesIndicator(t *testing.T) {
 	assert.Empty(t, ind.record())
 }
 
-func TestRunTokenZapScript_SuccessfulLaunchHoldsIndicatorUntilCap(t *testing.T) {
-	oldCap := launchIndicatorCap
-	launchIndicatorCap = 50 * time.Millisecond
-	t.Cleanup(func() { launchIndicatorCap = oldCap })
+func TestLaunchIndicatorCapReleasesFromLaunchStart(t *testing.T) {
+	t.Parallel()
 
+	ind := &recordingIndicator{MockPlatform: mocks.NewMockPlatform()}
+	fc := clockwork.NewFakeClock()
+	li := newLaunchIndicator(ind, fc)
+
+	_ = li.begin()
+
+	ctx := context.Background()
+	require.NoError(t, fc.BlockUntilContext(ctx, 1))
+	fc.Advance(launchIndicatorDelay)
+	require.Eventually(t, func() bool { return len(ind.record()) == 1 }, time.Second, 5*time.Millisecond)
+
+	require.NoError(t, fc.BlockUntilContext(ctx, 1))
+	fc.Advance(launchIndicatorCap - launchIndicatorDelay)
+	require.Eventually(t, func() bool { return len(ind.record()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, []string{"show", "hide"}, ind.record())
+	assert.Equal(t, 0, li.holders())
+}
+
+func TestRunTokenZapScript_SuccessfulLaunchHoldsIndicator(t *testing.T) {
+	t.Parallel()
 	svc, ind, game := setupIndicatorRun(t)
 
 	plsc := playlists.PlaylistController{Queue: make(chan *playlists.Playlist, 1)}
@@ -346,7 +364,6 @@ func TestRunTokenZapScript_SuccessfulLaunchHoldsIndicatorUntilCap(t *testing.T) 
 	require.NoError(t, runTokenZapScript(svc, token, plsc, nil, false))
 
 	assert.Equal(t, 1, svc.launchIndicator.holders())
-	require.Eventually(t, func() bool { return svc.launchIndicator.holders() == 0 }, 2*time.Second, 10*time.Millisecond)
 	assert.Empty(t, ind.record())
 }
 

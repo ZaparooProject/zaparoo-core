@@ -222,6 +222,42 @@ func TestRecoverStaleRestoreErrorKeepsMarker(t *testing.T) {
 	assert.True(t, markerExists(t, fs))
 }
 
+func TestRecoverStaleRestoreErrorLetsHideRetry(t *testing.T) {
+	api := &fakeAPI{showing: true, restoreErr: errors.New("restore failed")}
+	fs := afero.NewMemMapFs()
+	c := newTestCursor(api, fs)
+
+	require.NoError(t, afero.WriteFile(fs, marker, nil, 0o600))
+	c.RecoverStale()
+	c.Show()
+
+	set, _ := api.counts()
+	assert.Equal(t, 0, set)
+	assert.True(t, markerExists(t, fs))
+
+	api.restoreErr = nil
+	c.Hide()
+
+	_, restore := api.counts()
+	assert.Equal(t, 2, restore)
+	assert.False(t, markerExists(t, fs))
+}
+
+func TestCloseRestoresAndBlocksLaterShow(t *testing.T) {
+	api := &fakeAPI{showing: true}
+	fs := afero.NewMemMapFs()
+	c := newTestCursor(api, fs)
+
+	c.Show()
+	c.Close()
+	c.Show()
+
+	set, restore := api.counts()
+	assert.Equal(t, 1, set)
+	assert.Equal(t, 1, restore)
+	assert.False(t, markerExists(t, fs))
+}
+
 func TestRecoverStale(t *testing.T) {
 	api := &fakeAPI{showing: true}
 	fs := afero.NewMemMapFs()

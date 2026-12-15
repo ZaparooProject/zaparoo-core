@@ -49,6 +49,7 @@ type Cursor struct {
 	marker string
 	mu     syncutil.Mutex
 	busy   bool
+	closed bool
 }
 
 func newCursor(a api, fs afero.Fs, marker string) *Cursor {
@@ -66,7 +67,7 @@ func (c *Cursor) Show() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.busy {
+	if c.busy || c.closed {
 		return
 	}
 	if !c.api.pointerShowing() {
@@ -115,6 +116,25 @@ func (c *Cursor) Hide() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.hideLocked()
+}
+
+// Close restores the cursors like Hide and stops later Show calls from
+// swapping the arrow, so a launch timer firing during shutdown cannot leave
+// the pointer busy.
+func (c *Cursor) Close() {
+	if c == nil {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.closed = true
+	c.hideLocked()
+}
+
+func (c *Cursor) hideLocked() {
 	if !c.busy {
 		return
 	}
@@ -127,8 +147,9 @@ func (c *Cursor) Hide() {
 }
 
 // RecoverStale restores the cursors and removes the marker a crashed
-// session left behind. It does nothing when no marker exists, and keeps the
-// marker when the restore fails so the next start retries.
+// session left behind. It does nothing when no marker exists. When the
+// restore fails it keeps the marker and treats the arrow as still busy, so a
+// later Hide retries and Show leaves the marker alone.
 func (c *Cursor) RecoverStale() {
 	if c == nil {
 		return
@@ -142,6 +163,7 @@ func (c *Cursor) RecoverStale() {
 	}
 	if err := c.api.restoreCursors(); err != nil {
 		log.Warn().Err(err).Msg("cannot restore the system cursors")
+		c.busy = true
 		return
 	}
 	_ = c.fs.Remove(c.marker)

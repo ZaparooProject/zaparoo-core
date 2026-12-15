@@ -258,7 +258,7 @@ func (p *Platform) StartPost(
 }
 
 func (p *Platform) Stop() error {
-	p.busyCursor.Hide()
+	p.busyCursor.Close()
 	p.CloseDevices()
 	p.processMu.Lock()
 	if p.retroBatWatchCancel != nil {
