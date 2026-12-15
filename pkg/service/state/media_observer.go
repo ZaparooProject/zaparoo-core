@@ -88,15 +88,15 @@ func (s *State) AddMediaObserver(observer MediaObserver) {
 
 // RecordMediaStop notes that Core is about to stop, or has just asked for the
 // stop of, the current primary media, so the clear that follows is reported
-// with reason (models.MediaStopReasonStopped or MediaStopReasonReplaced)
-// instead of as the media quitting by itself. It does nothing when no media
-// is active. The note covers only the media active now and lapses after a few
-// seconds if nothing clears it. The returned function withdraws the note, for
+// with reason (models.MediaStopReasonStopped, MediaStopReasonIdle or
+// MediaStopReasonReplaced) instead of as the media quitting by itself. It
+// does nothing when no media is active. The note covers only the media active
+// now and lapses after a few seconds if nothing clears it. The returned function withdraws the note, for
 // a stop that did not take effect, and leaves any later note alone.
 func (s *State) RecordMediaStop(reason string) (cancel func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if reason == models.MediaStopReasonStopped {
+	if reason == models.MediaStopReasonStopped || reason == models.MediaStopReasonIdle {
 		// Counted with or without media: a stop that finds nothing to stop
 		// can still land between one launch ending and the next publishing,
 		// and has to cancel that launch.

@@ -191,8 +191,11 @@ type Status struct {
 	// UnlockUntil is when a temporary unlock ends; zero unless State is
 	// StateUnlocked.
 	UnlockUntil time.Time
-	State       State
-	Settings    Settings
+	// LastIdleReset is when the idle reset last stopped media since Core
+	// started; zero if it has not.
+	LastIdleReset time.Time
+	State         State
+	Settings      Settings
 }
 
 // Locked reports whether the snapshot is of an enforcing lock.
@@ -225,6 +228,7 @@ type Service struct {
 	unlockTimer   clockwork.Timer
 	approvals     map[approvalKey]time.Time
 	unlockUntil   time.Time
+	lastIdleReset time.Time
 	state         State
 	recoveryToken string
 	listeners     []func(Status)
@@ -312,7 +316,23 @@ func (s *Service) Status() Status {
 }
 
 func (s *Service) statusLocked() Status {
-	return Status{State: s.state, Settings: s.settings, UnlockUntil: s.unlockUntil}
+	return Status{
+		State: s.state, Settings: s.settings, UnlockUntil: s.unlockUntil,
+		LastIdleReset: s.lastIdleReset,
+	}
+}
+
+// RecordIdleReset notes when the idle reset stopped media. It is kept in
+// memory only and is not a transition: a client that was not running when
+// the media stopped, such as a frontend the running game replaced, reads it
+// from the next status to start from its home screen.
+func (s *Service) RecordIdleReset(at time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastIdleReset = at
 }
 
 // Locked reports whether the lock is enforcing right now.

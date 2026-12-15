@@ -78,6 +78,17 @@ func TestIdle_StopsAndForeignLaunchesCountAsActivity(t *testing.T) {
 		assert.Equal(t, 1, r.host.last(t).Index)
 	})
 
+	t.Run("a kiosk idle reset is not activity", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t, withInput())
+		gen := r.play(idlePlaylist(3, 0, nil))
+		r.input.nextWatch(t)
+		r.tick(4*time.Minute + 59*time.Second)
+		r.end(gen, models.MediaStopReasonIdle)
+		r.tick(time.Second)
+		assert.Equal(t, 1, r.host.last(t).Index, "nobody used the device")
+	})
+
 	t.Run("a replaced item", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t, withInput())
