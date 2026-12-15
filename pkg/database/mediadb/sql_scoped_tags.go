@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -39,20 +40,47 @@ func (db *MediaDB) ScopedTagCounts(
 	if conn == nil {
 		return database.ScopedTags{}, ErrNullSQL
 	}
-	filters, err := discoveryTags(ctx, conn, query.Tags, query.ExcludeHidden, recursiveScope(""))
-	if err != nil {
-		if database.IsCorruptionError(err) {
-			db.NoteCorruption(err)
-		}
-		return database.ScopedTags{}, err
-	}
-	scoped := *query
-	scoped.Tags = filters
-	result, err := sqlScopedTagCounts(ctx, conn, &scoped)
+	result, err := scopedTagCountsTx(ctx, conn, query)
 	if database.IsCorruptionError(err) {
 		db.NoteCorruption(err)
 	}
 	return result, err
+}
+
+// scopedTagCountsTx reads the tag counts and the untagged counts from one
+// snapshot, so a tag removed between the two cannot count a media both
+// under a tag and as untagged.
+func scopedTagCountsTx(
+	ctx context.Context,
+	conn *sql.DB,
+	query *database.ScopedTagsQuery,
+) (database.ScopedTags, error) {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return database.ScopedTags{}, fmt.Errorf("begin scoped tags read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	filters, err := discoveryTags(ctx, tx, query.Tags, query.ExcludeHidden, recursiveScope(""))
+	if err != nil {
+		return database.ScopedTags{}, err
+	}
+	scoped := *query
+	scoped.Tags = filters
+	result, err := sqlScopedTagCounts(ctx, tx, &scoped)
+	if err != nil {
+		return database.ScopedTags{}, err
+	}
+	if len(scoped.Types) == 0 {
+		return result, nil
+	}
+	cte, cteArgs := scopedMatchCTE(&scoped)
+	untagged, err := sqlScopedUntaggedCounts(ctx, tx, cte, cteArgs, scoped.Types)
+	if err != nil {
+		return database.ScopedTags{}, err
+	}
+	result.Untagged = untagged
+	return result, nil
 }
 
 // scopedMatchCTE is the "Matched" table of present media the query selects,
@@ -164,15 +192,6 @@ func sqlScopedTagCounts(
 	if err = rows.Err(); err != nil {
 		return database.ScopedTags{}, fmt.Errorf("failed to read scoped tags: %w", err)
 	}
-
-	if len(query.Types) == 0 {
-		return result, nil
-	}
-	untagged, err := sqlScopedUntaggedCounts(ctx, db, cte, cteArgs, query.Types)
-	if err != nil {
-		return database.ScopedTags{}, err
-	}
-	result.Untagged = untagged
 	return result, nil
 }
 
