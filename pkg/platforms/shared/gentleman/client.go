@@ -184,26 +184,34 @@ func VerifyStatus(s *Status) error {
 
 // Launchers fetches GET /api/launchers.
 func (c *Client) Launchers(ctx context.Context) ([]LauncherInfo, error) {
+	// A missing or null list is an error, not an empty menu, so a scan keeps
+	// the media it already indexed.
 	var out struct {
-		Launchers []LauncherInfo `json:"launchers"`
+		Launchers *[]LauncherInfo `json:"launchers"`
 	}
 	if err := c.getJSON(ctx, "/api/launchers", launchersBodyLimit, &out); err != nil {
 		return nil, err
 	}
-	return out.Launchers, nil
+	if out.Launchers == nil {
+		return nil, fmt.Errorf("%w: launchers missing", ErrBadResponse)
+	}
+	return *out.Launchers, nil
 }
 
 // GamesBySystem fetches GET /api/games-by-system for one Gentleman system
 // string.
 func (c *Client) GamesBySystem(ctx context.Context, system string) ([]GameEntry, error) {
 	var out struct {
-		Items []GameEntry `json:"items"`
+		Items *[]GameEntry `json:"items"`
 	}
 	path := "/api/games-by-system?system=" + url.QueryEscape(system)
 	if err := c.getJSON(ctx, path, gamesBodyLimit, &out); err != nil {
 		return nil, err
 	}
-	return out.Items, nil
+	if out.Items == nil {
+		return nil, fmt.Errorf("%w: items missing", ErrBadResponse)
+	}
+	return *out.Items, nil
 }
 
 // Launch posts POST /api/launch. The response carries the session Gentleman
@@ -230,13 +238,22 @@ func (c *Client) Launch(ctx context.Context, launcher, game string) (LaunchResul
 	return out, nil
 }
 
-// Session fetches GET /api/session.
+// Session fetches GET /api/session. The running field is required: a body
+// without it says nothing about the game, and reading it as stopped would end
+// a stop or a watch while the game still runs.
 func (c *Client) Session(ctx context.Context) (Session, error) {
-	var out Session
+	var out struct {
+		Running *bool `json:"running"`
+		Session
+	}
 	if err := c.getJSON(ctx, "/api/session", smallBodyLimit, &out); err != nil {
 		return Session{}, err
 	}
-	return out, nil
+	if out.Running == nil {
+		return Session{}, fmt.Errorf("%w: session state missing", ErrBadResponse)
+	}
+	out.Session.Running = *out.Running
+	return out.Session, nil
 }
 
 // CloseSession posts POST /api/session/close (a normal close, never a

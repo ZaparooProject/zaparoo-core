@@ -69,27 +69,16 @@ func ScanResults(systemID string, launchers []LauncherInfo, fetch GamesFetcher) 
 		return nil, nil
 	}
 
-	var (
-		results   []platforms.ScanResult
-		seen      = make(map[string]struct{})
-		truncated bool
-	)
+	var results []platforms.ScanResult
+	seen := make(map[string]struct{})
 
+systems:
 	for _, sys := range systems {
 		items, err := fetch(sys)
 		if err != nil {
 			return nil, fmt.Errorf("list Gentleman games for %q: %w", sys, err)
 		}
 		for _, item := range items {
-			if len(results) >= maxResultsPerSystem {
-				if !truncated {
-					log.Warn().Str("system", systemID).
-						Msg("Gentleman results exceeded the per-system cap; further items are ignored")
-					truncated = true
-				}
-				continue
-			}
-
 			canon, ok := allowed[strings.ToLower(item.Launcher)]
 			if !ok {
 				continue
@@ -119,6 +108,12 @@ func ScanResults(systemID string, launchers []LauncherInfo, fetch GamesFetcher) 
 			}
 			if _, dup := seen[p]; dup {
 				continue
+			}
+			// Only an indexable item past the cap counts as truncation.
+			if len(results) >= maxResultsPerSystem {
+				log.Warn().Str("system", systemID).
+					Msg("Gentleman results exceeded the per-system cap; further items are ignored")
+				break systems
 			}
 			seen[p] = struct{}{}
 

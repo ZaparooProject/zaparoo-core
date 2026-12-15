@@ -91,12 +91,15 @@ type Integration struct {
 	done         chan struct{}
 	deps         Deps
 	active       launchKey
-	wg           sync.WaitGroup
-	gen          int
-	stopOnce     sync.Once
-	mu           syncutil.Mutex
-	stopping     bool
-	stopped      bool
+	// stopExited is a launch the watcher saw exit while StopGame was
+	// closing it, so a stop whose close then fails still reports the exit.
+	stopExited launchKey
+	wg         sync.WaitGroup
+	gen        int
+	stopOnce   sync.Once
+	mu         syncutil.Mutex
+	stopping   bool
+	stopped    bool
 }
 
 // NewIntegration wires the integration; nil boundaries get real ones.
@@ -123,7 +126,8 @@ func NewIntegration(deps *Deps) *Integration {
 }
 
 // Stop ends every watcher. It does not close the game, which keeps running
-// after Core stops, and launches after Stop start no watcher.
+// after Core stops. Launches after Stop are refused, and one already sending
+// its request when Stop begins starts no watcher.
 func (i *Integration) Stop() {
 	i.mu.Lock()
 	i.stopped = true
@@ -250,6 +254,12 @@ func (i *Integration) Preflight(cfg *config.Instance, mediaPath string) error {
 // Launch asks Gentleman to start the game and publishes ActiveMedia for the
 // session it starts.
 func (i *Integration) Launch(cfg *config.Instance, mediaPath string) error {
+	// A game started after Stop would run with nothing tracking it.
+	select {
+	case <-i.done:
+		return context.Canceled
+	default:
+	}
 	target, err := ParseGamePath(mediaPath)
 	if err != nil {
 		return fmt.Errorf("%w: %w", platforms.ErrLauncherUnavailable, err)
@@ -353,6 +363,7 @@ func (i *Integration) onExit(key launchKey) {
 	i.active = launchKey{}
 	i.activeClient = nil
 	if i.stopping {
+		i.stopExited = key
 		return
 	}
 	if i.deps.ActiveMedia != nil && i.deps.SetActiveMedia != nil {
@@ -366,8 +377,9 @@ func (i *Integration) onExit(key launchKey) {
 
 // StopGame closes the running game with a normal close (never a force-close)
 // and waits for Gentleman's session to end. It is the Kill for both hold mode
-// and stop.
-func (i *Integration) StopGame() error {
+// and stop. A stop whose close fails or times out still succeeds when the
+// watcher saw the game exit meanwhile, so the platform clears the media.
+func (i *Integration) StopGame() (err error) {
 	i.mu.Lock()
 	key := i.active
 	client := i.activeClient
@@ -381,7 +393,13 @@ func (i *Integration) StopGame() error {
 	defer func() {
 		i.mu.Lock()
 		i.stopping = false
+		exited := i.stopExited == key
+		i.stopExited = launchKey{}
 		i.mu.Unlock()
+		if err != nil && exited {
+			log.Debug().Err(err).Msg("Gentleman game exited while it was being stopped")
+			err = nil
+		}
 	}()
 
 	// Each request gets its own budget, so slow early requests cannot use up

@@ -316,3 +316,79 @@ func TestCancelDuringRequestReportsCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, ErrUnreachable, "a cancelled request is not an unreachable server")
 }
+
+func TestListsRequireTheirCollection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		body    string
+		wantLen int
+		wantErr bool
+	}{
+		{name: "explicit empty list", body: `{"launchers":[],"items":[]}`, wantLen: 0},
+		{name: "missing list", body: `{}`, wantErr: true},
+		{name: "null list", body: `{"launchers":null,"items":null}`, wantErr: true},
+		{name: "null body", body: `null`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			launchers, err := client.Launchers(context.Background())
+			items, gamesErr := client.GamesBySystem(context.Background(), "NES")
+			if tt.wantErr {
+				require.ErrorIs(t, err, ErrBadResponse)
+				require.ErrorIs(t, gamesErr, ErrBadResponse)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, gamesErr)
+			assert.Len(t, launchers, tt.wantLen)
+			assert.Len(t, items, tt.wantLen)
+		})
+	}
+}
+
+func TestSessionRequiresRunning(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		body        string
+		wantPID     int
+		wantRunning bool
+		wantErr     bool
+	}{
+		{
+			name:        "running",
+			body:        `{"running":true,"type":"game","name":"Mario","emulator":"Mesen","pid":1234}`,
+			wantRunning: true,
+			wantPID:     1234,
+		},
+		{name: "idle", body: `{"running":false,"type":null,"name":null,"emulator":null}`},
+		{name: "empty object", body: `{}`, wantErr: true},
+		{name: "null running", body: `{"running":null,"pid":1234}`, wantErr: true},
+		{name: "null body", body: `null`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			session, err := client.Session(context.Background())
+			if tt.wantErr {
+				require.ErrorIs(t, err, ErrBadResponse)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRunning, session.Running)
+			assert.Equal(t, tt.wantPID, session.PID)
+		})
+	}
+}

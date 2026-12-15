@@ -49,8 +49,12 @@ type launchBody struct {
 // endpoints the client speaks and records every request, so tests can assert
 // what Core asked for without a real frontend.
 type fakeGentleman struct {
-	items         map[string][]GameEntry
-	srv           *httptest.Server
+	items map[string][]GameEntry
+	srv   *httptest.Server
+	// closeGate, when set, holds every close request until it is closed;
+	// launchGate does the same for launch requests.
+	closeGate     chan struct{}
+	launchGate    chan struct{}
 	statusApp     string
 	sessionName   string
 	closeBehavior string
@@ -64,6 +68,10 @@ type fakeGentleman struct {
 	pidCounter    int
 	closeDelay    time.Duration
 	mu            syncutil.Mutex
+	// sessionFail answers session polls with a server error. A dropped
+	// connection would not do: the HTTP client retries a GET on a reused
+	// connection, so one poll could reach the server twice.
+	sessionFail bool
 }
 
 func newFakeGentleman(t *testing.T) *fakeGentleman {
@@ -173,6 +181,12 @@ func (fg *fakeGentleman) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	var body launchBody
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	fg.mu.Lock()
+	gate := fg.launchGate
+	fg.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	fg.mu.Lock()
 	defer fg.mu.Unlock()
 	fg.launchBodies = append(fg.launchBodies, body)
 	if fg.launchStatus != 0 && fg.launchStatus != http.StatusOK {
@@ -189,19 +203,31 @@ func (fg *fakeGentleman) handleLaunch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (fg *fakeGentleman) handleSession(w http.ResponseWriter, r *http.Request) {
-	fg.record(r)
 	fg.mu.Lock()
-	defer fg.mu.Unlock()
-	_ = json.NewEncoder(w).Encode(fg.session)
+	fail := fg.sessionFail
+	data, err := json.Marshal(fg.session)
+	fg.mu.Unlock()
+	// The request is counted only once its answer is fixed, so a test that
+	// sees the count rise knows which session state that poll reported.
+	fg.record(r)
+	if fail || err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 func (fg *fakeGentleman) handleClose(w http.ResponseWriter, r *http.Request) {
 	fg.record(r)
 	fg.mu.Lock()
 	delay := fg.closeDelay
+	gate := fg.closeGate
 	fg.mu.Unlock()
 	if delay > 0 {
 		time.Sleep(delay)
+	}
+	if gate != nil {
+		<-gate
 	}
 	fg.mu.Lock()
 	defer fg.mu.Unlock()
@@ -209,6 +235,9 @@ func (fg *fakeGentleman) handleClose(w http.ResponseWriter, r *http.Request) {
 	case "none":
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": "no_active_session"})
+	case "error":
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "boom"})
 	case "slow":
 		// A normal close the process ignores: ok, still running.
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
@@ -352,6 +381,19 @@ func (h *gharness) tick(t *testing.T, waiters int) {
 	defer cancel()
 	require.NoError(t, h.clock.BlockUntilContext(ctx, waiters))
 	h.clock.Advance(2 * time.Second)
+}
+
+// settlePoll lets the watcher poll twice and returns once the second poll has
+// reached the server. The watcher polls one at a time, so by then it has
+// finished handling the first poll's answer.
+func (h *gharness) settlePoll(t *testing.T) {
+	t.Helper()
+	start := h.fake.sessionRequests()
+	for want := start + 1; want <= start+2; want++ {
+		h.tick(t, 1)
+		require.Eventually(t, func() bool { return h.fake.sessionRequests() >= want },
+			2*time.Second, time.Millisecond)
+	}
 }
 
 // driveUntil advances the fake clock one ClosePoll at a time, whenever the
@@ -560,12 +602,10 @@ func TestIntegrationWatch(t *testing.T) {
 		require.NoError(t, h.integ.Launch(h.cfg, path))
 		require.NotNil(t, h.hooks.activeMedia())
 
-		// One poll while the session is still running keeps the media. Wait for
-		// the watcher's poll to land before changing state, so that poll really
-		// saw running=true.
-		h.tick(t, 1)
-		require.Eventually(t, func() bool { return h.fake.sessionRequests() >= 1 }, 2*time.Second, time.Millisecond)
+		// A poll while the session is still running keeps the media.
+		h.settlePoll(t)
 		require.NotNil(t, h.hooks.activeMedia())
+		require.True(t, h.integ.GameRunning())
 
 		// The process exits on its own.
 		h.fake.mu.Lock()
@@ -618,7 +658,7 @@ func TestIntegrationWatch(t *testing.T) {
 		assert.True(t, h.integ.GameRunning())
 	})
 
-	t.Run("unreachable poll keeps media", func(t *testing.T) {
+	t.Run("failed poll keeps media", func(t *testing.T) {
 		t.Parallel()
 		h := newGHarness(t, false)
 		path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
@@ -626,9 +666,11 @@ func TestIntegrationWatch(t *testing.T) {
 		require.NoError(t, h.integ.Launch(h.cfg, path))
 		require.NotNil(t, h.hooks.activeMedia())
 
-		// The server goes away mid-game; the poll fails and the media is kept.
-		h.fake.srv.Close()
-		h.tick(t, 1)
+		// Gentleman fails mid-game; the poll fails and the media is kept.
+		h.fake.mu.Lock()
+		h.fake.sessionFail = true
+		h.fake.mu.Unlock()
+		h.settlePoll(t)
 		assert.NotNil(t, h.hooks.activeMedia())
 		assert.True(t, h.integ.GameRunning())
 	})
@@ -690,6 +732,51 @@ func TestIntegrationStopGame(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, h.integ.GameRunning())
 		assert.False(t, h.fake.hitPath("/api/session/force-close"))
+	})
+
+	t.Run("exit seen by the watcher wins over a failed close", func(t *testing.T) {
+		t.Parallel()
+		h := newGHarness(t, false)
+		gate := make(chan struct{})
+		h.fake.mu.Lock()
+		h.fake.closeBehavior = "error"
+		h.fake.closeGate = gate
+		h.fake.mu.Unlock()
+		path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+		require.NoError(t, err)
+		require.NoError(t, h.integ.Launch(h.cfg, path))
+
+		done := make(chan error, 1)
+		go func() { done <- h.integ.StopGame() }()
+		require.Eventually(t, func() bool { return h.fake.hitPath("/api/session/close") },
+			2*time.Second, time.Millisecond)
+
+		// The game exits while the close is still pending, and the watcher
+		// sees it.
+		h.fake.mu.Lock()
+		h.fake.session.Running = false
+		h.fake.mu.Unlock()
+		h.tick(t, 1)
+		require.Eventually(t, func() bool { return !h.integ.GameRunning() }, 2*time.Second, time.Millisecond)
+
+		close(gate)
+		select {
+		case stopErr := <-done:
+			require.NoError(t, stopErr, "the game is gone, so the stop succeeded")
+		case <-time.After(5 * time.Second):
+			t.Fatal("StopGame did not return")
+		}
+		assert.Equal(t, 0, h.hooks.countNilSets(), "the platform clears the media after a stop")
+		assert.NotNil(t, h.hooks.activeMedia())
+
+		// The exit is not carried into the next stop.
+		require.NoError(t, h.integ.Launch(h.cfg, path))
+		h.fake.mu.Lock()
+		h.fake.closeGate = nil
+		h.fake.mu.Unlock()
+		err = h.integ.StopGame()
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrNoActiveGame)
 	})
 
 	t.Run("with no launch returns ErrNoActiveGame", func(t *testing.T) {
@@ -769,14 +856,42 @@ func TestIntegrationLaunchSendsMenuCasing(t *testing.T) {
 	assert.Equal(t, "NES.json", launches[0].Launcher, "the launch must use Gentleman's own launcher path")
 }
 
-func TestIntegrationLaunchAfterStopStartsNoWatcher(t *testing.T) {
+func TestIntegrationLaunchAfterStopIsRefused(t *testing.T) {
 	t.Parallel()
 	h := newGHarness(t, false)
 	h.integ.Stop()
 
 	path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
 	require.NoError(t, err)
-	require.NoError(t, h.integ.Launch(h.cfg, path))
+	require.ErrorIs(t, h.integ.Launch(h.cfg, path), context.Canceled)
+	assert.False(t, h.fake.hitPath("/api/launch"), "no game may start once the integration has stopped")
+	assert.False(t, h.integ.GameRunning())
+	assert.Nil(t, h.hooks.activeMedia())
+}
+
+func TestIntegrationLaunchDuringStopStartsNoWatcher(t *testing.T) {
+	t.Parallel()
+	h := newGHarness(t, false)
+	gate := make(chan struct{})
+	h.fake.mu.Lock()
+	h.fake.launchGate = gate
+	h.fake.mu.Unlock()
+
+	path, err := GamePath("NES.json", []string{"Super Mario (USA).nes"})
+	require.NoError(t, err)
+	launched := make(chan error, 1)
+	go func() { launched <- h.integ.Launch(h.cfg, path) }()
+	require.Eventually(t, func() bool { return h.fake.hitPath("/api/launch") }, 2*time.Second, time.Millisecond)
+
+	// Stop begins while Gentleman is still answering the launch.
+	h.integ.Stop()
+	close(gate)
+	select {
+	case err := <-launched:
+		require.NoError(t, err, "the game Gentleman already started is still reported")
+	case <-time.After(5 * time.Second):
+		t.Fatal("Launch did not return")
+	}
 	assert.True(t, h.integ.GameRunning())
 
 	// No watcher was added after Stop, so a second Stop returns at once.
