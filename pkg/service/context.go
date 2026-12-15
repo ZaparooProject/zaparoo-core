@@ -61,25 +61,25 @@ type softwareTokenUpdate struct {
 // ServiceContext holds the shared dependencies threaded through all
 // service-layer functions. Created once in Start() and passed by pointer.
 type ServiceContext struct {
-	Platform platforms.Platform
-	Config   *config.Instance
+	PlaybackManager audio.PlaybackManager
+	Platform        platforms.Platform
 	// LauncherCache resolves the launcher behind active media. It is the only
 	// complete source: it holds launchers the platform cannot build itself, such
 	// as native audio and the launchables media launchers behind virtual systems
 	// and decks, so never resolve a launcher ID from Platform.Launchers instead.
 	LauncherCache       platforms.LauncherResolver
-	State               *state.State
-	DB                  *database.Database
+	LaunchGuardCancel   chan struct{}
+	BackgroundWG        *sync.WaitGroup
 	Profiles            *profiles.Service
 	LimitsManager       *playtime.LimitsManager
-	PlaybackManager     audio.PlaybackManager
+	State               *state.State
 	UI                  *uievents.Service
 	LaunchSoftwareQueue chan softwareTokenUpdate
 	PlaylistQueue       chan *playlists.Playlist
 	ConfirmQueue        chan chan error
-	LaunchGuardCancel   chan struct{}
+	Config              *config.Instance
 	ResolvedLaunchGuard chan *resolvedLaunchConfirmation
-	BackgroundWG        *sync.WaitGroup
+	DB                  *database.Database
 	AutoAdvance         *autoadvance.Engine
 	// PlaylistMemory remembers where playlists were left and which were
 	// open. Nil remembers nothing.
@@ -90,14 +90,16 @@ type ServiceContext struct {
 	// musicAutoplay starts the restored background playlist on the first
 	// start of a boot. Nil when it is off.
 	musicAutoplay atomic.Pointer[musicAutoplay]
-	// scans is the generation of the scripts queued tokens started, so a
-	// newer scan can cut short the delays an earlier one left pending.
-	scans scanGeneration
+	// launchIndicator is nil when the platform has none.
+	launchIndicator *launchIndicator
 	// ArcadeCards runs the arcade card sessions of launched games. Nil
 	// when the device keeps no arcade cards.
 	ArcadeCards *arcadecards.Manager
 	// cards tracks the newest run of each scanned card that can write it.
 	cards cardRuns
+	// scans is the generation of the scripts queued tokens started, so a
+	// newer scan can cut short the delays an earlier one left pending.
+	scans scanGeneration
 	// runs are the scripts queued tokens are running, so lifting a card in
 	// hold mode can stop a download its run started.
 	runs tokenRuns

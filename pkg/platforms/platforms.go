@@ -111,6 +111,17 @@ type MediaReadyPlatform interface {
 	WaitForMediaReady(context.Context, *config.Instance, *models.ActiveMedia) error
 }
 
+// LaunchIndicator is optionally implemented by a platform that can show a
+// media launch is under way without drawing UI of its own, such as a busy
+// pointer. The service calls ShowLaunchIndicator once a launch has run past a
+// short delay and HideLaunchIndicator once the launch's media is ready or the
+// wait is capped. Implementations should return quickly: the service calls
+// both while holding a lock.
+type LaunchIndicator interface {
+	ShowLaunchIndicator()
+	HideLaunchIndicator()
+}
+
 // MediaHistoryHooks gives a platform that writes play history itself what
 // the service's own active-media tracker uses for its own rows.
 type MediaHistoryHooks struct {

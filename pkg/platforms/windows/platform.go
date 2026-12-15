@@ -73,6 +73,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/standalone"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam/steamtracker"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/windows/busycursor"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/windows/windowfocus"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid"
@@ -89,6 +90,7 @@ import (
 	"github.com/adrg/xdg"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/afero"
 )
 
 type processWindowFocuser interface {
@@ -114,6 +116,7 @@ type Platform struct {
 	popper                  *pinup.Integration
 	playnite                *playnite.Integration
 	gentleman               *gentleman.Integration
+	busyCursor              *busycursor.Cursor
 	launcherManager         platforms.LauncherContextManager
 	windowFocuser           processWindowFocuser
 	windowFocusCancel       context.CancelFunc
@@ -133,6 +136,8 @@ type Platform struct {
 	gentlemanMu             syncutil.Mutex
 	standaloneInstallsMu    syncutil.Mutex
 }
+
+var _ platforms.LaunchIndicator = (*Platform)(nil)
 
 const errWindowsInvalidParameter syscall.Errno = 87
 
@@ -189,6 +194,9 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 }
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
+	p.busyCursor = busycursor.New(afero.NewOsFs(), filepath.Join(p.Settings().TempDir, "busy-cursor"))
+	p.busyCursor.RecoverStale()
+
 	// Virtual gamepad emulation needs the ViGEmBus driver, which Core does not
 	// require, so it stays off unless the user asks for it.
 	if err := p.InitDevices(cfg, false); err != nil {
@@ -197,6 +205,12 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 
 	return nil
 }
+
+// ShowLaunchIndicator shows the busy pointer while a launch is under way.
+func (p *Platform) ShowLaunchIndicator() { p.busyCursor.Show() }
+
+// HideLaunchIndicator restores the normal pointer.
+func (p *Platform) HideLaunchIndicator() { p.busyCursor.Hide() }
 
 func (p *Platform) StartPost(
 	ctx context.Context,
@@ -244,6 +258,7 @@ func (p *Platform) StartPost(
 }
 
 func (p *Platform) Stop() error {
+	p.busyCursor.Close()
 	p.CloseDevices()
 	p.processMu.Lock()
 	if p.retroBatWatchCancel != nil {
