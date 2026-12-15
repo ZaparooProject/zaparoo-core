@@ -308,6 +308,7 @@ func (k *kioskIdleReset) watch(ctx context.Context) {
 			}
 			log.Info().Dur("idle", timeout).Msg("kiosk: device idle, stopping media")
 			k.stop()
+			k.lock.RecordIdleReset(now)
 			k.lastUsed.Store(now.UnixNano())
 		}
 	}
@@ -338,7 +339,9 @@ func kioskIdleStop(svc *ServiceContext) {
 		log.Info().Msg("kiosk: before_exit replaced the outgoing media, leaving it running")
 		return
 	}
-	cancelStop := svc.State.RecordMediaStop(models.MediaStopReasonStopped)
+	// Reported as idle, not stopped, so clients can tell an idle reset from
+	// someone stopping the game, and auto-advance does not count it as use.
+	cancelStop := svc.State.RecordMediaStop(models.MediaStopReasonIdle)
 	if err := svc.Platform.StopActiveLauncher(platforms.StopForMenu); err != nil {
 		log.Error().Err(err).Msg("kiosk: failed to stop media on idle reset")
 		cancelStop()

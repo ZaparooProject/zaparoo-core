@@ -6518,6 +6518,7 @@ None.
 | state       | string | Yes      | `off`, `locked` or `unlocked`.                                              |
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
+| lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
 | seal        | object | Yes      | [Seal status](#seal-status).                                                |
 
 ##### Kiosk settings
@@ -6530,7 +6531,7 @@ None.
 | profileSwitching   | boolean | The active profile can be changed between non-admin profiles while locked.                  |
 | extensionCard      | boolean | The playtime extension card keeps working while locked.                                     |
 | downloads          | string  | Which media downloads a card may ask for while locked. Only `none` is defined.              |
-| idleReset          | boolean | Stop the running media after `idleTimeout` without input.                                   |
+| idleReset          | boolean | Stop the running media after `idleTimeout` without input; `media.stopped` reports `idle`. |
 | idleTimeout        | number  | Seconds without input before idle reset stops the media. At least 30.                       |
 | unlockDuration     | number  | Seconds a temporary unlock lasts. 30 to 3600.                                               |
 

@@ -559,6 +559,9 @@ const (
 	MediaStopReasonStopped = "stopped"
 	// MediaStopReasonReplaced means other media took its place.
 	MediaStopReasonReplaced = "replaced"
+	// MediaStopReasonIdle means Core stopped the media because a locked
+	// kiosk device was left untouched for its idle timeout.
+	MediaStopReasonIdle = "idle"
 )
 
 type MediaHistoryParams struct {

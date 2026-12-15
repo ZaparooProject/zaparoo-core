@@ -130,6 +130,10 @@ func KioskStatusResponse(pl platforms.Platform, status *kiosk.Status) models.Kio
 		until := status.UnlockUntil.UTC().Format(time.RFC3339)
 		resp.UnlockUntil = &until
 	}
+	if !status.LastIdleReset.IsZero() {
+		at := status.LastIdleReset.UTC().Format(time.RFC3339)
+		resp.LastIdleReset = &at
+	}
 	unsealed := []string{}
 	if pl != nil {
 		unsealed = append(unsealed, platforms.KioskUnsealed(pl)...)
