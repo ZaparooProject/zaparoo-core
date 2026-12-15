@@ -166,10 +166,10 @@ func TestLaunchIndicatorReleaseIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, fc.BlockUntilContext(ctx, 1))
 	fc.Advance(launchIndicatorDelay)
+	require.Eventually(t, func() bool { return len(ind.record()) > 0 }, time.Second, 5*time.Millisecond)
 
 	first()
 	first()
-	require.Eventually(t, func() bool { return len(ind.record()) > 0 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, 1, li.holders())
 	assert.Equal(t, []string{"show"}, ind.record())
 
@@ -230,7 +230,7 @@ func TestHoldLaunchIndicatorReleasesWhenMediaCleared(t *testing.T) {
 
 func TestHoldLaunchIndicatorReleasesAtCap(t *testing.T) {
 	oldCap := launchIndicatorCap
-	launchIndicatorCap = 50 * time.Millisecond
+	launchIndicatorCap = 500 * time.Millisecond
 	t.Cleanup(func() { launchIndicatorCap = oldCap })
 
 	ind := &recordingIndicator{MockPlatform: mocks.NewMockPlatform()}
@@ -345,6 +345,7 @@ func TestRunTokenZapScript_SuccessfulLaunchHoldsIndicatorUntilCap(t *testing.T) 
 	token := tokens.Token{Text: "**launch:" + game, ScanTime: time.Now()}
 	require.NoError(t, runTokenZapScript(svc, token, plsc, nil, false))
 
+	assert.Equal(t, 1, svc.launchIndicator.holders())
 	require.Eventually(t, func() bool { return svc.launchIndicator.holders() == 0 }, 2*time.Second, 10*time.Millisecond)
 	assert.Empty(t, ind.record())
 }

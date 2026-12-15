@@ -41,8 +41,8 @@ type api interface {
 }
 
 // Cursor swaps the system arrow for the busy cursor while a launch runs.
-// A marker file exists only while the arrow is swapped, so a crashed
-// session can restore the pointer on the next start.
+// A marker file exists from just before the arrow is swapped until it is
+// restored, so a crashed session can restore the pointer on the next start.
 type Cursor struct {
 	api    api
 	fs     afero.Fs
@@ -55,9 +55,9 @@ func newCursor(a api, fs afero.Fs, marker string) *Cursor {
 	return &Cursor{api: a, fs: fs, marker: marker}
 }
 
-// Show swaps the arrow for the busy cursor. It does nothing when the pointer
-// is hidden, the arrow is already blank or blank, the marker cannot be
-// written or the swap fails.
+// Show swaps the arrow for the busy cursor. It does nothing when the cursor
+// is already busy, the pointer is hidden, the arrow is already blank, the
+// marker cannot be written or the swap fails.
 func (c *Cursor) Show() {
 	if c == nil {
 		return
@@ -104,7 +104,9 @@ func (c *Cursor) writeMarker() error {
 	return nil
 }
 
-// Hide restores the system cursors and removes the marker.
+// Hide restores the system cursors and removes the marker. When the restore
+// fails it keeps the marker and the busy state, so the next Hide or start
+// retries.
 func (c *Cursor) Hide() {
 	if c == nil {
 		return
@@ -118,13 +120,15 @@ func (c *Cursor) Hide() {
 	}
 	if err := c.api.restoreCursors(); err != nil {
 		log.Warn().Err(err).Msg("cannot restore the system cursors")
+		return
 	}
 	_ = c.fs.Remove(c.marker)
 	c.busy = false
 }
 
 // RecoverStale restores the cursors and removes the marker a crashed
-// session left behind. It does nothing when no marker exists.
+// session left behind. It does nothing when no marker exists, and keeps the
+// marker when the restore fails so the next start retries.
 func (c *Cursor) RecoverStale() {
 	if c == nil {
 		return
@@ -138,6 +142,7 @@ func (c *Cursor) RecoverStale() {
 	}
 	if err := c.api.restoreCursors(); err != nil {
 		log.Warn().Err(err).Msg("cannot restore the system cursors")
+		return
 	}
 	_ = c.fs.Remove(c.marker)
 	log.Info().Msg("restored the pointer left busy by the last session")

@@ -68,11 +68,12 @@ func (l *launchIndicator) begin() (release func()) {
 	l.mu.Unlock()
 
 	done := make(chan struct{})
+	released := false
 	go func() {
 		select {
 		case <-l.clock.After(launchIndicatorDelay):
 			l.mu.Lock()
-			if l.held > 0 && !l.shown {
+			if !released && !l.shown {
 				l.shown = true
 				l.indicator.ShowLaunchIndicator()
 			}
@@ -87,6 +88,7 @@ func (l *launchIndicator) begin() (release func()) {
 			close(done)
 			l.mu.Lock()
 			defer l.mu.Unlock()
+			released = true
 			l.held--
 			if l.held == 0 && l.shown {
 				l.shown = false
@@ -107,7 +109,8 @@ func (l *launchIndicator) holders() int {
 }
 
 // holdLaunchIndicator keeps the busy pointer until the launch's media is
-// ready, replaced, cleared or the cap ends the wait. genBefore and hadBefore
+// ready or replaced, or the cap ends the wait. When no media is ever
+// published the wait lasts until the cap. genBefore and hadBefore
 // describe the active media before the launch.
 func holdLaunchIndicator(svc *ServiceContext, release func(), genBefore uint64, hadBefore bool) {
 	if svc.launchIndicator == nil {

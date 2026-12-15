@@ -218,7 +218,7 @@ func (windowsAPI) setArrowBusy() error {
 		return errors.New("no busy cursor is available")
 	}
 	if r, _, err := procSetSystemCursor.Call(hcur, ocrNormal); r == 0 {
-		if err == nil {
+		if errors.Is(err, syscall.Errno(0)) {
 			err = syscall.EINVAL
 		}
 		_, _, _ = procDestroyCursor.Call(hcur)
@@ -269,7 +269,7 @@ func userBusyCursorPath() string {
 // restoreCursors reloads all system cursors from the user's scheme.
 func (windowsAPI) restoreCursors() error {
 	if r, _, err := procSystemParametersInfoW.Call(spiSetCursors, 0, 0, 0); r == 0 {
-		if err == nil {
+		if errors.Is(err, syscall.Errno(0)) {
 			err = syscall.EINVAL
 		}
 		return fmt.Errorf("reload the system cursors: %w", err)

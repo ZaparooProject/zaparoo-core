@@ -188,7 +188,7 @@ func TestShowWithReadOnlyFsDoesNotSwap(t *testing.T) {
 	assert.Equal(t, 0, set)
 }
 
-func TestHideWithRestoreErrorStillClearsBusy(t *testing.T) {
+func TestHideWithRestoreErrorKeepsMarkerAndBusy(t *testing.T) {
 	api := &fakeAPI{showing: true, restoreErr: errors.New("restore failed")}
 	fs := afero.NewMemMapFs()
 	c := newTestCursor(api, fs)
@@ -196,13 +196,30 @@ func TestHideWithRestoreErrorStillClearsBusy(t *testing.T) {
 	c.Show()
 	c.Hide()
 
-	assert.False(t, markerExists(t, fs))
+	assert.True(t, markerExists(t, fs))
 
 	c.Show()
 
 	set, restore := api.counts()
-	assert.Equal(t, 2, set)
+	assert.Equal(t, 1, set)
 	assert.Equal(t, 1, restore)
+
+	api.restoreErr = nil
+	c.Hide()
+	assert.False(t, markerExists(t, fs))
+	_, restore = api.counts()
+	assert.Equal(t, 2, restore)
+}
+
+func TestRecoverStaleRestoreErrorKeepsMarker(t *testing.T) {
+	api := &fakeAPI{showing: true, restoreErr: errors.New("restore failed")}
+	fs := afero.NewMemMapFs()
+	c := newTestCursor(api, fs)
+
+	require.NoError(t, afero.WriteFile(fs, marker, nil, 0o600))
+	c.RecoverStale()
+
+	assert.True(t, markerExists(t, fs))
 }
 
 func TestRecoverStale(t *testing.T) {
