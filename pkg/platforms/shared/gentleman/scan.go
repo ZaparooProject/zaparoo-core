@@ -29,10 +29,6 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// maxResultsPerSystem caps one system's results so a broken or unusually large
-// Gentleman menu cannot exhaust the index.
-const maxResultsPerSystem = 200_000
-
 // GamesFetcher returns the items Gentleman lists for one of its own system
 // strings. The integration supplies the client method; tests supply a stub.
 type GamesFetcher func(gentlemanSystem string) ([]GameEntry, error)
@@ -72,7 +68,6 @@ func ScanResults(systemID string, launchers []LauncherInfo, fetch GamesFetcher) 
 	var results []platforms.ScanResult
 	seen := make(map[string]struct{})
 
-systems:
 	for _, sys := range systems {
 		items, err := fetch(sys)
 		if err != nil {
@@ -108,12 +103,6 @@ systems:
 			}
 			if _, dup := seen[p]; dup {
 				continue
-			}
-			// Only an indexable item past the cap counts as truncation.
-			if len(results) >= maxResultsPerSystem {
-				log.Warn().Str("system", systemID).
-					Msg("Gentleman results exceeded the per-system cap; further items are ignored")
-				break systems
 			}
 			seen[p] = struct{}{}
 
