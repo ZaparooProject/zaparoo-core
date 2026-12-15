@@ -64,6 +64,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/deverr"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esapi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/gentleman"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/kodi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/pinup"
@@ -112,6 +113,7 @@ type Platform struct {
 	steamTracker            *steamtracker.WindowsPlatformIntegration
 	popper                  *pinup.Integration
 	playnite                *playnite.Integration
+	gentleman               *gentleman.Integration
 	launcherManager         platforms.LauncherContextManager
 	windowFocuser           processWindowFocuser
 	windowFocusCancel       context.CancelFunc
@@ -128,6 +130,7 @@ type Platform struct {
 	launchBoxActiveMu       syncutil.Mutex
 	popperMu                syncutil.Mutex
 	playniteMu              syncutil.Mutex
+	gentlemanMu             syncutil.Mutex
 	standaloneInstallsMu    syncutil.Mutex
 }
 
@@ -272,6 +275,14 @@ func (p *Platform) Stop() error {
 	p.playniteMu.Unlock()
 	if playniteIntegration != nil {
 		playniteIntegration.Stop()
+	}
+
+	// Stop the Gentleman integration's watchers; a running game keeps running
+	p.gentlemanMu.Lock()
+	gentlemanIntegration := p.gentleman
+	p.gentlemanMu.Unlock()
+	if gentlemanIntegration != nil {
+		gentlemanIntegration.Stop()
 	}
 
 	// Stop LaunchBox named pipe server
@@ -551,8 +562,9 @@ func (p *Platform) clearTrackedProcess(proc *os.Process) {
 // Steam publishes the running AppID in the registry, which is independent of
 // whether Core managed to find the game's process, and is the only source
 // available once process tracking has failed. PinUP Popper tables are checked
-// through the integration, which knows the emulator process it adopted, and
-// Playnite games through the extension's report of what is running.
+// through the integration, which knows the emulator process it adopted,
+// Playnite games through the extension's report of what is running, and
+// Gentleman games through the session Core is following.
 func (p *Platform) mediaStillRunning() bool {
 	if p.activeMedia == nil {
 		return false
@@ -574,6 +586,13 @@ func (p *Platform) mediaStillRunning() bool {
 		integration := p.playnite
 		p.playniteMu.Unlock()
 		return integration != nil && integration.GameRunning()
+	}
+
+	if strings.HasPrefix(strings.ToLower(current.Path), shared.SchemeGentleman+"://") {
+		p.gentlemanMu.Lock()
+		gentlemanIntegration := p.gentleman
+		p.gentlemanMu.Unlock()
+		return gentlemanIntegration != nil && gentlemanIntegration.GameRunning()
 	}
 
 	appID, ok := steam.ExtractAppIDFromPath(current.Path)
@@ -937,6 +956,10 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	)
 
 	launchers = append(launchers, p.retroBatLaunchers()...)
+
+	// Gentleman comes after Playnite and RetroBat: its scanner runs after
+	// theirs, and ID or group lookups reach those frontends first.
+	launchers = append(launchers, gentleman.NewLauncher(p.gentlemanIntegration()))
 
 	// A custom launcher keeps an ID an emulator launcher would also use, so
 	// installing an emulator never removes a launcher the user wrote.
