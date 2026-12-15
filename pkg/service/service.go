@@ -1256,7 +1256,7 @@ func startServiceWithOptions(
 	}()
 	kioskIdle := newKioskIdleReset(kioskLock, pl, clockwork.NewRealClock(),
 		func() bool { return st.ActiveMedia() != nil },
-		func() { kioskIdleStop(svc) })
+		func() bool { return kioskIdleStop(svc) })
 	backgroundWG.Add(1)
 	go func() {
 		defer backgroundWG.Done()

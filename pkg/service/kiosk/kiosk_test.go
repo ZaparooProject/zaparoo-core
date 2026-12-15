@@ -90,6 +90,22 @@ func TestNilServiceReportsOff(t *testing.T) {
 	lock.GuardToken(&token)
 	assert.False(t, token.AllowedCommands.Guarded(), "a device with no lock guards nothing")
 	assert.True(t, lock.CommandPermitted(gozapscript.ZapScriptCmdExecute))
+	lock.RecordIdleReset(time.Now())
+	assert.True(t, lock.Status().LastIdleReset.IsZero())
+}
+
+func TestIdleResetIsReportedWithoutAChange(t *testing.T) {
+	t.Parallel()
+	lock, _, clock := newLock(t)
+	enableOpen(t, lock)
+	changes := 0
+	lock.OnChange(func(kiosk.Status) { changes++ })
+
+	at := clock.Now()
+	lock.RecordIdleReset(at)
+	assert.Equal(t, at, lock.Status().LastIdleReset)
+	assert.Equal(t, kiosk.StateLocked, lock.Status().State)
+	assert.Zero(t, changes, "an idle reset is not a lock transition")
 }
 
 func TestEnableLocksAndPersists(t *testing.T) {

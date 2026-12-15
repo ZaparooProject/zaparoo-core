@@ -201,13 +201,14 @@ type kioskIdleReset struct {
 	source   platforms.InputActivitySource
 	clock    clockwork.Clock
 	hasMedia func() bool
-	stop     func()
+	// stop reports whether the media was stopped.
+	stop     func() bool
 	changed  chan struct{}
 	lastUsed atomic.Int64
 }
 
 func newKioskIdleReset(
-	lock *kiosk.Service, pl platforms.Platform, clock clockwork.Clock, hasMedia func() bool, stop func(),
+	lock *kiosk.Service, pl platforms.Platform, clock clockwork.Clock, hasMedia func() bool, stop func() bool,
 ) *kioskIdleReset {
 	k := &kioskIdleReset{
 		lock: lock, clock: clock, hasMedia: hasMedia, stop: stop,
@@ -307,8 +308,9 @@ func (k *kioskIdleReset) watch(ctx context.Context) {
 				continue
 			}
 			log.Info().Dur("idle", timeout).Msg("kiosk: device idle, stopping media")
-			k.stop()
-			k.lock.RecordIdleReset(now)
+			if k.stop() {
+				k.lock.RecordIdleReset(now)
+			}
 			k.lastUsed.Store(now.UnixNano())
 		}
 	}
@@ -318,8 +320,9 @@ func (k *kioskIdleReset) watch(ctx context.Context) {
 // off a launch that is still settling, runs the outgoing media's
 // before_exit hook, and then waits for the media stop gate, so it cannot
 // land on a game a launch in flight has only just started and leave that
-// launch to publish media that is no longer running.
-func kioskIdleStop(svc *ServiceContext) {
+// launch to publish media that is no longer running. It reports whether the
+// media was stopped.
+func kioskIdleStop(svc *ServiceContext) bool {
 	ctx := svc.State.GetContext()
 	svc.State.LauncherManager().NewContext()
 
@@ -331,13 +334,13 @@ func kioskIdleStop(svc *ServiceContext) {
 	release, err := svc.State.AcquireMediaStop(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("kiosk: idle reset could not wait for an in-flight launch")
-		return
+		return false
 	}
 	defer release()
 
 	if svc.State.ActiveMediaReplacedSince(outgoingGen, hadMedia) {
 		log.Info().Msg("kiosk: before_exit replaced the outgoing media, leaving it running")
-		return
+		return false
 	}
 	// Reported as idle, not stopped, so clients can tell an idle reset from
 	// someone stopping the game, and auto-advance does not count it as use.
@@ -345,5 +348,7 @@ func kioskIdleStop(svc *ServiceContext) {
 	if err := svc.Platform.StopActiveLauncher(platforms.StopForMenu); err != nil {
 		log.Error().Err(err).Msg("kiosk: failed to stop media on idle reset")
 		cancelStop()
+		return false
 	}
+	return true
 }
