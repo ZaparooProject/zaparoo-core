@@ -55,3 +55,14 @@ func ExcludeHidden(filters []zapscript.TagFilter) []zapscript.TagFilter {
 	}
 	return append(slices.Clone(filters), hidden)
 }
+
+// UntaggedFilterType marks the internal NOT filter that keeps media carrying
+// no tag of one type, at media or title level. It is built only by Untagged:
+// the NUL keeps it apart from anything ParseTagFilters can produce, so tag
+// filter syntax stays the same as ZapScript's.
+const UntaggedFilterType = "\x00untagged"
+
+// Untagged is the filter that keeps media with no tag of tagType.
+func Untagged(tagType string) zapscript.TagFilter {
+	return zapscript.TagFilter{Type: UntaggedFilterType, Value: tagType, Operator: zapscript.TagOperatorNOT}
+}

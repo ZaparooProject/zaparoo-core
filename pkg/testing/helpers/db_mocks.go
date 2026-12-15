@@ -2020,6 +2020,21 @@ func (m *MockMediaDBI) IndexedSystems() ([]string, error) {
 	return nil, nil
 }
 
+func (m *MockMediaDBI) ScopedTagCounts(
+	ctx context.Context,
+	query *database.ScopedTagsQuery,
+) (database.ScopedTags, error) {
+	args := m.Called(ctx, query)
+	tags, ok := args.Get(0).(database.ScopedTags)
+	if !ok {
+		tags = database.ScopedTags{}
+	}
+	if err := args.Error(1); err != nil {
+		return tags, fmt.Errorf("mock operation failed: %w", err)
+	}
+	return tags, nil
+}
+
 func (m *MockMediaDBI) SystemMediaCounts(
 	ctx context.Context,
 	tags []zapscript.TagFilter,

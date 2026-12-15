@@ -720,6 +720,29 @@ type TagInfo struct {
 	Count int64  `json:"count,omitempty"`
 }
 
+// ScopedTagsQuery asks for the tags of the media a tag filter matches.
+type ScopedTagsQuery struct {
+	// Systems narrows the media to these systems; empty means every system.
+	Systems []systemdefs.System
+	// Tags selects the media, as in a search.
+	Tags []zapscript.TagFilter
+	// Types narrows the tags counted to these types; empty means every type.
+	Types []string
+	// ExcludeHidden leaves hidden media and hidden folders out.
+	ExcludeHidden bool
+	// Rollup counts each value under its first segment, so a game tagged
+	// genre:action and genre:action:platformer counts once under
+	// genre:action.
+	Rollup bool
+}
+
+// ScopedTags is the answer to a ScopedTagsQuery: how many matching media
+// carry each tag, and per requested type how many carry no tag of it.
+type ScopedTags struct {
+	Untagged map[string]int
+	Tags     []TagInfo
+}
+
 type BackupInfo struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	Name       string    `json:"name"`
@@ -1988,6 +2011,9 @@ type MediaDBI interface {
 	SystemMediaCounts(
 		ctx context.Context, tags []zapscript.TagFilter, excludeHidden bool,
 	) ([]SystemMediaCount, error)
+	// ScopedTagCounts counts the tags of the media a filter matches, each
+	// media counted once per tag.
+	ScopedTagCounts(ctx context.Context, query *ScopedTagsQuery) (ScopedTags, error)
 	SystemIndexed(system *systemdefs.System) bool
 	RandomGame(ctx context.Context, systems []systemdefs.System) (SearchResult, error)
 	RandomGameWithQuery(ctx context.Context, query *MediaQuery) (SearchResult, error)

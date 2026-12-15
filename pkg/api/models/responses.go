@@ -215,7 +215,10 @@ type SearchResults struct {
 }
 
 type TagsResponse struct {
-	Tags []database.TagInfo `json:"tags"`
+	// Untagged is set on a scoped request that names types: per type, how
+	// many matching media carry no tag of it.
+	Untagged map[string]int     `json:"untagged,omitempty"`
+	Tags     []database.TagInfo `json:"tags"`
 }
 
 type BrowseEntry struct {
