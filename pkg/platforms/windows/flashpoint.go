@@ -27,7 +27,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -36,6 +35,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -55,6 +55,7 @@ const (
 var (
 	errFlashpointNotFound  = errors.New("flashpoint is not registered as the flashpoint:// handler")
 	errFlashpointBadLayout = errors.New("flashpoint handler is not inside a Launcher folder")
+	errFlashpointBadID     = errors.New("invalid Flashpoint game ID")
 )
 
 // flashpointReadyTimeoutFor extends the readiness timeout for Flashpoint games.
@@ -111,6 +112,9 @@ const (
 // directory it cannot load its data at all. So a cold Flashpoint is started
 // from its Launcher folder first, and the link handed over once it is up.
 func (p *Platform) launchFlashpointGame(id string) error {
+	if !validFlashpointID(id) {
+		return fmt.Errorf("%w: %q", errFlashpointBadID, id)
+	}
 	link := "flashpoint://run/" + id
 	dir, dirErr := findFlashpointDir()
 	launcherDir := ""
@@ -123,15 +127,26 @@ func (p *Platform) launchFlashpointGame(id string) error {
 		log.Debug().Err(dirErr).Msg("Flashpoint install not found; handing the link to Windows")
 	}
 
-	//nolint:gosec // Safe: launches Flashpoint with game ID from internal database
-	cmd := exec.CommandContext(context.Background(), helpers.ComSpec(), "/c", "start", link)
-	cmd.Dir = launcherDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Start(); err != nil {
+	if err := p.openWithShell(link, launcherDir, windows.SW_SHOWNORMAL); err != nil {
 		return fmt.Errorf("failed to start flashpoint: %w", err)
 	}
-	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// validFlashpointID reports whether id looks like a Flashpoint game ID: a UUID,
+// or any other run of letters, digits and dashes. Anything else could change
+// what the flashpoint:// link asks Flashpoint to do.
+func validFlashpointID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		isAlnum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlnum && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureFlashpointRunning starts the Flashpoint installed in dir when it is not

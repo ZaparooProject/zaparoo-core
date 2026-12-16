@@ -50,7 +50,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -83,6 +82,7 @@ import (
 	"github.com/adrg/xdg"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sys/windows"
 )
 
 type processWindowFocuser interface {
@@ -110,6 +110,7 @@ type Platform struct {
 	windowFocus             windowfocus.Tracker
 	readyClock              clockwork.Clock
 	windowCheck             func(pid int) bool
+	shellOpen               func(target, dir string, show int32) error
 	retroBatWatchCancel     context.CancelFunc
 	launchBoxActiveID       string
 	launchBoxActiveAppPath  string
@@ -869,15 +870,7 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 			Schemes:   []string{"http", "https"},
 			Lifecycle: platforms.LifecycleFireAndForget,
 			Launch: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
-				//nolint:gosec // Safe: opens URL in default browser via cmd start
-				cmd := exec.CommandContext(context.Background(),
-					helpers.ComSpec(), "/c",
-					"start",
-					path,
-				)
-				cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-				err := command.StartAndReap(cmd)
-				if err != nil {
+				if err := p.openWithShell(path, "", windows.SW_SHOWNORMAL); err != nil {
 					return nil, fmt.Errorf("failed to open URL in browser: %w", err)
 				}
 				return nil, nil //nolint:nilnil // Browser launches don't return a process handle
@@ -904,20 +897,7 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 			AllowListOnly: true,
 			Lifecycle:     platforms.LifecycleFireAndForget,
 			Launch: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
-				ext := strings.ToLower(filepath.Ext(path))
-				var cmd *exec.Cmd
-				// Extensions not in default PATHEXT need START command for proper execution
-				if ext == ".lnk" || ext == ".a3x" || ext == ".ahk" {
-					//nolint:gosec // Safe: executes user-configured allow-listed script
-					cmd = exec.CommandContext(context.Background(), helpers.ComSpec(), "/c", "start", "", path)
-				} else {
-					// .bat, .cmd work fine with direct execution
-					//nolint:gosec // Safe: executes user-configured allow-listed script
-					cmd = exec.CommandContext(context.Background(), helpers.ComSpec(), "/c", path)
-				}
-				cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-				err := cmd.Start()
-				if err != nil {
+				if err := p.openWithShell(path, "", scriptShowCmd(path)); err != nil {
 					return nil, fmt.Errorf("failed to start script: %w", err)
 				}
 				return nil, nil //nolint:nilnil // Script launches don't return a process handle
