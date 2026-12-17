@@ -181,7 +181,9 @@ func (sc *SettingsColumns) FocusLast() {
 	sc.focusList(list)
 }
 
-// Draw lays the columns out for the current width and draws them.
+// Draw lays the columns out for the current width and draws them. A column
+// with rows out of view gets an arrow at its top or bottom edge, in the
+// spare column to its right, so a cut-off list still reads as scrollable.
 func (sc *SettingsColumns) Draw(screen tcell.Screen) {
 	sc.DrawForSubclass(screen, sc)
 	x, y, width, height := sc.GetInnerRect()
@@ -191,31 +193,69 @@ func (sc *SettingsColumns) Draw(screen tcell.Screen) {
 	sc.stacked = width < settingsColumnsMinWidth
 
 	if sc.stacked {
+		// The rightmost column is kept for the scroll arrows.
+		listWidth := width - 1
+		arrowX := x + width - 1
 		leftHeight := min(sc.left.GetItemCount(), height)
 		if sc.active == sc.right {
 			// Keep the focused column on screen when both do not fit.
 			leftHeight = min(leftHeight, height-min(sc.right.GetItemCount(), height))
 		}
-		sc.left.SetRect(x, y, width, leftHeight)
-		sc.right.SetRect(x, y+leftHeight, width, height-leftHeight)
+		rightHeight := height - leftHeight
+		sc.left.SetRect(x, y, listWidth, leftHeight)
+		sc.right.SetRect(x, y+leftHeight, listWidth, rightHeight)
+		var above, below bool
 		if leftHeight > 0 {
 			sc.left.Draw(screen)
+			leftAbove, leftBelow := sc.left.hiddenRows()
+			drawScrollArrows(screen, arrowX, y, leftHeight, leftAbove, leftBelow)
+		} else {
+			above = sc.left.GetItemCount() > 0
 		}
-		if height-leftHeight > 0 {
+		if rightHeight > 0 {
 			sc.right.Draw(screen)
+			rightAbove, rightBelow := sc.right.hiddenRows()
+			drawScrollArrows(screen, arrowX, y+leftHeight, rightHeight, rightAbove, rightBelow)
+		} else {
+			below = sc.right.GetItemCount() > 0
 		}
+		// A column pushed fully out of view is pointed to from the edge of
+		// the one that is shown.
+		drawScrollArrows(screen, arrowX, y, height, above, below)
 		return
 	}
 
 	leftWidth := (width - 1 - 2*settingsColumnGap) / 2
 	dividerX := x + leftWidth + settingsColumnGap
 	rightX := dividerX + 1 + settingsColumnGap
+	// The left column's arrows sit in the gap before the divider; the right
+	// column gives up its last cell for its own.
+	rightWidth := x + width - rightX - 1
 	sc.left.SetRect(x, y, leftWidth, height)
 	sc.divider.SetRect(dividerX, y, 1, height)
-	sc.right.SetRect(rightX, y, x+width-rightX, height)
+	sc.right.SetRect(rightX, y, rightWidth, height)
 	sc.left.Draw(screen)
 	sc.divider.Draw(screen)
 	sc.right.Draw(screen)
+	leftAbove, leftBelow := sc.left.hiddenRows()
+	drawScrollArrows(screen, x+leftWidth, y, height, leftAbove, leftBelow)
+	rightAbove, rightBelow := sc.right.hiddenRows()
+	drawScrollArrows(screen, rightX+rightWidth, y, height, rightAbove, rightBelow)
+}
+
+// drawScrollArrows marks rows out of view above or below a list drawn in the
+// height rows from y, in screen column x.
+func drawScrollArrows(screen tcell.Screen, x, y, height int, above, below bool) {
+	if height <= 0 {
+		return
+	}
+	style := tcell.StyleDefault.Foreground(CurrentTheme().ContrastBackgroundColor)
+	if above {
+		screen.SetContent(x, y, tcell.RuneUArrow, nil, style)
+	}
+	if below {
+		screen.SetContent(x, y+height-1, tcell.RuneDArrow, nil, style)
+	}
 }
 
 // Focus implements tview.Primitive.

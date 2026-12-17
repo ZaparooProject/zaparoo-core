@@ -185,3 +185,69 @@ func TestSettingsColumns_StackWhenNarrow_Integration(t *testing.T) {
 	runner.SimulateEnter()
 	fixture.waitPressed(t, runner, "Left three")
 }
+
+// contentArrows reports which scroll arrows are drawn in the rows of the
+// frame's content area. The frame's bottom border holds key hints with the
+// same arrows, so only rows 1 to rows are read.
+func contentArrows(runner *TestAppRunner, rows int) (up, down []int) {
+	lines := strings.Split(runner.GetScreenText(), "\n")
+	for row := 1; row <= rows && row < len(lines); row++ {
+		if strings.ContainsRune(lines[row], '↑') {
+			up = append(up, row)
+		}
+		if strings.ContainsRune(lines[row], '↓') {
+			down = append(down, row)
+		}
+	}
+	return up, down
+}
+
+func TestSettingsColumns_ScrollArrowsSideBySide_Integration(t *testing.T) {
+	t.Parallel()
+
+	// A 7-row terminal leaves 3 content rows: the left column's 4 rows do
+	// not fit, the right column's 3 do.
+	runner := NewTestAppRunner(t, 80, 7)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 3)
+	assert.Empty(t, up)
+	assert.Equal(t, []int{3}, down, "the cut-off left column points down")
+
+	runner.SimulateArrowDown()
+	runner.SimulateArrowDown()
+	require.True(t, runner.WaitForText("left three help", uiSettleTimeout))
+	up, down = contentArrows(runner, 3)
+	assert.Equal(t, []int{1}, up, "scrolled to the end, the left column points up")
+	assert.Empty(t, down)
+}
+
+func TestSettingsColumns_ScrollArrowsStacked_Integration(t *testing.T) {
+	t.Parallel()
+
+	// 5 content rows: the left column's 4 rows fit and leave one row for the
+	// right column's 3.
+	runner := NewTestAppRunner(t, 50, 9)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 5)
+	assert.Empty(t, up)
+	assert.Equal(t, []int{5}, down, "the cut-off right column points down")
+}
+
+func TestSettingsColumns_NoScrollArrowsWhenEverythingFits_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 21)
+	assert.Empty(t, up)
+	assert.Empty(t, down)
+}

@@ -371,6 +371,19 @@ func NewSettingsList(pages *tview.Pages, previousPage string) *SettingsList {
 	return sl
 }
 
+// hiddenRows reports whether the last Draw left items out of view above or
+// below the list. Without dynamic help, each item takes two rows: its label
+// and its description.
+func (sl *SettingsList) hiddenRows() (above, below bool) {
+	_, _, _, height := sl.GetInnerRect()
+	rowsPerItem := 2
+	if sl.dynamicHelpMode {
+		rowsPerItem = 1
+	}
+	offset, _ := sl.GetOffset()
+	return offset > 0, offset+height/rowsPerItem < sl.GetItemCount()
+}
+
 // isSelectable reports whether the item at index can hold the selection.
 // Headers and spacers are display-only and are skipped by navigation.
 func (sl *SettingsList) isSelectable(index int) bool {
