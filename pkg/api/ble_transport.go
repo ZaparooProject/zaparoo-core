@@ -159,10 +159,14 @@ func (*bleTransport) application() ble.Application {
 		Handle:  apigatt.ServiceHandle,
 		Primary: true,
 		Characteristics: []ble.Characteristic{
-			{UUID: apigatt.RXCharUUID, Flags: []string{ble.FlagWrite, ble.FlagWriteWithoutResponse}},
-			{UUID: apigatt.TXCharUUID, Flags: []string{ble.FlagNotify}},
-			{UUID: apigatt.InfoCharUUID, Flags: []string{ble.FlagRead}},
-			{UUID: apigatt.BondCharUUID, Flags: []string{ble.FlagEncryptRead}},
+			{
+				UUID:   apigatt.RXCharUUID,
+				Flags:  []string{ble.FlagWrite, ble.FlagWriteWithoutResponse},
+				Handle: apigatt.RXCharHandle,
+			},
+			{UUID: apigatt.TXCharUUID, Flags: []string{ble.FlagNotify}, Handle: apigatt.TXCharHandle},
+			{UUID: apigatt.InfoCharUUID, Flags: []string{ble.FlagRead}, Handle: apigatt.InfoCharHandle},
+			{UUID: apigatt.BondCharUUID, Flags: []string{ble.FlagEncryptRead}, Handle: apigatt.BondCharHandle},
 		},
 	}}}
 }

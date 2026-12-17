@@ -122,3 +122,15 @@ func NewInfo(deviceID string) Info {
 // its handles are the same on every start. It is well clear of what BlueZ
 // registers for itself.
 const ServiceHandle uint16 = 0x0100
+
+// The value handle each characteristic asks for; its declaration sits one
+// before it. BlueZ adds characteristics in the order it reads them, which
+// changes on every start, so a pinned service alone still moves them. TX
+// comes first because BlueZ puts its notification descriptor in the first
+// free handle of the service, which is then always the one after TX.
+const (
+	TXCharHandle   = ServiceHandle + 2
+	RXCharHandle   = ServiceHandle + 5
+	InfoCharHandle = ServiceHandle + 7
+	BondCharHandle = ServiceHandle + 9
+)

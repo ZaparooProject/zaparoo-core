@@ -592,6 +592,9 @@ func (p *peripheral) exportApplication(exp *exported, root dbus.ObjectPath, app 
 				// of the panicking SetMust; only bluetoothd is on this bus.
 				"Value": {Value: []byte{}, Writable: true, Emit: prop.EmitTrue},
 			}}
+			if ch.Handle != 0 {
+				charSpec[gattCharIface]["Handle"] = &prop.Prop{Value: ch.Handle, Emit: prop.EmitConst}
+			}
 			props, err := exp.exportProps(charPath, charSpec)
 			if err != nil {
 				return err

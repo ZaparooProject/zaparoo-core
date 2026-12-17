@@ -520,8 +520,8 @@ func TestIntegration_PeripheralServesApplication(t *testing.T) {
 		Primary: true,
 		Characteristics: []Characteristic{
 			{UUID: "0da70002-b359-443b-836f-477d34b6a638", Flags: []string{FlagWrite, FlagWriteWithoutResponse}},
-			{UUID: "0da70003-b359-443b-836f-477d34b6a638", Flags: []string{FlagNotify}},
-			{UUID: "0da70004-b359-443b-836f-477d34b6a638", Flags: []string{FlagRead}},
+			{UUID: "0da70003-b359-443b-836f-477d34b6a638", Flags: []string{FlagNotify}, Handle: 0x0102},
+			{UUID: "0da70004-b359-443b-836f-477d34b6a638", Flags: []string{FlagRead}, Handle: 0x0105},
 		},
 	}}}
 	adv := Advertisement{LocalName: "Test Zaparoo", ServiceUUIDs: []string{app.Services[0].UUID}}
@@ -565,6 +565,11 @@ func TestIntegration_PeripheralServesApplication(t *testing.T) {
 	flags, ok := tree[txPath][gattCharIface]["Flags"].Value().([]string)
 	require.True(t, ok)
 	assert.Equal(t, []string{FlagNotify}, flags)
+	assert.Equal(t, uint16(0x0102), tree[txPath][gattCharIface]["Handle"].Value(),
+		"a characteristic asks for its handle so the order bluetoothd adds them in does not move it")
+	assert.Equal(t, uint16(0x0105), tree[infoPath][gattCharIface]["Handle"].Value())
+	assert.NotContains(t, tree[rxPath][gattCharIface], "Handle",
+		"a characteristic without a handle leaves it to bluetoothd")
 
 	// The advertisement is readable the way bluetoothd reads it.
 	var advType dbus.Variant
