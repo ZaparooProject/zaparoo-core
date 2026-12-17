@@ -59,6 +59,12 @@ import (
 // timeout before the link, and the app on it, could do anything. So a device
 // that bonds and then does not use Core's service soon after is disconnected,
 // and reconnects already bonded.
+//
+// The agent is asked before the pairing is done. Android shows its user a
+// "Pair with" dialog at that moment and finishes the pairing only once they
+// accept, so the wait for a stall starts when bluetoothd reports the device
+// paired, not when the agent accepts. A pairing that never finishes leaves
+// nothing to drop.
 
 const (
 	agentManagerIface = "org.bluez.AgentManager1"
@@ -70,12 +76,17 @@ const (
 
 var bondAgentCounter atomic.Uint64
 
-// bondStallTimeout is how long after its bond is accepted a device has to
-// use Core's service before its link is taken as stalled. Encryption starts
-// within a second of the bond being accepted and the app reaches Core's
-// service within a second of that. An app holding the link while its user
-// types the PIN keeps reading Core's info.
+// bondStallTimeout is how long after its bond is made a device has to use
+// Core's service before its link is taken as stalled. The app reaches Core's
+// service within a second or two of the pairing finishing. An app holding the
+// link while its user types the PIN keeps reading Core's info.
 const bondStallTimeout = 3 * time.Second
+
+// bondPairTimeout is how long a device whose pairing the agent accepted has
+// to finish it. SMP gives up on a pairing whose other side has been silent
+// for 30 seconds, and the phone's user answering a pairing dialog is one such
+// wait.
+const bondPairTimeout = 40 * time.Second
 
 // bondDisconnectTimeout bounds dropping a stalled link.
 const bondDisconnectTimeout = 5 * time.Second
@@ -218,18 +229,75 @@ func (w *bondWindow) watchBonds() {
 // authorize accepts a pairing while the window is open and remembers the
 // device, so its bond goes when the window closes unless it is kept.
 func (w *bondWindow) authorize(device dbus.ObjectPath) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	select {
-	case <-w.closed:
+	if w.isClosed() {
 		log.Debug().Str("device", string(device)).Msg("bluetooth bond refused: window closed")
 		return false
-	default:
+	}
+	// Subscribed before bluetoothd hears the answer, so the pairing cannot
+	// finish unseen.
+	paired, stopPaired := w.p.a.signals.subscribe(func(sig *dbus.Signal) bool {
+		return signalObject(sig) == device && reportsPaired(sig)
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.isClosed() {
+		stopPaired()
+		log.Debug().Str("device", string(device)).Msg("bluetooth bond refused: window closed")
+		return false
 	}
 	w.accepted[device] = true
 	log.Info().Str("peer", addressFromPath(device)).Msg("bluetooth bond accepted for Core's pairing")
-	go w.p.dropIfStalled(device, w.p.awaitUse(device), w.p.bondStallTimeout)
+	go w.p.dropIfStalledOncePaired(device, w.p.awaitUse(device), paired, stopPaired)
 	return true
+}
+
+// isClosed reports whether the window has closed.
+func (w *bondWindow) isClosed() bool {
+	select {
+	case <-w.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+// reportsPaired reports whether sig says a device became paired.
+func reportsPaired(sig *dbus.Signal) bool {
+	iface, changed, ok := propertiesChanged(sig)
+	if !ok || iface != deviceIface {
+		return false
+	}
+	paired, present := changedBool(changed, "Paired")
+	return present && paired
+}
+
+// dropIfStalledOncePaired waits for the pairing the agent accepted to finish,
+// then gives the device bondStallTimeout to use Core's service. A device that
+// uses it before then, even mid-pairing, is talking to Core and stays.
+func (p *peripheral) dropIfStalledOncePaired(
+	device dbus.ObjectPath, used <-chan struct{}, paired <-chan *dbus.Signal, stopPaired func(),
+) {
+	defer stopPaired()
+	timer := time.NewTimer(p.bondPairTimeout)
+	defer timer.Stop()
+	select {
+	case <-used:
+		return
+	case <-p.a.gone:
+		p.stopAwaitingUse(device, used)
+		return
+	case <-timer.C:
+		p.stopAwaitingUse(device, used)
+		log.Debug().Str("peer", addressFromPath(device)).Msg("bluetooth pairing accepted but never finished")
+		return
+	case _, ok := <-paired:
+		if !ok {
+			p.stopAwaitingUse(device, used)
+			return
+		}
+	}
+	stopPaired()
+	p.dropIfStalled(device, used, p.bondStallTimeout)
 }
 
 // dropIfStalled disconnects a device that just bonded unless it uses Core's

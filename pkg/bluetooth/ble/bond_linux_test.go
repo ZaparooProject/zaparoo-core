@@ -116,8 +116,70 @@ func TestIntegration_BondWindowDropsStalledPeer(t *testing.T) {
 	agent := openBondWindow(t, fake, p)
 
 	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
 	assert.True(t, sawCall(fake, "Disconnect", integrationWait),
 		"a bonded device that never used Core's service must be disconnected")
+}
+
+// Android asks its user to accept the pairing after the agent has, so the
+// stall wait starts only once the pairing is done.
+func TestIntegration_BondWindowWaitsForPairingToFinish(t *testing.T) {
+	addr := startSessionBus(t)
+	fake := newFakeBluez(t, addr)
+	p := servingPeripheral(t, fake, addr)
+	p.bondStallTimeout = 100 * time.Millisecond
+	agent := openBondWindow(t, fake, p)
+
+	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	assert.False(t, sawCall(fake, "Disconnect", time.Second),
+		"a device still pairing must not be disconnected")
+
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
+	assert.True(t, sawCall(fake, "Disconnect", integrationWait),
+		"a device that paired and never used Core's service must be disconnected")
+}
+
+// A pairing that never finishes made no bond to stall on.
+func TestIntegration_BondWindowLeavesUnfinishedPairing(t *testing.T) {
+	addr := startSessionBus(t)
+	fake := newFakeBluez(t, addr)
+	p := servingPeripheral(t, fake, addr)
+	p.bondStallTimeout = 50 * time.Millisecond
+	p.bondPairTimeout = 100 * time.Millisecond
+	agent := openBondWindow(t, fake, p)
+
+	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	assert.False(t, sawCall(fake, "Disconnect", 500*time.Millisecond),
+		"a device whose pairing never finished must not be disconnected")
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
+	assert.False(t, sawCall(fake, "Disconnect", 500*time.Millisecond),
+		"a pairing that finished after the wait gave up is not watched")
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	assert.Empty(t, p.useWaiters, "an abandoned wait is dropped")
+}
+
+// An app that reaches Core's service while its user is still answering the
+// pairing dialog is talking to Core.
+func TestIntegration_BondWindowKeepsPeerThatUsesServiceWhilePairing(t *testing.T) {
+	addr := startSessionBus(t)
+	fake := newFakeBluez(t, addr)
+	p, reg := servingPeripheralApp(t, fake, addr)
+	p.bondStallTimeout = 100 * time.Millisecond
+	agent := openBondWindow(t, fake, p)
+
+	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	opts := map[string]dbus.Variant{"device": dbus.MakeVariant(fakeDevicePath)}
+	require.NoError(t, fake.conn.Object(string(reg.sender), reg.path+"/service0/char0").
+		Call(gattCharIface+".ReadValue", 0, opts).Err)
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
+	assert.False(t, sawCall(fake, "Disconnect", time.Second),
+		"a device that used Core's service must stay connected")
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	assert.Empty(t, p.useWaiters, "a met wait is dropped")
 }
 
 func TestIntegration_BondWindowKeepsPeerThatUsesService(t *testing.T) {
@@ -128,6 +190,7 @@ func TestIntegration_BondWindowKeepsPeerThatUsesService(t *testing.T) {
 	agent := openBondWindow(t, fake, p)
 
 	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
 	opts := map[string]dbus.Variant{"device": dbus.MakeVariant(fakeDevicePath)}
 	require.NoError(t, fake.conn.Object(string(reg.sender), reg.path+"/service0/char0").
 		Call(gattCharIface+".ReadValue", 0, opts).Err)
@@ -151,6 +214,7 @@ func TestIntegration_BondWindowIgnoresUseBeforeBond(t *testing.T) {
 	require.NoError(t, fake.conn.Object(string(reg.sender), reg.path+"/service0/char0").
 		Call(gattCharIface+".ReadValue", 0, opts).Err)
 	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
 	assert.True(t, sawCall(fake, "Disconnect", integrationWait))
 
 	p.mu.Lock()
@@ -256,7 +320,7 @@ func TestIntegration_BondWindow(t *testing.T) {
 // A pairing that reaches the agent after the window started closing is
 // refused, and one accepted before is still removed.
 func TestBondWindow_AuthorizeAfterCloseIsRefused(t *testing.T) {
-	a := &adapter{gone: make(chan struct{})}
+	a := &adapter{gone: make(chan struct{}), signals: newSignalRouter()}
 	t.Cleanup(func() { close(a.gone) })
 	w := &bondWindow{
 		p:        newPeripheral(a),

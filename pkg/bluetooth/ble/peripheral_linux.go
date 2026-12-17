@@ -91,7 +91,10 @@ type peripheral struct {
 	// bondStallTimeout is how long a device that just bonded has to use
 	// the GATT service before it is disconnected.
 	bondStallTimeout time.Duration
-	serving          bool
+	// bondPairTimeout is how long a pairing the agent accepted has to
+	// finish before the device is no longer watched for a stall.
+	bondPairTimeout time.Duration
+	serving         bool
 	// advOff is set while advertising is switched off.
 	advOff bool
 }
@@ -106,6 +109,7 @@ func newPeripheral(a *adapter) *peripheral {
 		useWaiters: make(map[dbus.ObjectPath][]chan struct{}),
 
 		bondStallTimeout: bondStallTimeout,
+		bondPairTimeout:  bondPairTimeout,
 		openBondEvents:   openMgmt,
 		linkRole:         connectedAsPeripheral,
 		debts:            processBondDebts,
