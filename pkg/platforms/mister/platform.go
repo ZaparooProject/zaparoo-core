@@ -2145,10 +2145,10 @@ func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoG
 		createScriptsLauncher(p),
 	)
 	ls = append(ls, createDiscLaunchers(p)...)
-	ls = applyNoArchiveExtensions(ls)
-	setCoreAvailability(ls)
 	ls = append(ls, jellyfin.Launchers()...)
 	ls = append(ls, plex.Launchers()...)
+	ls = applyNoArchiveExtensions(ls)
+	setCoreAvailability(ls)
 	return ls, neoGeoBase
 }
 

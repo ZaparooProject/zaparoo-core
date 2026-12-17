@@ -85,7 +85,7 @@ func TestTrivialReturns(t *testing.T) {
 	assert.False(t, p.ManagedByPackageManager())
 	assert.Equal(t, platforms.NoOpConsoleManager{}, p.ConsoleManager())
 	scrapers := p.Scrapers(nil)
-	assert.Len(t, scrapers, 13)
+	assert.Len(t, scrapers, 15)
 	assert.Contains(t, scrapers, "hasheous")
 	assert.Contains(t, scrapers, "mame")
 	assert.Contains(t, scrapers, "arcadedb")

@@ -33,6 +33,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -377,9 +379,11 @@ func TestLaunchersFollowCatalogOrderAndShareInspections(t *testing.T) {
 	launchers := platform.Launchers(nil)
 
 	// Three launchers Core builds (ScummVM standalone, two GameNative) lead
-	// the catalog; two trailing launchers offer every installed app no
-	// profile describes, split by the host's game classification.
-	require.Len(t, launchers, len(platform.entries)+len(gameNativeEntries)+3)
+	// the catalog, the media server launchers follow it, and two trailing
+	// launchers offer every installed app no profile describes, split by the
+	// host's game classification.
+	mediaServers := len(jellyfin.Launchers()) + len(plex.Launchers())
+	require.Len(t, launchers, len(platform.entries)+len(gameNativeEntries)+3+mediaServers)
 	assert.Equal(t, installedAppsNonGameID, launchers[len(launchers)-1].ID)
 	assert.Equal(t, installedAppsID, launchers[len(launchers)-2].ID)
 	assert.Equal(t, scummVMStandaloneID, launchers[0].ID)
