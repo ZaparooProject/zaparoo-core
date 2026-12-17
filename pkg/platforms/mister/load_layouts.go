@@ -21,6 +21,8 @@
 
 package mister
 
+import "time"
+
 // The layouts below map the characters the plans type onto each core's
 // keyboard. The cores take the PC keyboard by position, so what a character
 // needs is found on the machine's own keycaps.
@@ -96,4 +98,14 @@ func nextLayout() keyLayout {
 		'$': chord("ctrl", "4"),
 		'=': chord("ctrl", "l"),
 	}}
+}
+
+// msxKeyHold is how long each MSX key is held. The machine misses the input
+// default's short taps, dropping letters and Enter from a typed command.
+const msxKeyHold = 100 * time.Millisecond
+
+// msxLayout is the MSX core's positional keyboard, which puts the quote and
+// colon where a US keyboard has them. Only the key hold differs from the PC.
+func msxLayout() keyLayout {
+	return keyLayout{hold: msxKeyHold}
 }
