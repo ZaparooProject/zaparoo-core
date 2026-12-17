@@ -86,15 +86,16 @@ func TestKeyTokens_LayoutHoldHoldsEveryKey(t *testing.T) {
 
 	got, err := keyTokens(`R"C:" {delay:1s}{enter}`, msxLayout())
 	require.NoError(t, err)
+	gap := "{delay:100ms}"
 	assert.Equal(t, []string{
-		"{hold:r:100ms}", `{hold:":100ms}`, "{hold:c:100ms}", "{hold:::100ms}", `{hold:":100ms}`,
-		"{hold: :100ms}", "{delay:1s}", "{hold:enter:100ms}",
-	}, got, "letters, symbols and braced keys are held; delays pass through")
+		"{hold:r:100ms}", gap, `{hold:":100ms}`, gap, "{hold:c:100ms}", gap, "{hold:::100ms}", gap,
+		`{hold:":100ms}`, gap, "{hold: :100ms}", gap, "{delay:1s}", "{hold:enter:100ms}", gap,
+	}, got, "letters, symbols and braced keys are held and keep the key gap; delays pass through")
 
 	held := keyLayout{symbols: map[rune]string{'"': "{shift+2}"}, hold: 50 * time.Millisecond}
 	got, err = keyTokens(`"`, held)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"{hold:shift+2:50ms}"}, got, "a combination is held whole")
+	assert.Equal(t, []string{"{hold:shift+2:50ms}", gap}, got, "a combination is held whole")
 }
 
 func TestLoadPlan_TypingTimeCountsTheKeyHold(t *testing.T) {

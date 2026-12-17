@@ -69,23 +69,27 @@ type keyLayout struct {
 	hold time.Duration
 }
 
-// held wraps each key of tokens in a hold of the layout's length. Delays and
-// other controls pass through.
+// held wraps each key of tokens in a hold of the layout's length, followed by
+// the gap the keyboard sequence leaves after a plain key but not after a hold.
+// Delays and other controls pass through.
 func (l keyLayout) held(tokens []string) []string {
 	if l.hold <= 0 {
 		return tokens
 	}
-	for i, token := range tokens {
+	gap := fmt.Sprintf("{delay:%dms}", loadKeyDelay.Milliseconds())
+	out := make([]string, 0, 2*len(tokens))
+	for _, token := range tokens {
 		if inputmacro.ClassifyControl(token).Action != inputmacro.ActionNone {
+			out = append(out, token)
 			continue
 		}
 		name := token
 		if len(name) > 2 && name[0] == '{' && name[len(name)-1] == '}' {
 			name = name[1 : len(name)-1]
 		}
-		tokens[i] = fmt.Sprintf("{hold:%s:%dms}", name, l.hold.Milliseconds())
+		out = append(out, fmt.Sprintf("{hold:%s:%dms}", name, l.hold.Milliseconds()), gap)
 	}
-	return tokens
+	return out
 }
 
 // token returns the keys that type r. Letters are typed unshifted, which is the

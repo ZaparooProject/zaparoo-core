@@ -817,7 +817,7 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 			Path:      filepath.Join("media", "fat", dir, name+".rbf"),
 			Filename:  name + ".rbf",
 			ShortName: stripOfficialDateSuffix(name),
-			MglName:   filepath.Join(dir, name),
+			MglName:   filepath.Join(dir, stripOfficialDateSuffix(name)),
 		}
 	}
 
@@ -878,7 +878,7 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 
 		got, ok := cache.GetBySystemID("MSX1")
 		require.True(t, ok)
-		assert.Equal(t, filepath.Join("_Computer", "MSX_20261212"), got.MglName)
+		assert.Equal(t, filepath.Join("_Computer", "MSX"), got.MglName)
 	})
 
 	t.Run("installed MSX1 core beats the MSX alias", func(t *testing.T) {
@@ -892,7 +892,7 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 
 		got, ok := cache.GetBySystemID("MSX1")
 		require.True(t, ok)
-		assert.Equal(t, filepath.Join("_Computer", "MSX1_20240101"), got.MglName)
+		assert.Equal(t, filepath.Join("_Computer", "MSX1"), got.MglName)
 	})
 }
 

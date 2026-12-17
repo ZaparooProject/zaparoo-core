@@ -2675,6 +2675,7 @@
       "id": "MSX1",
       "rbf": "_Computer/MSX1",
       "rbfAliases": [
+        "_Computer/MSX",
         "_Computer/MSX_*"
       ],
       "folders": [
