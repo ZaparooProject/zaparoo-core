@@ -427,6 +427,7 @@
   "OK": "Aceptar",
   "Off": "Desactivado",
   "On": "Activado",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "En tu teléfono u ordenador, abre:\n  [%s::b]%s[-::-]\n\ny aprueba la solicitud con este código:\n  [%s::b]%s[-::-]\n\n[%s]Esperando aprobación...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "En tu teléfono u ordenador, abre:\n  [%s::b]%s[-::-]\n\ne introduce este código:\n  [%s::b]%s[-::-]\n\n[%s]Esperando aprobación...[-::-]",
   "On-screen keyboard": "Teclado en pantalla",
   "Online": "Online",

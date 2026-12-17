@@ -427,6 +427,7 @@
   "OK": "OK",
   "Off": "Aus",
   "On": "An",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "Auf Handy oder Computer öffnen:\n  [%s::b]%s[-::-]\n\nund die Anfrage mit diesem Code freigeben:\n  [%s::b]%s[-::-]\n\n[%s]Warte auf Freigabe...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "Auf Handy oder Computer öffnen:\n  [%s::b]%s[-::-]\n\nund diesen Code eingeben:\n  [%s::b]%s[-::-]\n\n[%s]Warte auf Freigabe...[-::-]",
   "On-screen keyboard": "Bildschirmtastatur",
   "Online": "Online",

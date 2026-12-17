@@ -140,3 +140,60 @@ func TestValidateServerURL(t *testing.T) {
 		require.ErrorIs(t, validateServerURL(bad), errServerURLParts, bad)
 	}
 }
+
+func TestMediaServersMenu_LinkRomMShowsPairingLinkWithCode_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner, mockSvc := openMediaServersMenu(t)
+	mockSvc.On("StartAuthLink", mock.Anything, models.AuthLinkProviderRomM, "http://romm.lan:8080").
+		Return(&models.AuthLinkStatusResponse{
+			Status:                  models.AuthLinkStatusPending,
+			UserCode:                "CWVD5QTH",
+			VerificationURL:         "http://romm.lan:8080/pair/device",
+			VerificationURLComplete: "http://romm.lan:8080/pair/device?user_code=CWVD5QTH",
+			Provider:                models.AuthLinkProviderRomM,
+		}, nil)
+	mockSvc.On("GetAuthLinkStatus", mock.Anything).Return(&models.AuthLinkStatusResponse{
+		Status: models.AuthLinkStatusPending,
+	}, nil)
+	cancelled := make(chan struct{})
+	mockSvc.On("CancelAuthLink", mock.Anything).Return(nil).Run(func(mock.Arguments) { close(cancelled) })
+
+	// Plex address, Link Plex, Jellyfin address, Link Jellyfin, RomM address.
+	for range 4 {
+		runner.SimulateArrowDown()
+	}
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("RomM server address", uiSettleTimeout))
+	runner.SimulateString("romm.lan:8080")
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("romm.lan:8080", uiSettleTimeout))
+
+	runner.SimulateArrowDown()
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("approve the request", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("http://romm.lan:8080/pair/device?user_code=CWVD5QTH"),
+		"RomM's pairing page needs the code in the address")
+
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForSignal(cancelled, uiSettleTimeout))
+}
+
+func TestRommLinkMessage(t *testing.T) {
+	t.Parallel()
+
+	got := rommLinkMessage("http://romm.lan", &models.AuthLinkStatusResponse{
+		UserCode:                "AB12CD34",
+		VerificationURL:         "http://romm.lan/pair/device",
+		VerificationURLComplete: "http://romm.lan/pair/device?user_code=AB12CD34",
+	})
+	assert.Contains(t, got, "http://romm.lan/pair/device?user_code=AB12CD34")
+	assert.Contains(t, got, "AB12CD34[-::-]\n")
+
+	// A server that gives no complete address gets the plain instructions.
+	got = rommLinkMessage("http://romm.lan", &models.AuthLinkStatusResponse{
+		UserCode:        "AB12CD34",
+		VerificationURL: "http://romm.lan/pair/device",
+	})
+	assert.Equal(t, authLinkMessage("http://romm.lan/pair/device", "AB12CD34"), got)
+}

@@ -414,6 +414,7 @@
   "OK": "OK",
   "Off": "オフ",
   "On": "オン",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "スマートフォンまたはパソコンで次を開き:\n  [%s::b]%s[-::-]\n\nこのコードが表示されたリクエストを承認してください:\n  [%s::b]%s[-::-]\n\n[%s]承認を待っています...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "スマートフォンまたはパソコンで次を開き:\n  [%s::b]%s[-::-]\n\n次のコードを入力してください:\n  [%s::b]%s[-::-]\n\n[%s]承認を待っています...[-::-]",
   "On-screen keyboard": "スクリーンキーボード",
   "Online": "オンライン",
