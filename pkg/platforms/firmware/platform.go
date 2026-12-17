@@ -16,8 +16,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxemu"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 )
@@ -90,6 +92,8 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 		applianceRetroArchOptions(),
 		retroarch.CoreLaunches(retroarch.ProfileApplianceARM),
 	)
+	builtIn = append(builtIn, jellyfin.Launchers()...)
+	builtIn = append(builtIn, plex.Launchers()...)
 	custom := helpers.ParseCustomLaunchers(p, cfg.CustomLaunchers())
 	existing := append(append(make([]platforms.Launcher, 0, len(custom)+len(builtIn)), custom...), builtIn...)
 	builtIn = append(builtIn, linuxemu.Launchers(cfg, p.emulationOptions(), existing)...)

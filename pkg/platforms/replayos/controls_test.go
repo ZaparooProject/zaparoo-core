@@ -262,8 +262,12 @@ func TestPlatformControls(t *testing.T) {
 		platforms.ControlNames(&platforms.Launcher{Controls: p.controls()}),
 	)
 
+	systemLaunchers := map[string]bool{}
+	for _, info := range SystemMap {
+		systemLaunchers[info.GetLauncherID()] = true
+	}
 	for _, l := range p.Launchers(cfg) {
-		if l.Launch != nil && l.ID != "Generic" {
+		if systemLaunchers[l.ID] {
 			assert.Contains(t, l.Controls, platforms.ControlSaveState, l.ID)
 		}
 	}

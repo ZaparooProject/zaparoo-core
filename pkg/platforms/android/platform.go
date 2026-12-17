@@ -36,10 +36,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
@@ -315,6 +317,8 @@ func (*Platform) ManagedByPackageManager() bool { return true }
 // host is present, an app icon scraper for installed apps offered as media.
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
 	screenScraper := screenscraper.NewPlatformScraper()
 	hasheousScraper := hasheous.NewPlatformScraper()
@@ -339,6 +343,8 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		steamGridDB.ID:       steamGridDB,
 		vpsScraper.ID:        vpsScraper,
 		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 	if p.host != nil {
 		apps := p.appScraper()

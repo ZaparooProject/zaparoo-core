@@ -33,6 +33,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/rs/zerolog/log"
 )
 
@@ -156,6 +158,8 @@ func (p *Platform) Launchers(*config.Instance) []platforms.Launcher {
 	for i := range p.entries {
 		launchers = append(launchers, p.launcher(&p.entries[i], snapshot))
 	}
+	launchers = append(launchers, jellyfin.Launchers()...)
+	launchers = append(launchers, plex.Launchers()...)
 	// Last, so a profile that describes an app is always preferred over the
 	// generic offer of the same app.
 	return append(launchers,
