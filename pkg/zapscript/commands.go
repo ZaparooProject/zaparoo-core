@@ -82,7 +82,10 @@ type RunCommandOptions struct {
 	PlaylistMemory     platforms.PlaylistMemory
 	// ScanCtx ends when a newer scan supersedes the one running this
 	// command. Nil when the command did not come from a scanned token.
-	ScanCtx         context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download this command starts should stop. Nil
+	// when the command did not come from a scanned token.
+	InstallCtx      context.Context
 	PlaybackManager audio.PlaybackManager
 	UI              *uievents.Service
 	LauncherManager *state.LauncherManager
@@ -186,6 +189,8 @@ var expectedRunErrors = []error{
 	ErrCommandNotPermitted,
 	ErrLaunchNotAdmitted,
 	ErrExecuteNotAllowed,
+	ErrInputNotAllowed,
+	ErrInputBlocked,
 	ErrExecuteTimeout,
 	ErrExecuteExitStatus,
 	ErrHTTPNotAllowed,
@@ -446,43 +451,107 @@ func findPathCaseInsensitive(fs afero.Fs, path string) (string, error) {
 			rest := append([]string{current}, parts[i:]...)
 			return filepath.Join(rest...), fmt.Errorf("%w: %s", os.ErrNotExist, path)
 		}
-		entries, err := afero.ReadDir(fs, current)
+
+		// An entry spelled as asked is found with one lstat rather than by
+		// reading the whole directory, which for a games folder means
+		// thousands of entries. Lstat, as a directory listing reports, so a
+		// link is never walked through.
+		if part != "." && part != ".." {
+			exact := filepath.Join(current, part)
+			if info, err := lstatPath(fs, exact); err == nil {
+				current = exact
+				currentIsDir = info.IsDir()
+				continue
+			}
+		}
+
+		// Where names are looked up without regard to case, the lstat
+		// above has already answered for every spelling.
+		if dirFoldsCase(fs, current) {
+			return "", os.ErrNotExist
+		}
+
+		names, err := readDirNames(fs, current)
 		if err != nil {
 			return "", fmt.Errorf("failed to read directory %s: %w", current, err)
 		}
 
-		exactMatched := false
-		var foldMatches []os.FileInfo
-		for _, entry := range entries {
-			if entry.Name() == part {
-				current = filepath.Join(current, entry.Name())
-				currentIsDir = entry.IsDir()
-				exactMatched = true
+		var foldMatches []string
+		for _, name := range names {
+			if name == part {
+				foldMatches = []string{name}
 				break
 			}
-			if strings.EqualFold(entry.Name(), part) {
-				foldMatches = append(foldMatches, entry)
+			if strings.EqualFold(name, part) {
+				foldMatches = append(foldMatches, name)
 			}
-		}
-		if exactMatched {
-			continue
 		}
 		if len(foldMatches) == 0 {
 			return "", os.ErrNotExist
 		}
 		if len(foldMatches) > 1 {
-			names := make([]string, 0, len(foldMatches))
-			for _, m := range foldMatches {
-				names = append(names, m.Name())
-			}
+			slices.Sort(foldMatches)
 			return "", fmt.Errorf("%w: component %q in %s matches %s", errAmbiguousPath, part, current,
-				strings.Join(names, ", "))
+				strings.Join(foldMatches, ", "))
 		}
-		current = filepath.Join(current, foldMatches[0].Name())
-		currentIsDir = foldMatches[0].IsDir()
+		next := filepath.Join(current, foldMatches[0])
+		info, err := lstatPath(fs, next)
+		if err != nil {
+			// The entry went away after the directory was read.
+			return "", os.ErrNotExist
+		}
+		current = next
+		currentIsDir = info.IsDir()
 	}
 
 	return current, nil
+}
+
+// lstatPath stats path without following a final symlink when the
+// filesystem can tell the difference, as a directory listing does.
+func lstatPath(fs afero.Fs, path string) (os.FileInfo, error) {
+	if lstater, ok := fs.(afero.Lstater); ok {
+		info, _, err := lstater.LstatIfPossible(path)
+		if err != nil {
+			return nil, fmt.Errorf("lstat %s: %w", path, err)
+		}
+		return info, nil
+	}
+	info, err := fs.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return info, nil
+}
+
+// dirNamesReader is a filesystem that answers directory listings itself,
+// such as one that remembers them for the length of a launch.
+type dirNamesReader interface {
+	readDirNames(dir string) ([]string, error)
+}
+
+// readDirNames lists the entry names in dir, unsorted, without reading each
+// entry's metadata.
+func readDirNames(fs afero.Fs, dir string) ([]string, error) {
+	if r, ok := fs.(dirNamesReader); ok {
+		return r.readDirNames(dir)
+	}
+	return listDirNames(fs, dir)
+}
+
+func listDirNames(fs afero.Fs, dir string) ([]string, error) {
+	f, err := fs.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open directory: %w", err)
+	}
+	names, err := f.Readdirnames(-1)
+	if closeErr := f.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read directory names: %w", err)
+	}
+	return names, nil
 }
 
 func normalizeVirtualLookupPath(path string) string {
@@ -560,14 +629,12 @@ func findFile(
 	statPath := lookupPath
 	var virtualParts []string
 
-	// if the file is inside an archive, a disk image or a virtual list, we just check
-	// that file exists
-	// TODO: both of these things are very specific to mister, it would be good to
-	//       have a more generic way of handling this for other platforms, or
-	//       implement them from zaparoo(?)
+	// If the file is inside an archive, a disk image or a virtual list the
+	// platform declares as a container, only the container is checked.
+	containerExts := platforms.ContainerExtensions(pl)
 	for i, p := range ps {
 		ext := filepath.Ext(strings.ToLower(p))
-		if ext == ".zip" || ext == ".7z" || ext == ".txt" || ext == ".vhd" {
+		if slices.Contains(containerExts, ext) {
 			statPath = virtualStatPath(lookupPath, ps, i+1)
 			virtualParts = ps[i+1:]
 			log.Debug().Msgf("found archive/txt, setting stat path: %s", statPath)
@@ -656,9 +723,16 @@ func vouchingLaunchers(platformLaunchers []platforms.Launcher, cache *helpers.La
 	}
 	all := slices.Clone(platformLaunchers)
 	cached := cache.GetAllLaunchers()
+	// MiSTer has a few hundred launchers on each side, so matching IDs by
+	// scanning the list for each one is tens of thousands of comparisons.
+	have := make(map[string]struct{}, len(all))
+	for i := range all {
+		have[all[i].ID] = struct{}{}
+	}
 	for i := range cached {
 		id := cached[i].ID
-		if !slices.ContainsFunc(all, func(p platforms.Launcher) bool { return p.ID == id }) {
+		if _, ok := have[id]; !ok {
+			have[id] = struct{}{}
 			all = append(all, cached[i])
 		}
 	}
@@ -690,7 +764,15 @@ func GetExprEnv(
 		log.Debug().Err(err).Msgf("error getting hostname, continuing")
 	}
 
-	lastScanned := st.GetLastScanned()
+	var lastScanned zapscript.ExprEnvLastScanned
+	if last := st.GetLastScanned(); last != nil {
+		lastScanned = zapscript.ExprEnvLastScanned{
+			ID:     last.UID,
+			Value:  last.Text,
+			Data:   last.Data,
+			Traits: last.ReaderTraits,
+		}
+	}
 	activeMedia := st.ActiveMedia()
 
 	env := zapscript.ArgExprEnv{
@@ -702,12 +784,7 @@ func GetExprEnv(
 			OS:       runtime.GOOS,
 			Arch:     runtime.GOARCH,
 		},
-		LastScanned: zapscript.ExprEnvLastScanned{
-			ID:     lastScanned.UID,
-			Value:  lastScanned.Text,
-			Data:   lastScanned.Data,
-			Traits: lastScanned.ReaderTraits,
-		},
+		LastScanned:  lastScanned,
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),
 		ActiveMedia:  zapscript.ExprEnvActiveMedia{},
@@ -758,6 +835,26 @@ func RunCommand(
 	return res, err
 }
 
+// supersededLaunchWait is how long a launch waits for a run its scan
+// superseded to let go of the launch lock. That run is stopping, a download
+// within moments, so this only bounds a run that will not stop.
+const supersededLaunchWait = 5 * time.Second
+
+// startLaunch takes the launch lock for a command. A command from a scan
+// waits, briefly, for a run its scan superseded to let go of it.
+func startLaunch(serviceCtx context.Context, opts *RunCommandOptions) error {
+	if opts.ScanCtx == nil {
+		return opts.LauncherManager.TryStartLaunch() //nolint:wrapcheck // caller wraps as the launch guard
+	}
+	if serviceCtx == nil {
+		serviceCtx = context.Background()
+	}
+	timer := time.NewTimer(supersededLaunchWait)
+	defer timer.Stop()
+	//nolint:wrapcheck // caller wraps as the launch guard
+	return opts.LauncherManager.StartScanLaunch(serviceCtx, opts.ScanCtx, timer.C)
+}
+
 // commandLogText is how a command appears in the log: its name alone when
 // its arguments may hold secrets.
 func commandLogText(cmd zapscript.Command) string { //nolint:gocritic // value matches the runner's command type
@@ -775,7 +872,7 @@ func logCommandError(err error, logCmd string) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
-	case errors.Is(err, ErrDelaySuperseded):
+	case errors.Is(err, ErrDelaySuperseded), errors.Is(err, state.ErrLaunchSuperseded):
 		// Reported once, at info, by the script runner it ends.
 	case IsExpectedRunError(err), IsLoggedRunError(err):
 		log.Warn().Err(err).Msgf("error running command: %s", logCmd)
@@ -956,6 +1053,7 @@ func executeCommand(
 		Cfg:                cfg,
 		ServiceCtx:         serviceCtx,
 		ScanCtx:            opts.ScanCtx,
+		InstallCtx:         opts.InstallCtx,
 		WaitForMediaReady:  opts.WaitForMediaReady,
 		AcquireMediaLaunch: opts.AcquireMediaLaunch,
 		RecordMediaStop:    opts.RecordMediaStop,
@@ -980,6 +1078,7 @@ func executeCommand(
 		UI:                 opts.UI,
 		Playlist:           plsc,
 		Source:             token.Source,
+		ScanTime:           token.ScanTime,
 		PathRoot:           token.PathRoot,
 		// A ZapLink resolves one card command into a whole script, so the
 		// count on the card understates what this token runs. Commands that
@@ -1028,13 +1127,13 @@ func executeCommand(
 			// Preparation may wait for confirmation or run a hook that launches
 			// its own media. Neither may hold the exclusive launch guard.
 			env.AcquireLaunch = func() (func(), error) {
-				if err := opts.LauncherManager.TryStartLaunch(); err != nil {
+				if err := startLaunch(env.ServiceCtx, opts); err != nil {
 					return nil, fmt.Errorf("launch guard: %w", err)
 				}
 				return opts.LauncherManager.EndLaunch, nil
 			}
 		} else {
-			if guardErr := opts.LauncherManager.TryStartLaunch(); guardErr != nil {
+			if guardErr := startLaunch(env.ServiceCtx, opts); guardErr != nil {
 				return platforms.CmdResult{}, fmt.Errorf("launch guard: %w", guardErr)
 			}
 			releaseGuard = sync.OnceFunc(opts.LauncherManager.EndLaunch)

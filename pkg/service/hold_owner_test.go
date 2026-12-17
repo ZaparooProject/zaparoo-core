@@ -163,7 +163,8 @@ on_remove = '**delay:1||**input.keyboard:{f2}||**input.keyboard:{escape}'`))
 					t.Fatal("delayed removal hook did not start")
 				}
 			} else {
-				require.NoError(t, env.clock.BlockUntilContext(ctx, 1))
+				// The exit timer and the lifted card's pending run stop.
+				require.NoError(t, env.clock.BlockUntilContext(ctx, 2))
 			}
 
 			// The old exit completes only after the new owner's removal is
@@ -177,7 +178,7 @@ on_remove = '**delay:1||**input.keyboard:{f2}||**input.keyboard:{escape}'`))
 				unblockHook()
 				require.Equal(t, "{escape}", env.waitForKeyboard(t))
 			}
-			require.NoError(t, env.clock.BlockUntilContext(ctx, 1))
+			require.NoError(t, env.clock.BlockUntilContext(ctx, 2))
 			env.clock.Advance(time.Second)
 			env.waitForStop(t)
 			require.Eventually(t, func() bool {

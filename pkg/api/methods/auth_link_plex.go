@@ -140,10 +140,10 @@ func startPlexAuthLink(env *requests.RequestEnv, rawURL string) (any, error) {
 		redactAuthLinkStatus(&payload)
 		notifications.AuthLinkStatus(deps.ns, &payload)
 	}
-	go func() {
+	authLinkPolls.Go(func() {
 		defer cancel()
 		pollPlexLink(linkCtx, session, deps, client, clock, int64(pin.ID), expiresAt, serverURL)
-	}()
+	})
 
 	log.Info().Msg("settings.auth.link started for a Plex account")
 	return status, nil

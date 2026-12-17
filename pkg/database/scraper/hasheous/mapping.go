@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -44,8 +45,12 @@ type igdbDetails struct {
 	developers   []string
 	publishers   []string
 	franchises   []string
+	releases     []igdbRelease
 	ageRatings   []ageRating
 	game         igdbGame
+	// platform is the IGDB platform of the system the file is in, which
+	// picks its release year.
+	platform int
 }
 
 // ageRating is an age rating's organization and level as IGDB names them.
@@ -65,42 +70,47 @@ const (
 	igdbPerspectiveIso  = 3
 )
 
-// genreTags maps IGDB genre IDs onto genre values, parent first.
-// TODO: MOBA (36) has no genre value.
-var genreTags = map[int64][]tags.TagValue{
-	2:  {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
-	4:  {tags.TagGameGenreFighting},
-	5:  {tags.TagGameGenreShooting},
-	7:  {tags.TagGameGenreRhythm},
-	8:  {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
-	9:  {tags.TagGameGenrePuzzle},
-	10: {tags.TagGameGenreRacing},
-	11: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	12: {tags.TagGameGenreRPG},
-	13: {tags.TagGameGenreSim},
-	14: {tags.TagGameGenreSports},
-	15: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	16: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
-	26: {tags.TagGameGenreQuiz},
-	30: {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
-	31: {tags.TagGameGenreAdventure},
-	33: {tags.TagGameGenreArcade},
-	34: {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
-	35: {tags.TagGameGenreBoard},
-}
+// genreTags maps IGDB genre IDs onto genre values, parent first. MOBA came out
+// of real-time strategy, and the vocabulary files strategy under sim.
+var genreTags = sync.OnceValue(func() map[int64][]tags.TagValue {
+	return map[int64][]tags.TagValue{
+		2:  {tags.TagGameGenreAdventure, tags.TagGameGenreAdventurePointClick},
+		4:  {tags.TagGameGenreFighting},
+		5:  {tags.TagGameGenreShooting},
+		7:  {tags.TagGameGenreRhythm},
+		8:  {tags.TagGameGenreAction, tags.TagGameGenreActionPlatformer},
+		9:  {tags.TagGameGenrePuzzle},
+		10: {tags.TagGameGenreRacing},
+		11: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		12: {tags.TagGameGenreRPG},
+		13: {tags.TagGameGenreSim},
+		14: {tags.TagGameGenreSports},
+		15: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		16: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+		26: {tags.TagGameGenreQuiz},
+		30: {tags.TagGameGenreParlor, tags.TagGameGenreParlorPinball},
+		31: {tags.TagGameGenreAdventure},
+		33: {tags.TagGameGenreArcade},
+		34: {tags.TagGameGenreAdventure, tags.TagGameGenreAdventureVisualNovel},
+		35: {tags.TagGameGenreBoard},
+		36: {tags.TagGameGenreSim, tags.TagGameGenreSimStrategy},
+	}
+})
 
 // genreNames are IGDB's genre names, for the unmapped report.
 var genreNames = map[int64]string{
-	24: "Tactical", 36: "MOBA",
+	24: "Tactical",
 }
 
 // themeNames are IGDB's theme names, looked up in the theme vocabulary.
-var themeNames = map[int64]string{
-	17: "Fantasy", 18: "Science fiction", 19: "Horror", 20: "Thriller", 21: "Survival",
-	22: "Historical", 23: "Stealth", 27: "Comedy", 28: "Business", 31: "Drama",
-	32: "Non-fiction", 33: "Sandbox", 35: "Kids", 38: "Open world", 39: "Warfare",
-	42: "Erotic", 43: "Mystery", 44: "Romance",
-}
+var themeNames = sync.OnceValue(func() map[int64]string {
+	return map[int64]string{
+		17: "Fantasy", 18: "Science fiction", 19: "Horror", 20: "Thriller", 21: "Survival",
+		22: "Historical", 23: "Stealth", 27: "Comedy", 28: "Business", 31: "Drama",
+		32: "Non-fiction", 33: "Sandbox", 35: "Kids", 38: "Open world", 39: "Warfare",
+		42: "Erotic", 43: "Mystery", 44: "Romance",
+	}
+})
 
 // themeGenres are IGDB themes that are genres in Core's vocabulary.
 var themeGenres = map[int64][]tags.TagValue{
@@ -139,20 +149,22 @@ var perspectiveTags = map[int64]tagPair{
 var datSources = []string{"NoIntros", "Redump", "TOSEC", "MAMEArcade", "MAMEMess", "FBNeo", "WHDLoad"}
 
 // idProperties maps a cross ID's source onto its property.
-var idProperties = map[string]tags.TagValue{
-	"IGDB":              tags.TagPropertyIGDBID,
-	"TheGamesDb":        tags.TagPropertyTheGamesDBID,
-	"RetroAchievements": tags.TagPropertyRetroAchievementsID,
-	"GiantBomb":         tags.TagPropertyGiantBombID,
-	"Steam":             tags.TagPropertySteamID,
-	"GOG":               tags.TagPropertyGOGID,
-	"EpicGameStore":     tags.TagPropertyEpicID,
-	"Wikipedia":         tags.TagPropertyWikipedia,
-	"SteamGridDb":       tags.TagPropertySteamGridDBID,
-	"ScreenScraper":     tags.TagPropertyScreenScraperID,
-	"LaunchBox":         tags.TagPropertyLaunchBoxID,
-	"MobyGames":         tags.TagPropertyMobyGamesID,
-}
+var idProperties = sync.OnceValue(func() map[string]tags.TagValue {
+	return map[string]tags.TagValue{
+		"IGDB":              tags.TagPropertyIGDBID,
+		"TheGamesDb":        tags.TagPropertyTheGamesDBID,
+		"RetroAchievements": tags.TagPropertyRetroAchievementsID,
+		"GiantBomb":         tags.TagPropertyGiantBombID,
+		"Steam":             tags.TagPropertySteamID,
+		"GOG":               tags.TagPropertyGOGID,
+		"EpicGameStore":     tags.TagPropertyEpicID,
+		"Wikipedia":         tags.TagPropertyWikipedia,
+		"SteamGridDb":       tags.TagPropertySteamGridDBID,
+		"ScreenScraper":     tags.TagPropertyScreenScraperID,
+		"LaunchBox":         tags.TagPropertyLaunchBoxID,
+		"MobyGames":         tags.TagPropertyMobyGamesID,
+	}
+})
 
 // tagPair is one tag a table writes.
 type tagPair struct {
@@ -333,14 +345,15 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				continue
 			}
 			id := strings.TrimSpace(string(m.ID))
-			prop, known := idProperties[m.Source]
+			prop, known := idProperties()[m.Source]
 			switch {
 			case known && validID(m.Source, id):
 				props.add(prop, id)
 			case known:
 				note(tags.TagTypeSearch, m.Source+" ID")
 			default:
-				// TODO: Libretro and any new source have no ID property.
+				// Libretro's ID names an entry in its database files, with no
+				// page to link to, so it and any new source are noted.
 				note(tags.TagTypeSearch, m.Source+" ID")
 			}
 		}
@@ -349,9 +362,10 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 			case "AIDescription", "LogoAttribution", "Logo":
 				// AI descriptions are left out by decision; the logo is
 				// downloaded with the media.
+			case "VIMMManualId":
+				// vimm.net blocks automated downloads, and ScreenScraper
+				// supplies manuals.
 			default:
-				// TODO: VIMMManualId (a manual on vimm.net) and other
-				// attributes are not mapped.
 				note(tags.TagTypeSearch, "attribute "+name)
 			}
 		}
@@ -362,7 +376,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 		if g.ID > 0 {
 			props.add(tags.TagPropertyIGDBID, strconv.FormatInt(int64(g.ID), 10))
 		}
-		addYear(g.FirstReleaseDate.year())
+		addYear(releaseYear(game, g.FirstReleaseDate.year()))
 		for _, name := range game.developers {
 			addCompany(tags.TagTypeDeveloper, name)
 		}
@@ -370,7 +384,7 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 			addCompany(tags.TagTypePublisher, name)
 		}
 		for _, id := range g.Genres.ids() {
-			values, ok := genreTags[id]
+			values, ok := genreTags()[id]
 			if !ok {
 				var pairs []tagPair
 				pairs, ok = genreContextTags(g, id)
@@ -392,9 +406,9 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				}
 				continue
 			}
-			v, ok := tags.LookupTheme(themeNames[id])
+			v, ok := tags.LookupTheme(themeNames()[id])
 			if !ok {
-				note(tags.TagTypeTheme, igdbName(themeNames, id))
+				note(tags.TagTypeTheme, igdbName(themeNames(), id))
 				continue
 			}
 			for _, tv := range tags.WithThemeParent(v) {
@@ -435,13 +449,21 @@ func (r *run) buildMetadata(reply *lookupReply, game *igdbDetails) *database.Scr
 				note(tags.TagTypeSearch, name)
 			}
 		}
-		if d := truncateRunes(cleanText(g.Summary), maxDescriptionLength); d != "" {
+		// The storyline stands in for a missing summary; it is the game's
+		// plot, often with spoilers, so the summary comes first.
+		text := cleanText(g.Summary)
+		if text == "" {
+			text = cleanText(g.Storyline)
+		}
+		if d := truncateRunes(text, maxDescriptionLength); d != "" {
 			write.TitleProps = append(write.TitleProps, database.MediaProperty{
 				TypeTag: tags.PropertyTypeTag(tags.TagPropertyDescription), Text: d,
 			})
 		}
-		// TODO: storyline, keywords, alternative names, game engines,
-		// collections, release dates per region and websites are not mapped.
+		// Keywords (user-submitted words), alternative names (they come
+		// after the game is matched, too late to help), game engines and
+		// websites other than the IDs the metadata items give are not
+		// stored.
 	}
 
 	if year != "" {
@@ -592,4 +614,25 @@ func genreContextTags(g *igdbGame, id int64) ([]tagPair, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// releaseYear is the year a file's game came out on the file's platform:
+// its earliest release there, else IGDB's first release on any platform.
+// The year is a title tag that every file of the title shares, so the
+// file's own region does not pick it.
+func releaseYear(game *igdbDetails, first string) string {
+	best := int64(0)
+	for _, rd := range game.releases {
+		y := int64(rd.Year)
+		if y <= 0 || game.platform == 0 || int(rd.Platform) != game.platform {
+			continue
+		}
+		if best == 0 || y < best {
+			best = y
+		}
+	}
+	if best > 0 {
+		return strconv.FormatInt(best, 10)
+	}
+	return first
 }

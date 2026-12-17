@@ -36,6 +36,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/imagefiles"
@@ -722,6 +724,88 @@ func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
 	opts = receiveScrapeOptions(t, gotOptions)
 	assert.Equal(t, ids[0], opts.Scope.MediaID)
 	require.Eventually(t, func() bool { return !IsScrapingRunning() }, 15*time.Second, 10*time.Millisecond)
+}
+
+// regroupCountingMediaDB counts the version regroups scrape runs ask for.
+type regroupCountingMediaDB struct {
+	*mediadb.MediaDB
+	regroups atomic.Int32
+}
+
+func (r *regroupCountingMediaDB) RecomputeVersionGroups(ctx context.Context, systemIDs []string) error {
+	r.regroups.Add(1)
+	return r.MediaDB.RecomputeVersionGroups(ctx, systemIDs) //nolint:wrapcheck // test passthrough
+}
+
+// A reset asks every fill-missing scraper to fill the file again, one after
+// another. The jobs behind the first were queued by this process and never
+// ran, so a run that writes nothing does not regroup the system's versions,
+// and none of them is still reported as only queued once it has started.
+func TestHandleMediaMetaUpdate_ResetQueueSkipsRegroupWithoutWrites(t *testing.T) {
+	// Not parallel — manipulates shared scrapingStatusInstance.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	t.Cleanup(ClearScrapingStatus)
+
+	realMediaDB, cleanup := testhelpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+	mediaDB := &regroupCountingMediaDB{MediaDB: realMediaDB}
+	userDB, userCleanup := testhelpers.NewInMemoryUserDB(t)
+	t.Cleanup(userCleanup)
+	path := filepath.ToSlash(filepath.Join(t.TempDir(), "Metroid (USA).nes"))
+	ids := addTestMediaPaths(t, realMediaDB, path)
+
+	ran := make(chan string, 3)
+	var queuedWhileRunning atomic.Int32
+	fake := func(id string) platforms.Scraper {
+		return platforms.Scraper{
+			ID: id, Name: id, SupportsFillMissing: true,
+			Scrape: func(
+				_ context.Context, _ *config.Instance, _ platforms.Platform,
+				_ afero.Fs, _ *database.Database, opts scraper.ScrapeOptions,
+				_ platforms.ScraperCustomOptions, ch chan<- scraper.ScrapeUpdate,
+			) error {
+				if ScrapeRunQueuedHere(opts.RunID) {
+					queuedWhileRunning.Add(1)
+				}
+				ran <- id
+				go func() {
+					ch <- scraper.ScrapeUpdate{Done: true}
+					close(ch)
+				}()
+				return nil
+			},
+		}
+	}
+	pl := mocks.NewMockPlatform()
+	pl.On("Settings").Return(platforms.Settings{DataDir: t.TempDir(), HostManagedPaths: true}).Maybe()
+	pl.On("Scrapers", mock.Anything).Return(map[string]platforms.Scraper{
+		"one": fake("one"), "two": fake("two"), "three": fake("three"),
+	})
+	pl.SetupBasicMock()
+	st, ns := state.NewState(pl, "test")
+	t.Cleanup(st.StopService)
+	drainNotifications(t, ns)
+	e := &userFieldsTestEnv{
+		env: requests.RequestEnv{
+			Context: context.Background(), Platform: pl, State: st, IsLocal: true,
+			Database: &database.Database{MediaDB: mediaDB, UserDB: userDB, UserImages: NewUserImages(pl)},
+		},
+		paths: []string{path}, ids: ids,
+	}
+
+	e.update(t, 0, `{"description": "mine"}`)
+	e.update(t, 0, `{"description": null}`)
+	for range 3 {
+		select {
+		case <-ran:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the reset queue did not run every scraper")
+		}
+	}
+	require.Eventually(t, func() bool { return !IsScrapingRunning() }, 15*time.Second, 10*time.Millisecond)
+	assert.Zero(t, mediaDB.regroups.Load(), "no scraper wrote, so no versions were regrouped")
+	assert.Zero(t, queuedWhileRunning.Load(), "a started job is no longer only queued")
 }
 
 // failingFieldsUserDB fails to record user fields while fail is set.

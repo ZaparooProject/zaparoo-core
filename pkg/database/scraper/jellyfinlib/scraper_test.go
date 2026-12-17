@@ -134,6 +134,10 @@ func (f *fakeJellyfin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.listErr)
 			return
 		}
+		if s := f.status["list:"+key]; s != 0 {
+			w.WriteHeader(s)
+			return
+		}
 		items := f.items[key]
 		if items == nil {
 			items = []map[string]any{}
@@ -240,7 +244,7 @@ func richMovie() map[string]any {
 		"MediaStreams": []map[string]any{
 			{"Type": "Video", "Width": 3840, "Height": 1600, "VideoRangeType": "DOVIWithHDR10"},
 			{"Type": "Video", "Width": 640, "Height": 480},
-			{"Type": "Audio", "Channels": 8, "Language": "eng"},
+			{"Type": "Audio", "Channels": 8, "Language": "eng", "Codec": "dts", "Profile": "DTS-HD MA"},
 			{"Type": "Audio", "Channels": 6, "Language": "ger"},
 			{"Type": "Subtitle", "Language": "eng"},
 			{"Type": "Subtitle", "Language": "fre"},
@@ -324,6 +328,7 @@ func TestScrapeMovie(t *testing.T) {
 	assert.Equal(t, []string{"4k"}, scrapertest.MediaTags(w, tags.TagTypeResolution), "the first picture only")
 	assert.Equal(t, []string{"dolbyvision", "hdr10"}, scrapertest.MediaTags(w, tags.TagTypeHDR))
 	assert.Equal(t, []string{"7-1", "5-1"}, scrapertest.MediaTags(w, tags.TagTypeAudioChannels))
+	assert.Equal(t, []string{"dtshd"}, scrapertest.MediaTags(w, tags.TagTypeAudioCodec))
 	assert.Equal(t, []string{"en", "de"}, scrapertest.MediaTags(w, tags.TagTypeAudioLang))
 	assert.Equal(t, []string{"en", "fr"}, scrapertest.MediaTags(w, tags.TagTypeSubtitle))
 
@@ -517,6 +522,18 @@ func TestScrapeUnreachableServer(t *testing.T) {
 	updates := h.scrape(t, db, scraper.ScrapeOptions{})
 	require.NoError(t, updates[len(updates)-1].FatalErr, "a server that is down is a warning")
 	assert.Empty(t, db.Writes)
+}
+
+func TestScrapeCollectionListFailureWritesNoMovies(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.jf.list("Movie", richMovie())
+	h.jf.status["list:BoxSet"] = http.StatusServiceUnavailable
+	db := scrapertest.NewLibraryDB()
+	db.Add(systemdefs.SystemMovie, 1, path(shared.SchemeJellyfinMovie, id(12), "Big Film (2001)"))
+	updates := h.scrape(t, db, scraper.ScrapeOptions{Force: true})
+	require.NoError(t, updates[len(updates)-1].FatalErr, "a server that fails a read is a warning")
+	assert.Empty(t, db.Writes, "films written without their collections would lose them")
 }
 
 func TestScrapeRejectedTokenIsAFault(t *testing.T) {

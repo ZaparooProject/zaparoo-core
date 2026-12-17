@@ -111,6 +111,17 @@ type MediaReadyPlatform interface {
 	WaitForMediaReady(context.Context, *config.Instance, *models.ActiveMedia) error
 }
 
+// LaunchIndicator is optionally implemented by a platform that can show a
+// media launch is under way without drawing UI of its own, such as a busy
+// pointer. The service calls ShowLaunchIndicator once a launch has run past a
+// short delay and HideLaunchIndicator once the launch's media is ready or the
+// wait is capped. Implementations should return quickly: the service calls
+// both while holding a lock.
+type LaunchIndicator interface {
+	ShowLaunchIndicator()
+	HideLaunchIndicator()
+}
+
 // MediaHistoryHooks gives a platform that writes play history itself what
 // the service's own active-media tracker uses for its own rows.
 type MediaHistoryHooks struct {
@@ -345,6 +356,15 @@ type LaunchPathNormalizer interface {
 	NormalizeLaunchPath(string) string
 }
 
+// LaunchSettler is a platform whose launch returns before the media it
+// started has settled. A script that runs more commands after a launch waits
+// on it first, so they act on the media that was launched.
+type LaunchSettler interface {
+	// WaitForLaunchSettle returns once the last launch has settled, or when
+	// ctx ends.
+	WaitForLaunchSettle(ctx context.Context) error
+}
+
 // ResolvedLaunch identifies the target after script and launcher resolution.
 // A nil Launcher leaves launcher selection to the platform.
 type ResolvedLaunch struct {
@@ -360,9 +380,45 @@ type ResolvedLaunch struct {
 // asked again on the next command. The zero value is ready to use; a nil
 // snapshot calls Platform.Launchers every time.
 type LauncherSnapshot struct {
-	launchers []Launcher
-	mu        syncutil.Mutex
-	loaded    bool
+	// pathMatches remembers which launchers match a path, by index into
+	// launchers. Choosing a launcher for one launch asks this of the same
+	// path several times.
+	pathMatches map[string][]int
+	launchers   []Launcher
+	mu          syncutil.Mutex
+	loaded      bool
+}
+
+// PathMatches returns the indexes, in order, of the launchers Get returns
+// that match reports true for. match must answer for path alone; its answers
+// are remembered for the life of the snapshot.
+func (s *LauncherSnapshot) PathMatches(
+	pl Platform, cfg *config.Instance, path string, match func(*Launcher) bool,
+) []int {
+	launchers := s.Get(pl, cfg)
+	if s != nil {
+		s.mu.Lock()
+		cached, ok := s.pathMatches[path]
+		s.mu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+	var matches []int
+	for i := range launchers {
+		if match(&launchers[i]) {
+			matches = append(matches, i)
+		}
+	}
+	if s != nil {
+		s.mu.Lock()
+		if s.pathMatches == nil {
+			s.pathMatches = make(map[string][]int)
+		}
+		s.pathMatches[path] = matches
+		s.mu.Unlock()
+	}
+	return matches
 }
 
 // Get returns the snapshot's launchers, asking pl on first use.
@@ -390,7 +446,12 @@ type CmdEnv struct {
 	// ScanCtx ends when a newer scan that launches media or works a playlist
 	// supersedes the scan running this command. Nil when the command did not
 	// come from a scanned token.
-	ScanCtx            context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download of remote media this command starts
+	// should stop: a newer scan superseded this one, or its card was lifted
+	// in hold mode. It is a child of ScanCtx. Nil when the command did not
+	// come from a scanned token.
+	InstallCtx         context.Context
 	WaitForMediaReady  func(context.Context) error
 	AcquireMediaLaunch func() (MediaLaunchAccess, error)
 	// RecordMediaStop notes a Core-initiated stop of the current primary media
@@ -475,7 +536,10 @@ type CmdEnv struct {
 	// command that expands into cmds commands read from size bytes of
 	// script. It returns an error once the run would exceed the budget.
 	SpendExpansion func(cmds, size int) error
-	Source         string
+	// ScanTime is when the token running this command was scanned or
+	// submitted. Zero when the command has no token time.
+	ScanTime time.Time
+	Source   string
 	// PathRoot is an optional per-token root for resolving relative filesystem paths.
 	PathRoot      string
 	Cmd           zapscript.Command
@@ -857,6 +921,40 @@ type Settings struct {
 	// without the other ResourceConstrained effects (audio quality, scanner
 	// walkers, import limits, thumbnail concurrency).
 	ThrottleBackground bool
+}
+
+// ContainerExtensionDeclarer is implemented by a platform that declares
+// which files a launch path can name an entry inside, such as an archive in
+// "Games.zip/game.sfc" or a game list in "list.txt/Game". Platforms that do
+// not implement it use DefaultContainerExtensions.
+type ContainerExtensionDeclarer interface {
+	// ContainerExtensions returns lower-case file extensions with their
+	// leading dot. An empty list declares no containers.
+	ContainerExtensions() []string
+}
+
+// DefaultContainerExtensions returns the container extensions of a platform
+// that does not implement ContainerExtensionDeclarer.
+func DefaultContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
+}
+
+// ContainerExtensions returns the container extensions pl declares, or
+// DefaultContainerExtensions if it declares none.
+func ContainerExtensions(pl Platform) []string {
+	if declarer, ok := pl.(ContainerExtensionDeclarer); ok {
+		return declarer.ContainerExtensions()
+	}
+	return DefaultContainerExtensions()
+}
+
+// StartPreFinisher is implemented by platforms whose StartPre leaves slow,
+// self-contained setup running so it overlaps the service opening its
+// databases. The service calls FinishStartPre once they are open, before
+// anything else uses the platform, and fails startup on its error as it does
+// on StartPre's.
+type StartPreFinisher interface {
+	FinishStartPre() error
 }
 
 // ServiceBinaryDirProvider is implemented by platforms whose DataDir sits on

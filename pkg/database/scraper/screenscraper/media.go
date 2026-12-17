@@ -55,10 +55,12 @@ type mediaKind struct {
 	sized bool
 }
 
-// mediaKinds lists every kind in download order.
-// TODO: box-texture, steamgrid, wheel-carbon, wheel-steel,
-// screenmarqueesmall, figurine, background, themehs, support-texture and
-// the picto icons have no property.
+// mediaKinds lists every kind in download order. A kind's later types are
+// fallbacks for a game without the first.
+//
+// TODO: box-texture, steamgrid, wheel-carbon, wheel-steel, figurine,
+// themehs, support-texture and the picto icons have no property, and what
+// "background" holds is unclear.
 var mediaKinds = []mediaKind{
 	{config.ScraperMediaBoxart, tags.TagPropertyImageBoxart, []string{"box-2D"}, true},
 	{config.ScraperMediaBoxart3D, tags.TagPropertyImageBoxart3D, []string{"box-3D"}, true},
@@ -67,7 +69,7 @@ var mediaKinds = []mediaKind{
 	{config.ScraperMediaScreenshot, tags.TagPropertyImageScreenshot, []string{"ss"}, true},
 	{config.ScraperMediaTitleshot, tags.TagPropertyImageTitleshot, []string{"sstitle"}, true},
 	{config.ScraperMediaWheel, tags.TagPropertyImageWheel, []string{"wheel-hd", "wheel"}, true},
-	{config.ScraperMediaMarquee, tags.TagPropertyImageMarquee, []string{"screenmarquee"}, true},
+	{config.ScraperMediaMarquee, tags.TagPropertyImageMarquee, []string{"screenmarquee", "screenmarqueesmall"}, true},
 	{config.ScraperMediaFanart, tags.TagPropertyImageFanart, []string{"fanart"}, true},
 	{config.ScraperMediaMap, tags.TagPropertyImageMap, []string{"maps"}, true},
 	{config.ScraperMediaPhysical, tags.TagPropertyImagePhysical, []string{"support-2D"}, true},

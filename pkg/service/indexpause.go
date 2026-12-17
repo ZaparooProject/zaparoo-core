@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
@@ -47,6 +48,7 @@ func watchGameForIndexPause(
 	st *state.State,
 	cfg *config.Instance,
 	ns chan<- models.Notification,
+	mediaDB database.MediaDBI,
 	pauser *syncutil.Pauser,
 ) {
 	notifChan, subID := b.Subscribe(32, models.NotificationStarted, models.NotificationStopped)
@@ -55,7 +57,7 @@ func watchGameForIndexPause(
 	primaryActive := func() bool { return activeMediaPausesMediaWork(st.ActiveMedia()) }
 	resolvePolicy := func() config.MediaPausePolicy { return cfg.ResolveMediaPausePolicy(activeSystemID(st)) }
 	handleIndexPauseNotifications(
-		ctx, notifChan, ns, pauser, primaryActive(), methods.IsIndexing, resolvePolicy, primaryActive,
+		ctx, notifChan, ns, mediaDB, pauser, primaryActive(), methods.IsIndexing, resolvePolicy, primaryActive,
 	)
 }
 
@@ -134,6 +136,7 @@ func handleIndexPauseNotifications(
 	ctx context.Context,
 	notifChan <-chan models.Notification,
 	ns chan<- models.Notification,
+	mediaDB database.MediaDBI,
 	pauser *syncutil.Pauser,
 	gameAlreadyActive bool,
 	isActive func() bool,
@@ -143,7 +146,7 @@ func handleIndexPauseNotifications(
 	handleMediaPauseNotifications(
 		ctx, notifChan, pauser, gameAlreadyActive, isActive, "media indexing",
 		func(paused, throttled bool) {
-			sendIndexPauseNotification(ns, paused, throttled)
+			methods.PublishIndexPauseStatus(ns, mediaDB, paused, throttled)
 		}, resolvePolicy, primaryActive...,
 	)
 }
@@ -286,18 +289,6 @@ func handleMediaPauseNotifications(
 			return
 		}
 	}
-}
-
-func sendIndexPauseNotification(
-	ns chan<- models.Notification,
-	paused bool,
-	throttled bool,
-) {
-	notifications.MediaIndexing(ns, &models.IndexingStatusResponse{
-		Indexing:  true,
-		Paused:    paused,
-		Throttled: throttled,
-	})
 }
 
 func sendScrapePauseNotification(

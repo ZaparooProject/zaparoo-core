@@ -33,7 +33,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/rs/zerolog/log"
 )
@@ -53,6 +55,18 @@ var verifyScreenScraperLogin = func(
 	ctx context.Context, baseURL string, login screenscraper.Login,
 ) (screenscraper.Quota, error) {
 	return screenscraper.VerifyLogin(ctx, loginClient, baseURL, login)
+}
+
+// verifyRetroAchievementsLogin is replaced in tests.
+var verifyRetroAchievementsLogin = func(
+	ctx context.Context, baseURL string, login retroachievements.Login,
+) error {
+	return retroachievements.VerifyLogin(ctx, loginClient, baseURL, login)
+}
+
+// verifySteamGridDBLogin is replaced in tests.
+var verifySteamGridDBLogin = func(ctx context.Context, baseURL, key string) error {
+	return steamgriddb.VerifyLogin(ctx, loginClient, baseURL, key)
 }
 
 var errLoginAccess = errors.New(
@@ -100,11 +114,23 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 			"invalid params: expected provider, username and password",
 		)
 	}
-	if params.Provider != models.AuthLinkProviderScreenScraper {
+	if params.Provider != models.AuthLinkProviderScreenScraper &&
+		params.Provider != models.AuthLinkProviderRetroAchievements &&
+		params.Provider != models.AuthLinkProviderSteamGridDB {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unsupported provider")
 	}
 	username := strings.TrimSpace(params.Username)
-	if username == "" || params.Password == "" {
+	if params.Provider == models.AuthLinkProviderSteamGridDB {
+		// SteamGridDB has only an API key, sent as the password.
+		username = ""
+		params.Password = strings.TrimSpace(params.Password)
+		if params.Password == "" {
+			return nil, models.ClientErrf(
+				models.ErrorCategoryInvalidParams,
+				"invalid params: password (the API key) is required",
+			)
+		}
+	} else if username == "" || params.Password == "" {
 		return nil, models.ClientErrf(
 			models.ErrorCategoryInvalidParams,
 			"invalid params: username and password are required",
@@ -117,16 +143,43 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 		)
 	}
 
-	baseURL := env.Config.ScraperScreenScraperBaseURL()
 	ctx := env.Context
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	quota, err := verifyScreenScraperLogin(ctx, baseURL, screenscraper.Login{
-		Username: username, Password: params.Password,
-	})
-	if err != nil {
-		return nil, screenScraperLoginError(err)
+	resp := models.SettingsAuthLoginResponse{Provider: params.Provider, Username: username}
+	var baseURL string
+	switch params.Provider {
+	case models.AuthLinkProviderRetroAchievements:
+		var ok bool
+		if baseURL, ok = env.Config.ScraperRetroAchievementsLoginURL(); !ok {
+			return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
+				"[scraper.retroachievements] base_url is not a valid server address, so the web API key was not sent")
+		}
+		err := verifyRetroAchievementsLogin(ctx, baseURL, retroachievements.Login{
+			Username: username, Key: params.Password,
+		})
+		if err != nil {
+			return nil, retroAchievementsLoginError(err)
+		}
+	case models.AuthLinkProviderSteamGridDB:
+		var ok bool
+		if baseURL, ok = env.Config.ScraperSteamGridDBLoginURL(); !ok {
+			return nil, models.ClientErrf(models.ErrorCategoryUnavailable,
+				"[scraper.steamgriddb] base_url is not a valid server address, so the API key was not sent")
+		}
+		if err := verifySteamGridDBLogin(ctx, baseURL, params.Password); err != nil {
+			return nil, steamGridDBLoginError(err)
+		}
+	default:
+		baseURL = env.Config.ScraperScreenScraperBaseURL()
+		quota, err := verifyScreenScraperLogin(ctx, baseURL, screenscraper.Login{
+			Username: username, Password: params.Password,
+		})
+		if err != nil {
+			return nil, screenScraperLoginError(err)
+		}
+		resp.Quota = screenScraperQuotaModel(&quota)
 	}
 
 	if err := env.Config.SaveAuthEntry(baseURL, config.CredentialEntry{
@@ -134,12 +187,51 @@ func HandleSettingsAuthLogin(env requests.RequestEnv) (any, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("failed to save login: %w", err)
 	}
+	switch params.Provider {
+	case models.AuthLinkProviderRetroAchievements:
+		retroachievements.RecordLogin(baseURL, time.Now())
+	case models.AuthLinkProviderSteamGridDB:
+		steamgriddb.RecordLogin(baseURL, time.Now())
+	}
 	log.Info().Str("provider", params.Provider).Msg("settings.auth.login saved")
-	return models.SettingsAuthLoginResponse{
-		Provider: params.Provider,
-		Username: username,
-		Quota:    screenScraperQuotaModel(&quota),
-	}, nil
+	return resp, nil
+}
+
+// retroAchievementsLoginError turns a check failure into a client message.
+// The retroachievements package keeps URLs and the key out of its errors; a
+// transport failure is still reported generically.
+func retroAchievementsLoginError(err error) error {
+	switch {
+	case errors.Is(err, retroachievements.ErrBadLogin):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"RetroAchievements refused the username or web API key")
+	case errors.Is(err, retroachievements.ErrInsecureServer):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"the RetroAchievements server address is not secure, so the web API key was not sent")
+	case errors.Is(err, retroachievements.ErrBusy), errors.Is(err, retroachievements.ErrRateLimited):
+		return models.ClientErrf(models.ErrorCategoryBusy, "RetroAchievements is busy, try again later")
+	default:
+		log.Warn().Err(err).Msg("settings.auth.login: could not reach RetroAchievements")
+		return models.ClientErrf(models.ErrorCategoryUnavailable, "could not reach RetroAchievements")
+	}
+}
+
+// steamGridDBLoginError turns a check failure into a client message. The
+// steamgriddb package keeps URLs and the key out of its errors; a transport
+// failure is still reported generically.
+func steamGridDBLoginError(err error) error {
+	switch {
+	case errors.Is(err, steamgriddb.ErrBadLogin):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "SteamGridDB refused the API key")
+	case errors.Is(err, steamgriddb.ErrInsecureServer):
+		return models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"the SteamGridDB server address is not secure, so the API key was not sent")
+	case errors.Is(err, steamgriddb.ErrBusy), errors.Is(err, steamgriddb.ErrRateLimited):
+		return models.ClientErrf(models.ErrorCategoryBusy, "SteamGridDB is busy, try again later")
+	default:
+		log.Warn().Err(err).Msg("settings.auth.login: could not reach SteamGridDB")
+		return models.ClientErrf(models.ErrorCategoryUnavailable, "could not reach SteamGridDB")
+	}
 }
 
 // screenScraperLoginError turns a check failure into a client message. The
@@ -210,10 +302,94 @@ func unlinkScreenScraper(env *requests.RequestEnv) (any, error) {
 	if !canManageLogins(env) {
 		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
 	}
-	baseURL := env.Config.ScraperScreenScraperBaseURL()
-	// Remove every login the scraper and status would pick, including one
-	// saved under a parent URL or a bare host, until none is left. A bearer
-	// token or an Online link is never a ScreenScraper login.
+	removed, err := removeLogins(env, env.Config.ScraperScreenScraperBaseURL())
+	if err != nil {
+		return nil, err
+	}
+	screenscraper.ClearStatus()
+	log.Info().Int("removed", len(removed)).Msg("settings.auth.unlink: screenscraper login removed")
+	return models.SettingsAuthUnlinkResponse{Domains: removed}, nil
+}
+
+// retroAchievementsAuthStatus reports the saved username without its key.
+func retroAchievementsAuthStatus(env *requests.RequestEnv) (any, error) {
+	if !canManageLogins(env) {
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
+	}
+	st := &models.RetroAchievementsAuthStatus{}
+	baseURL := env.Config.ScraperRetroAchievementsBaseURL()
+	entry := config.LookupAuth(config.GetAuthCfg(), baseURL)
+	if entry != nil && entry.Bearer == "" && entry.LinkedVia == "" &&
+		entry.Username != "" && entry.Password != "" {
+		st.Set = true
+		st.Username = entry.Username
+	}
+	// A check made against another server says nothing about this login.
+	if last, ok := retroachievements.LastStatus(); ok && last.BaseURL == baseURL {
+		checked := last.CheckedAt.UTC().Format(time.RFC3339)
+		st.CheckedAt = &checked
+		st.Error = last.Error
+	}
+	return models.SettingsAuthStatusResponse{Linked: st.Set, RetroAchievements: st}, nil
+}
+
+// unlinkRetroAchievements removes the saved RetroAchievements login.
+func unlinkRetroAchievements(env *requests.RequestEnv) (any, error) {
+	if !canManageLogins(env) {
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
+	}
+	removed, err := removeLogins(env, env.Config.ScraperRetroAchievementsBaseURL())
+	if err != nil {
+		return nil, err
+	}
+	retroachievements.ClearStatus()
+	log.Info().Int("removed", len(removed)).Msg("settings.auth.unlink: retroachievements login removed")
+	return models.SettingsAuthUnlinkResponse{Domains: removed}, nil
+}
+
+// steamGridDBAuthStatus reports whether an API key is saved, without it.
+func steamGridDBAuthStatus(env *requests.RequestEnv) (any, error) {
+	if !canManageLogins(env) {
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
+	}
+	st := &models.SteamGridDBAuthStatus{}
+	baseURL := env.Config.ScraperSteamGridDBBaseURL()
+	st.Set = steamgriddb.SavedKey(config.GetAuthCfg(), baseURL) != ""
+	// A check made against another server says nothing about this key.
+	if last, ok := steamgriddb.LastStatus(); ok && last.BaseURL == baseURL {
+		checked := last.CheckedAt.UTC().Format(time.RFC3339)
+		st.CheckedAt = &checked
+		st.Error = last.Error
+	}
+	return models.SettingsAuthStatusResponse{Linked: st.Set, SteamGridDB: st}, nil
+}
+
+// unlinkSteamGridDB removes the saved SteamGridDB API key.
+func unlinkSteamGridDB(env *requests.RequestEnv) (any, error) {
+	if !canManageLogins(env) {
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", errLoginAccess)
+	}
+	// Every key that applies goes, including one a bearer token or another
+	// login for the same host sits in front of; those logins stay.
+	removed := steamgriddb.SavedKeyDomains(config.GetAuthCfg(), env.Config.ScraperSteamGridDBBaseURL())
+	if removed == nil {
+		removed = []string{}
+	}
+	if len(removed) > 0 {
+		if err := env.Config.DeleteAuthEntries(removed); err != nil {
+			return nil, fmt.Errorf("failed to remove login: %w", err)
+		}
+	}
+	steamgriddb.ClearStatus()
+	log.Info().Int("removed", len(removed)).Msg("settings.auth.unlink: steamgriddb key removed")
+	return models.SettingsAuthUnlinkResponse{Domains: removed}, nil
+}
+
+// removeLogins removes every username and password login a scraper and its
+// status would pick for baseURL, including one saved under a parent URL or
+// a bare host, until none is left. A bearer token or an Online link is never
+// a scraper login.
+func removeLogins(env *requests.RequestEnv, baseURL string) ([]string, error) {
 	creds := maps.Clone(config.GetAuthCfg())
 	removed := []string{}
 	for {
@@ -229,7 +405,5 @@ func unlinkScreenScraper(env *requests.RequestEnv) (any, error) {
 			return nil, fmt.Errorf("failed to remove login: %w", err)
 		}
 	}
-	screenscraper.ClearStatus()
-	log.Info().Int("removed", len(removed)).Msg("settings.auth.unlink: screenscraper login removed")
-	return models.SettingsAuthUnlinkResponse{Domains: removed}, nil
+	return removed, nil
 }

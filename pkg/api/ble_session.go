@@ -121,6 +121,7 @@ var (
 var bleDroppableNotifications = map[string]bool{
 	models.NotificationMediaIndexing: true,
 	models.NotificationMediaScraping: true,
+	models.NotificationUIUpdated:     true,
 }
 
 type bleAuthState uint8

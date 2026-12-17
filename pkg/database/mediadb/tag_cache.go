@@ -20,6 +20,7 @@
 package mediadb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -115,7 +116,31 @@ func (c *tagCache) tagsForSystems(systems []systemdefs.System) []database.TagInf
 			Type: k.typ, Tag: k.tag, Label: labels[k], Count: counts[k],
 		})
 	}
+	sortTagsByCategory(result)
 	return result
+}
+
+// sortTagsByCategory orders tags the way media.tags lists them: types in the
+// order they first appear, and within a type the most used first, then by
+// tag. The cached lists are kept in this order so the handler's own sort,
+// which on a MiSTer cost about 150 ms for every request, finds them already
+// sorted.
+func sortTagsByCategory(list []database.TagInfo) {
+	typeIndex := make(map[string]int)
+	for i := range list {
+		if _, ok := typeIndex[list[i].Type]; !ok {
+			typeIndex[list[i].Type] = len(typeIndex)
+		}
+	}
+	slices.SortStableFunc(list, func(a, b database.TagInfo) int {
+		if c := cmp.Compare(typeIndex[a.Type], typeIndex[b.Type]); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Tag, b.Tag)
+	})
 }
 
 // buildTagCache reads the SystemTagsCache table and builds both the allTags
@@ -165,6 +190,10 @@ func buildTagCache(ctx context.Context, db *sql.DB) (*tagCache, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("tag cache rows iteration error: %w", err)
+	}
+
+	for _, list := range cache.bySystem {
+		sortTagsByCategory(list)
 	}
 
 	cache.allTags = make([]database.TagInfo, 0, len(allOrder))

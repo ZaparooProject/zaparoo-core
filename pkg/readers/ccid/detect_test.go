@@ -61,10 +61,8 @@ func TestDetect_SkipsConnectedAndFailedReaders(t *testing.T) {
 	b.add(&second, profileACR122U)
 	r := newTestReader(b)
 
-	assert.Equal(t, "ccid:"+second.Path, r.Detect([]string{"ccid:" + testInfo.Path}))
-	assert.Empty(t, r.Detect([]string{"ccid:" + testInfo.Path, "ccid:" + second.Path}))
-	assert.Equal(t, "ccid:"+testInfo.Path, r.Detect([]string{"pn532:" + testInfo.Path}),
-		"another driver's reader with the same path text is not this one")
+	assert.Equal(t, "ccid:"+second.Path, r.Detect([]string{testInfo.Path}))
+	assert.Empty(t, r.Detect([]string{testInfo.Path, second.Path}))
 }
 
 func TestDetect_UnknownReaderWaitsForACard(t *testing.T) {
@@ -305,7 +303,7 @@ func TestRegistry_HeldReaderIsNotReportedAsBusy(t *testing.T) {
 	usb.infos[0].Busy = true
 	later := newTestReader(pcsc, usb)
 	later.registry = r.registry
-	assert.Empty(t, later.Detect([]string{"ccid:" + testInfo.Path}))
+	assert.Empty(t, later.Detect([]string{testInfo.Path}))
 	assert.True(t, r.registry.firstTime(logKey("unusable", testInfo.Path)),
 		"the driver's own reader was not logged as unusable")
 

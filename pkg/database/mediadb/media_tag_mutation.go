@@ -78,10 +78,15 @@ func (db *MediaDB) UpdateMediaTags(
 // with the cache invalidation UpdateMediaTags does run once for the batch.
 func (db *MediaDB) UpdateMediaTagsBatch(ctx context.Context, updates []database.MediaTagUpdate) error {
 	pending := make([]database.MediaTagUpdate, 0, len(updates))
+	versionInput := false
 	for i := range updates {
 		if len(updates[i].Remove) > 0 || len(updates[i].Add) > 0 {
 			pending = append(pending, updates[i])
 		}
+		versionInput = versionInput || versionInputTagRefs(updates[i].Remove) || versionInputTagRefs(updates[i].Add)
+	}
+	if versionInput {
+		defer db.noteMetadataWrite()
 	}
 	if len(pending) == 0 {
 		return nil
@@ -394,6 +399,11 @@ func (db *MediaDB) SetMediaTagMembership(
 	mediaDBIDs []int64,
 ) (bool, error) {
 	changed, err := db.applyMediaTagMembership(ctx, ref, mediaDBIDs)
+	// Deck tags are written this way after every index, while the scrapers
+	// queued behind it run; they are not a type a regroup reads.
+	if versionInputTagType(ref.Type) {
+		db.noteMetadataWrite()
+	}
 	if err != nil || !changed {
 		return changed, err
 	}

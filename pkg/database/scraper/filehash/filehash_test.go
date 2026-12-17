@@ -51,7 +51,7 @@ func TestInspectHashesFile(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	writeFile(t, fs, "/roms/snes/Game (USA).sfc", "abc")
 
-	info := Inspect(fs, "/roms/snes/Game (USA).sfc", nil, true)
+	info := Inspect(t.Context(), NewLocator(fs, nil), "/roms/snes/Game (USA).sfc", nil, true)
 
 	assert.True(t, info.Found)
 	assert.False(t, info.Dir)
@@ -81,7 +81,7 @@ func TestInspectReusesStoredHashesForUnchangedFile(t *testing.T) {
 		prop(tags.TagPropertyHashSHA1, "3333333333333333333333333333333333333333"),
 	}
 
-	info := Inspect(fs, "/g.bin", stored, true)
+	info := Inspect(t.Context(), NewLocator(fs, nil), "/g.bin", stored, true)
 
 	assert.Equal(t, "11111111", info.CRC)
 	assert.False(t, info.Hashed)
@@ -99,7 +99,7 @@ func TestInspectRehashesChangedFile(t *testing.T) {
 		prop(tags.TagPropertyHashSHA1, "3333333333333333333333333333333333333333"),
 	}
 
-	info := Inspect(fs, "/g.bin", stored, true)
+	info := Inspect(t.Context(), NewLocator(fs, nil), "/g.bin", stored, true)
 
 	assert.Equal(t, abcCRC, info.CRC)
 	assert.True(t, info.Hashed)
@@ -110,7 +110,7 @@ func TestInspectWithoutHashing(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	writeFile(t, fs, "/g.bin", "abc")
 
-	info := Inspect(fs, "/g.bin", nil, false)
+	info := Inspect(t.Context(), NewLocator(fs, nil), "/g.bin", nil, false)
 
 	assert.True(t, info.Found)
 	assert.Equal(t, int64(3), info.Size)
@@ -123,10 +123,10 @@ func TestInspectMissingAndFolder(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/games/Game", 0o755))
 
-	missing := Inspect(fs, "/games/none.bin", nil, true)
+	missing := Inspect(t.Context(), NewLocator(fs, nil), "/games/none.bin", nil, true)
 	assert.False(t, missing.Found)
 
-	dir := Inspect(fs, "/games/Game", nil, true)
+	dir := Inspect(t.Context(), NewLocator(fs, nil), "/games/Game", nil, true)
 	assert.True(t, dir.Found)
 	assert.True(t, dir.Dir)
 	assert.False(t, dir.HasHashes())

@@ -274,4 +274,13 @@ var systemManufacturerIDs = map[string]string{
 	"Zeebo":                  "tectoy",
 	"iOS":                    "apple",
 	"visionOS":               "apple",
+	"APF":                    "apf_electronics",
+	"AamberPegasus":          "technosys",
+	"ExidySorcerer":          "exidy",
+	"GameWave":               "zapit_games",
+	"Hector":                 "micronique",
+	"MemotechMTX":            "memotech",
+	"MUGEN":                  "elecbyte",
+	"MZ2500":                 "sharp",
+	"TaitoTypeX":             "taito",
 }

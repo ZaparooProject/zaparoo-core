@@ -20,6 +20,7 @@
 package zapscript
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -153,6 +154,12 @@ func TestCardItemName(t *testing.T) {
 		"**launch:/games/a.zip||**echo:hi":             "",
 		"**stop":                                       "",
 		"**launch.random:SNES":                         "",
+	}
+	// A backslash separates the system on Windows only.
+	if runtime.GOOS == "windows" {
+		tests[`**launch.title:SNES\Super Mario World`] = "Super Mario World"
+	} else {
+		tests[`**launch.title:SNES\Super Mario World`] = ""
 	}
 	for script, want := range tests {
 		assert.Equal(t, want, cardItemName(script), script)

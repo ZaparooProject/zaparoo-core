@@ -126,6 +126,24 @@ func mergeDone(a, b context.Context) (context.Context, context.CancelFunc) {
 	}
 }
 
+// installContext is the context a download of remote media runs under. It
+// ends when the launcher is replaced, or when the token's run says the
+// download should stop: a newer scan superseded it or its card was lifted in
+// hold mode.
+func installContext(env *platforms.CmdEnv) (context.Context, context.CancelFunc) {
+	stop := env.InstallCtx
+	if stop == nil {
+		stop = env.ScanCtx
+	}
+	if stop == nil {
+		if env.LauncherCtx == nil {
+			return context.Background(), func() {}
+		}
+		return env.LauncherCtx, func() {}
+	}
+	return mergeDone(env.LauncherCtx, stop)
+}
+
 // waitForScanDelay waits out a timed delay, which ends early with the service
 // or when a newer scan supersedes the one that started it.
 func waitForScanDelay(env *platforms.CmdEnv, delay time.Duration) error {

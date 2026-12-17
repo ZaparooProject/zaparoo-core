@@ -32,9 +32,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/zstdembed"
 	"github.com/rs/zerolog/log"
 )
@@ -49,18 +50,43 @@ type Entry struct {
 	Manufacturer string
 }
 
+// The catalog is loaded on first use and dropped by Release, since only
+// indexing and scraping read it and it is a few megabytes at rest.
 var (
-	loadOnce sync.Once
-	entries  map[string]Entry
-	version  string
+	catalog atomic.Pointer[map[string]Entry]
+	loadMu  syncutil.Mutex
+	version string
 )
 
-func load() {
+// loaded returns the catalog, loading it if needed.
+func loaded() map[string]Entry {
+	if entries := catalog.Load(); entries != nil {
+		return *entries
+	}
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	if entries := catalog.Load(); entries != nil {
+		return *entries
+	}
+	entries, catalogVersion := load()
+	version = catalogVersion
+	catalog.Store(&entries)
+	return entries
+}
+
+// Release drops the loaded catalog. The next lookup loads it again.
+func Release() {
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	catalog.Store(nil)
+}
+
+func load() (entries map[string]Entry, version string) {
 	entries = make(map[string]Entry)
 	zr, err := zstdembed.NewReader(bytes.NewReader(embedded))
 	if err != nil {
 		log.Error().Err(err).Msg("arcade names catalog unreadable")
-		return
+		return entries, ""
 	}
 	defer func() { _ = zr.Close() }()
 	scanner := bufio.NewScanner(zr)
@@ -79,19 +105,27 @@ func load() {
 	if err := scanner.Err(); err != nil {
 		log.Error().Err(err).Msg("arcade names catalog truncated")
 	}
+	return entries, version
 }
 
 // Lookup finds a set by name, ignoring case. The first call loads the
 // catalog (about 18,000 sets).
 func Lookup(set string) (Entry, bool) {
-	loadOnce.Do(load)
-	entry, ok := entries[strings.ToLower(set)]
+	entry, ok := loaded()[strings.ToLower(set)]
 	return entry, ok
 }
 
 // Version is the MAME release the catalog was generated from.
 func Version() string {
-	loadOnce.Do(load)
+	loadMu.Lock()
+	known := version
+	loadMu.Unlock()
+	if known != "" {
+		return known
+	}
+	loaded()
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	return version
 }
 

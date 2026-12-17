@@ -42,7 +42,7 @@ type requestDeps struct {
 	platform        platforms.Platform
 	cfg             *config.Instance
 	st              *state.State
-	inTokenQueue    chan<- tokens.Token
+	inTokenQueue    chan<- *tokens.Token
 	confirmQueue    chan<- chan error
 	db              *database.Database
 	limitsManager   *playtime.LimitsManager
@@ -58,7 +58,7 @@ func newRequestDeps(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,

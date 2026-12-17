@@ -959,6 +959,38 @@ func TestGetScrapeRunMediaIDs(t *testing.T) {
 	assert.Equal(t, 1, remainingRunTags, "only the unrelated run marker should remain")
 }
 
+// Clearing a run's markers removes only scrape run tags, which the canonical
+// vocabulary never holds, so the vocabulary's seeding stamp survives and the
+// next index does not seed and prune the whole vocabulary again.
+func TestClearScrapeRunMarkers_KeepsVocabularyStamp(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.NoError(t, mediaDB.SeedCanonicalTagDefinitions(ctx))
+	stamp := func() int {
+		var count int
+		require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM DBConfig WHERE Name = ?", DBConfigCanonicalTagVocabHash).Scan(&count))
+		return count
+	}
+	require.Equal(t, 1, stamp(), "seeding records the vocabulary stamp")
+
+	require.NoError(t, mediaDB.UpsertMediaTags(ctx, 1, []database.TagInfo{{
+		Type: string(tags.ScraperRunType("test")),
+		Tag:  "run-1",
+	}}))
+	require.NoError(t, mediaDB.ClearScrapeRunMarkers(ctx, "test", "run-1"))
+
+	var markers int
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM Tags t JOIN TagTypes tt ON t.TypeDBID = tt.DBID
+		WHERE tt.Type = 'scraper-run.test'`).Scan(&markers))
+	assert.Zero(t, markers, "the run marker tag is gone")
+	assert.Equal(t, 1, stamp(), "the vocabulary stamp is kept")
+}
+
 func TestScrapeRunMarkers_EmptyRunIDIsNoop(t *testing.T) {
 	t.Parallel()
 	mediaDB, cleanup := setupScraperTestDB(t)
@@ -3740,4 +3772,56 @@ func TestApplyScrapeResults_CreatesUnseededCanonicalProperty(t *testing.T) {
 
 	err = write([]database.MediaProperty{{TypeTag: "property:not-a-real-property", Text: "x"}}, nil)
 	require.ErrorIs(t, err, errPropertyTypeTagNotFound)
+}
+
+// A candidate with more files than aliasStreamMinFiles is read on its own:
+// one that is a single game (a cue sheet and its many tracks) still resolves,
+// and one that is a collection stops being read once its rows rule it out.
+func TestResolveSingletonContainerAliases_LargeCandidates(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	db := mediaDB.sql.Load()
+
+	parent := filepath.ToSlash(filepath.Join("roms", "PSX"))
+	tracksDir := aliasTestDir(parent, "Tracks")
+	demosDir := aliasTestDir(parent, "Demos")
+	const files = aliasStreamMinFiles + 8
+	id := int64(0)
+	insert := func(dir, name string, title int64) {
+		t.Helper()
+		id++
+		_, err := db.ExecContext(ctx, `INSERT INTO Media (DBID, MediaTitleDBID, SystemDBID, Path, ParentDir)
+			VALUES (?, ?, 2, ?, ?)`, id, title, dir+name, dir)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (1, 2, 'game', 'Game')`)
+	require.NoError(t, err)
+	insert(tracksDir, "Game.cue", 1)
+	for i := range files - 1 {
+		insert(tracksDir, fmt.Sprintf("Game (Track %02d).bin", i+1), 1)
+	}
+	for i := range files {
+		title := int64(100 + i)
+		_, err = db.ExecContext(ctx, `INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (?, 2, ?, ?)`,
+			title, fmt.Sprintf("demo-%d", i), fmt.Sprintf("Demo %d", i))
+		require.NoError(t, err)
+		insert(demosDir, fmt.Sprintf("Demo %d.d64", i), title)
+	}
+
+	aliases, err := mediaDB.ResolveSingletonContainerAliases(ctx, 2, []database.SingletonAliasCandidate{
+		{ChildDir: tracksDir, FileCount: files},
+		{ChildDir: demosDir, FileCount: files},
+	})
+	require.NoError(t, err)
+	require.Len(t, aliases, 1)
+	assert.Equal(t, tracksDir, aliases[0].ChildDir)
+	assert.Equal(t, tracksDir+"Game.cue", aliases[0].Row.Path)
+
+	rows, read, err := mediaDB.scanLargeContainerDir(ctx, 2, demosDir)
+	require.NoError(t, err)
+	assert.Nil(t, rows)
+	assert.Equal(t, 2, read, "two demos of different titles settle it")
 }

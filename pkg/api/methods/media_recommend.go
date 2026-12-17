@@ -31,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	mediatags "github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/recommend"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript/titles"
 	"github.com/jonboulle/clockwork"
@@ -87,6 +88,14 @@ type suggestedMedia struct {
 // suggestedMediaByTitle reads the media row each title would launch, keyed
 // by title. Hidden media is left out, so a title with nothing visible is
 // absent.
+// versionSelectionTagTypes are the tag types titles.SelectDefaultVersion
+// reads when no tag filter is given.
+var versionSelectionTagTypes = []string{
+	string(mediatags.TagTypeUnfinished), string(mediatags.TagTypeUnlicensed), string(mediatags.TagTypeDump),
+	string(mediatags.TagTypeRerelease), string(mediatags.TagTypeReboxed),
+	string(mediatags.TagTypeRegion), string(mediatags.TagTypeLang),
+}
+
 func suggestedMediaByTitle(
 	env *requests.RequestEnv, titleDBIDs []int64,
 ) (map[int64]suggestedMedia, error) {
@@ -99,6 +108,7 @@ func suggestedMediaByTitle(
 			TitleDBIDs:    chunk,
 			ExcludeHidden: true,
 			Limit:         titleVersionsLimit,
+			SkipTags:      true,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("error reading suggested media: %w", err)
@@ -107,7 +117,13 @@ func suggestedMediaByTitle(
 			byTitle[rows[i].MediaTitleID] = append(byTitle[rows[i].MediaTitleID], rows[i])
 		}
 	}
-	chosen := make([]database.SearchResultWithCursor, 0, len(byTitle))
+	// Versions are read without tags. Picking between a title's versions only
+	// looks at versionSelectionTagTypes, so only those are read for titles
+	// with a choice to make, and full tags only for the version picked: a
+	// title's own tags (genre, players and the like) used to be copied onto
+	// every one of its versions, hundreds for some titles, to be thrown away.
+	folded := make([][]database.SearchResultWithCursor, 0, len(byTitle))
+	var choices []database.SearchResultWithCursor
 	for _, titleDBID := range titleDBIDs {
 		rows, ok := byTitle[titleDBID]
 		if !ok {
@@ -121,11 +137,27 @@ func suggestedMediaByTitle(
 		if len(versions) == 0 {
 			continue
 		}
+		folded = append(folded, versions)
+		if len(versions) > 1 {
+			choices = append(choices, versions...)
+		}
+	}
+	if err := mediaDB.AttachSearchTagsOfTypes(ctx, choices, versionSelectionTagTypes); err != nil {
+		return nil, fmt.Errorf("error reading suggested media tags: %w", err)
+	}
+	next := 0
+	chosen := make([]database.SearchResultWithCursor, 0, len(folded))
+	for _, versions := range folded {
 		pick := versions[0]
 		if len(versions) > 1 {
-			pick = titles.SelectDefaultVersion(versions, env.Config, systemLaunchers(env, pick.SystemID))
+			tagged := choices[next : next+len(versions)]
+			next += len(versions)
+			pick = titles.SelectDefaultVersion(tagged, env.Config, systemLaunchers(env, pick.SystemID))
 		}
 		chosen = append(chosen, pick)
+	}
+	if err := mediaDB.AttachSearchTags(ctx, chosen); err != nil {
+		return nil, fmt.Errorf("error reading suggested media tags: %w", err)
 	}
 	results := newSearchResultBuilder(env).build(ctx, chosen)
 	media := make(map[int64]suggestedMedia, len(results))

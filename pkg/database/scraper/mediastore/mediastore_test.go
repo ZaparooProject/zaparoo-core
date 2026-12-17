@@ -23,11 +23,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -168,4 +170,37 @@ func TestForgetSkipsCleanup(t *testing.T) {
 	db := helpers.NewMockMediaDBI()
 	s.CleanDirs(context.Background(), db)
 	db.AssertNotCalled(t, "PropertyTextsWithPrefix", mock.Anything, mock.Anything)
+}
+
+func TestDroppingCleansTheDroppedFilesFolders(t *testing.T) {
+	t.Parallel()
+	fs := afero.NewMemMapFs()
+	s := New(fs, root, "test", plenty)
+	assert.Equal(t, config.ImagePath("test")+"/", s.Folder())
+
+	dropped := filepath.Join(root, "lynx", "9", "wheel-1.png")
+	require.NoError(t, afero.WriteFile(fs, dropped, pngBody, 0o644))
+	outside := filepath.Join(filepath.Dir(root), "other", "a.png")
+	require.NoError(t, afero.WriteFile(fs, outside, pngBody, 0o644))
+	topLevel := filepath.Join(root, "b.png")
+	require.NoError(t, afero.WriteFile(fs, topLevel, pngBody, 0o644))
+
+	s.Dropping([]database.MediaProperty{
+		{Text: s.PropertyText("lynx/9/wheel-1.png")},
+		{Text: config.ImagePath("other/a.png")},
+		{Text: s.Folder() + "../other/a.png"},
+		{Text: s.Folder() + `..\other\a.png`},
+		{Text: s.Folder() + "b.png"},
+		{Text: "/media/fat/lynx/9/wheel-1.png"},
+	})
+	db := helpers.NewMockMediaDBI()
+	db.On("PropertyTextsWithPrefix", mock.Anything, s.Folder()).Return([]string{}, nil)
+	s.CleanDirs(context.Background(), db)
+
+	_, err := fs.Stat(dropped)
+	require.ErrorIs(t, err, os.ErrNotExist, "a dropped file nothing names any more is removed")
+	for _, kept := range []string{outside, topLevel} {
+		_, err = fs.Stat(kept)
+		require.NoError(t, err, "%s is outside every folder a dropped property names", kept)
+	}
 }

@@ -187,7 +187,7 @@ func TestPropertyAllMappingsHaveValidTypes(t *testing.T) {
 
 	// Build set of valid types from CanonicalTagDefinitions
 	validTypes := make(map[TagType]bool)
-	for tagType := range CanonicalTagDefinitions {
+	for tagType := range CanonicalTagDefinitions() {
 		validTypes[tagType] = true
 	}
 	// Also add types that might not have definitions but are valid
@@ -200,7 +200,7 @@ func TestPropertyAllMappingsHaveValidTypes(t *testing.T) {
 	validTypes[TagTypeVolume] = true     // Dynamic values
 	validTypes[TagTypeUnknown] = true    // Unknown tags
 
-	for key, tags := range allTagMappings {
+	for key, tags := range allTagMappings() {
 		for i, tag := range tags {
 			if !validTypes[tag.Type] {
 				t.Errorf("Mapping %q[%d] has invalid type: %q", key, i, tag.Type)
@@ -215,11 +215,11 @@ func TestPropertyRegionMappingsWithLanguageAreConsistent(t *testing.T) {
 
 	// Build set of valid language values
 	validLangs := make(map[TagValue]bool)
-	for _, lang := range CanonicalTagDefinitions[TagTypeLang] {
+	for _, lang := range CanonicalTagDefinitions()[TagTypeLang] {
 		validLangs[lang] = true
 	}
 
-	for key, tags := range allTagMappings {
+	for key, tags := range allTagMappings() {
 		var hasRegion bool
 		for _, tag := range tags {
 			if tag.Type == TagTypeRegion {
@@ -326,7 +326,7 @@ func TestPropertyMappingKeysAreNormalized(t *testing.T) {
 		"!p": true, // Pending verification
 	}
 
-	for key := range allTagMappings {
+	for key := range allTagMappings() {
 		if specialKeys[key] {
 			continue // Skip known special cases
 		}
@@ -345,7 +345,7 @@ func TestPropertyMappingKeysAreNormalized(t *testing.T) {
 func TestPropertyCanonicalTagDefinitionsHaveValidValues(t *testing.T) {
 	t.Parallel()
 
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		for i, value := range values {
 			// Value should not be empty (except for types with dynamic values)
 			if value == "" {
@@ -362,7 +362,7 @@ func TestPropertyCanonicalTagDefinitionsHaveValidValues(t *testing.T) {
 func TestPropertyNoDuplicateValuesInDefinitions(t *testing.T) {
 	t.Parallel()
 
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		seen := make(map[TagValue]bool)
 		for _, value := range values {
 			if seen[value] {

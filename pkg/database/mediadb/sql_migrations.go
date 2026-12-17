@@ -33,8 +33,8 @@ import (
 var migrationFiles embed.FS
 
 func sqlMigrateUp(db *sql.DB, dbPath string) error {
-	sidecarPath := schemaVersionSidecarPath(dbPath)
-	if err := database.MigrateUp(db, migrationFiles, "migrations", dbPath, sidecarPath); err != nil {
+	database.RemoveLegacySchemaVersionSidecar(legacySchemaVersionSidecarPath(dbPath))
+	if err := database.MigrateUp(db, migrationFiles, "migrations", dbPath); err != nil {
 		return fmt.Errorf("failed to run media database migrations: %w", err)
 	}
 	return nil
@@ -44,10 +44,9 @@ func sqlAllocate(db *sql.DB, dbPath string) error {
 	return sqlMigrateUp(db, dbPath)
 }
 
-// schemaVersionSidecarPath returns the JSON sidecar path used by MigrateUp
-// to record the last applied migration version. Returns "" when dbPath is
-// empty so the fast path is disabled (e.g. in-memory test databases).
-func schemaVersionSidecarPath(dbPath string) string {
+// legacySchemaVersionSidecarPath returns where older builds kept the schema
+// version sidecar for dbPath, or "" for an in-memory database.
+func legacySchemaVersionSidecarPath(dbPath string) string {
 	if dbPath == "" {
 		return ""
 	}

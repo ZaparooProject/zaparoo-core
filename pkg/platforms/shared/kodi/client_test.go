@@ -1968,3 +1968,71 @@ func TestClient_GetSongs_SendsNoFilterForWholeLibrary(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, params, "filter")
 }
+
+// LibraryTVShows asks for the show fields JSON-RPC 14 added only when the
+// server speaks it: an older server refuses a request that names them.
+func TestLibraryTVShowsAsksNewFieldsOnlyOfNewServers(t *testing.T) {
+	t.Parallel()
+	for major, wantStatus := range map[int]bool{13: false, 14: true} {
+		var asked []any
+		server := createMockKodiServer(t, func(payload map[string]any) map[string]any {
+			switch payload["method"] {
+			case "JSONRPC.Version":
+				return map[string]any{
+					"jsonrpc": "2.0", "id": payload["id"],
+					"result": map[string]any{"version": map[string]any{"major": major, "minor": 0, "patch": 0}},
+				}
+			default:
+				if params, ok := payload["params"].(map[string]any); ok {
+					if props, ok := params["properties"].([]any); ok {
+						asked = props
+					}
+				}
+				return map[string]any{
+					"jsonrpc": "2.0", "id": payload["id"],
+					"result": map[string]any{"tvshows": []any{}, "limits": map[string]any{"total": 0}},
+				}
+			}
+		})
+		client := kodi.NewLibraryClient(nil, "", nil)
+		client.SetURL(server.URL + "/jsonrpc")
+		_, err := client.LibraryTVShows(context.Background())
+		server.Close()
+		require.NoError(t, err)
+		assert.Contains(t, asked, "originaltitle")
+		if wantStatus {
+			assert.Contains(t, asked, "status", "JSON-RPC %d", major)
+			assert.Contains(t, asked, "trailer", "JSON-RPC %d", major)
+		} else {
+			assert.NotContains(t, asked, "status", "JSON-RPC %d", major)
+			assert.NotContains(t, asked, "trailer", "JSON-RPC %d", major)
+		}
+	}
+}
+
+// A failed version check fails the show listing rather than listing shows
+// without the fields JSON-RPC 14 added, which would withdraw them.
+func TestLibraryTVShowsFailsWhenVersionCheckFails(t *testing.T) {
+	t.Parallel()
+	listed := false
+	server := createMockKodiServer(t, func(payload map[string]any) map[string]any {
+		if payload["method"] == "JSONRPC.Version" {
+			return map[string]any{
+				"jsonrpc": "2.0", "id": payload["id"],
+				"error": map[string]any{"code": -32603, "message": "Internal error."},
+			}
+		}
+		listed = true
+		return map[string]any{
+			"jsonrpc": "2.0", "id": payload["id"],
+			"result": map[string]any{"tvshows": []any{}, "limits": map[string]any{"total": 0}},
+		}
+	})
+	defer server.Close()
+	client := kodi.NewLibraryClient(nil, "", nil)
+	client.SetURL(server.URL + "/jsonrpc")
+	shows, err := client.LibraryTVShows(context.Background())
+	require.Error(t, err)
+	assert.Nil(t, shows)
+	assert.False(t, listed, "shows are not listed without knowing which fields to ask for")
+}

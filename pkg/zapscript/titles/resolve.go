@@ -44,9 +44,26 @@ const slugResolutionCacheWriteTimeout = 100 * time.Millisecond
 
 // ResolveResult contains the output of a title resolution.
 type ResolveResult struct {
+	// cacheWrite stores this resolution in the slug resolution cache. It is
+	// held back for a launch, which writes it once the media has started.
+	cacheWrite func()
 	Strategy   string
 	Result     database.SearchResultWithCursor
 	Confidence float64
+}
+
+// WriteCache stores a resolution made for a launch in the slug resolution
+// cache, in the background. A launch calls it once the media has started, so
+// the database write does not compete with the launch for the storage. It
+// does nothing for a resolution that has nothing to store or was already
+// stored.
+func (r *ResolveResult) WriteCache() {
+	if r == nil || r.cacheWrite == nil {
+		return
+	}
+	write := r.cacheWrite
+	r.cacheWrite = nil
+	write()
 }
 
 // ResolveParams contains the input parameters for title resolution.
@@ -62,6 +79,10 @@ type ResolveParams struct {
 	// resolution cache holds an answer, for a caller that wants the match
 	// selected afresh rather than the one an earlier resolution settled on.
 	SkipCachedResult bool
+	// ForLaunch marks a caller that only launches the result. A cached
+	// answer is then read in one query and without the media's tags, and a
+	// new answer is not cached until the caller calls WriteCache.
+	ForLaunch bool
 }
 
 // cacheSlugResolution writes the resolution result to the cache in the
@@ -242,7 +263,15 @@ func ResolveTitle(ctx context.Context, params *ResolveParams) (*ResolveResult, e
 	log.Info().Msgf("resolving title slug '%s' in system '%s'", slug, systemID)
 
 	// Check slug resolution cache first
-	if !params.SkipCachedResult {
+	if !params.SkipCachedResult && params.ForLaunch {
+		if cached, media, cacheHit := mediadb.GetCachedSlugResolutionMedia(ctx, systemID, slug, tagFilters); cacheHit {
+			return &ResolveResult{
+				Result:     media,
+				Strategy:   cached.Strategy,
+				Confidence: cached.Confidence,
+			}, nil
+		}
+	} else if !params.SkipCachedResult {
 		cached, cacheHit := mediadb.GetCachedSlugResolution(ctx, systemID, slug, tagFilters)
 		if cacheHit {
 			result, cacheErr := mediadb.GetMediaByDBID(ctx, cached.MediaDBID)
@@ -279,16 +308,11 @@ func ResolveTitle(ctx context.Context, params *ResolveParams) (*ResolveResult, e
 		if confidence >= ConfidenceHigh {
 			selectedResult = promoteToContainerLaunchMedia(
 				ctx, mediadb, systemID, &selectedResult, tagFilters)
-			cacheSlugResolution(ctx, mediadb, systemID, slug, tagFilters, database.SlugResolution{
-				MediaDBID:  selectedResult.MediaID,
-				Strategy:   StrategyExactMatch,
-				Confidence: confidence,
-			})
-			return &ResolveResult{
+			return withCacheWrite(ctx, params, slug, tagFilters, &ResolveResult{
 				Result:     selectedResult,
 				Strategy:   StrategyExactMatch,
 				Confidence: confidence,
-			}, nil
+			}), nil
 		}
 
 		if confidence > 0.0 {
@@ -458,15 +482,28 @@ func ResolveTitle(ctx context.Context, params *ResolveParams) (*ResolveResult, e
 	// Cache the successful resolution without letting cache bookkeeping block
 	// launch-critical title resolution. Promotion runs first so the cached ID is
 	// the container's launch target, not the sibling the search happened to pick.
-	cacheSlugResolution(ctx, mediadb, systemID, slug, tagFilters, database.SlugResolution{
-		MediaDBID:  bestCandidate.result.MediaID,
-		Strategy:   bestCandidate.strategy,
-		Confidence: bestCandidate.confidence,
-	})
-
-	return &ResolveResult{
+	return withCacheWrite(ctx, params, slug, tagFilters, &ResolveResult{
 		Result:     bestCandidate.result,
 		Strategy:   bestCandidate.strategy,
 		Confidence: bestCandidate.confidence,
-	}, nil
+	}), nil
+}
+
+// withCacheWrite caches a successful resolution: at once, or, for a launch,
+// when the caller calls WriteCache.
+func withCacheWrite(
+	ctx context.Context, params *ResolveParams, slug string, tagFilters []zapscript.TagFilter, result *ResolveResult,
+) *ResolveResult {
+	resolution := database.SlugResolution{
+		MediaDBID:  result.Result.MediaID,
+		Strategy:   result.Strategy,
+		Confidence: result.Confidence,
+	}
+	result.cacheWrite = func() {
+		cacheSlugResolution(ctx, params.MediaDB, params.SystemID, slug, tagFilters, resolution)
+	}
+	if !params.ForLaunch {
+		result.WriteCache()
+	}
+	return result
 }

@@ -29,7 +29,7 @@ import (
 
 func TestPlatformIDsAreValid(t *testing.T) {
 	t.Parallel()
-	for coreID, igdbID := range platformIDs {
+	for coreID, igdbID := range platformIDs() {
 		_, err := systemdefs.GetSystem(coreID)
 		require.NoError(t, err, "unknown Core system %q", coreID)
 		assert.Positive(t, igdbID, "system %q", coreID)
@@ -50,8 +50,16 @@ func TestPlatformID(t *testing.T) {
 		{systemdefs.SystemPSX, 7},
 		{systemdefs.SystemArcade, 52},
 		{systemdefs.SystemCPS2, 52},
-		{systemdefs.SystemNeoGeoMVS, 79},
+		{systemdefs.SystemNeoGeoMVS, 80},
+		{systemdefs.SystemNeoGeo, 80},
 		{systemdefs.SystemDOS, 13},
+		{systemdefs.SystemPC, 6},
+		{systemdefs.SystemPCXT, 13},
+		{systemdefs.SystemSufami, 58},
+		{systemdefs.SystemThomson, 156},
+		{systemdefs.SystemJ2ME, 55},
+		{systemdefs.SystemExidySorcerer, 236},
+		{systemdefs.SystemTaitoTypeX, 52},
 	}
 	for _, tt := range tests {
 		t.Run(tt.coreID, func(t *testing.T) {

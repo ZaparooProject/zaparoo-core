@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -99,13 +100,27 @@ const maxFreeTextTagLen = 128
 const maxSequenceNumber = 9999
 
 var (
-	reExtension  = regexp.MustCompile(`^[a-z0-9][a-z0-9_+-]{0,15}$`)
-	reSetname    = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
-	reVersion    = regexp.MustCompile(`^[0-9a-z]{1,8}(-[0-9a-z]{1,8}){0,4}$`)
-	reScraperID  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	reScrapeRun  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-	reDeckTagID  = regexp.MustCompile(`^[0-9a-z]{8}$|^[0-9a-z]{12}$`)
-	reYearDigits = regexp.MustCompile(`^\d{4}$`)
+	reExtension = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9_+-]{0,15}$`)
+	})
+	reSetname = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+	})
+	reVersion = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-z]{1,8}(-[0-9a-z]{1,8}){0,4}$`)
+	})
+	reScraperID = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	})
+	reScrapeRun = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	})
+	reDeckTagID = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-z]{8}$|^[0-9a-z]{12}$`)
+	})
+	reYearDigits = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\d{4}$`)
+	})
 )
 
 // TagRules holds the value rule for every tag type Core defines. A type
@@ -157,8 +172,14 @@ var TagRules = map[TagType]TagRule{
 	TagTypeResolution:    {Kind: KindClosed},
 	TagTypeHDR:           {Kind: KindClosed},
 	TagTypeAudioChannels: {Kind: KindClosed},
+	TagTypeShowStatus:    {Kind: KindClosed},
+	TagTypeAlbumType:     {Kind: KindClosed},
+	TagTypeVideoCodec:    {Kind: KindClosed},
+	TagTypeAudioCodec:    {Kind: KindClosed},
 	TagTypeAudioLang:     {Kind: KindClosed},
 	TagTypeSubtitle:      {Kind: KindClosed},
+	TagTypeAchievements:  {Kind: KindClosed},
+	TagTypePinball:       {Kind: KindClosed},
 
 	TagTypeYear:         {Kind: KindFormat, Format: isYear, AlsoListed: true},
 	TagTypeBuildDate:    {Kind: KindFormat, Format: isBuildDate},
@@ -173,11 +194,11 @@ var TagRules = map[TagType]TagRule{
 	TagTypeVolume:       {Kind: KindFormat, Format: isSequenceNumber},
 	TagTypeSet:          {Kind: KindFormat, Format: isSequenceNumber, AlsoListed: true},
 	TagTypeAlt:          {Kind: KindFormat, Format: isSequenceNumber, AlsoListed: true},
-	TagTypeRev:          {Kind: KindFormat, Format: reVersion.MatchString, AlsoListed: true},
+	TagTypeRev:          {Kind: KindFormat, Format: matchVersion, AlsoListed: true},
 	TagTypePatch:        {Kind: KindFormat, Format: isPatch},
-	TagTypeExtension:    {Kind: KindFormat, Format: reExtension.MatchString},
+	TagTypeExtension:    {Kind: KindFormat, Format: matchExtension},
 	TagTypeMameParent: {
-		Kind: KindFormat, Format: reSetname.MatchString,
+		Kind: KindFormat, Format: matchSetname,
 	},
 	TagTypeUser: {Kind: KindFormat, Format: isUserTag},
 
@@ -192,6 +213,10 @@ var TagRules = map[TagType]TagRule{
 	TagTypeArtist:      {Kind: KindFreeText},
 	TagTypeAlbumArtist: {Kind: KindFreeText},
 	TagTypeAlbum:       {Kind: KindFreeText},
+	TagTypeDesigner:    {Kind: KindFreeText},
+	TagTypeCollection:  {Kind: KindFreeText},
+	TagTypeComposer:    {Kind: KindFreeText},
+	TagTypeProducer:    {Kind: KindFreeText},
 }
 
 // FreeTextTypes lists the free-text tag types, the only ones whose values
@@ -200,14 +225,20 @@ func FreeTextTypes() []TagType {
 	return []TagType{
 		TagTypeDeveloper, TagTypePublisher, TagTypeCredit, TagTypeMusicStyle,
 		TagTypeDirector, TagTypeWriter, TagTypeCast, TagTypeArtist, TagTypeAlbumArtist,
-		TagTypeAlbum,
+		TagTypeAlbum, TagTypeDesigner, TagTypeCollection, TagTypeComposer, TagTypeProducer,
 	}
 }
 
+// matchVersion, matchExtension and matchSetname check a value against their
+// pattern, compiling it on first use rather than when TagRules is built.
+func matchVersion(value string) bool   { return reVersion().MatchString(value) }
+func matchExtension(value string) bool { return reExtension().MatchString(value) }
+func matchSetname(value string) bool   { return reSetname().MatchString(value) }
+
 // canonicalValueSets indexes CanonicalTagDefinitions for membership checks.
-var canonicalValueSets = func() map[TagType]map[TagValue]struct{} {
-	sets := make(map[TagType]map[TagValue]struct{}, len(CanonicalTagDefinitions))
-	for tagType, values := range CanonicalTagDefinitions {
+var canonicalValueSets = sync.OnceValue(func() map[TagType]map[TagValue]struct{} {
+	sets := make(map[TagType]map[TagValue]struct{}, len(CanonicalTagDefinitions()))
+	for tagType, values := range CanonicalTagDefinitions() {
 		set := make(map[TagValue]struct{}, len(values))
 		for _, v := range values {
 			set[v] = struct{}{}
@@ -215,7 +246,7 @@ var canonicalValueSets = func() map[TagType]map[TagValue]struct{} {
 		sets[tagType] = set
 	}
 	return sets
-}()
+})
 
 // RuleFor returns the rule for a tag type. Scraper bookkeeping types, which
 // are named per scraper, get their own format rules. ok is false for a type
@@ -225,11 +256,11 @@ func RuleFor(tagType TagType) (TagRule, bool) {
 		return rule, true
 	}
 	s := string(tagType)
-	if id, found := strings.CutPrefix(s, ScraperTypePrefix); found && reScraperID.MatchString(id) {
+	if id, found := strings.CutPrefix(s, ScraperTypePrefix); found && reScraperID().MatchString(id) {
 		return TagRule{Kind: KindFormat, Format: isScraperSentinel}, true
 	}
-	if id, found := strings.CutPrefix(s, ScraperRunTypePrefix); found && reScraperID.MatchString(id) {
-		return TagRule{Kind: KindFormat, Format: reScrapeRun.MatchString}, true
+	if id, found := strings.CutPrefix(s, ScraperRunTypePrefix); found && reScraperID().MatchString(id) {
+		return TagRule{Kind: KindFormat, Format: reScrapeRun().MatchString}, true
 	}
 	return TagRule{}, false
 }
@@ -242,7 +273,7 @@ func IsKnownType(tagType TagType) bool {
 
 // IsCanonicalValue reports whether a value is in a type's canonical list.
 func IsCanonicalValue(tagType TagType, value TagValue) bool {
-	_, ok := canonicalValueSets[tagType][value]
+	_, ok := canonicalValueSets()[tagType][value]
 	return ok
 }
 
@@ -308,7 +339,7 @@ func isFreeTextValue(v string) bool {
 }
 
 func isYear(v string) bool {
-	if !reYearDigits.MatchString(v) {
+	if !reYearDigits().MatchString(v) {
 		return false
 	}
 	n, err := strconv.Atoi(v)
@@ -361,7 +392,7 @@ func isPatch(v string) bool {
 	if !IsCanonicalValue(TagTypePatch, TagValue(label)) {
 		return false
 	}
-	return !hasRest || reVersion.MatchString(rest)
+	return !hasRest || reVersion().MatchString(rest)
 }
 
 // isUserTag accepts the fixed user flags and deck membership.
@@ -370,7 +401,7 @@ func isUserTag(v string) bool {
 		return true
 	}
 	id, ok := ParseDeckTag(TagValue(v))
-	return ok && reDeckTagID.MatchString(id)
+	return ok && reDeckTagID().MatchString(id)
 }
 
 func isScraperSentinel(v string) bool {

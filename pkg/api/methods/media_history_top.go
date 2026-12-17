@@ -72,7 +72,7 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 		}
 	}
 
-	entries, err := env.Database.UserDB.GetMediaHistoryTop(systemIDs, since, limit)
+	entries, err := env.Database.UserDB.GetMediaHistoryTop(systemIDs, since, limit, liveMediaSession(env.State))
 	if err != nil {
 		if !apidiag.IsContextFailure(env.Context, err) {
 			log.Error().Err(err).Msg("error getting media history top")

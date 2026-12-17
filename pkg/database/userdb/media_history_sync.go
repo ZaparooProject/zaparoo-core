@@ -207,10 +207,13 @@ func sqlGetMediaHistoryIdentityBackfillBatch(
 }
 
 func sqlResetMediaHistorySyncAfter(ctx context.Context, db *sql.DB, watermark *time.Time) error {
-	query := `UPDATE MediaHistory SET SyncedAt = NULL;`
+	// Rows already unsynced are skipped: SQLite rewrites a row's page even
+	// when the update changes nothing, and the open session's row is always
+	// past the watermark, so it would be rewritten on every pass.
+	query := `UPDATE MediaHistory SET SyncedAt = NULL WHERE SyncedAt IS NOT NULL;`
 	var args []any
 	if watermark != nil {
-		query = `UPDATE MediaHistory SET SyncedAt = NULL WHERE UpdatedAt > ?;`
+		query = `UPDATE MediaHistory SET SyncedAt = NULL WHERE UpdatedAt > ? AND SyncedAt IS NOT NULL;`
 		args = append(args, watermark.Unix())
 	}
 	if _, err := db.ExecContext(ctx, query, args...); err != nil {

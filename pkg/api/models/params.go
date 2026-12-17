@@ -28,18 +28,36 @@ import (
 )
 
 type SearchParams struct {
-	Systems       *[]string `json:"systems" validate:"omitempty,dive,min=1"`
-	FuzzySystem   *bool     `json:"fuzzySystem,omitempty"`
-	PathPrefix    *string   `json:"pathPrefix,omitempty"`
-	MaxResults    *int      `json:"maxResults" validate:"omitempty,gt=0,max=1000"`
-	Cursor        *string   `json:"cursor,omitempty"`
-	Tags          *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
-	Letter        *string   `json:"letter,omitempty" validate:"omitempty,letter"`
-	Sort          *string   `json:"sort,omitempty" validate:"omitempty,oneof=name-asc name-desc filename-asc filename-desc added-desc"`
-	Query         *string   `json:"query"`
-	GroupBy       *string   `json:"groupBy,omitempty" validate:"omitempty,oneof=title"`
-	TitleID       *int64    `json:"titleId,omitempty" validate:"omitempty,gt=0"`
+	Systems     *[]string `json:"systems" validate:"omitempty,dive,min=1"`
+	FuzzySystem *bool     `json:"fuzzySystem,omitempty"`
+	PathPrefix  *string   `json:"pathPrefix,omitempty"`
+	MaxResults  *int      `json:"maxResults" validate:"omitempty,gt=0,max=1000"`
+	Cursor      *string   `json:"cursor,omitempty"`
+	Tags        *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
+	Letter      *string   `json:"letter,omitempty" validate:"omitempty,letter"`
+	Sort        *string   `json:"sort,omitempty" validate:"omitempty,oneof=name-asc name-desc filename-asc filename-desc added-desc"`
+	Query       *string   `json:"query"`
+	GroupBy     *string   `json:"groupBy,omitempty" validate:"omitempty,oneof=title"`
+	TitleID     *int64    `json:"titleId,omitempty" validate:"omitempty,gt=0"`
+	// Untagged keeps media carrying no tag of each listed type, at media or
+	// title level. It combines with Tags as one more AND filter.
+	Untagged      *[]string `json:"untagged,omitempty" validate:"omitempty,dive,min=1"`
 	IncludeHidden bool      `json:"includeHidden,omitempty"`
+}
+
+// MediaTagsParams lists the tags in use. With Tags or Untagged set, it
+// lists the tags of the media those filters match instead, counted per media.
+type MediaTagsParams struct {
+	Systems     *[]string `json:"systems" validate:"omitempty,dive,min=1"`
+	FuzzySystem *bool     `json:"fuzzySystem,omitempty"`
+	Tags        *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
+	Untagged    *[]string `json:"untagged,omitempty" validate:"omitempty,dive,min=1"`
+	// Types narrows the tags returned to these types.
+	Types *[]string `json:"types,omitempty" validate:"omitempty,dive,min=1"`
+	// Rollup counts each value under its first segment. Needs Tags or
+	// Untagged.
+	Rollup        bool `json:"rollup,omitempty"`
+	IncludeHidden bool `json:"includeHidden,omitempty"`
 }
 
 type BrowseParams struct {
@@ -180,7 +198,8 @@ type BackupRemoteInspectParams struct {
 type SettingsAuthStatusParams struct {
 	URL string `json:"url,omitempty" validate:"omitempty,url"`
 	// Provider asks for a login-based provider's state instead of a URL
-	// probe. Only "screenscraper" is accepted.
+	// probe. Only "screenscraper", "retroachievements" and "steamgriddb" are
+	// accepted.
 	Provider string `json:"provider,omitempty"`
 }
 
@@ -540,6 +559,9 @@ const (
 	MediaStopReasonStopped = "stopped"
 	// MediaStopReasonReplaced means other media took its place.
 	MediaStopReasonReplaced = "replaced"
+	// MediaStopReasonIdle means Core stopped the media because a locked
+	// kiosk device was left untouched for its idle timeout.
+	MediaStopReasonIdle = "idle"
 )
 
 type MediaHistoryParams struct {

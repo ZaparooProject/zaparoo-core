@@ -500,7 +500,7 @@ func TestBuildPendingWrites_GenreTable(t *testing.T) {
 		{genre: "Action/Platform / Run & Jump/Platform", want: []string{"action", "action:platformer"}},
 		{genre: "Casino/Casino / Slot machine", want: []string{"parlor", "parlor:jackpot"}},
 		{genre: "Educational", want: []string{"notagame", "notagame:educational"}},
-		{genre: "Demo"},
+		{genre: "Demo", want: []string{"notagame", "notagame:demoscene"}},
 		{genre: "Various/Compilation"},
 	}
 	for _, tt := range tests {
@@ -525,7 +525,7 @@ func TestBuildPendingWrites_UnmappedValuesDroppedAndNoted(t *testing.T) {
 	records := []sourceRecords{{
 		Artwork: []artworkRecord{{Name: "Game (USA)", Key: "Game"}},
 		GameInfo: map[string]gameInfoRecord{
-			"Game": {Genre: "Gardening/Platform", Players: "1-32", Year: "1850", Developer: "Studio"},
+			"Game": {Genre: "Gardening/Platform", Players: "1-128", Year: "1850", Developer: "Studio"},
 		},
 	}}
 

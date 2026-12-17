@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -446,5 +447,71 @@ func TestBrowseIndex_DirectoryFallbackMergesOverlayRoutes(t *testing.T) {
 			assertDirectoryBucketsMatchListing(t, mediaDB, &result,
 				&database.BrowseDirectoriesOptions{Overlay: overlay, Systems: systems})
 		})
+	}
+}
+
+// windowBrowseIndex is the facet as the window-function query computed it
+// before the rows were bucketed in Go.
+func windowBrowseIndex(
+	t *testing.T, mediaDB *MediaDB, opts *database.BrowseIndexOptions,
+) database.BrowseIndexResult {
+	t.Helper()
+	ctx := context.Background()
+	db := mediaDB.sql.Load()
+	filesOpts := &database.BrowseFilesOptions{
+		PathPrefix: opts.PathPrefix, Sort: opts.Sort, Systems: opts.Systems, Tags: opts.Tags,
+	}
+	sortMode := resolveBrowseSortMode(ctx, db, filesOpts)
+	where, args := browseFilesBaseCondition(filesOpts,
+		browsePrefixTagPlan(ctx, db, filesOpts.PathPrefix, filesOpts.Systems, filesOpts.Tags))
+	desc := sortMode == "name-desc"
+	direction := "ASC"
+	if desc {
+		direction = "DESC"
+	}
+	inner := `SELECT ` + browseBucketKeyExpr("m.SortName") + ` AS bucket,
+			m.SortName AS sort_value, m.DBID AS dbid
+		FROM Media m WHERE ` + where
+	query := browseIndexBucketQuery(inner, browseIndexBucketSortValueExpr(), direction)
+	rows, err := db.QueryContext(ctx, query, args...)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	result, err := browseIndexReadBuckets(rows, sortMode, desc)
+	require.NoError(t, err)
+	return result
+}
+
+// Bucketing the rows in Go must give the facet the window query gave, ties,
+// leading articles, digits and symbols included, in both directions and with
+// a hidden-file filter, and read the rows in index order without sorting.
+func TestBrowseIndex_StreamedMatchesWindowQuery(t *testing.T) {
+	t.Parallel()
+
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+	names := make([]string, 0, 75)
+	names = append(names,
+		"#Hash", "3D World", "10 Pin", "Alpha", "alpha", "Apex", "The Bravo", "Bravo",
+		"Échappée", "zelda", "Zelda", "_under", "Mario 2", "Mario 10", "(Beta) Thing")
+	for i := range 60 {
+		names = append(names, fmt.Sprintf("Game %c%d", 'A'+rune(i%26), i))
+	}
+	seedBrowseIndexMedia(t, mediaDB, "NES", names)
+
+	for _, sortOrder := range []string{"name-asc", "name-desc"} {
+		for _, hidden := range []bool{false, true} {
+			opts := database.BrowseIndexOptions{PathPrefix: browseIndexTestDir, Sort: sortOrder}
+			if hidden {
+				tags, err := discoveryTags(context.Background(), mediaDB.sql.Load(), nil, true, directListing)
+				require.NoError(t, err)
+				opts.Tags = tags
+				opts.ExcludeHidden = true
+			}
+			want := windowBrowseIndex(t, mediaDB, &opts)
+			got, err := mediaDB.BrowseIndex(context.Background(), opts)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%s hidden=%v", sortOrder, hidden)
+			require.NotEmpty(t, got.Buckets)
+		}
 	}
 }

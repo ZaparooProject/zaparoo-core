@@ -24,13 +24,16 @@
 package mediastore
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -48,6 +51,22 @@ var (
 	// ErrBadMedia is a reply that is not the file it claims to be.
 	ErrBadMedia = errors.New("scraper: unusable media")
 )
+
+// writeBufferSize is how much of a download is held before it is written. A
+// reply arrives in network-sized pieces, a TLS record being at most 16 KiB,
+// and writing each piece as it came made one write call per piece. On
+// MiSTer's sync-mounted card every write call is flushed before it returns
+// and costs about the same small or large, so a typical image now goes to
+// the card in one or two writes instead of dozens.
+const writeBufferSize = 256 << 10
+
+//nolint:gochecknoglobals // reused download buffers
+var writeBuffers = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, writeBufferSize) }}
+
+// writerOnly hides a file's ReadFrom from bufio.Writer, which hands a copy
+// straight to the file's own ReadFrom once its buffer is empty: for a reply
+// body that is a small-buffer copy again, one write per read.
+type writerOnly struct{ io.Writer }
 
 // FreeSpaceFloor is the free space a download must leave. A variable so
 // tests can lower it.
@@ -102,6 +121,37 @@ func New(fs afero.Fs, root, dirName string, freeSpace func(string) (uint64, erro
 // slash path Save or Cached returned.
 func (s *Store) PropertyText(rel string) string {
 	return config.ImagePath(s.dirName + "/" + rel)
+}
+
+// Folder is the images:// folder every PropertyText of the store is under,
+// for ScrapeWrite.DropOwnArt.
+func (s *Store) Folder() string {
+	return config.ImagePath(s.dirName) + "/"
+}
+
+// Dropping records the folders of the store's files that props name, so
+// CleanDirs also looks at them. A write that sets DropOwnArt passes the
+// row's stored properties, so the files of the art it drops go too.
+func (s *Store) Dropping(props []database.MediaProperty) {
+	folder := s.Folder()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range props {
+		rel, ok := strings.CutPrefix(props[i].Text, folder)
+		if !ok {
+			continue
+		}
+		// A stored path is not trusted to stay under the folder.
+		relDir := path.Dir(rel)
+		if relDir == "." || relDir != path.Clean(relDir) || strings.Contains(relDir, `\`) ||
+			!filepath.IsLocal(filepath.FromSlash(relDir)) {
+			continue
+		}
+		if s.touched == nil {
+			s.touched = map[string]struct{}{}
+		}
+		s.touched[relDir] = struct{}{}
+	}
 }
 
 // Cached returns the slash path of a stored file named stem, with an
@@ -162,7 +212,17 @@ func (s *Store) store(relDir, stem string, accepts Accepts, maxSide int, fetch F
 		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
 	tmp := tmpFile.Name()
-	head, n, err := fetch(tmpFile)
+	buffered, ok := writeBuffers.Get().(*bufio.Writer)
+	if !ok {
+		buffered = bufio.NewWriterSize(nil, writeBufferSize)
+	}
+	buffered.Reset(writerOnly{tmpFile})
+	head, n, err := fetch(buffered)
+	if flushErr := buffered.Flush(); err == nil && flushErr != nil {
+		err = fmt.Errorf("write %s: %w", tmp, flushErr)
+	}
+	buffered.Reset(nil)
+	writeBuffers.Put(buffered)
 	if closeErr := tmpFile.Close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("write %s: %w", tmp, closeErr)
 	}

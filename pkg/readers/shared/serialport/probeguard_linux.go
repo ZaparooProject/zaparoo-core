@@ -297,6 +297,20 @@ func (s *lineState) discard() {
 	_ = unix.Close(s.fd)
 }
 
+// PlugID identifies a usbfs device node, such as /dev/bus/usb/001/004, for
+// as long as the device stays plugged in. Unlike NodeID it leaves out the
+// change time, which the kernel may move when a program sends the device
+// control transfers, as probing a USB serial adapter does. A replug creates
+// a new node, with a new inode and usually a new device number.
+func PlugID(path string) (string, error) {
+	var stat unix.Stat_t
+	if err := unix.Stat(path, &stat); err != nil {
+		return "", fmt.Errorf("stat %s: %w", path, err)
+	}
+	//nolint:unconvert // field widths differ between architectures
+	return fmt.Sprintf("%d:%d", uint64(stat.Ino), uint64(stat.Rdev)), nil
+}
+
 // NodeID identifies the device node at path until it is removed and created
 // again, as happens when a device is unplugged and another takes its name.
 // The modification time is no use for this: the kernel moves it whenever

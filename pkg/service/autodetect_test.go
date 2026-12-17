@@ -664,12 +664,10 @@ func TestAutoDetector_DetectReaders_ExcludesConnectedReaderPaths(t *testing.T) {
 		DefaultAutoDetect: true,
 	})
 	newReader.On("IDs").Return([]string{"simpleserial"}).Maybe()
-	// Detect is called with exclude list containing existing reader's connection string.
-	// IMPORTANT: The format MUST be "driver:path" because Detect() implementations parse
-	// this format to extract the path. Using just the path would break detection.
-	newReader.On("Detect", mock.MatchedBy(func(exclude []string) bool {
-		for _, e := range exclude {
-			if e == "simpleserial:/dev/ttyUSB0" {
+	// Detect is told to leave the existing reader's path alone.
+	newReader.On("Detect", mock.MatchedBy(func(ignorePaths []string) bool {
+		for _, e := range ignorePaths {
+			if e == "/dev/ttyUSB0" {
 				return true
 			}
 		}
@@ -921,14 +919,11 @@ func TestAutoDetector_ReconnectAfterUnplugReplug(t *testing.T) {
 	}
 }
 
-// TestAutoDetector_ExcludeListFormat_Regression is a regression test that verifies
-// the exclude list passed to Detect() uses the "driver:path" format.
-//
-// CRITICAL: Detect() implementations parse this format with strings.SplitN(":", 2)
-// to extract the path. If the exclude list contains just paths (e.g., "/dev/ttyUSB0"
-// instead of "simpleserial:/dev/ttyUSB0"), the parsing will fail and connected
-// devices will be repeatedly "detected" as new, causing reconnection loops.
-func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
+// TestAutoDetector_DetectGetsPlainPaths verifies that Detect is given the
+// plain device path of every connected reader and every path backing off
+// after a failed open, so a driver can match them against its own device
+// paths whatever driver holds them.
+func TestAutoDetector_DetectGetsPlainPaths(t *testing.T) {
 	t.Parallel()
 
 	ad := NewAutoDetector(nil)
@@ -942,8 +937,10 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	existingReader.On("IDs").Return([]string{"pn532_uart"}).Maybe()
 	existingReader.On("ReaderID").Return("pn532-abc123")
 
-	// Create a new reader for detection that captures the exclude list
-	var capturedExcludeList []string
+	ad.setFailed("/dev/ttyUSB1")
+
+	// Create a new reader for detection that captures the ignored paths
+	var capturedIgnorePaths []string
 	newReader := mocks.NewMockReader()
 	newReader.On("Metadata").Return(readers.DriverMetadata{
 		ID:                "pn532_uart",
@@ -953,7 +950,7 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	newReader.On("IDs").Return([]string{"pn532_uart"}).Maybe()
 	newReader.On("Detect", mock.Anything).Run(func(args mock.Arguments) {
 		if list, ok := args.Get(0).([]string); ok {
-			capturedExcludeList = list
+			capturedIgnorePaths = list
 		}
 	}).Return("")
 
@@ -975,26 +972,7 @@ func TestAutoDetector_ExcludeListFormat_Regression(t *testing.T) {
 	err := ad.DetectReaders(mockPlatform, cfg, st, scanChan)
 	require.NoError(t, err)
 
-	// CRITICAL CHECK: Verify exclude list uses "driver:path" format
-	require.NotEmpty(t, capturedExcludeList, "exclude list should not be empty")
-
-	foundCorrectFormat := false
-	for _, entry := range capturedExcludeList {
-		// Each entry MUST contain a colon separating driver from path
-		if entry == "pn532_uart:/dev/ttyUSB0" {
-			foundCorrectFormat = true
-			break
-		}
-		// REGRESSION: If we find just the path without driver prefix, fail immediately
-		if entry == "/dev/ttyUSB0" {
-			t.Fatal("REGRESSION: exclude list contains path without driver prefix - " +
-				"this will break Detect() implementations that parse 'driver:path' format, " +
-				"causing connected devices to be repeatedly detected as new")
-		}
-	}
-
-	assert.True(t, foundCorrectFormat,
-		"exclude list should contain 'pn532_uart:/dev/ttyUSB0', got: %v", capturedExcludeList)
+	assert.Equal(t, []string{"/dev/ttyUSB0", "/dev/ttyUSB1"}, capturedIgnorePaths)
 
 	st.StopService()
 	close(st.Notifications)
@@ -1147,4 +1125,128 @@ func TestAutoDetector_DetectReaders_PathlessReaderOpenedOnce(t *testing.T) {
 	st.StopService()
 	close(st.Notifications)
 	<-done
+}
+
+// emptyDetectPlatform returns a platform whose one auto-detect driver never
+// finds anything, and a counter of how often it was asked.
+func emptyDetectPlatform(t *testing.T, cfg *config.Instance) (pl *mocks.MockPlatform, detectCalls func() int) {
+	t.Helper()
+	reader := mocks.NewMockReader()
+	reader.On("Metadata").Return(readers.DriverMetadata{
+		ID:                "simpleserial",
+		DefaultEnabled:    true,
+		DefaultAutoDetect: true,
+	})
+	reader.On("IDs").Return([]string{"simpleserial"}).Maybe()
+	reader.On("Detect", mock.Anything).Return("")
+	reader.On("Close").Return(nil)
+	pl = mocks.NewMockPlatform()
+	pl.On("SupportedReaders", cfg).Return([]readers.Reader{reader})
+	return pl, func() int {
+		calls := 0
+		for i := range reader.Calls {
+			if reader.Calls[i].Method == "Detect" {
+				calls++
+			}
+		}
+		return calls
+	}
+}
+
+// tickDetect runs the reader manager's connect step once a second for the
+// given number of seconds, as its ticker does.
+func tickDetect(
+	t *testing.T,
+	clock *clockwork.FakeClock,
+	pl *mocks.MockPlatform,
+	cfg *config.Instance,
+	st *state.State,
+	ad *AutoDetector,
+	seconds int,
+) {
+	t.Helper()
+	iq := make(chan readers.Scan, 10)
+	for range seconds {
+		clock.Advance(time.Second)
+		require.NoError(t, connectReaders(pl, cfg, st, iq, ad, nil))
+	}
+}
+
+func TestAutoDetector_BacksOffWhenNothingIsFound(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+
+	// Passes at 1, 2, 4, 8, then every 5 seconds: 1+2+4 then 5s steps.
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, 1, detectCalls(), "the first pass runs straight away")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, 2, detectCalls(), "the second pass runs a second later")
+	tickDetect(t, clock, pl, cfg, st, ad, 2)
+	assert.Equal(t, 3, detectCalls(), "the wait doubles to two seconds")
+	tickDetect(t, clock, pl, cfg, st, ad, 4)
+	assert.Equal(t, 4, detectCalls(), "then four")
+	tickDetect(t, clock, pl, cfg, st, ad, 60)
+	assert.Equal(t, 16, detectCalls(), "then every five seconds, never longer")
+}
+
+func TestAutoDetector_WakeResetsBackoff(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+
+	tickDetect(t, clock, pl, cfg, st, ad, 30)
+	before := detectCalls()
+	ad.Wake()
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+1, detectCalls(), "a woken detector runs on the next tick")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+2, detectCalls(), "and starts its backoff again from one second")
+}
+
+func TestAutoDetector_HotplugTokenChangeRunsPassAtOnce(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Instance{}
+	cfg.SetAutoDetect(true)
+	pl, detectCalls := emptyDetectPlatform(t, cfg)
+	st, _ := state.NewState(pl, "test-uuid")
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+	token := "a"
+	ad.hotplug = func() string { return token }
+
+	tickDetect(t, clock, pl, cfg, st, ad, 30)
+	before := detectCalls()
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	require.Equal(t, before, detectCalls(), "backed off, so the next tick skips detection")
+
+	token = "b"
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+1, detectCalls(), "a changed token runs detection on the next tick")
+	tickDetect(t, clock, pl, cfg, st, ad, 1)
+	assert.Equal(t, before+2, detectCalls(), "and resets the backoff")
+}
+
+func TestAutoDetector_ConnectKeepsMinimumInterval(t *testing.T) {
+	t.Parallel()
+
+	clock := clockwork.NewFakeClock()
+	ad := NewAutoDetector(clock)
+	for range 5 {
+		ad.recordPass(false)
+	}
+	ad.recordPass(true)
+	clock.Advance(time.Second)
+	assert.True(t, ad.Due(), "after a pass that connected a reader the next runs a second later")
 }

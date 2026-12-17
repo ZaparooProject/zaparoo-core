@@ -37,8 +37,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -280,7 +284,11 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 			(scrapingStatusInstance.isRunningScraper(libretrothumbs.ScraperID) ||
 				scrapingStatusInstance.isRunningScraper(screenscraper.ScraperID) ||
 				scrapingStatusInstance.isRunningScraper(hasheous.ScraperID) ||
-				scrapingStatusInstance.isRunningScraper(arcadedb.ScraperID)) {
+				scrapingStatusInstance.isRunningScraper(arcadedb.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(launchbox.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(retroachievements.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(steamgriddb.ScraperID) ||
+				scrapingStatusInstance.isRunningScraper(vps.ScraperID)) {
 			return nil, mediaBusyError("the image folder cannot be changed while images are downloading", nil)
 		}
 	}

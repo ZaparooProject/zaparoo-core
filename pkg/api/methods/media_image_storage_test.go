@@ -33,8 +33,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -325,6 +329,17 @@ func TestImageDirSettingRefusedWhileImagesDownload(t *testing.T) {
 	require.ErrorAs(t, err, &categorized)
 	assert.Equal(t, models.ErrorCategoryBusy, categorized.Category)
 	assert.Equal(t, current, cfg.ImageDirSetting())
+
+	for _, id := range []string{
+		launchbox.ScraperID, retroachievements.ScraperID, steamgriddb.ScraperID, vps.ScraperID,
+	} {
+		ClearScrapingStatus()
+		require.True(t, scrapingStatusInstance.startIfNotRunning(id, false, false))
+		err = update(next)
+		require.ErrorAs(t, err, &categorized, id)
+		assert.Equal(t, models.ErrorCategoryBusy, categorized.Category, id)
+		assert.Equal(t, current, cfg.ImageDirSetting(), id)
+	}
 
 	ClearScrapingStatus()
 	require.True(t, scrapingStatusInstance.startIfNotRunning("gamelist.xml", false, false))

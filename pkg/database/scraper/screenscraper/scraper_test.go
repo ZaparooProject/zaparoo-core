@@ -20,6 +20,8 @@
 package screenscraper
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -477,8 +479,10 @@ func TestScrapeMatchLadder(t *testing.T) {
 	assert.NotEmpty(t, charlie[tags.PropertyTypeTag(tags.TagPropertyHashSHA1)])
 	assert.Contains(t, tagStrings(writes[3].MediaTags), "region:us", "a file match sets the file's region")
 	assert.NotContains(t, tagStrings(writes[4].MediaTags), "region:jp", "a serial match does not")
-	assert.ElementsMatch(t, []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)},
-		writes[4].KeepMediaTagTypes, "a serial match keeps the file's earlier region and language")
+	assert.ElementsMatch(t, []string{
+		string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+		string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+	}, writes[4].KeepMediaTagTypes, "a serial match keeps the file's earlier region, language and flags")
 
 	// Ladder order, one worker: stored ID, then XML ID, then the file, the
 	// serial and the title search.
@@ -668,6 +672,38 @@ func TestScrapeReusesStoredHashes(t *testing.T) {
 	calls := h.ss.calls("jeuInfos.php")
 	require.Len(t, calls, 1)
 	assert.Equal(t, h.ss.romCRC["Charlie (USA).nes"], calls[0].Get("crc"), "stored hashes are still sent")
+}
+
+// A ROM inside a zip the index lists as a folder is looked up by its name,
+// size and hashes, like a loose file.
+func TestScrapeHashesZipMember(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, true)
+	db := ladderFixture(h)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("Charlie (USA).nes")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(charlieROM))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, afero.WriteFile(h.fs, "/roms/NES/Set.zip", buf.Bytes(), 0o644))
+	db.media = []database.MediaWithFullPath{{
+		DBID: 3, MediaTitleDBID: 13, Path: "/roms/NES/Set.zip/Charlie (USA).nes", TitleSlug: slugOf("Charlie"),
+	}}
+
+	last := h.scrape(t, db, scraper.ScrapeOptions{})
+	require.NoError(t, last.FatalErr)
+	assert.Equal(t, 1, last.Matched)
+	calls := h.ss.calls("jeuInfos.php")
+	require.Len(t, calls, 1)
+	assert.Equal(t, "Charlie (USA).nes", calls[0].Get("romnom"))
+	assert.Equal(t, strconv.Itoa(len(charlieROM)), calls[0].Get("romtaille"))
+	assert.Equal(t, h.ss.romCRC["Charlie (USA).nes"], calls[0].Get("crc"))
+	props := propMap(db.byMedia()[3].MediaProps)
+	assert.Equal(t, "300", props[tags.PropertyTypeTag(tags.TagPropertyScreenScraperID)])
+	stat := props[tags.PropertyTypeTag(tags.TagPropertyHashStat)]
+	assert.True(t, strings.HasPrefix(stat, "zip:"), stat)
 }
 
 func TestScrapeSkipImages(t *testing.T) {

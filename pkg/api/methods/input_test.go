@@ -361,3 +361,24 @@ func TestHandleInputGamepad_BlockListDoesNotBlockButtons(t *testing.T) {
 	require.NoError(t, err)
 	pl.AssertCalled(t, "GamepadPress", "{start}")
 }
+
+func TestHandleInputGamepad_KeyboardBlockListDoesNotReadButtonsAsKeys(t *testing.T) {
+	t.Parallel()
+
+	pl := mocks.NewMockPlatform()
+	pl.SetupBasicMock()
+	pl.On("GamepadPress", mock.Anything).Return(nil)
+
+	values := config.BaseDefaults
+	values.ZapScript.Input.Block = []string{"{shift}"}
+	cfg, err := config.NewConfig(t.TempDir(), values)
+	require.NoError(t, err)
+
+	// Button A is not the keyboard's Shift+A.
+	_, err = HandleInputGamepad(memberEnv(pl, cfg, json.RawMessage(`{"buttons":"A"}`)))
+	require.NoError(t, err)
+	pl.AssertCalled(t, "GamepadPress", "A")
+
+	_, err = HandleInputKeyboard(memberEnv(pl, cfg, json.RawMessage(`{"keys":"A"}`)))
+	require.ErrorIs(t, err, zapscript.ErrInputBlocked)
+}

@@ -53,7 +53,7 @@ const (
 type readerManagerEnv struct {
 	st            *state.State
 	scanQueue     chan readers.Scan
-	itq           chan tokens.Token
+	itq           chan *tokens.Token
 	confirmQueue  chan chan error
 	softwareQueue chan softwareTokenUpdate
 	ui            *uievents.Service
@@ -138,7 +138,7 @@ func setupReaderManagerBeforeStart(
 	}
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token, 10)
+	itq := make(chan *tokens.Token, 10)
 	lsq := make(chan softwareTokenUpdate)
 	plq := make(chan *playlists.Playlist, 10)
 	cfq := make(chan chan error, 10)
@@ -194,7 +194,8 @@ func (env *readerManagerEnv) expectToken(t *testing.T) tokens.Token {
 	t.Helper()
 	select {
 	case tok := <-env.itq:
-		return tok
+		require.NotNil(t, tok)
+		return *tok
 	case <-time.After(tokenTimeout):
 		t.Fatal("timed out waiting for token on itq")
 		return tokens.Token{}
@@ -1649,7 +1650,7 @@ func TestReaderManager_LaunchGuard_MappedTokenStaged(t *testing.T) {
 	}
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token, 10)
+	itq := make(chan *tokens.Token, 10)
 	lsq := make(chan softwareTokenUpdate, 10)
 	plq := make(chan *playlists.Playlist, 10)
 	cfq := make(chan chan error, 10)
@@ -1991,7 +1992,7 @@ func TestReaderManager_ContextCancellation_ItqSend(t *testing.T) {
 	}
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token) // unbuffered, no consumer
+	itq := make(chan *tokens.Token) // unbuffered, no consumer
 	lsq := make(chan softwareTokenUpdate, 10)
 	plq := make(chan *playlists.Playlist, 10)
 	cfq := make(chan chan error, 10)
@@ -2095,7 +2096,7 @@ func TestReaderManager_ContextCancellation_ConfirmItqSend(t *testing.T) {
 	}
 
 	scanQueue := make(chan readers.Scan)
-	itq := make(chan tokens.Token) // unbuffered, no consumer
+	itq := make(chan *tokens.Token) // unbuffered, no consumer
 	lsq := make(chan softwareTokenUpdate, 10)
 	plq := make(chan *playlists.Playlist, 10)
 	cfq := make(chan chan error, 10)

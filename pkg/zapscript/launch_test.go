@@ -342,6 +342,10 @@ func TestCmdLaunch_AbsolutePathAppliesMediaLauncherOverride(t *testing.T) {
 	assert.True(t, result.MediaChanged)
 	mockMediaDB.AssertExpectations(t)
 	mockPlatform.AssertExpectations(t)
+	// The row found while checking the path's spelling is the one the
+	// override is read from; the launch does not look it up again.
+	mockMediaDB.AssertNumberOfCalls(t, "FindSystemBySystemID", 1)
+	mockMediaDB.AssertNumberOfCalls(t, "FindMediaBySystemAndPath", 1)
 }
 
 // A per-media override naming a launcher that cannot run right now must still
@@ -1651,9 +1655,9 @@ launcher = "snes-retroarch"
 	).Return(nil)
 
 	mockMediaDB := helpers.NewMockMediaDBI()
-	mockMediaDB.On("GetCachedSlugResolution",
+	mockMediaDB.On("GetCachedSlugResolutionMedia",
 		mock.Anything, "SNES", "supermarioworld", mock.Anything).
-		Return(database.SlugResolution{}, false)
+		Return(database.SlugResolution{}, database.SearchResultWithCursor{}, false)
 	mockMediaDB.On("SearchMediaBySlug",
 		mock.Anything, "SNES", "supermarioworld", mock.Anything).
 		Return([]database.SearchResultWithCursor{
@@ -2254,6 +2258,77 @@ func TestFindFile_ResolvesAbsolute7zMemberPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, member, result)
 	mockPlatform.AssertExpectations(t)
+}
+
+// containerPlatform is a mock platform that declares its own container
+// extensions.
+type containerPlatform struct {
+	*mocks.MockPlatform
+	exts []string
+}
+
+func (p containerPlatform) ContainerExtensions() []string { return p.exts }
+
+// An entry inside a file is found only when the file's extension is one of
+// the platform's container extensions. A platform that declares none, such
+// as MiSTer, gets zip, 7z, txt and vhd.
+func TestFindFile_PlatformContainerExtensions(t *testing.T) {
+	t.Parallel()
+
+	containers := []string{"Pack.zip", "Pack.7z", "List.txt", "Disk.vhd"}
+	tests := []struct {
+		want     map[string]bool
+		name     string
+		declared []string
+		declares bool
+	}{
+		{
+			name: "default",
+			want: map[string]bool{"Pack.zip": true, "Pack.7z": true, "List.txt": true, "Disk.vhd": true},
+		},
+		{
+			name:     "zip only",
+			declares: true,
+			declared: []string{".zip"},
+			want:     map[string]bool{"Pack.zip": true},
+		},
+		{
+			name:     "none",
+			declares: true,
+			declared: []string{},
+			want:     map[string]bool{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockPlatform := mocks.NewMockPlatform()
+			cfg := &config.Instance{}
+			mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{}).Maybe()
+			var pl platforms.Platform = mockPlatform
+			if tt.declares {
+				pl = containerPlatform{MockPlatform: mockPlatform, exts: tt.declared}
+			}
+			fs := afero.NewMemMapFs()
+			rootDir := launchTestAbsPath("games")
+			for _, name := range containers {
+				container := filepath.Join(rootDir, "snes", name)
+				require.NoError(t, fs.MkdirAll(filepath.Dir(container), 0o700))
+				require.NoError(t, afero.WriteFile(fs, container, []byte("test"), 0o600))
+
+				entry := filepath.Join(container, "Game.sfc")
+				result, err := findFile(fs, pl, cfg, nil, entry)
+				if tt.want[name] {
+					require.NoError(t, err, name)
+					assert.Equal(t, entry, result, name)
+				} else {
+					require.Error(t, err, name)
+				}
+			}
+		})
+	}
 }
 
 func TestFindFile_FolderNamedLikeArchiveIsLookedUpAsFolder(t *testing.T) {
@@ -2889,6 +2964,80 @@ func TestCmdSearchUsesOrderedFallback(t *testing.T) {
 
 	result, err := cmdSearch(mockPlatform, platforms.CmdEnv{
 		Cmd: zapscript.Command{Name: "launch.search", Args: []string{systemdefs.SystemAmigaCD32 + "/fallback"}},
+		Cfg: cfg, Database: &database.Database{MediaDB: mockMediaDB},
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.MediaChanged)
+	mockMediaDB.AssertExpectations(t)
+	mockPlatform.AssertExpectations(t)
+}
+
+// A backslash separates the system from the query on Windows, as it does for
+// launch. Elsewhere it is part of the query.
+func TestCmdRandom_BackslashSystemSeparatorOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash only separates the system on Windows")
+	}
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	cfg := &config.Instance{}
+	mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{})
+
+	romPath := filepath.Join(launchTestAbsPath("games"), "SNES", "Mario.sfc")
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("RandomGameWithQuery", mock.Anything,
+		mock.MatchedBy(func(query *database.MediaQuery) bool {
+			return len(query.Systems) == 1 && query.Systems[0] == systemdefs.SystemSNES &&
+				query.PathGlob == "mario*"
+		}),
+	).Return(database.SearchResult{SystemID: systemdefs.SystemSNES, Path: romPath}, nil).Once()
+	mockPlatform.On("LaunchMedia", cfg, romPath,
+		(*platforms.Launcher)(nil),
+		mock.Anything,
+		(*platforms.LaunchOptions)(nil),
+	).Return(nil).Once()
+
+	result, err := cmdRandom(mockPlatform, platforms.CmdEnv{
+		Cmd: zapscript.Command{Name: "launch.random", Args: []string{systemdefs.SystemSNES + `\mario*`}},
+		Cfg: cfg, Database: &database.Database{MediaDB: mockMediaDB},
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.MediaChanged)
+	mockMediaDB.AssertExpectations(t)
+	mockPlatform.AssertExpectations(t)
+}
+
+func TestCmdSearch_BackslashSystemSeparator(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	cfg := &config.Instance{}
+	mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{})
+
+	romPath := filepath.Join(launchTestAbsPath("games"), "SNES", "Mario.sfc")
+	onWindows := runtime.GOOS == "windows"
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("SearchMediaWithFilters", mock.Anything,
+		mock.MatchedBy(func(filters *database.SearchFilters) bool {
+			if onWindows {
+				return len(filters.Systems) == 1 && filters.Systems[0].ID == systemdefs.SystemSNES &&
+					filters.Query == "mario"
+			}
+			// Elsewhere the backslash is part of an all-systems query.
+			return len(filters.Systems) > 1 && filters.Query == `snes\mario`
+		}),
+	).Return([]database.SearchResultWithCursor{{SystemID: systemdefs.SystemSNES, Path: romPath}}, nil).Once()
+	mockPlatform.On("LaunchMedia", cfg, romPath,
+		(*platforms.Launcher)(nil),
+		mock.Anything,
+		(*platforms.LaunchOptions)(nil),
+	).Return(nil).Once()
+
+	result, err := cmdSearch(mockPlatform, platforms.CmdEnv{
+		Cmd: zapscript.Command{Name: "launch.search", Args: []string{`SNES\mario`}},
 		Cfg: cfg, Database: &database.Database{MediaDB: mockMediaDB},
 	})
 

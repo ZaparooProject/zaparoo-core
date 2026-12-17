@@ -43,6 +43,9 @@ const (
 	artArt            = "art"
 	artDisc           = "disc"
 	artBoxRear        = "boxrear"
+	artBox            = "box"
+	artScreenshot     = "screenshot"
+	artThumb          = "thumb"
 	artParentBackdrop = "parent.backdrop"
 	artParentLogo     = "parent.logo"
 	artParentArt      = "parent.art"
@@ -50,9 +53,8 @@ const (
 	artAlbumPrimary   = "album.primary"
 )
 
-// Art slots per item kind, in download order.
-//
-// TODO: Thumb (landscape), Box, Screenshot and Menu images are not stored.
+// Art slots per item kind, in download order. A film's or series' Thumb is
+// wide art with its title on it. Menu images, DVD menu art, are not read.
 //
 //nolint:gochecknoglobals // Fixed tables.
 var (
@@ -63,6 +65,9 @@ var (
 		{Key: artBanner, Kind: config.ScraperMediaBanner, Property: tags.TagPropertyImageBanner},
 		{Key: artArt, Kind: config.ScraperMediaClearart, Property: tags.TagPropertyImageClearart},
 		{Key: artDisc, Kind: config.ScraperMediaPhysical, Property: tags.TagPropertyImagePhysical},
+		{Key: artBox, Kind: config.ScraperMediaBoxart, Property: tags.TagPropertyImageBoxart},
+		{Key: artScreenshot, Kind: config.ScraperMediaScreenshot, Property: tags.TagPropertyImageScreenshot},
+		{Key: artThumb, Kind: config.ScraperMediaLandscape, Property: tags.TagPropertyImageLandscape},
 	}
 	// episodeArt is an episode's own still and the series art it shares.
 	episodeArt = []libraryserver.Slot{
@@ -147,8 +152,6 @@ func hdrFormats(rangeType string) []string {
 
 // streams writes what Jellyfin read from the file. Only the first picture is
 // read.
-//
-// TODO: video and audio codecs are not stored.
 func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 	var out libraryserver.Streams
 	video := false
@@ -160,9 +163,12 @@ func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 			}
 			video = true
 			out.Width, out.Height = s.Width, s.Height
+			out.VideoCodec = s.Codec
 			out.HDR = hdrFormats(s.VideoRangeType)
 		case "Audio":
-			out.Audio = append(out.Audio, libraryserver.AudioStream{Language: s.Language, Channels: s.Channels})
+			out.Audio = append(out.Audio, libraryserver.AudioStream{
+				Language: s.Language, Codec: s.Codec, Profile: s.Profile, Layout: s.ChannelLayout, Channels: s.Channels,
+			})
 		case "Subtitle":
 			out.Subtitles = append(out.Subtitles, s.Language)
 		}
@@ -173,7 +179,7 @@ func streams(b *libraryserver.Builder, list []jellyfin.MediaStream) {
 // people writes directors, writers and the billed cast. Jellyfin lists
 // people in billing order.
 //
-// TODO: producers, composers and other crew are not stored.
+// Producers and composers are kept; other crew is not.
 func people(b *libraryserver.Builder, list []jellyfin.Person) {
 	var cast []string
 	for _, p := range list {
@@ -184,6 +190,10 @@ func people(b *libraryserver.Builder, list []jellyfin.Person) {
 			b.Name(tags.TagTypeDirector, p.Name)
 		case "Writer":
 			b.Name(tags.TagTypeWriter, p.Name)
+		case "Producer":
+			b.Name(tags.TagTypeProducer, p.Name)
+		case "Composer":
+			b.Name(tags.TagTypeComposer, p.Name)
 		}
 	}
 	b.Cast(cast)
@@ -200,10 +210,9 @@ func ratings(b *libraryserver.Builder, item *jellyfin.LibraryItem) {
 	}
 }
 
-// ids writes the TMDB, IMDb and TVDB IDs. Jellyfin capitalises provider
-// names, and some plugins write them in other cases.
-//
-// TODO: IDs from other providers (anidb, tvmaze, tvrage) are not stored.
+// ids writes the TMDB, IMDb, TVDB, AniDB and TVmaze IDs. Jellyfin capitalises
+// provider names, and some plugins write them in other cases. TVRage IDs are
+// left out: the service shut down in 2015, so they lead nowhere.
 func ids(b *libraryserver.Builder, providers map[string]string) {
 	lower := make(map[string]string, len(providers))
 	for k, v := range providers {
@@ -249,14 +258,26 @@ func newBuilder(unmapped *scraper.UnmappedValues) *libraryserver.Builder {
 	return libraryserver.NewBuilder(ScraperID, unmapped)
 }
 
-// movieWrite maps a library movie.
-//
-// TODO: collections, user tags and the original title are not stored.
+// movieWrite maps a library movie with no collection names known.
 func movieWrite(
 	m *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
+	return movieWriteIn(m, nil, unmapped)
+}
+
+// movieWriteIn maps a library movie. collections names the library's TMDb
+// collections by ID, which is all a film says of its collection. Its tags
+// are left out: Jellyfin fills them with TMDb keywords and a user's labels.
+func movieWriteIn(
+	m *jellyfin.LibraryItem, collections map[string]string, unmapped *scraper.UnmappedValues,
+) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(m.Overview)
+	b.OriginalTitle(m.OriginalTitle, m.Name)
+	if name := collections[strings.TrimSpace(providerID(m.ProviderIDs, "TmdbCollection"))]; name != "" {
+		b.Collection(name)
+	}
+	trailer(b, m)
 	tagline(b, m)
 	runtime(b, m)
 	year(b, m)
@@ -279,12 +300,14 @@ func showFacts(b *libraryserver.Builder, s *jellyfin.LibraryItem) {
 	b.Certification(s.OfficialRating)
 }
 
-// showWrite maps a library series.
-//
-// TODO: the series' status and air days are not stored.
+// showWrite maps a library series. Air days and times are left out: they
+// carry no time zone and go stale once a series ends.
 func showWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Description(s.Overview)
+	b.OriginalTitle(s.OriginalTitle, s.Name)
+	b.ShowStatus(s.Status)
+	trailer(b, s)
 	tagline(b, s)
 	runtime(b, s)
 	year(b, s)
@@ -297,10 +320,8 @@ func showWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*data
 }
 
 // episodeWrite maps a library episode, with its series' genres, studios and
-// rating. show is nil when the series is not in the library.
-//
-// TODO: the season and episode numbers are not stored as tags; they are in
-// the name.
+// rating. show is nil when the series is not in the library. The season and
+// episode numbers come from the SxxEyy in the indexed name.
 func episodeWrite(
 	e, show *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues,
 ) (*database.ScrapeWrite, []libraryserver.Art) {
@@ -321,7 +342,7 @@ func episodeWrite(
 
 // songWrite maps a library song.
 //
-// TODO: track and disc numbers and the song's length are not stored.
+// The song's length is not stored; whole minutes are too coarse for a song.
 func songWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*database.ScrapeWrite, []libraryserver.Art) {
 	b := newBuilder(unmapped)
 	b.Year(s.ProductionYear)
@@ -331,6 +352,12 @@ func songWrite(s *jellyfin.LibraryItem, unmapped *scraper.UnmappedValues) (*data
 		b.Name(tags.TagTypeAlbumArtist, a.Name)
 	}
 	b.Name(tags.TagTypeAlbum, s.Album)
+	if s.IndexNumber != nil {
+		b.Sequence(tags.TagTypeTrack, *s.IndexNumber)
+	}
+	if s.ParentIndexNumber != nil {
+		b.Sequence(tags.TagTypeDisc, *s.ParentIndexNumber)
+	}
 	b.MusicBrainz(providerID(s.ProviderIDs, "MusicBrainzTrack"))
 	return b.Write(), libraryserver.ArtRefs(artMap(s), songArt)
 }
@@ -364,4 +391,14 @@ func artistWrite(
 	b.MusicGenres(a.Genres)
 	b.MusicBrainz(providerID(a.ProviderIDs, "MusicBrainzArtist"))
 	return b.Write(), libraryserver.ArtRefs(artMap(a), artistArt)
+}
+
+// trailer stores the first of an item's trailers a client can open.
+func trailer(b *libraryserver.Builder, item *jellyfin.LibraryItem) {
+	for _, t := range item.RemoteTrailers {
+		if u, ok := libraryserver.TrailerURL(t.URL); ok {
+			b.TitleProp(tags.TagPropertyTrailer, u)
+			return
+		}
+	}
 }

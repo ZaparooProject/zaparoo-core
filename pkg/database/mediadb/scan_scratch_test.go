@@ -25,10 +25,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
+	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -228,4 +230,132 @@ func TestScanScratch_OptimizationRestoresBeforeReleasingLease(t *testing.T) {
 		break
 	}
 	require.NoError(t, <-done)
+}
+
+// scratchChangeCounter reads the file change counter from the scratch
+// database header, which every committed write to the file advances.
+func scratchChangeCounter(t *testing.T, db *MediaDB) uint32 {
+	t.Helper()
+	header := make([]byte, 28)
+	f, err := os.Open(db.scanScratchPath())
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	_, err = f.ReadAt(header, 0)
+	require.NoError(t, err)
+	return uint32(header[24])<<24 | uint32(header[25])<<16 | uint32(header[26])<<8 | uint32(header[27])
+}
+
+// Clearing a stage that is already empty writes nothing to the scratch file:
+// it happens before every system is scanned, and on a card mounted sync each
+// write is flushed. A stage with rows is still cleared.
+func TestScanScratch_ClearingEmptyStageWritesNothing(t *testing.T) {
+	t.Parallel()
+	db := openScanScratchTestDB(t)
+
+	require.NoError(t, db.BeginTransaction(true))
+	require.NoError(t, db.StageScannedMedia(&database.ScanStagedMedia{
+		Path: "/games/nes/a.nes", ParentDir: "/games/nes/", Slug: "a", TitleName: "A", SortName: "A",
+		Tags: []database.ScanStagedTag{{Type: "region", Value: "us"}},
+	}))
+	require.NoError(t, db.CommitTransaction())
+
+	before := scratchChangeCounter(t, db)
+	require.NoError(t, db.ClearScanStage())
+	afterClear := scratchChangeCounter(t, db)
+	assert.NotEqual(t, before, afterClear, "clearing staged rows writes the scratch file")
+	require.NoError(t, db.BeginTransaction(true))
+	assert.Zero(t, stagedPaths(t, db))
+	require.NoError(t, db.RollbackTransaction())
+
+	require.NoError(t, db.ClearScanStage())
+	assert.Equal(t, afterClear, scratchChangeCounter(t, db), "an empty stage is left untouched")
+}
+
+func scratchSlugIndexExists(t *testing.T, db *MediaDB) bool {
+	t.Helper()
+	var present bool
+	require.NoError(t, db.conn().QueryRowContext(context.Background(),
+		"SELECT EXISTS (SELECT 1 FROM scan.sqlite_master WHERE name = ?)", scanStageSlugIndex).Scan(&present))
+	return present
+}
+
+// The scratch stage is written without its slug index, which reconcile builds
+// once the stage is loaded and the clear after it drops. Titles still come out
+// keyed by slug with the lowest path's name, across a batch commit and with
+// path order unlike slug order.
+func TestScanScratch_SlugIndexBuiltForReconcileOnly(t *testing.T) {
+	t.Parallel()
+	db := openScanScratchTestDB(t)
+	db.clock = clockwork.NewRealClock()
+	ctx := context.Background()
+
+	stage := func(path, slug, name string) {
+		t.Helper()
+		require.NoError(t, db.StageScannedMedia(&database.ScanStagedMedia{
+			Path: path, ParentDir: path[:strings.LastIndex(path, "/")+1],
+			Slug: slug, TitleName: name, SortName: name,
+		}))
+	}
+	require.NoError(t, db.BeginTransaction(true))
+	stage("/games/nes/A/zelda (usa).nes", "zelda", "Zelda USA")
+	stage("/games/nes/B/adventure.nes", "adventure", "Adventure")
+	require.NoError(t, db.CommitTransaction())
+	require.NoError(t, db.BeginTransaction(true))
+	assert.False(t, scratchSlugIndexExists(t, db), "staging must not build the slug index")
+	stage("/games/nes/C/abc.nes", "abc", "ABC")
+	stage("/games/nes/C/zelda (europe).nes", "zelda", "Zelda Europe")
+	require.NoError(t, db.FlushBatchInserters())
+	assert.False(t, scratchSlugIndexExists(t, db), "staging must not build the slug index")
+
+	stats, err := db.ReconcileStagedSystem(ctx, "NES", database.ScanReconcileOpts{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), stats.TitlesInserted)
+	assert.Equal(t, int64(4), stats.MediaUpserted)
+	assert.False(t, scratchSlugIndexExists(t, db), "the clear after reconcile drops the slug index")
+	require.NoError(t, db.CommitTransaction())
+
+	rows, err := db.sql.Load().QueryContext(ctx, `SELECT t.Slug, t.Name, COUNT(m.DBID)
+		FROM MediaTitles t JOIN Media m ON m.MediaTitleDBID = t.DBID GROUP BY t.DBID ORDER BY t.Slug`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var slug, name string
+		var media int
+		require.NoError(t, rows.Scan(&slug, &name, &media))
+		got = append(got, fmt.Sprintf("%s=%s/%d", slug, name, media))
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{"abc=ABC/1", "adventure=Adventure/1", "zelda=Zelda USA/2"}, got)
+}
+
+// Reconcile's slug lookups have to use the index built for them; without it
+// each one scans the stage, which is quadratic in the system's size.
+func TestScanScratch_InsertTitlesUsesBuiltSlugIndex(t *testing.T) {
+	t.Parallel()
+	db := openScanScratchTestDB(t)
+	ctx := context.Background()
+
+	require.NoError(t, db.BeginTransaction(true))
+	t.Cleanup(func() { _ = db.RollbackTransaction() })
+	require.NoError(t, db.StageScannedMedia(&database.ScanStagedMedia{
+		Path: "/games/nes/a.nes", ParentDir: "/games/nes/", Slug: "a", TitleName: "A", SortName: "A",
+	}))
+	require.NoError(t, db.FlushBatchInserters())
+	require.NoError(t, sqlBuildScanStageSlugIndex(ctx, db.conn()))
+	assert.True(t, scratchSlugIndexExists(t, db))
+
+	rows, err := db.conn().QueryContext(ctx, "EXPLAIN QUERY PLAN "+scanInsertTitlesSQL, 1, 1)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(plan, "\n"), "COVERING INDEX "+scanStageSlugIndex,
+		"the per-slug MIN(Path) lookup must use the slug index")
 }

@@ -585,7 +585,7 @@ func (s *scraperImpl) titleRegions(
 	if len(mediaIDs) == 0 {
 		return regions, nil
 	}
-	tagsByMedia, err := s.db.GetMediaTagsByMediaDBIDs(ctx, mediaIDs)
+	tagsByMedia, err := s.db.GetMediaTagsOfType(ctx, mediaIDs, string(tags.TagTypeRegion))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			return nil, ctxErr

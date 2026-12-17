@@ -1,0 +1,725 @@
+# MAME series.ini 0.289 (progetto-SNAPS, AntoPISA/MAME_SupportFiles): each
+# series and how many of its sets are parents in the embedded MAME catalog
+# (pkg/database/arcadenames). ArcadeDB names a game's series by this file.
+# Pinned so TestArcadeSeriesAreMappedOrSkipped does not need the download.
+10 x 10 * Slot	0
+100&Medal Kazaaan!!	2
+10-Yard Fight	1
+18 Wheeler	2
+194X	8
+777 Heaven * Slot	0
+A Nightmare On Elm Street * Slot	0
+Ace Chase * Slot	0
+Ace Driver	3
+Ace Of Clubs * Slot	0
+Action 2000 * Slot	1
+Action Bank * Slot	0
+Addams Family * Slot	0
+Adders & Ladders * Slot	1
+Adonis * Slot	1
+Aero Fighters	5
+After Burner	7
+Air Combat	2
+Air Duel	2
+Aladdin's Cave * Slot	0
+All Japan Pro Wrestling	3
+Alpha Mission	2
+Alpine Racer	2
+Altair	2
+Amazonia King * Slot	2
+American Beauty * Slot	0
+Amidar	1
+Andy Capp * Slot	0
+Animal Bonus	3
+Ant & Dec's Jiggy Bank * Slot	0
+Area 51	2
+Aristocrat MK Hardware	232
+Arkanoid	4
+Arm Champs	0
+Armored Warriors	2
+Around The Board In 40 Days * Slot	1
+Art of Fighting	3
+Ashita no Joe	3
+Asteroids	4
+Astro Fighter	2
+Asura	2
+Athena	2
+Attack From Mars * Pinball	0
+AV Hanafuda	2
+AV2Mahjong	2
+Bagman	2
+Bang	1
+Bar 7's * Slot	0
+Bar X * Slot	0
+Baraduke	2
+Bare Knuckle	6
+Baseball Stars	3
+Battle Balls	1
+Battle Flip Shot	2
+Battle Garegga	2
+Battle Gear	3
+Beast Busters	2
+beatmania	29
+Bedazzled * Slot	0
+Berzerk	2
+Big 40 Poker * Slot	1
+Big Ben * Slot	0
+Big Buck Hunter	4
+Big Pro Wrestling!	2
+Bingo Belle * Slot	0
+Birdie King	3
+Bishi Bashi	5
+Bishoujo Janshi Pretty Sailor	2
+Blockade	3
+Bloody Roar	3
+Bomber Man	3
+BombJack	3
+Bosconian	2
+Boulder Dash	2
+Boulder Dash * Slot	0
+Break The Bank * Slot	0
+Breaker's	2
+Breakout	1
+Bubble Bobble	7
+Buena Suerte	2
+Bullseye * Slot	0
+Burger Time	4
+Cabal	2
+Cal Omega	41
+Camelot * Slot	0
+Cannonball Run * Slot	0
+Capcom World	2
+Capriccio Sesame	0
+Caribbean Cash * Slot	0
+Carnival	1
+Cash Adder * Slot	0
+Cash Explosion * Slot	0
+Cash Inferno * Slot	1
+Cash Lines * Slot	0
+Cash Raker * Slot	0
+Casino Beaver Las Vegas * Slot	0
+Casino Crazy * Slot	0
+Casino Crazy Fruits * Slot	0
+Casino Crazy Keys * Slot	0
+Casino Fever	5
+Casino Royale * Slot	0
+Casino Strip	18
+Centipede	5
+Champion Baseball	3
+Champion Poker	6
+Chase H.Q.	3
+Cherry Bonus * Slot	6
+Cherry Master * Slot	16
+Cleopatra Fortune	2
+Club Kart	5
+Cluedo * Slot	0
+Colour Of Money * Slot	0
+Columns	6
+Comet * Pinball	0
+Commando	2
+Contra	5
+Cookie & Bibi	3
+Cops 'n' Robbers * Slot	0
+Coronation Street * Slot	0
+Cosmic Monsters	6
+Cotton	3
+Cracker * Slot	0
+Crackin' DJ	2
+Crazy Bugs * Slot	2
+Crazy Climber	2
+Crazy Kong	2
+Crazy Monkey * Slot	2
+Crime Fighters	3
+Crime Patrol	2
+Cross Pang	2
+Crown Golf	3
+Crown Jewels * Slot	0
+Cruis'n USA	3
+Crush Roller	1
+Crystal Gal Mahjong	2
+Crystal Maze	3
+Cuty Line	2
+Cyber Sled	2
+Cyberball	1
+Dance Dance Revolution	22
+Dance Maniax	3
+Danger Zone	2
+Darius	6
+Dark Seal	2
+Darkstalkers	5
+Darwin	3
+Date Quiz Go Go	2
+Daytona USA	3
+Dead or Alive	3
+Deal Or No Deal * Slot	0
+Deathsmiles	2
+Defender	3
+Del's Millions * Slot	0
+Deluxe Monopoly * Slot	0
+Denjin Makai	2
+Densha de GO!	3
+Derby Owners Club	4
+Dig Dug	2
+Dinosaur King	3
+DJ Boy	2
+Dolphin Treasure * Slot	0
+Donkey Kong	6
+Donkey Kong * Slot	0
+DonPachi	7
+Double Dragon	5
+Down Town * Slot	0
+Dr. Who The Timelord * Slot	0
+Dragon Ball Z	5
+Dragon Spirit	2
+Dragon Treasure	3
+Dragon World	6
+Dragon's Lair	2
+Drift Out	3
+DrumMania	21
+Dungeons & Drag Queens * Slot	0
+Dungeons & Dragons	2
+Dunk Shot	1
+Dynamite Baseball	4
+Dynamite Deka	2
+Dynamite Dux	1
+Dynasty Wars	2
+Eastenders - Queen Vic * Slot	0
+Easy Money * Slot	0
+Eight Ball * Pinball	0
+E-Jan	2
+Elevator Action	2
+Elvira * Pinball	0
+Emergency Call Ambulance	1
+Empire City	2
+Enchanted Forest * Slot	2
+ESP Ra.de.	3
+E-Swat Cyber Police	1
+E-Touch Mahjong	3
+Exciting Soccer	2
+F1 Exhaust Note	2
+F-1 Grand Prix	2
+F1 Grand Prix Star	2
+F355 Challenge	3
+Family Guy * Slot	0
+Fantasia	6
+Fantasy Zone	6
+Fatal Fury	10
+Fight Night * Slot	0
+Fighter's History	2
+Fighting Vipers	2
+Filthy Rich * Slot	0
+Final Fight	4
+Final Furlong	2
+Fire Action * Pinball	0
+Fireball * Pinball	0
+Firecracker * Slot	0
+Firepower * Pinball	0
+Fisherman's Bait	3
+Flying Shark	4
+Forgotten Worlds	2
+Frogger	1
+Fruit Bonus * Slot	14
+Fruit Cocktail * Slot	2
+Full Moon Fever * Slot	0
+Fun Cube	5
+F-Zero	3
+GAHAHA Ippatsudou	2
+Galaxian	8
+Galaxy Force	1
+Galaxy Games	3
+Gallop Racer	3
+Gals Panic	10
+Garage * Slot	1
+Gauntlet	5
+Gee Bee	3
+Geisha * Slot	1
+Get Bass - Sega Bass Fishing	3
+Ghost Squad	2
+Ghosts'n Goblins	3
+Giga Wing	2
+Gigas	2
+Gnome * Slot	1
+Gold Digger * Slot	0
+Gold Rush * Slot	1
+Golden Axe	4
+Golden Canaries * Slot	1
+Golden Nugget * Slot	0
+Golden Tee	13
+Golfing Greats	2
+Golgo 13	2
+Golly! Ghost!	2
+Gonta!!	2
+Gradius	10
+Grand Striker	2
+Great 1000 Miles Rally	2
+Great Sluggers	2
+Green Beret	2
+GTI Club	2
+Guilty Gear	7
+Gun & Frontier	2
+Gun Dealer	2
+Gun Fight	2
+Gunbird	2
+Gunblade	2
+Gunforce	2
+Gunlock	1
+Hang-On	3
+Hard Drivin'	4
+Hard Head	2
+Hayaoshi Quiz	3
+Hayaoshi Taisen Quiz Hyhoo	2
+Head On	5
+Heavy Barrel	2
+Heavyweight Champ	2
+Hi De Hi * Slot	0
+Hi Flyer * Slot	0
+Hi Pai Paradise	2
+Hidden Catch	5
+High Impact Football	1
+High Speed * Pinball	0
+Hold & Spin	2
+Hot * Pinball	2
+Hot Body	2
+Hot Dogs * Slot	0
+Hot Pots * Slot	0
+Hot Shot * Slot	0
+House Mannequin	2
+House of the Dead	5
+Hunting	6
+Hyper Pacman	2
+Ibara	3
+Idol Janshi Suchi-Pai	3
+Ikari	3
+Indy Atari	2
+Initial D	7
+Interstellar	1
+Intrepid	2
+Invinco	4
+Island * Slot	2
+Italian Job * Slot	0
+Jack Potten's Poker	1
+Jan Jan Paradise	2
+Janputer	3
+Jikkyou Powerful Pro Yakyuu	3
+Jockey Club	2
+Joe & Mac	3
+JoJo's Bizarre Adventure	2
+Joker Poker	7
+Jokers Gold * Slot	0
+Jolly Card	1
+Joust	2
+Jurassic Park	3
+Jurassic Park * Pinball	0
+Karate Blazers	1
+Keks * Slot	1
+Ketsui: Kizuna Jigoku Tachi	1
+Key of Avalon	7
+Keyboardmania	3
+Kick and Run	1
+Killer Instinct	4
+King of Fighters	14
+King of the Monsters	2
+Knights of Valour	10
+Knuckle Bash	2
+Kosodate Quiz My Angel	3
+Kung-Fu Master	2
+L.6-X * Slot	1
+La Perla Nera	2
+Laser Quiz	3
+Last Blade	2
+Last Fortress	3
+Led Storm	2
+Lethal Enforcers	2
+Lode Runner	5
+Logic Pro	3
+Long Hu Bang	5
+Looping	2
+Lotto Fun	2
+Lucky 21	1
+Lucky 8 Lines	4
+Lucky Balls Casino * Slot	0
+Lucky Haunter * Slot	1
+Lucky Las Vegas * Slot	0
+Lupin The Third	1
+Mad Dog	2
+Magic Bomb	1
+Magic Card	5
+Magical Drop	3
+Magical Spot	2
+Magic's 10	2
+Mahjong Cafe	3
+Mahjong Doukyuusei	2
+Mahjong Electromagnetic Base	1
+Mahjong Fight Club	1
+Mahjong Gakuen	2
+Mahjong Gakuensai	2
+Mahjong Gekisha	1
+Mahjong Hourouki	3
+Mahjong Hyper Reaction	2
+Mahjong Kaguyahime	2
+Mahjong Kakumei	2
+Mahjong Reach	1
+Mahjong Shikaku	2
+Mahjong The Mysterious World	1
+Mahjong Triple Wars	3
+Major League	6
+Major Poker	1
+Major Title	2
+Make A Million * Slot	0
+Manic Miner * Slot	0
+Mappy	2
+Marble Madness	2
+Mario Bros.	3
+Mario Kart Arcade GP	2
+Marvel Super Heroes	2
+Marvel Vs. Capcom	3
+Match It	2
+Match Of The Day * Slot	0
+Mayjinsen	3
+Medal Mahjong	3
+Medal no Tatsujin	2
+Mega Man	2
+MegaTouch	11
+Melty Blood	3
+Metal Slug	8
+Miami Dice * Slot	1
+Midnight Landing	4
+Miss World	2
+Mobile Suit Gundam	11
+Moero!!	2
+Monaco GP	3
+Money In The Bank	1
+Monopoly	2
+Monte Carlo Or Bust * Slot	1
+Moon Cresta	4
+More More	2
+Mortal Kombat	7
+Mr. Do!	5
+Mr. Driller	3
+Multi Champ	2
+Multi Fish * Slot	1
+Multi Game	18
+Multistar	0
+Mushihime-Sama	3
+Mushiking - The King Of Beetle	5
+Namco Classic Collection	2
+NBA Jam	4
+Need for Speed	0
+Neo Print	16
+New Cherry '96 * Slot	1
+New DongmulDongmul * Slot	2
+NFL Blitz	4
+Night Gal	4
+Ninja-Kid	4
+Nova 2001	2
+Nudge Double Up * Slot	0
+Numan Athletics	2
+Nuns 'n' Roses * Slot	0
+Odeon Twister	2
+Off Road	1
+Ojanko Yakata	3
+Open The Box * Slot	0
+Operation Wolf	5
+Oriental Legend	4
+Otenami Haiken	2
+Othello	5
+Out Run	7
+Out Zone	2
+P-47	2
+Paca Paca Passion	3
+Pachinko Gindama Shoubu	2
+Pac-Man	15
+Pac-Man * Pinball	0
+Pang!	5
+Paradise	3
+ParaParaParadise	3
+Parodius	3
+Pasha Pasha	2
+Pharaoh's Gold * Slot	0
+Phoenix	2
+Photo Play	0
+Photo Y2K	2
+Pin*Bot * Pinball	0
+Pinball Action	2
+Pinball Wizard * Slot	0
+Pink Panther * Slot	0
+Pirate	3
+Pirate * Slot	2
+Pit Boss	7
+Play Girls	1
+Play It Again * Slot	0
+Player's Edge	246
+Pocket Gal	2
+Point Blank	3
+Pole Position	6
+Police 911	2
+Police Trainer	1
+Pool 10	1
+Popeye	1
+Popeye * Slot	0
+Pop'n Music	12
+Pop'n Stage	1
+Port Man	1
+Pot Of Gold * Slot	0
+Pound For Pound * Slot	0
+Power Drift	2
+Power Instinct	5
+Power Stone	2
+Prehistoric Isle	2
+Premier Club * Slot	0
+Primal Rage	2
+Print Club	35
+Pro Mahjong Kiwame	2
+Psychic Force	2
+Psyvariar	3
+Pump It Up	14
+Punch Mania	2
+Punch-Out!!	3
+Puyo Puyo	6
+Puzz Loop	2
+Puzzle & Action	3
+Puzzle Bobble	8
+Puzzle-Dama	4
+Puzzli	2
+Q*Bert	3
+Qix	4
+Quarter Horse	2
+Quarterback	3
+Queen Bee * Slot	2
+Queen of the Nile * Slot	2
+Quiz Crayon Shinchan	2
+Quiz Daisousa Sen	2
+Quiz Do Re Mi Fa Grand Prix	2
+Quiz Gakuen Paradise	2
+Quiz Kokology	2
+Quiz Tonosama no Yabou	2
+Quizard	4
+Racing Jam	2
+Rad Mobile	2
+Radiant Silvergun	2
+Radirgy	2
+Raiden	8
+Rail Chase	2
+Rally X	2
+Rampage	2
+Rastan	3
+Rayforce	3
+Real Mahjong Haihai	3
+Red Hot Mazooma Belle * Slot	1
+Red Hot Poker * Slot	1
+Reelin-n-Rockin * Slot	9
+Reno Casino * Slot	1
+Reno Reels * Slot	1
+Resident * Slot	1
+Ridge Racer	5
+Rival Schools	2
+Road Fighter	2
+Road Riot	2
+Robin's Adventure	2
+Robocop	3
+Robotron	2
+Rock Climber * Slot	1
+Rock'n Tread	5
+Roll Fruit * Slot	1
+Roller Coaster * Slot	0
+Rolling Thunder	2
+Ron Jan	1
+Royal Card	2
+Royal Casino * Slot	1
+Royal Mahjong	1
+R-Type	3
+Run and Gun	2
+Samba de Amigo	2
+Samurai Aces	2
+Samurai Shodown	9
+San Francisco Rush	2
+Savage Reign	2
+Scramble	2
+Scud Race	1
+SD Gundam	3
+SDI - Strategic Defense Initiative	1
+Sea Wolf	2
+Search Eye	2
+Section Z	2
+Sega Network Taisen Mahjong	3
+Sega Rally	2
+Sega Skateboarding	2
+Sega Ski	2
+Sengoku	3
+Senko no Ronde	2
+Shakatto Tambourine	3
+Shanghai	9
+Sharpshooter * Pinball	1
+Shikigami no Shiro	2
+Shimasho	4
+Shinobi	6
+Shock Troopers	2
+Shogun Warriors	2
+Shootout Pool	3
+Shop Window * Slot	1
+Shuttle Invader	1
+Side by Side	2
+Silent Scope	4
+Silkroad	2
+Simpsons * Pinball	0
+Sky Adventure	2
+Sky Kid	2
+Slam Masters	3
+Snakes & Ladders * Slot	0
+SNK vs. Capcom	5
+Snow Bros.	4
+Son Son	1
+Sonic	3
+Sonic Blast Man	1
+Sorcer Striker	3
+Soreike Kokology	1
+Soreike! Anpanman	1
+Soul Edge	4
+Space Fever	2
+Space Harrier	3
+Space Invaders	16
+Space Shuttle * Pinball	0
+Special Forces	3
+Spelunker	2
+Spikeout	4
+Splash!	2
+Splendor Blast	2
+Sport Fishing	1
+Spotted Dick * Slot	0
+Sprint	6
+Spy Hunter	2
+Stadium Hero	2
+Stakes Winner	2
+Star Force	2
+Star Gladiator	2
+Star Horse	8
+Star Wars	3
+Star Wars * Pinball	0
+Star Wars Arcade	3
+Steel Gunner	2
+Street Fighter	24
+Street Games	0
+Street Hoop	2
+Strider	2
+Strikers 1945	4
+Sunburst * Slot	1
+Sunset Riders	3
+Super Dodge Ball	2
+Super Formula	1
+Super Mario Bros.	7
+Super Mario Fushigi no Korokoro Party	3
+Super Poker	1
+Super Real Mahjong	8
+Super Sidekicks	5
+Super Spacefortress Macross	3
+Super Volleyball	3
+Suzuka 8 Hours	2
+Sweet Hearts * Slot	2
+Sweet Life * Slot	2
+Taiko no Tatsujin	11
+Taisen Hot Gimmick	4
+Taisen Mahjong Final Romance	4
+Taito Football Champ	7
+Tank	3
+Tank Battalion	3
+Targ	3
+Tecmo Bowl	2
+Tecmo World Cup	6
+Teenage Mutant Ninja Turtles	4
+Tekken	9
+Temple Of Treasure * Slot	0
+Terminator * Pinball	0
+Tetris	14
+Tetris - The Grand Master	2
+Tetris Plus	2
+The Addams Family * Pinball	0
+The Great Escape * Slot	0
+The Killing Blade	2
+The Legend of Kage	1
+The Pit	1
+The Rumble Fish	2
+The Simpsons * Slot	0
+Thrill Drive	2
+Thunder & Lightning	3
+Thunder Cross	2
+Thunder Dragon	2
+Thunder Hoop	2
+Thunderbirds * Slot	0
+Time Bandit * Slot	1
+Time Crisis	5
+Time Killers	2
+Time Machine * Slot	1
+Time Pilot	3
+Toffy	2
+Tokoro San no MahMahjan	2
+Tomb Raider * Slot	0
+Torch of the Gods * Slot	0
+Tornado Baseball	4
+Touchmaster	7
+Tower of Druaga	2
+Toy's March	0
+Track & Field	5
+Treasures of the Inca	2
+Triple Punch	1
+Triv Quiz	7
+Trivia	3
+Trivia ? Whiz	5
+Trivia Master	2
+Trivial Pursuit	8
+Trivial Pursuit * Slot	0
+Tron	2
+Truxton	2
+Twilight Zone * Slot	0
+Twin Bee	3
+Twin Cobra	2
+Twin Eagle	2
+TX-1	1
+U.N. Squadron	2
+Uo Poko	1
+Vanguard	2
+Vapor Trail	3
+Vasara	2
+Victor	3
+Video Hustler	1
+Video Pinball	1
+Violence Fight	2
+Virtua Cop	3
+Virtua Fighter	11
+Virtua Striker	14
+Virtua Tennis	6
+Virtual Mahjong	2
+Virtual On - Cyber Troopers	4
+Viva Rock Vegas * Slot	0
+V-Liner	1
+Wangan Midnight	4
+Wave Runner	2
+WEC Le Mans	2
+WGP	2
+Wild West * Slot	0
+Win Can Alley * Slot	0
+Wing War	1
+Winning Run	3
+Witch Jack	1
+Wonder Boy	3
+Wonder League	3
+World Class Bowling	1
+World Club Champion Football	7
+World Combat	1
+World Court	2
+World Heroes	4
+World PK Soccer	1
+World Rally	2
+World Series	4
+World Stadium	11
+WWF Superstars	2
+WWF Wrestlemania	1
+Xevious	5
+Xexex	1
+X-Men	2
+Yu-Jan Yu-Ka	2
+Zaxxon	2
+Zero Gunner	2
+Zero Point	2
+Zero Team	1
+Zig Zag * Slot	0
+Zoids	2

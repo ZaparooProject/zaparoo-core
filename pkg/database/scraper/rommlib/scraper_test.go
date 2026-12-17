@@ -514,6 +514,8 @@ func TestScrapeErrors(t *testing.T) {
 		scraper.ScrapeOptions{}, nil, ch))
 	err := s.Scrape(t.Context(), &config.Instance{}, nil, nil, db, scraper.ScrapeOptions{}, nil, ch)
 	require.ErrorIs(t, err, romm.ErrNotConfigured)
+	// No server set is the user's setup, reported like an unreachable source.
+	require.ErrorIs(t, err, platforms.ErrScannerSourceUnreachable)
 }
 
 func TestIndexMatch(t *testing.T) {

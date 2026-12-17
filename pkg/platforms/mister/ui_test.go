@@ -19,7 +19,7 @@ func TestNoticeArgsLifecycleUsesInjectedFilesystem(t *testing.T) {
 	argsPath := filepath.Join("tmp", "zaparoo", "notice.json")
 	require.NoError(t, fs.MkdirAll(filepath.Dir(argsPath), 0o755))
 
-	err := writeNoticeArgs(fs, argsPath, widgetmodels.NoticeArgs{Text: "Loading"})
+	err := writeNoticeArgs(fs, argsPath, &widgetmodels.NoticeArgs{Text: "Loading"})
 	require.NoError(t, err)
 	exists, err := afero.Exists(fs, argsPath)
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestNoticeArgsLifecycleReportsFilesystemErrors(t *testing.T) {
 	require.NoError(t, afero.WriteFile(baseFS, argsPath, []byte("existing"), 0o600))
 	fs := afero.NewReadOnlyFs(baseFS)
 
-	err := writeNoticeArgs(fs, argsPath, widgetmodels.NoticeArgs{Text: "Loading"})
+	err := writeNoticeArgs(fs, argsPath, &widgetmodels.NoticeArgs{Text: "Loading"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "error writing notice args")
 

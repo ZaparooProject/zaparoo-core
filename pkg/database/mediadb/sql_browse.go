@@ -3693,11 +3693,15 @@ func sqlBrowseFileIndex(
 		direction = "DESC"
 	}
 
-	inner := `SELECT ` + browseBucketKeyExpr("m.SortName") + ` AS bucket,
+	// The rows are read in browse order straight off the index and bucketed
+	// here. Grouping them with window functions in SQL sorted the whole
+	// partition again through the Go title collation: about 300,000
+	// collation calls for a 20,000-file folder, 3.9 s on a MiSTer.
+	query := `SELECT ` + browseBucketKeyExpr("m.SortName") + ` AS bucket,
 			m.SortName AS sort_value, m.DBID AS dbid
 		FROM Media m` + join + `
-		WHERE ` + where
-	query := browseIndexBucketQuery(inner, browseIndexBucketSortValueExpr(), direction)
+		WHERE ` + where + `
+		ORDER BY m.SortName COLLATE ` + browseTitleCollationName + ` ` + direction + `, m.DBID ` + direction
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -3705,7 +3709,63 @@ func sqlBrowseFileIndex(
 	}
 	defer func() { _ = rows.Close() }()
 
-	return browseIndexReadBuckets(rows, sortMode, desc)
+	return browseIndexStreamBuckets(rows, sortMode, desc)
+}
+
+// browseIndexStreamBuckets builds the facet from a scope's rows in browse
+// order: each bucket's count and its first row, with buckets in the order
+// their first rows come. That is what browseIndexBucketQuery computes in
+// SQL.
+func browseIndexStreamBuckets(
+	rows *sql.Rows, sortMode string, desc bool,
+) (database.BrowseIndexResult, error) {
+	type bucketRow struct {
+		key       string
+		sortValue string
+		dbid      int64
+		count     int
+	}
+	buckets := make([]bucketRow, 0, browseIndexBucketHint)
+	index := make(map[string]int, browseIndexBucketHint)
+	for rows.Next() {
+		var key, sortValue string
+		var dbid int64
+		if err := rows.Scan(&key, &sortValue, &dbid); err != nil {
+			return database.BrowseIndexResult{}, fmt.Errorf("browse index scan: %w", err)
+		}
+		if i, ok := index[key]; ok {
+			buckets[i].count++
+			continue
+		}
+		index[key] = len(buckets)
+		buckets = append(buckets, bucketRow{key: key, sortValue: sortValue, dbid: dbid, count: 1})
+	}
+	if err := rows.Err(); err != nil {
+		return database.BrowseIndexResult{}, fmt.Errorf("browse index rows: %w", err)
+	}
+
+	result := database.BrowseIndexResult{Scheme: browseIndexSchemeLatin, SortMode: sortMode}
+	result.Buckets = make([]database.BrowseIndexBucket, 0, len(buckets))
+	total := 0
+	for _, b := range buckets {
+		// Nudge the tiebreaker so the strict keyset comparison includes this
+		// row, as browseIndexReadBuckets does.
+		cursorID := b.dbid - 1
+		if desc {
+			cursorID = b.dbid + 1
+		}
+		result.Buckets = append(result.Buckets, database.BrowseIndexBucket{
+			Key:       b.key,
+			SortValue: b.sortValue,
+			LastID:    cursorID,
+			Count:     b.count,
+			Offset:    total,
+			AtStart:   len(result.Buckets) == 0,
+		})
+		total += b.count
+	}
+	result.TotalFiles = total
+	return result, nil
 }
 
 func sqlBrowseOverlayIndex(

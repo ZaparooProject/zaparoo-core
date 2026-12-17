@@ -88,6 +88,7 @@ func TestBuildMetadataSamples(t *testing.T) {
 				"players:2", tag(tags.TagTypePlayers, tags.TagPlayersAlt),
 				tag(tags.TagTypeInput, tags.TagInputJoystick8), "input:buttons:2",
 				tag(tags.TagTypeSearch, tags.TagSearchTateCCW), "rating:100",
+				tag(tags.TagTypeSearch, tags.TagSearchFranchise19XX),
 			},
 			media: []string{tag(tags.TagTypeLang, tags.TagLangEN), tag(tags.TagTypeMameStatus, tags.TagMameStatusGood)},
 		},
@@ -152,7 +153,9 @@ func TestBuildMetadataSamples(t *testing.T) {
 func TestBuildMetadataUnknownSeriesNoted(t *testing.T) {
 	t.Parallel()
 	unmapped := &scraper.UnmappedValues{}
-	w := buildMetadata(sample(t, "1942"), "1942", true, unmapped)
+	g := sample(t, "1942")
+	g.Serie = "Not A Real Series"
+	w := buildMetadata(g, "1942", true, unmapped)
 	for _, s := range tagStrings(w.TitleTags) {
 		assert.NotContains(t, s, "franchise:")
 	}
@@ -230,14 +233,23 @@ func TestControlTags(t *testing.T) {
 	got, unknown := controlTags("Joystick (4-way), double joystick (2-way), trackball, only buttons, keyboard, jetpack")
 	assert.Equal(t, []tags.TagValue{
 		tags.TagInputJoystick4, tags.TagInputJoystickDouble, tags.TagInputJoystick2H, tags.TagInputTrackball,
+		tags.TagInputKeyboard,
 	}, got)
 	assert.Equal(t, []string{"jetpack"}, unknown)
 
 	got, unknown = controlTags("joystick (16-way), joystick (vertical2), stick, pedal, positional, mahjong")
 	assert.Equal(t, []tags.TagValue{
-		tags.TagInputJoystick, tags.TagInputJoystick2V, tags.TagInputStick, tags.TagInputPedals1,
+		tags.TagInputJoystick16, tags.TagInputJoystick2V, tags.TagInputStick, tags.TagInputPedals1,
 		tags.TagInputPositional, tags.TagInputKeyboardMahjong,
 	}, got)
+	assert.Empty(t, unknown)
+
+	got, unknown = controlTags(
+		"joystick (5 (half8)), joystick (1-way), joystick (strange2), mouse, keypad, hanafuda, gambling")
+	assert.Equal(t, []tags.TagValue{
+		tags.TagInputJoystick5, tags.TagInputJoystick, tags.TagInputMouse, tags.TagInputKeypad,
+		tags.TagInputKeyboardHanafuda, tags.TagInputKeyboardGambling,
+	}, got, "1-way writes no joystick; strange2 writes a plain one")
 	assert.Empty(t, unknown)
 }
 
@@ -294,4 +306,14 @@ func TestDescription_CutsAtBoundary(t *testing.T) {
 	got = description(&game{History: words})
 	assert.LessOrEqual(t, utf8.RuneCountInString(got), maxDescriptionLength)
 	assert.True(t, strings.HasSuffix(got, "word"), "cut at a space, not mid-word")
+}
+
+func TestBuildMetadataDressUpIsFashion(t *testing.T) {
+	t.Parallel()
+	g := sample(t, "1942")
+	g.Genre = "Handheld / Plug n' Play TV Game / Dressing"
+	w := buildMetadata(g, "1942", true, &scraper.UnmappedValues{})
+	theme, ok := tags.LookupTheme("fashion")
+	require.True(t, ok)
+	assert.Contains(t, tagStrings(w.TitleTags), string(tags.TagTypeTheme)+":"+string(theme))
 }

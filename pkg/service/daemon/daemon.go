@@ -120,6 +120,9 @@ const (
 	serviceManifestName    = "service_manifest.json"
 	serviceHashLength      = 16
 	serviceCopiesToKeep    = 2
+	// serviceBinaryCopyChunk is the size of each write that copies the
+	// service binary; see copyServiceBinary.
+	serviceBinaryCopyChunk = 8 << 20
 	startGateLockFile      = "zaparoo.start.lock"
 	// servicePidFileWaitTimeout only bounds a child that is still running:
 	// waitForServicePidFile returns as soon as the child exits. At MiSTer boot
@@ -432,7 +435,7 @@ func (s *Service) prepareBinary(binPath string) (string, error) {
 		if !errors.Is(statErr, os.ErrNotExist) {
 			return "", fmt.Errorf("error checking service binary: %w", statErr)
 		}
-		copyErr := copyServiceBinary(fs, binPath, servicePath)
+		copyErr := copyServiceBinary(fs, binPath, servicePath, mountWritesSync(dataDir))
 		if copyErr != nil {
 			return "", copyErr
 		}
@@ -450,7 +453,7 @@ func (s *Service) prepareBinary(binPath string) (string, error) {
 			return "", hashErr
 		}
 		if cachedHash != sourceHash {
-			copyErr := copyServiceBinary(fs, binPath, servicePath)
+			copyErr := copyServiceBinary(fs, binPath, servicePath, mountWritesSync(dataDir))
 			if copyErr != nil {
 				return "", copyErr
 			}
@@ -555,7 +558,9 @@ func ensureServiceBinaryExecutable(fs afero.Fs, servicePath string) error {
 	return nil
 }
 
-func copyServiceBinary(fs afero.Fs, binPath, servicePath string) error {
+// copyServiceBinary copies the launcher to servicePath through a temporary
+// file. syncWrites says the destination is mounted sync; see mountWritesSync.
+func copyServiceBinary(fs afero.Fs, binPath, servicePath string, syncWrites bool) error {
 	ext := filepath.Ext(binPath)
 	name := strings.TrimSuffix(filepath.Base(binPath), ext)
 
@@ -578,7 +583,17 @@ func copyServiceBinary(fs afero.Fs, binPath, servicePath string) error {
 		return fmt.Errorf("error setting service binary permissions: %w", chmodErr)
 	}
 
-	_, err = io.Copy(tmpFile, binFile)
+	// MiSTer mounts its SD card sync, so every write call is flushed on its
+	// own along with the file's allocation and size. io.Copy hands the copy to
+	// the kernel, which writes a 50 MB binary 64 KiB at a time there; a few
+	// large writes flush the same data in far fewer rounds. Elsewhere the
+	// kernel's copy is the faster one.
+	if syncWrites {
+		buf := make([]byte, serviceBinaryCopyChunk)
+		_, err = io.CopyBuffer(writerOnly{tmpFile}, readerOnly{binFile}, buf)
+	} else {
+		_, err = io.Copy(tmpFile, binFile)
+	}
 	if err != nil {
 		return fmt.Errorf("error copying binary: %w", err)
 	}
@@ -591,6 +606,12 @@ func copyServiceBinary(fs afero.Fs, binPath, servicePath string) error {
 
 	return nil
 }
+
+// writerOnly and readerOnly hide a file's ReadFrom and WriteTo, so io.CopyBuffer
+// copies through its buffer instead of handing the copy to the kernel.
+type writerOnly struct{ io.Writer }
+
+type readerOnly struct{ io.Reader }
 
 // cleanupServiceBinary is retained for older call paths. Cached service
 // binaries are pruned by prepareBinary so normal restarts can reuse them.

@@ -41,6 +41,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/cores"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -129,7 +130,7 @@ func TestResourceTopologyManager_RetriesFailedMMCAffinityUpdate(t *testing.T) {
 	require.True(t, <-coreCalls)
 	require.True(t, <-irqCalls)
 	ticks <- time.Now()
-	require.True(t, <-coreCalls)
+	// Core affinity already applied for this lease state is not reapplied.
 	select {
 	case active := <-irqCalls:
 		require.True(t, active, "failed MMC update must be retried on next tick")
@@ -177,7 +178,10 @@ func TestResourceTopologyManager_PersistentMMCAffinityFailureWarnsOnce(t *testin
 	}()
 
 	for attempt := range 3 {
-		require.True(t, <-coreCalls)
+		if attempt == 0 {
+			// Core affinity is applied once; only the MMC update is retried.
+			require.True(t, <-coreCalls)
+		}
 		require.True(t, <-irqCalls)
 		if attempt < 2 {
 			ticks <- time.Now()
@@ -191,6 +195,7 @@ func TestResourceTopologyManager_PersistentMMCAffinityFailureWarnsOnce(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("resource topology manager did not stop after cancellation")
 	}
+	assert.Empty(t, coreCalls, "core affinity was not reapplied on every tick")
 
 	assert.Equal(t, 1, strings.Count(logs.String(), "failed to apply MiSTer MMC IRQ affinity"))
 }
@@ -677,7 +682,7 @@ var (
 
 func gameAndWatchAvailability(t *testing.T) error {
 	t.Helper()
-	launchAggGnw()
+	launchAggGnw(NewPlatform())
 	launchers := []platforms.Launcher{{ID: gameAndWatchLauncherID, SystemID: systemdefs.SystemGameNWatch}}
 	setCoreAvailability(launchers)
 	require.NotNil(t, launchers[0].Availability)
@@ -706,7 +711,7 @@ func TestGameAndWatchAvailability_OnlyStockCoreInstalled(t *testing.T) {
 
 func TestGameAndWatchCore_ResolvesOwnRBF(t *testing.T) {
 	cache := withRBFCache(t, []cores.RBFInfo{gnwRBFInfo, gameAndWatchRBFInfo})
-	launchAggGnw()
+	launchAggGnw(NewPlatform())
 
 	core, err := gameAndWatchCore()
 	require.NoError(t, err)
@@ -715,11 +720,24 @@ func TestGameAndWatchCore_ResolvesOwnRBF(t *testing.T) {
 	assert.Equal(t, gameAndWatchRBFInfo.Path, rbfInfo.Path)
 }
 
+// agg23's core declares its cartridge as the unnumbered "FS0,gnw" entry. Main
+// drops an MGL whose index matches no entry, so the slot must be f/0.
+func TestGameAndWatchCore_SlotMatchesCoreMenu(t *testing.T) {
+	t.Parallel()
+
+	core, err := gameAndWatchCore()
+	require.NoError(t, err)
+	params, err := cores.PathToMGLDef(core, "Octopus.gnw")
+	require.NoError(t, err)
+	assert.Equal(t, "f", params.Method)
+	assert.Equal(t, 0, params.Index)
+}
+
 // agg23's core only has a .gnw slot, so other media is refused while the MGL
 // is built, before anything is written to the SD card or command interface.
 func TestLaunchAggGnw_RefusesNonGnwMedia(t *testing.T) {
 	withRBFCache(t, []cores.RBFInfo{nesRBFInfo, gameAndWatchRBFInfo})
-	launch := launchAggGnw()
+	launch := launchAggGnw(NewPlatform())
 
 	rom := filepath.Join(string(filepath.Separator), "media", "fat", "games", "Game and Watch", "Octopus.nes")
 	proc, err := launch(nil, rom, nil)
@@ -1599,4 +1617,87 @@ func TestStopActiveLauncher_StillStopsALoadingSystemCore(t *testing.T) {
 			require.ErrorIs(t, err, platforms.ErrStopFailed, "the stop must reach the core on its way")
 		})
 	}
+}
+
+// useTestPlayerInput gives p a Main command interface on a memory filesystem,
+// so StartPre releasing player input never writes to a live Main on the test
+// host.
+func useTestPlayerInput(t *testing.T, p *Platform) {
+	t.Helper()
+	input, _ := newTestPlayerInput(t, inputCapabilities(testMainPID), "")
+	p.playerInput = input
+	p.PlayerGamepad = input
+}
+
+// startPreKeyboard is a keyboard that presses nothing.
+type startPreKeyboard struct{}
+
+func (startPreKeyboard) KeyDown(_ int) error { return nil }
+func (startPreKeyboard) KeyUp(_ int) error   { return nil }
+func (startPreKeyboard) Close() error        { return nil }
+
+// Loading the CA bundles and creating the uinput devices run while the service
+// opens its databases: StartPre starts both, and FinishStartPre waits for them.
+func TestStartPre_LoadsCABundlesWhileCreatingInputDevices(t *testing.T) {
+	restoreTLSRootFallbackHooks(t)
+
+	tlsLoading := make(chan struct{})
+	configureTLSDefaults = func(_ []string) (string, error) {
+		close(tlsLoading)
+		return "", nil
+	}
+	configureZapLinkHTTPTransport = func() {}
+	configureInstallerHTTPTransport = func() {}
+
+	cfg, err := config.NewConfig(t.TempDir(), config.BaseDefaults)
+	require.NoError(t, err)
+
+	release := make(chan struct{})
+	p := NewPlatform()
+	useTestPlayerInput(t, p)
+	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
+		<-release
+		select {
+		case <-tlsLoading:
+			return startPreKeyboard{}, nil
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("CA bundles were not loaded while the keyboard was being created")
+		}
+	}
+	p.NewGamepad = func() (shared.GamepadDevice, error) {
+		return nil, errors.New("no gamepad in this test")
+	}
+
+	// StartPre returns while the keyboard is still being created.
+	require.NoError(t, p.StartPre(cfg))
+	close(release)
+	require.NoError(t, p.FinishStartPre())
+	require.NoError(t, p.Stop())
+}
+
+// A keyboard that cannot be created fails startup from FinishStartPre, as it
+// did from StartPre.
+func TestFinishStartPre_ReportsKeyboardFailure(t *testing.T) {
+	restoreTLSRootFallbackHooks(t)
+	configureTLSDefaults = func(_ []string) (string, error) { return "", nil }
+	configureZapLinkHTTPTransport = func() {}
+	configureInstallerHTTPTransport = func() {}
+
+	cfg, err := config.NewConfig(t.TempDir(), config.BaseDefaults)
+	require.NoError(t, err)
+
+	p := NewPlatform()
+	useTestPlayerInput(t, p)
+	p.NewKeyboard = func() (shared.KeyboardDevice, error) {
+		return nil, errors.New("no uinput")
+	}
+	p.NewGamepad = func() (shared.GamepadDevice, error) {
+		return nil, errors.New("no gamepad in this test")
+	}
+
+	require.NoError(t, p.StartPre(cfg))
+	err = p.FinishStartPre()
+	require.ErrorContains(t, err, "failed to initialize input devices")
+	require.ErrorContains(t, err, "no uinput")
+	require.NoError(t, p.Stop())
 }

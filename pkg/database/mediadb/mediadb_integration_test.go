@@ -4065,6 +4065,34 @@ func TestMediaDB_CreateSecondaryIndexes_RecreatesMissingIndexes_Integration(t *t
 	assert.True(t, current, "legacy browse index should be replaced with natural collation")
 }
 
+// TestMediaDB_RedundantPrefixIndexesStayDropped checks that the indexes the
+// 20261208120000 migration drops, each a leading prefix of another index on
+// its table, are gone after open and are not brought back by the drop and
+// rebuild a full index runs.
+func TestMediaDB_RedundantPrefixIndexesStayDropped(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+
+	redundant := []string{
+		"tags_tagtype_idx", "mediaproperties_media_idx", "mediatitleproperties_title_idx", "mediablobs_hash_idx",
+	}
+	assertGone := func(stage string) {
+		t.Helper()
+		for _, name := range redundant {
+			var count int
+			require.NoError(t, mediaDB.UnsafeGetSQLDb().QueryRowContext(context.Background(),
+				"SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&count))
+			assert.Zero(t, count, "%s: %s must not exist", stage, name)
+		}
+	}
+	assertGone("after open")
+
+	require.NoError(t, mediaDB.DropSecondaryIndexes())
+	require.NoError(t, mediaDB.CreateSecondaryIndexes())
+	assertGone("after secondary index rebuild")
+}
+
 func TestMediaDB_ReplaceSecondaryIndexFailureKeepsOldIndex_Integration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")

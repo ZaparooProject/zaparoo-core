@@ -39,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -279,6 +280,8 @@ type idleHarness struct {
 	// how a test knows a tick has been dealt with before sending the next.
 	looked atomic.Int64
 	media  atomic.Bool
+	// failStop makes the next stops fail, as a launcher that cannot quit.
+	failStop atomic.Bool
 }
 
 func startIdleReset(t *testing.T, coverage platforms.InputClass) *idleHarness {
@@ -294,7 +297,10 @@ func startIdleReset(t *testing.T, coverage platforms.InputClass) *idleHarness {
 			h.looked.Add(1)
 			return h.media.Load()
 		},
-		func() { h.stops <- struct{}{} })
+		func() bool {
+			h.stops <- struct{}{}
+			return !h.failStop.Load()
+		})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -369,8 +375,27 @@ func TestKioskIdleResetStopsAnUntouchedDevice(t *testing.T) {
 
 	h.tick(t, 55*time.Second)
 	h.expectNoStop(t)
+	assert.True(t, h.lock.Status().LastIdleReset.IsZero())
 	h.tick(t, 10*time.Second)
 	h.expectStop(t)
+
+	// A client that was not running when the media stopped reads it here.
+	require.Eventually(t, func() bool { return !h.lock.Status().LastIdleReset.IsZero() },
+		2*time.Second, time.Millisecond)
+}
+
+func TestKioskIdleResetRecordsOnlyAStopThatTookEffect(t *testing.T) {
+	t.Parallel()
+	h := startIdleReset(t, platforms.InputAll)
+	h.failStop.Store(true)
+	enableHostLock(t, h.lock, idleOn)
+
+	h.tick(t, 65*time.Second)
+	h.expectStop(t)
+	// The next tick is dealt with only after the failed stop returned.
+	h.tick(t, time.Second)
+	assert.True(t, h.lock.Status().LastIdleReset.IsZero(),
+		"media a failed stop left running was not reset")
 }
 
 func TestKioskIdleResetWaitsWhileTheDeviceIsUsed(t *testing.T) {
@@ -574,8 +599,35 @@ func TestKioskIdleStopStopsTheRunningMedia(t *testing.T) {
 		}
 	})
 
-	kioskIdleStop(&ServiceContext{Platform: pl, State: st})
+	assert.True(t, kioskIdleStop(&ServiceContext{Platform: pl, State: st}))
 	pl.AssertExpectations(t)
+}
+
+func TestKioskIdleStopReportsIdle(t *testing.T) {
+	t.Parallel()
+	pl := mocks.NewMockPlatform()
+	st, notifications := state.NewState(pl, "boot")
+	t.Cleanup(st.StopService)
+	pl.On("StopActiveLauncher", platforms.StopForMenu).Return(nil).Once().
+		Run(func(mock.Arguments) { st.SetActiveMedia(nil) })
+	st.SetActiveMedia(models.NewActiveMedia("SNES", "Super Nintendo", "a.sfc", "a.sfc", "launcher"))
+
+	assert.True(t, kioskIdleStop(&ServiceContext{Platform: pl, State: st}))
+	pl.AssertExpectations(t)
+
+	// Clients tell an idle reset from someone stopping the game by this.
+	for {
+		select {
+		case n := <-notifications:
+			if n.Method != models.NotificationStopped {
+				continue
+			}
+			assert.Contains(t, string(n.Params), `"reason":"idle"`)
+			return
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for media.stopped")
+		}
+	}
 }
 
 func TestKioskIdleStopSurvivesAFailedStop(t *testing.T) {
@@ -594,7 +646,7 @@ func TestKioskIdleStopSurvivesAFailedStop(t *testing.T) {
 	})
 
 	// The idle watcher keeps running whatever the stop returned.
-	kioskIdleStop(&ServiceContext{Platform: pl, State: st})
+	assert.False(t, kioskIdleStop(&ServiceContext{Platform: pl, State: st}))
 	pl.AssertExpectations(t)
 }
 

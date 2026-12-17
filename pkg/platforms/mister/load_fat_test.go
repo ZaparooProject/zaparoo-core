@@ -25,7 +25,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -164,25 +163,6 @@ func TestNextCore_SkipsTheOperatingSystemFolders(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{"GAMES/ELITE.NEX"}, nextCore().list(fs, image))
-}
-
-func TestMSXCore_RomNeedsTheMegaSCCSlot(t *testing.T) {
-	t.Parallel()
-	fs, image := cardFS(t,
-		testFATFile{dir: "ROMS", short: "GAME.ROM", data: []byte{1}},
-		testFATFile{dir: "DISKS", short: "GAME.DSK", data: []byte{1}},
-	)
-	plan := msxCore().planner(fs)
-
-	rom, ok, err := plan(nil, image+"/roms/game.rom")
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, []string{"{down}", "{down}", "{space}", `romload a:\ROMS\GAME.ROM /r{enter}`}, stepTexts(rom.steps))
-	require.Len(t, rom.options, 1)
-	assert.Equal(t, "Slot1", rom.options[0].(mgls.Option).Name)
-	assert.Equal(t, "MegaSCC+ 1MB", rom.options[0].(mgls.Option).Value)
-
-	assert.Equal(t, []string{"ROMS/GAME.ROM"}, msxCore().list(fs, image), "disk images are not listed")
 }
 
 func TestAtomCore_RunsByAbsolutePath(t *testing.T) {

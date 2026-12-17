@@ -14,9 +14,14 @@ Current scraper implementations:
 - `gamedatabase` fills in game facts from an embedded copy of [PigSaint's GameDataBase](https://github.com/PigSaint/GameDataBase): genre, players, controls, save and add-on hardware, franchise, ports, compilation contents, release year, developer and publisher. It matches console titles by title slug and arcade sets by MAME set name, never by file hash, needs no network, and runs automatically after indexing. It is registered on every platform.
 - `mame` fills in what MAME's own machine list says about arcade sets, from data embedded with the arcade set names: players, controls and button count, vertical screens, the set a clone belongs to and MAME's driver status. It matches set archives and MiSTer `.mra` descriptors by MAME set name only, needs no network, runs automatically after indexing, and is registered on every platform.
 - `arcadedb` fetches arcade facts and artwork from [ArcadeDB](https://adb.arcadeitalia.net) by motoschifo: genre, series, players, controls, rating, languages, the history text from [arcade-history.com](https://www.arcade-history.com), and screenshots, title screens, marquees, flyers, cabinet photos and gameplay videos. It matches set archives and MiSTer `.mra` descriptors by MAME set name only. It talks to a public server, so it runs only when asked and is registered on every platform. See [ArcadeDB Behavior](#arcadedb-behavior).
+- `launchbox` fetches game facts and artwork from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com): release year, developer, publisher, genre, players, release type, ESRB rating, community rating, description, Steam and Wikipedia links, and box, screenshot, logo, fanart, disc, banner, flyer, marquee, cabinet and poster images. It downloads the whole database as one archive and matches rows by exact title on the system's LaunchBox platform; arcade rows also match by MAME set name. It talks to a public server, so it runs only when asked and is registered on every platform. See [LaunchBox Behavior](#launchbox-behavior).
+- `retroachievements` fetches game facts and artwork from [RetroAchievements](https://retroachievements.org) with the user's own web API key: whether the file has an achievement set, with the set's achievement count and points, publisher, developer, genre, release year, and box, title screen and gameplay images. It matches files by the hash RetroAchievements emulators compute, else by exact title on the system. It talks to a public server and needs a saved login, so it runs only when asked and is registered on every platform. See [RetroAchievements Behavior](#retroachievements-behavior).
+- `steamgriddb` fetches game artwork from [SteamGridDB](https://www.steamgriddb.com) with the user's own API key: posters, banners, hero backgrounds and logos. It matches rows by Steam app ID, then by a stored SteamGridDB ID, then by exact title on the system. It talks to a public server and needs a saved key, so it runs only when asked and is registered on every platform. See [SteamGridDB Behavior](#steamgriddb-behavior).
+- `vps` fetches table facts and art from the [Virtual Pinball Spreadsheet](https://virtualpinballspreadsheet.github.io) for `Pinball` media: year, manufacturer, players, machine type, board, designers and themes, VPS and IPDB IDs, and backglass and playfield images. It downloads the whole database as one file and matches rows by a stored VPS ID, then by the name, manufacturer and year in the file name, then by title, year and developer. It talks to a public server, so it runs only when asked and is registered on every platform. See [VPS Behavior](#vps-behavior).
 - `pinup-popper` imports PinUP Popper's own table metadata (year, manufacturer, player count, type, category, theme, notes) and wheel, playfield, backglass and flyer images for `Pinball` media indexed by the PinUP Popper launcher. It is registered only on Windows when a PinUP Popper installation is available, and reads `PUPDatabase.db` and the emulator media folders in place.
 - `playnite` imports Playnite's own game metadata (release year, developers, publishers, genres, description) and cover and background images for media indexed by the Playnite launcher, on every system Playnite files games under. It is registered only on Windows when Playnite is installed or its Zaparoo extension is connected, and reads the library through that extension, so Playnite has to be running.
 - `jellyfin` imports a Jellyfin server's film, TV and music metadata and artwork for items indexed by the Jellyfin launchers. It is registered wherever those launchers are and runs automatically after an index that read the Jellyfin library. See [Jellyfin Behavior](#jellyfin-behavior).
+- `plex` imports a Plex server's film, TV and music metadata and artwork for items indexed by the Plex launchers. It is registered wherever those launchers are and runs automatically after an index that read the Plex library. See [Plex Behavior](#plex-behavior).
 - `romm` imports a RomM server's metadata (release year, developers, publishers, genres, players, rating, regions, languages, summary) and cover and screenshot images, for games indexed from that server and for the device's own copies of games the server holds. It is registered on every platform and runs automatically after indexing while a RomM server is configured.
 
 ## Code Layout
@@ -35,10 +40,15 @@ Current scraper implementations:
 | `pkg/database/scraper/pinuppopper/` | PinUP Popper library metadata and media-folder image importer for Popper-launched tables |
 | `pkg/database/scraper/playnitelib/` | Playnite library metadata and image importer for Playnite-launched games |
 | `pkg/database/scraper/rommlib/` | RomM server metadata and artwork importer, by ROM ID and by file name |
-| `pkg/database/scraper/libraryserver/` | Shared run loop, write builder and artwork downloader for media library servers (Kodi, Jellyfin) |
+| `pkg/database/scraper/libraryserver/` | Shared run loop, write builder and artwork downloader for media library servers (Kodi, Jellyfin, Plex) |
 | `pkg/database/scraper/kodilib/` | Kodi library film, TV and music metadata and artwork importer, by library ID |
 | `pkg/database/scraper/jellyfinlib/` | Jellyfin library film, TV and music metadata and artwork importer, by item ID |
+| `pkg/database/scraper/plexlib/` | Plex library film, TV and music metadata and artwork importer, by rating key |
 | `pkg/database/scraper/misterarcade/` | MiSTer arcade catalog reader, field mapping, and control-vocabulary normalisation |
+| `pkg/database/scraper/launchbox/` | LaunchBox Games Database archive download and streaming reader, title and set-name matching, field mapping and image downloader |
+| `pkg/database/scraper/retroachievements/` | RetroAchievements Web API client, stored game lists, rcheevos-compatible file and disc hashing, hash and title matching, field mapping and image downloader |
+| `pkg/database/scraper/vps/` | Virtual Pinball Spreadsheet database download and stored copy, ID, file name and title matching, field and theme mapping, image choice and downloader |
+| `pkg/database/scraper/steamgriddb/` | SteamGridDB API client, Steam ID, SteamGridDB ID and title matching, image choice and downloader |
 | `pkg/database/scraper/mra/` | Shared MiSTer arcade descriptor set-name reader |
 | `pkg/database/scraper/gamedatabase/` | GameDataBase tag grammar, vocabulary tables, title and set-name matching, and write mapping |
 | `pkg/database/gamedatabase/` | Embedded GameDataBase bundles, one per platform, and their streaming reader |
@@ -70,14 +80,14 @@ Scrapers(*config.Instance) map[string]platforms.Scraper
 
 ### Ordinary Jobs After Indexing
 
-A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite and `mister-arcade` opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file, and `mame` does for the same reason. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
+A scraper can declare `SupportsFillMissing` and bind `AutoScrapeLaunchers` to selected launcher IDs. PinUP Popper, Playnite, `mister-arcade` and the library-server scrapers (`kodi`, `jellyfin`, `plex`) opt in. A scraper that is not tied to particular launchers sets `AutoScrapeAllLaunchers` instead, so every indexed system it supports queues it; `mister-docs` does, because it only reads packs already on the card and skips a system that has none, `gamedatabase` does, because its data is keyed by title and set name whichever launcher found the file, and `mame` does for the same reason. The remaining scrapers are manual. Both filesystem launchers and custom scanners can supply eligible contributions. Empty, failed, unavailable or unrelated sources do not request a job, and failed/cancelled indexes do not submit their summary.
 
 Index jobs run in each scraper's `AutoScrapeOrder`, lowest first, then by scraper ID. They only fill what is missing, so the order decides which source keeps a single-valued field two of them offer:
 
 | Order | Constant | Scrapers |
 |---|---|---|
 | 100 | `scraper.AutoOrderDevice` | `mister-arcade`, `pinup-popper`, `playnite`, the Android apps scraper: sources that describe this device's own library |
-| 150 | `scraper.AutoOrderLibraryServer` | `romm`, `kodi`, `jellyfin`: library servers the user runs, curated by their owner |
+| 150 | `scraper.AutoOrderLibraryServer` | `romm`, `kodi`, `jellyfin`, `plex`: library servers the user runs, curated by their owner |
 | 175 | `scraper.AutoOrderReference` | `mame`: the reference general catalogs copy their arcade hardware facts from |
 | 200 | `scraper.AutoOrderCatalog` | `gamedatabase`: a general catalog matched by name or set name |
 | 300 | `scraper.AutoOrderDocuments` | `mister-docs`: documents and artwork that also carry some game facts |
@@ -102,7 +112,7 @@ These checks and inserts share the existing single/batch scrape transaction. A b
 
 ### Metadata-Only Runs
 
-`media.scrape` accepts `skipImages` for scrapers that set `SupportsSkipImages`: `gamelist.xml`, `mister-docs`, PinUP Popper and Playnite. Scrapers that only supply art, or only metadata, reject it, and `scrapers` reports the flag per scraper as `supportsSkipImages`. The flag is stored with the operation and its queued jobs, so a resumed or queued run keeps it.
+`media.scrape` accepts `skipImages` for scrapers that set `SupportsSkipImages`: `gamelist.xml`, `mister-docs`, PinUP Popper, Playnite, `kodi`, `jellyfin` and `plex`. Scrapers that only supply art, or only metadata, reject it, and `scrapers` reports the flag per scraper as `supportsSkipImages`. The flag is stored with the operation and its queued jobs, so a resumed or queued run keeps it.
 
 Art means `property:image-*`, `property:video` and `property:manual`. A metadata-only run builds none of them, so it does not stat art files, and the write path drops any that reach it (`ScrapeWrite.SkipImages`). Tags, descriptions and other metadata properties are written under the usual force or fill-missing policy, and art already stored is never touched: `mister-docs` skips its force cleanup of stale image and manual properties.
 
@@ -110,11 +120,11 @@ A metadata-only write leaves out the scraper sentinel, and the run does not stor
 
 ### Unchanged Systems
 
-A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, `mame`, PinUP Popper and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on a fill-missing or forced run over whole systems. An ordinary run passes over rows the scraper already wrote, so it records nothing: otherwise the next fill-missing run would skip those rows after the source changed. It joins the state of the scraper's source with the system's library revision.
+A fill-missing run reconsiders a system only when something it depends on moved. Every scraper that runs after an index (`mister-docs`, `mister-arcade`, `gamedatabase`, `mame`, PinUP Popper, `kodi`, `jellyfin`, `plex` and the Android apps scraper) stores a fingerprint per system in `DBConfig` (`ScrapeFingerprint:<scraper>:<system>`) when they complete it, on a fill-missing or forced run over whole systems. An ordinary run passes over rows the scraper already wrote, so it records nothing: otherwise the next fill-missing run would skip those rows after the source changed. It joins the state of the scraper's source with the system's library revision.
 
 The library revision (`LibraryRevision:<system>` in `DBConfig`, read with `MediaDBI.LibraryRevision`) is a counter the index reconcile bumps, in its own transaction, when it inserted or renamed a title, inserted or changed a media row, flagged media missing, or added or removed a tag link for that system. Indexing a system whose files did not change leaves it where it was. Reading it is one keyed lookup, which matters on SD-card storage where even an index-only count of a large system takes minutes at background priority.
 
-For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For `mame` it is the MAME release the embedded data was built from. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
+For `mister-docs` the source state is one listing of names per pack folder serving the system: each TSV's size and modification time, plus the count of the other files and a digest of their names. For `mister-arcade` it is a digest of the catalog. For `gamedatabase` it is the upstream commit the embedded data was built from and the bundles that serve the system, which only a new build of Core changes. For `mame` it is the MAME release the embedded data was built from. For PinUP Popper it is Popper's own library as read from its database, plus a listing digest of every emulator's screen folders. For `kodi`, `jellyfin` and `plex` it is a digest of the server's replies for every item of the system. The Android apps scraper has no source state: icons come from the host per package and fill-missing never replaces one already stored, so it compares the library revision alone, and it does not record a system in which the host could not supply an icon, so that system is tried again. An index-triggered run that finds the stored fingerprint unchanged reports the system and moves on without parsing a pack, reading a media row or writing anything.
 
 A manual or force run never consults the fingerprint and always does the full work, then stores a fresh one. That is also the way out when a source changed in a way the fingerprint cannot see, or when another tool removed metadata the scraper had filled. Truncating a system, or the whole database, deletes the fingerprints of the rows it removes, so rebuilt rows are always scraped again.
 
@@ -128,7 +138,7 @@ Title disambiguation reads only media-level tags of the types in `database.ZapSc
 
 The handler resolves scope while holding the media-write lease and persists `database.ScrapeScope` with the operation. An item pins its ID, system, and canonical path; a subtree pins its system and lexical directory boundary. Restart recovery validates the stored scope and never substitutes an entire system. These additive fields live in the existing `DBConfig` operation JSON, not a new database table.
 
-`GetScrapeMedia` and `GetScopedScrapeMediaIDs` query only selected media, titles, and sentinel/run markers. `ScrapeOptions.SystemIDs()` makes the normalized scope authoritative. All three scrapers propagate it to their selection queries and restrict force cleanup to selected media and their titles. Shared title updates remain visible on sibling ROMs.
+`GetScrapeMedia` and `GetScopedScrapeMediaIDs` query only selected media, titles, and sentinel/run markers. `ScrapeOptions.SystemIDs()` makes the normalized scope authoritative. Every scraper that accepts a scope propagates it to its selection queries and restrict force cleanup to selected media and their titles. Shared title updates remain visible on sibling ROMs.
 
 Scoped gamelist matching requires a selected path, a verified container/CD reference, or a Companion `.slug` title reference. It does not use unrestricted slug-only or basename-only fallback, which could make an unrelated source record appear unambiguous after narrowing the index. Container resolution consults full directory context without loading every system row, so selecting one file does not invent a single-game folder.
 
@@ -151,15 +161,15 @@ For each system, the normal loop:
 9. Uses the resolved path to select the concrete Media row for the slug-matched title when possible; otherwise falls back to the first Media row for that title.
 10. If slug matching fails, falls back to case-insensitive path matching so otherwise missed records can still scrape.
 11. Maps XML fields to media-level tags/properties plus title-level shared tags/properties.
-12. Writes metadata through `MediaDB.ApplyScrapeResult`.
-13. Writes the scraper sentinel tag to the selected Media row last inside the same transaction.
-14. Emits progress updates and a final done update.
+12. Queues the write and writes queued records through `MediaDB.ApplyScrapeResults`, `scraper.WriteBatchSize` at a time, after `scraper.BatchInterval`, or before the run stops for a pause, so a system costs one transaction per batch rather than per record.
+13. Writes the scraper sentinel tag to the selected Media row after its metadata inside the same transaction.
+14. Emits progress updates and a final done update. A record counts as matched once its batch commits.
 
 The sentinel tag format is `scraper.<id>:scraped`, for example `scraper.gamelist.xml:scraped`. Writing it last is intentional: if a normal record write fails, the transaction rolls back and the missing sentinel leaves that media row eligible for retry.
 
 Force scrapes also persist a run ID and write `scraper-run.<id>:<run-id>` to each media row completed in that operation. If Core restarts mid-force-scrape, resume reuses that run ID and skips rows already marked for the same run while still refreshing older rows that only had the normal sentinel. Run markers are removed after durable completion/advancement or cancellation. Unfinished and failed work retains its markers; a completed job's markers are not cleared before its durable queue position changes.
 
-In the gamelist loop, per-record write failures are non-fatal: they increment `Skipped`, emit `Err`, and continue. A `gamelist.xml` that exists but cannot be read or parsed (invalid XML, over the size or entry limit) is also non-fatal: it emits `Err` as a `scraper.SourceError` naming the file, the run continues with the system's other roots, and the API layer turns the collected source errors into one inbox warning when the job ends. A `<game>` or `<folder>` entry whose numeric or boolean field does not parse is dropped on its own and counted as `skipped_entries` in the load log line; the rest of the file still imports. The size limit is per platform: platforms reporting `ResourceConstrained`, such as MiSTer, keep a 16 MB limit because every decoded entry is held for the length of the scrape, while other platforms allow 128 MB. A library too large for its device imports through media folders instead. Popper instead treats write failures as fatal so partially committed fill-missing work cannot be reported as successfully completed. Fatal setup/load/database errors end the run with a terminal update unless caused by context cancellation.
+In the gamelist loop, per-record write failures are non-fatal: when a batch fails, its records are written one at a time, and a record that still fails increments `Skipped` and emits `Err` while the rest are written. A cancelled run still writes the records it queued, as it did when each committed on its own. `media-folder` and the Android apps scraper batch their rows the same way; a `media-folder` force run withdraws art whose file has gone in the same write (`ScrapeWrite.DropStaleArt`), only while the row still stores that exact path. A `gamelist.xml` that exists but cannot be read or parsed (invalid XML, over the size or entry limit) is also non-fatal: it emits `Err` as a `scraper.SourceError` naming the file, the run continues with the system's other roots, and the API layer turns the collected source errors into one inbox warning when the job ends. A `<game>` or `<folder>` entry whose numeric or boolean field does not parse is dropped on its own and counted as `skipped_entries` in the load log line; the rest of the file still imports. The size limit is per platform: platforms reporting `ResourceConstrained`, such as MiSTer, keep a 16 MB limit because every decoded entry is held for the length of the scrape, while other platforms allow 128 MB. A library too large for its device imports through media folders instead. Popper instead treats write failures as fatal so partially committed fill-missing work cannot be reported as successfully completed. Fatal setup/load/database errors end the run with a terminal update unless caused by context cancellation.
 
 ## Tags And Properties
 
@@ -184,11 +194,15 @@ A write that sets `ScrapeWrite.TagSource` and is not fill-missing replaces that 
 
 A write can name tag types it did not look at in `KeepMediaTagTypes`; the source keeps its earlier claims on those media tags. ScreenScraper uses this for `region` and `lang` when it matched by ID and has no file record. On one-value tag types, applying a write deletes the row's other value, so every source's claims on those types are read first and restored for links the write kept. A scanner write that stages a link a scraper added takes the link over (`Scraped = 0`), so no scrape withdraws a tag the file name carries.
 
-Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `romm`, `kodi`, `jellyfin`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
+Ownership is opt-in and only for writes that describe the whole match. Scrapers set `TagSource` on a matched write: `screenscraper`, `hasheous` when IGDB data was read (a free-only run would otherwise withdraw an earlier keyed run's IGDB tags) and the file was hashed, unless the platform never hashes, `gamelist.xml` when the record is safe to write at media level, `gamedatabase`, `mame`, `mister-arcade`, `retroachievements` when the game's details were read, `romm`, `kodi`, `jellyfin`, `plex`, `playnite`, `pinup-popper`, and `mister-docs` when a record's metadata reached the write and its pack's `gameinfo.tsv` loaded. Misses, errors, key-only writes and fill-missing writes withdraw nothing.
 
 Links nobody owns are never withdrawn: scanner tags (`Scraped = 0`), tags written before ownership was recorded, and tags from a write without `TagSource`. A source that writes a tag someone else already linked claims it only if another source already owns it. A manual edit hands the link to the user: adding a tag through `UpdateMediaTags` or `SetMediaTagMembership` deletes every scraper claim on that link, and a title tag type the user set through `media.meta.update` drops the scraper claims of that type on the title. Tags written before this table existed have no owner, so no scrape withdraws them and an ordinary index keeps them. Only a rebuild (`media.generate` with `rebuild: true`) clears them.
 
 A forced run (`force: true`) re-scrapes every row, so it clears a source's stale tags from every row that still gets a complete match. A row the forced run misses or fails on gets no write, so it keeps its tags. An ordinary run only revisits rows without a sentinel, so it withdraws stale tags only from the rows it writes.
+
+Title properties other than art follow the same rules through `MediaTitlePropertyWriters`, one row per title property, source and media row (`titlePropClaims` in `mediadb/scrape_title_property_writers.go`). A title holds one value per property type, so a property is deleted only once no source claims it, and a source claims a property nobody owned only when its write changes the stored value: a description, trailer or ID written before ownership was recorded stays until a source rewrites it. A description the user set through `media.meta.update` drops the scraper claims on it and is never withdrawn.
+
+Art has no writer rows; its stored path says who wrote it. A scraper that keeps its files under its own `images://<folder>/` can set `ScrapeWrite.DropOwnArt` to that folder (`mediastore.Store.Folder`). `ScrapeWrite.DropOwnArtTypes` names the art property types the write speaks for. The write then deletes the media row's properties of those types under that folder that it does not carry (`dropScrapeOwnArt` in `mediadb/sql_scraper.go`), so art from other sources, art the user set and art of kinds the write did not check stay. MediaDB refuses anything but a single top-level `images://` folder and any type that is not an image, video or manual property; a write with no types drops nothing. Fill-missing and skip-images writes drop nothing. `steamgriddb` and `retroachievements` set it on a miss, with every kind they store, and on a match, with the kinds the match checked: the wanted kinds the game has no image for, the images stored and the images the server no longer has. A kind whose download failed, or whose file was unusable, is not checked, so its earlier art stays. They pass the row's stored properties to `mediastore.Store.Dropping`, so the run's `CleanDirs` also sweeps the folders the dropped files were in and removes the ones no property names any more.
 
 ### Tag rules
 
@@ -198,17 +212,17 @@ Tags are meant to be as stable as practical: a filter written today must mean th
 |---|---|---|
 | Closed list | every type not listed below, including `genre`, `region`, `lang`, `arcadeboard`, `players`, `input`, `search` | one of the type's values in `CanonicalTagDefinitions` |
 | Strict format | `year`, `builddate`, `rating`, `criticrating`, `disc`, `disctotal`, `track`, `season`, `episode`, `issue`, `volume`, `set`, `alt`, `rev`, `patch`, `extension`, `mameparent`, `user`, and the `scraper.<id>` / `scraper-run.<id>` bookkeeping types | a value matching the type's rule, such as a year from 1950 to 2099, a real `YYYY-MM-DD` date, a rating from 0 to 100, a positive disc number, or a listed patch label with an optional version |
-| Free text | `developer`, `publisher`, `credit`; `director`, `writer`, `cast`, `artist`, `albumartist`, `album`, `musicstyle` | a company name in the form `NormalizeCompanyName` produces, or for the others a name in the form `NormalizePersonName` produces: lower-case words joined by single dashes, accents folded. `NormalizePersonName` keeps a leading article, so `The Who` is `the-who` |
+| Free text | `developer`, `publisher`, `credit`; `designer`, `director`, `writer`, `cast`, `composer`, `producer`, `artist`, `albumartist`, `album`, `collection`, `musicstyle` | a company name in the form `NormalizeCompanyName` produces, or for the others a name in the form `NormalizePersonName` produces: lower-case words joined by single dashes, accents folded. `NormalizePersonName` keeps a leading article, so `The Who` is `the-who` |
 
 Two closed types have structure of their own. `theme` is two levels like `genre` (`theme:horror:zombies`), and a writer always adds the parent with the child (`tags.WithThemeParent`). `agerating` holds `board:level` (`esrb:t`, `pegi:12`, `cero:a`) with no bare board value; boards and levels are listed in `tag_values_agerating.go` and looked up with `tags.LookupAgeRating`, and a scraper keeps only the last rating a source gives per board. Neither type is part of a file's scanner identity.
 
-Film, TV and music types are closed too, except the names. `filmgenre` holds the film and TV genres of the big film databases (`science-fiction`, `talk-show`); a combined source genre such as `Action & Adventure` writes both halves. `musicgenre` holds AllMusic's 21 genres (`pop-rock`, `r-and-b`) and anything else a file calls its genre is a free-text `musicstyle`. `musicmood` and `musictheme` hold AllMusic's moods and themes. Film and TV certificates are `agerating` values too, under their country's board (`mpa:pg-13`, `ustv:ma`, `bbfc:12a`, `fsk:12`; `tags.ParseCertification`). `country` is a lower-case ISO 3166 code. A file's streams are media tags: `resolution` holds one of `sd`, `720p`, `1080p`, `4k`, `8k`; `hdr` the HDR formats; `audiochannels` one layout per sound track (`2-0`, `5-1`, `7-1`); `audiolang` each sound track's language and `subtitle` each subtitle's, both as `lang` values. None of these types is part of a file's scanner identity.
+Film, TV and music types are closed too, except the names. `filmgenre` holds the film and TV genres of the big film databases (`science-fiction`, `talk-show`); a combined source genre such as `Action & Adventure` writes both halves. `musicgenre` holds AllMusic's 21 genres (`pop-rock`, `r-and-b`) and anything else a file calls its genre is a free-text `musicstyle`. `musicmood` and `musictheme` hold AllMusic's moods and themes. Film and TV certificates are `agerating` values too, under their country's board (`mpa:pg-13`, `ustv:ma`, `bbfc:12a`, `fsk:12`; `tags.ParseCertification`). `country` is a lower-case ISO 3166-1 code, or the ISO 3166-3 code of a country that no longer exists (`suhh` for the Soviet Union, `yucs` Yugoslavia, `cshh` Czechoslovakia, `ddde` East Germany, `csxx` Serbia and Montenegro). A file's streams are media tags: `resolution` holds one of `sd`, `720p`, `1080p`, `4k`, `8k`; `hdr` the HDR formats; `videocodec` the picture's codec (`h264`, `hevc`, `av1`); `audiochannels` one layout per sound track (`2-0`, `2-1`, `3-0`, `5-1`, `7-1`); `audiocodec` each sound track's codec (`aac`, `eac3`, `dtshd`, `truehd`); `showstatus` whether a show is `continuing`, `ended`, `cancelled` or `upcoming`; `albumtype` an album's MusicBrainz release group types (`album`, `single`, `ep`, `compilation`, `live`, `soundtrack` and the rest of MusicBrainz's list); `audiolang` each sound track's language and `subtitle` each subtitle's, both as `lang` values. None of these types is part of a file's scanner identity.
 
-Names are the only free text because they are the only values that cannot be listed: companies, people, artists, albums, and music styles, which file tags spell any way they like. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyNames` exists to make that visible.
+Names are the only free text because they are the only values that cannot be listed: companies, people, artists, albums, collections, and music styles, which file tags spell any way they like. Adding a free-text type is a design change, not a scraper detail; `TestFreeTextTypesAreOnlyNames` exists to make that visible.
 
 What this means for a scraper:
 
-- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`, `hasheous-id`, `igdb-id`, `retroachievements-id`, `steamgriddb-id`, `launchbox-id`, `thegamesdb-id`, `giantbomb-id`, `mobygames-id`, `steam-id`, `gog-id`, `epic-id`), a Wikipedia article is `property:wikipedia` holding its URL, and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
+- **Keep identifiers out of user-facing tags.** External catalog IDs and file hashes belong in properties, not identity tag types. Source IDs are `property:<source>-id` (`screenscraper-id`, `hasheous-id`, `igdb-id`, `retroachievements-id`, `steamgriddb-id`, `vps-id`, `ipdb-id`, `launchbox-id`, `thegamesdb-id`, `giantbomb-id`, `mobygames-id`, `steam-id`, `gog-id`, `epic-id`), a Wikipedia article is `property:wikipedia` holding its URL, and file hashes `property:hash-<kind>` (`hash-crc32`, `hash-md5`, `hash-sha1`, with `hash-stat` recording the size and modification time they were computed for). GameDataBase stores title identity in `property:gamedatabase-id` and compilation member IDs as a JSON string array in `property:gamedatabase-contains`. Members retain raw source spelling and order, with duplicates removed and malformed IDs reported and dropped. No game-name vocabulary or alias mapping is maintained for membership. The user-facing classification remains `multigame:compilation`; individual members are not tags.
 - **Map or drop.** A scraper maps its source's wording onto an existing canonical value, through a table in its package or a shared lookup (`tags.LookupRegionWord`, `LookupLanguageWord`, `LookupArcadeBoard`, `LookupFranchise`). A source value with no mapping is dropped, never stored as it was written. Genres follow the GameDataBase taxonomy (`shmup:v`, `action:platformer`, `parlor:pinball`), series are `search:franchise:<name>`, and boards are `arcadeboard:<vendor>:<board>`.
 - **Say what was dropped.** Record each dropped value with `scraper.UnmappedValues.Note` and call `LogSummary` once at the end of a run. The summary is logged at info with counts and examples per tag type, so the mapping tables can be grown from what real sources contain.
 - **No labels on shared values.** A closed or format value is one row shared by every title that carries it, so it has no per-source display name. Only free-text tags keep the source's spelling as a label (`t-and-e-soft` labelled `T&E Soft`).
@@ -708,9 +722,9 @@ The scraper covers every system `arcadenames.IsArcadeSystem` accepts. A `.zip` o
 | `cloneof` | `MediaTags: mameparent` | A parent set gets none |
 | `driver status` | `MediaTags: mamestatus` | Exclusive: `good`, `imperfect` or `preliminary`. Only on set archives: a `.mra` runs on a MiSTer core, whose accuracy MAME's driver status says nothing about |
 | `input players` | `MediaTitleTags: players` | The count, when above zero |
-| `control type` and `ways` | `MediaTitleTags: input` | A joystick by its ways (`joystick:8`, `joystick:4`, `joystick:2h`, `joystick:2v`, `joystick:3`), a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal (`pedals:1`), `positional` and a mahjong panel (`keyboard:mahjong`) have values of their own. Joystick ways with no value of their own (16, half-8, 1, strange2) write a plain `joystick`. Hanafuda and gambling panels and the mouse have no value and are dropped |
+| `control type` and `ways` | `MediaTitleTags: input` | A joystick by its ways (`joystick:16`, `joystick:8`, `joystick:5` for half-8, `joystick:4`, `joystick:3` for half-4, `joystick:2h`, `joystick:2v`), a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal (`pedals:1`), `positional`, mouse and mahjong, hanafuda and gambling panels (`keyboard:mahjong`, `keyboard:hanafuda`, `keyboard:gambling`) have values of their own. 16-way is MAME's any-combination joystick (dance pads, LCD handheld direction buttons). Strange2 (two directions that are not opposite) writes a plain `joystick`; 1-way (a single direction, as guitar, drum and gear-lever games read) writes none |
 | `control buttons` | `MediaTitleTags: input:buttons:N` | The most buttons any player control has, leaving out keyboard-like panels (mahjong, hanafuda, gambling) |
-| `display rotate` | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0 and 180 are not vertical |
+| `display rotate` | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0 and 180 are not vertical (180 is a horizontal monitor mounted upside down) |
 
 The scraper runs before `gamedatabase` after an index, so its rotation and button count are the ones a title keeps when the two disagree (see Fill-Missing Policy).
 
@@ -814,7 +828,8 @@ A row with no match is marked done, so later runs do not spend the daily unrecog
 |---|---|---|
 | `dates` | `year` | Earliest year |
 | `developpeur`, `editeur` | `developer`, `publisher` | `NormalizeCompanyName` |
-| `genres` | `genre`, `theme` | Through `ssgenre`; a genre with no genre mapping is tried as a theme |
+| `genres` | `genre`, `theme`, `players:mmo`, `multigame:compilation` | Through `ssgenre`; MMO is `players:mmo` and Compilation `multigame:compilation`, and any other genre with no genre mapping is tried as a theme. Demo (viewing software) is `notagame:demoscene`; Family, Casual Game and Various are dropped |
+| `notgame` | `genre:notagame` | When true |
 | `styles`, `themes` | `theme` | By English name |
 | `joueurs`, `modes` | `players` | Highest player count; co-op, versus, split screen, simultaneous and MMO from modes |
 | `note` (out of 20) | `rating` | ×5 |
@@ -822,6 +837,7 @@ A row with no match is marked done, so later runs do not spend the daily unrecog
 | `familles` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted families are dropped |
 | `rotation` 90 / 270 | `search:tate:cw` / `search:tate:ccw` | |
 | `rom.romregions`, `rom.romlangues` | media `region`, `lang` | Only when the file itself matched |
+| `rom` `beta`, `demo`, `proto`, `trad`, `hack`, `unl`, `retroachievement` | media `unfinished:beta`, `unfinished:demo`, `unfinished:proto`, `unlicensed:translation`, `unlicensed:hack`, `unlicensed`, `achievements:retroachievements` | Only when the file itself matched, for each flag that is set |
 | `synopsis` | `property:description` | Preferred language, 4000 characters at most |
 | `id` | `property:screenscraper-id` | Media level |
 
@@ -840,7 +856,7 @@ Region and language preference is the file name's own tags, then `[media] defaul
 | `screenshot` | `ss` | `image-screenshot` |
 | `titleshot` | `sstitle` | `image-titleshot` |
 | `wheel` | `wheel-hd`, `wheel` | `image-wheel` |
-| `marquee` | `screenmarquee` | `image-marquee` |
+| `marquee` | `screenmarquee`, else `screenmarqueesmall` | `image-marquee` |
 | `fanart` | `fanart` | `image-fanart` |
 | `map` | `maps` | `image-map` |
 | `physical` | `support-2D` | `image-physical` |
@@ -880,21 +896,21 @@ On a resource-constrained platform with no client key there is nothing to look u
 | Source | Stored as | Notes |
 |---|---|---|
 | hash match `publisher` | `publisher` | `NormalizeCompanyName` |
-| signature `year`, IGDB `first_release_date` | `year` | Earliest |
+| signature `year`, IGDB `release_dates`, else `first_release_date` | `year` | Earliest. IGDB's year is the earliest release on the file's platform, else its first release on any platform. The year is a title tag shared by a title's regional files, so the file's region does not pick it |
 | signature countries, languages | media `region`, `lang` | From the first of No-Intro, Redump, TOSEC, MAME, FBNeo and WHDLoad that has a match; the country name is tried before its code, since Hasheous writes Asia as `AS` |
 | hash match `id` | `property:hasheous-id` | Media level |
 | mapped cross IDs | `property:<source>-id`, `property:wikipedia` | Media level; Libretro IDs, IDs with unexpected characters and non-Wikipedia URLs are dropped |
 | IGDB `id` | `property:igdb-id` | Media level |
 | IGDB `involved_companies` | `developer`, `publisher` | `NormalizeCompanyName` |
-| IGDB `genres` | `genre`, `release` | By ID. Hack and slash/Beat 'em up is `brawler` from a side view, `action:hackandslash` in third person or isometric, otherwise `action`. Tactical is `rpg:s` when the game is also an RPG, otherwise dropped. Indie is `release:indie`, Arcade `genre:arcade`. MOBA is not mapped |
+| IGDB `genres` | `genre`, `release` | By ID. Hack and slash/Beat 'em up is `brawler` from a side view, `action:hackandslash` in third person or isometric, otherwise `action`. Tactical is `rpg:s` when the game is also an RPG, otherwise dropped. Indie is `release:indie`, Arcade `genre:arcade`. MOBA is `sim:strategy` |
 | IGDB `themes` | `theme`, `genre` | By English name through `tags.LookupTheme`; Action, Educational, Party and 4X are genres |
 | IGDB `game_modes` | `players`, `genre` | Single player `1`, co-op `coop`, split screen `splitscreen`, MMO `mmo`, battle royale `shooting:battleroyale`; plain multiplayer adds nothing |
 | IGDB `player_perspectives` | `perspective`, `search:vr` | |
 | IGDB `rating` | `rating` | Rounded |
 | IGDB `aggregated_rating` | `criticrating` | Rounded |
 | IGDB `age_ratings` | `agerating` | Last rating per board; `RP` and testing ratings are skipped |
-| IGDB `franchises`, `franchise` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted franchises are dropped |
-| IGDB `summary` | `property:description` | 4000 characters at most |
+| IGDB `franchises`, `franchise`, `collections` | `search:franchise:<name>` | `tags.LookupFranchise`; unlisted franchises are dropped. Collections (IGDB's series) come expanded in the game reply and cost no request |
+| IGDB `summary`, else `storyline` | `property:description` | 4000 characters at most. Keywords, alternative names, game engines and other websites are not stored; a VIMM manual attribute is not downloaded, since vimm.net blocks automated downloads |
 
 AI-written descriptions and tags in the hash reply are not used.
 
@@ -932,10 +948,10 @@ A `.zip` or `.7z` matches by its file name; an `.mra` by the set name inside it,
 | Set name | `MediaProperties: mame-setname` | |
 | `year` | `MediaTitleTags: year` | A plain four-digit year only; `19xx` is dropped |
 | `manufacturer` | `MediaTitleTags: developer` | The first maker named, without MAME's licence note (`Capcom (Romstar license)` is Capcom); bootleg and unknown makers are dropped. `NormalizeCompanyName` |
-| `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`. Unlisted categories are reported as unmapped |
-| `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`; series the list lacks are dropped |
+| `genre` (catver category) | `MediaTitleTags: genre`, `theme:erotic` | Through a category table aligned with the MiSTer arcade catalog's; `* Mature *` adds `theme:erotic`, and the plug-and-play dressing and fashion categories write `theme:fashion`. Unlisted categories are reported as unmapped |
+| `serie` | `MediaTitleTags: search:franchise:<name>` | `tags.LookupFranchise`. ArcadeDB's series are MAME's `series.ini` (progetto-SNAPS); every series of three or more parent sets is a franchise, or is skipped on purpose (gambling, hardware and generic groupings), which `TestArcadeSeriesAreMappedOrSkipped` checks against a pinned snapshot. Smaller series the list lacks are dropped |
 | `nplayers`, `players` | `MediaTitleTags: players` | Each count and its play mode (`alt`, `simultaneous`) from the nplayers modes, else the plain player count |
-| `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional and mahjong panel have values of their own |
+| `input_controls` | `MediaTitleTags: input` | Joysticks by their ways, as for `mame`, a twin stick adds `joystick:double`; stick, paddle, dial, trackball, lightgun, pedal, positional, keyboard, keypad, mouse and mahjong, hanafuda and gambling panels have values of their own |
 | `input_buttons` | `MediaTitleTags: input:buttons:N` | When above zero |
 | `screen_resolution` rotation | `MediaTitleTags: search:tate:cw`, `search:tate:ccw` | 90 is clockwise and 270 anticlockwise; 0, 180 and a vertical screen with no rotation write nothing |
 | `rate` | `MediaTitleTags: rating` | 1 to 100; 0 means unrated and is skipped |
@@ -960,6 +976,235 @@ Button labels and colours, the YouTube video ID, the short title and the icon ar
 | `video` | `url_video_shortplay`, else `url_video_shortplay_hd` | `video` |
 
 Images come at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`; videos are capped at 256 MB. Files are stored under the image folder as `arcadedb/<system ID>/<set>/<kind>-<set>[-<size>].<ext>`, recorded as `images://arcadedb/...`. A file already on disk is reused unless the run is forced. Once a system's rows are saved, the run removes the files no stored property names from the folders it downloaded into. Downloads stop when the image folder would drop below 500 MB free.
+
+## LaunchBox Behavior
+
+`launchbox` is a manual, downloading scraper backed by the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). It supports fill-missing and metadata-only runs and covers every system with a LaunchBox platform.
+
+`[scraper.launchbox] base_url` points the database download at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`.
+
+### Database Archive
+
+The whole database is one archive, `Metadata.zip`, holding `Metadata.xml` and the optional `Files.xml` and `Mame.xml`. It is kept as `launchbox/Metadata.zip` in Core's data folder with its ETag, and each run asks the server whether it changed; an unchanged archive is not downloaded again. A download is capped at 2 GB, must leave 500 MB free, and is written beside the archive and checked to be a zip holding `Metadata.xml` before it replaces it. When the server cannot be reached or the download fails, a stored archive is used as it is. A stored archive that cannot be read loses its ETag, so the next run downloads it again. A download that stops sending data for a minute fails. On a platform marked as short on storage, the archive is deleted after each run.
+
+The archive is read as a stream, keeping only the records of the platforms and titles the run's rows need; a single element over 16 MB ends the run.
+
+### Matching
+
+Each system maps onto one LaunchBox platform, and a few onto an extra one (`Nintendo 64` also reads `Nintendo 64DD`, `SNES` reads `Nintendo Satellaview`, `SG-1000` reads `Sega SC-3000`, `PC` reads `Windows 3.X`, `Windows` reads `Windows` and `Windows 3.X`, and `Arcade` reads `Sega System 32` and `ZiNc`). Some LaunchBox platforms have no system of their own and are read by the system that runs their games: `C64` reads `Commodore MAX Machine`, `Singe` reads `WoW Action Max`, and `PlugNPlay` reads `XaviXPORT`. `GameWave` also reads LaunchBox's duplicate `GameWave` platform. A row matches only by exact title on its platforms, slugged the way the indexer slugs filenames, tried in turn: the game's name, one of its alternate names, then the game name `Files.xml` gives the row's MAME set name or filename. Each step must name exactly one game; when it names none or several, the next is tried. A row nothing names alone is marked done; a forced run tries again.
+
+An arcade row's set name comes from a `.zip` or `.7z` file name, or the set name inside an `.mra`, read through the MiSTer and MiSTeX set-name cache when the platform keeps one.
+
+### Field Mapping
+
+| LaunchBox | Stored as | Notes |
+|---|---|---|
+| `DatabaseID` | `MediaTitleProperties: launchbox-id` | |
+| `ReleaseDate`, else `ReleaseYear` | `MediaTitleTags: year` | |
+| `Developer`, `Publisher` | `MediaTitleTags: developer`, `publisher` | `NormalizeCompanyName`, the source spelling as the label; unknown and bootleg makers are dropped |
+| `Genres` | `MediaTitleTags: genre`, `theme`, `multigame:compilation`, `players:mmo` | Horror, Sandbox and Stealth are themes. Unlisted genres are reported as unmapped |
+| `MaxPlayers`, `Cooperative` | `MediaTitleTags: players` | The player count; `Cooperative` adds `players:coop` |
+| `ReleaseType` | `MediaTitleTags: release`, `unlicensed`, `supplement` | Homebrew, ROM hack, unlicensed, unreleased, DLC and early access; Released writes nothing |
+| `ESRB` | `MediaTitleTags: agerating` | `K-A` is read as `E`; Not Rated and Rating Pending write nothing |
+| `CommunityRating` | `MediaTitleTags: rating` | Out of 5, times 20; a game no one rated has none |
+| `Overview` | `MediaTitleProperties: description` | Cut to 4000 characters at most |
+| `SteamAppID` | `MediaTitleProperties: steam-id` | |
+| `WikipediaURL` | `MediaTitleProperties: wikipedia` | An `https` Wikipedia link only |
+| Set name | `MediaProperties: mame-setname` | Arcade rows |
+
+`Mame.xml` adds, for an arcade row whose set it lists, what the game record left empty: its genre (through the same category table as `arcadedb`), players, year, developer and publisher. Its series goes to `MediaTitleTags: search:franchise:<name>` through `tags.LookupFranchise`, its controllers to `MediaTitleTags: input`, and a mature set adds `theme:erotic`. What the set says about itself goes on the file: its parent as `mameparent`, its languages as `lang`, bootlegs and hacks as `unlicensed`, and, on set archives only, its driver status as `mamestatus`.
+
+Videos, DOSBox settings, MAME list items and platform details are not used.
+
+### Media
+
+`[scraper.launchbox] media`, else `[scraper] media`, lists what is downloaded.
+
+| Kind | LaunchBox image type | Property |
+|---|---|---|
+| `boxart` | `Box - Front`, else `Box - Front - Reconstructed`, else `Fanart - Box - Front` | `image-boxart` |
+| `boxart3d` | `Box - 3D` | `image-boxart3d` |
+| `boxartback` | `Box - Back`, else `Box - Back - Reconstructed`, else `Fanart - Box - Back` | `image-boxartback` |
+| `boxartside` | `Box - Spine` | `image-boxartside` |
+| `screenshot` | `Screenshot - Gameplay` | `image-screenshot` |
+| `titleshot` | `Screenshot - Game Title` | `image-titleshot` |
+| `wheel` | `Clear Logo` | `image-wheel` |
+| `fanart` | `Fanart - Background` | `image-fanart` |
+| `physical` | `Disc`, else `Cart - Front`, else `Fanart - Disc`, else `Fanart - Cart - Front` | `image-physical` |
+| `banner` | `Banner` | `image-banner` |
+| `flyer` | `Advertisement Flyer - Front` | `image-flyer` |
+| `marquee` | `Arcade - Marquee` | `image-marquee` |
+| `cabinet` | `Arcade - Cabinet` | `image-cabinet` |
+| `poster` | `Poster` | `image-poster` |
+| `square` | `Square` | `image-square` |
+| `icon` | `Icon` | `image-icon` |
+
+When a game has several images of a type, the one for a region the row's filename names wins, then one for the configured regions in order, then one with no region, then any other. When an image is missing, over the size cap, or is not a PNG, JPEG, WebP or GIF file whatever its name says, the next is tried, up to three per kind. Other image types are not stored.
+
+Images come from the images server one at a time, a quarter of a second apart, at their original size capped at 32 MB, and are scaled down to `[scraper] max_image_size`. A rate-limited or maintenance reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, five seconds when it does not say); a fourth rate-limited reply ends the run. Files are stored under the image folder as `launchbox/<system ID>/<game ID>/<kind>-<checksum>-<size>.<ext>`, recorded as `images://launchbox/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
+
+## RetroAchievements Behavior
+
+`retroachievements` is a manual, downloading scraper backed by the [RetroAchievements](https://retroachievements.org) Web API. It supports fill-missing and metadata-only runs and covers every system with a RetroAchievements console.
+
+### Login
+
+The scraper needs the user's username and web API key, saved with `settings.auth.login` (provider `retroachievements`), which checks them against the server first. The login is stored in `auth.toml` under the base URL, reported by `settings.auth.status` and cleared with `settings.auth.unlink`. Without one the scraper refuses to start with `ErrNoLogin`.
+
+The key travels as the `y=` query parameter, only to the configured server, over HTTPS or plain HTTP to localhost or a private address; a plain-HTTP public server makes the run refuse with `ErrInsecureServer`. It is never sent to the images server or on a redirect to another host, and never appears in a stored value, an error or a log. A refused key ends the run with `ErrBadLogin`, and the last result is kept for `settings.auth.status`. Nothing about the user's own progress is read or stored.
+
+`[scraper.retroachievements] base_url` points the API requests at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`; the login is looked up under `base_url`.
+
+### Requests
+
+Requests go one at a time, one second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth refusal ends the run. Errors name the endpoint only.
+
+Each system's game list, with every game's hashes (`API_GetGameList` with `h=1`), is kept as `retroachievements/gamelist-<console ID>.json` in Core's data folder and used for a week; a forced run fetches it again. When a fetch fails, a stored list is used whatever its age. A game's details (`API_GetGame`) are read once per run, however many files match it.
+
+### Matching
+
+1. The file's RetroAchievements hash, computed the way the rcheevos library RetroAchievements emulators use computes it: header skipping, N64 byte order, NDS code sections, the boot executable of a PlayStation, PlayStation 2, PSP, Sega CD, Saturn or Neo Geo CD disc, and so on. Arcade sets are hashed by file name. Files are hashed during the scrape, never during indexing. A hash reads at most 64 MB of a file, or of a file on a disc, except where the disc table below gives another limit (PlayStation 3, Wii). The hash is stored as `property:hash-retroachievements`, with `hash-retroachievements-stat` recording the size and modification time it was computed for, and reused while they match. A file whose hash reads other files (a playlist's disc, a cue sheet's or GDI file's tracks, a PS3 executable's `PARAM.SFO`) records theirs too. Resource-constrained platforms (MiSTer) skip hashing except for arcade sets.
+
+Disc images are read through the track rcheevos reads for the console, from a cue sheet (any track, across one file or several, with its sessions), a GDI file, a CHD or a bare `.iso`, `.bin` or `.img` image, which has only track 1:
+
+| Console | What is hashed | Formats |
+|---|---|---|
+| PC Engine CD | The first data track's boot header and program, or a GameExpress disc's `BOOT.BIN` | `.cue`, `.chd`, `.m3u` |
+| PC-FX | The boot header and program on the largest data track, else track 2, else as a PC Engine CD | `.cue`, `.chd`, `.m3u` |
+| 3DO | The Opera volume header and `LaunchMe` | track 1 of any image, `.m3u` |
+| Dreamcast | `IP.BIN` and the boot file it names, from track 3 or the first data track, the boot file perhaps on the last track | `.gdi`, `.cue`, `.m3u` |
+| FM Towns | CDs: the `.EXP` and `.EXE` files and `AUTOEXEC.BAT` in path order, else the first megabyte of an `IPL4` boot disc. Floppies (`.hdm`, `.d88`, a `.bin` under 2 MB): the whole file | track 1 of any image, `.m3u` |
+| Jaguar CD | The boot code named by the header on the first track of the second session; homebrew's game on track 2 | `.cue` with `REM SESSION` lines |
+| PlayStation 3 | `PS3_GAME/PARAM.SFO` and `PS3_GAME/USRDIR/EBOOT.BIN` on the disc, or an `EBOOT.BIN` and the `PARAM.SFO` of its folder, each read whole up to 256 MB | `.iso`, `.chd`, `.m3u`, executables |
+| Wii | The disc header, region and each non-update partition's title metadata and first 1024 encrypted clusters, or its boot executable on a decrypted image; a WiiWare `.wad`'s title metadata and contents | plain `.iso` and `.wad` images |
+
+A CHD's tracks are placed the way MAME lays them out, with each track padded to a multiple of four frames and a pregap counted as stored only when its `PGTYPE` starts with `V`. As in RetroArch, the first data track of a CHD is its largest data track. A CHD has no sessions, so a Jaguar CD CHD has no hash, and a GD-ROM CHD's track metadata is not read, so a Dreamcast GD-ROM CHD has none either. A PC Engine CD, PC-FX, 3DO, Dreamcast, FM Towns or PlayStation 3 `.m3u` playlist is hashed by the first disc it names, as rcheevos does, when that disc is beside or below it.
+2. When the hash matches nothing, or there is none, the exact title on the system, slugged the way the indexer slugs filenames. A title with no tilde label wins; a labelled title (`~Hack~ Title`) matches when it is the only one with that title. Two games with one title match neither. A subset (`Title [Subset - Bonus]`) is a separate achievement set and is never matched by title.
+
+A file matched by title has the game's achievement set only when Core has no hash for it. A hashed file the game does not list is a dump the set does not support: it gets the game's facts and images but no `achievements` tag, count or points.
+
+Some files have no hash here and match by title only: 3DS titles encrypted with the console's keys, DOS games served by a platform's source path, `.arduboy` archives, NDS, GameCube and disc images inside zips, CHD images on a filesystem that is not the host's own, Jaguar CD and Dreamcast GD-ROM CHDs, compressed Wii images (`.wbfs`, `.rvz`, `.ciso`), PlayStation, PlayStation 2, PSP, Sega CD, Saturn and Neo Geo CD cue sheets whose first track is audio, and `.m3u` playlists of other consoles.
+
+DOS, Zeebo and 3DS files are hashed as rcheevos hashes them. A DOS game's hash is the directory of its zip (`.dosz` or `.zip`): each file's name, CRC-32 and size, after those of a parent `.dosz` the zip names, and with a `.dosc` overlay beside either; a changed overlay or parent makes the hash computed again. A Zeebo game is hashed from a zip of the game, or from its main module (`mod/<id>/<name>.mod`) with the manifest in the `mif` folder beside the `mod` folder. 3DS cartridge images, NCCH partitions, CIA titles, 3DSX homebrew and ELF files are hashed when their executable content is unencrypted or encrypted with the fixed all-zero key; content encrypted with the console's own keys, including every encrypted CIA, matches by title only, as Core carries no 3DS keys. A 3DS file inside a standalone zip is not hashed. DOS files, and Zeebo modules outside a zip, that a platform serves by source path are not hashed, as the files beside them cannot be read.
+
+A row with no match is marked done and keeps its hash; a forced run tries again, and a row that matched before loses the RetroAchievements art that match stored. A match drops earlier RetroAchievements art only of the kinds it checked, so art of a kind taken off the media list, or whose download failed, stays. A row whose game details could not be read keeps its hash and stays pending.
+
+### Field Mapping
+
+| RetroAchievements | Stored as | Notes |
+|---|---|---|
+| `ID` | `MediaProperties: retroachievements-id` | |
+| `NumAchievements` | `MediaTags: achievements:retroachievements`, `MediaProperties: retroachievements-count` | Only when the set has achievements and supports the file |
+| `Points` | `MediaProperties: retroachievements-points` | As for the count |
+| Title labels | `MediaTags: unlicensed:hack`, `release:homebrew`, `unfinished:proto`, `unfinished:demo`, `unlicensed`; `MediaTitleTags: genre:notagame:test` | `~Hack~`, `~Homebrew~`, `~Prototype~`, `~Demo~`, `~Unlicensed~`, and `~Test Kit~` as `notagame` and `notagame:test`. `~Z~` marks a retired game page: it writes nothing, and such a page is matched by hash only, never by title. Every Arduboy, WASM-4 and Uzebox game is `release:homebrew`, as RetroAchievements counts them |
+| `Publisher`, `Developer` | `MediaTitleTags: publisher`, `developer` | `NormalizeCompanyName`, each name in a comma or slash list |
+| `Genre` | `MediaTitleTags: genre`, `theme` | Through a genre table; Horror, Stealth and Sandbox are themes. Unlisted genres are reported as unmapped |
+| `Released` | `MediaTitleTags: year` | |
+
+### Media
+
+`[scraper.retroachievements] media`, else `[scraper] media`, lists what is downloaded.
+
+| Kind | RetroAchievements field | Property |
+|---|---|---|
+| `boxart` | `ImageBoxArt` | `image-boxart` |
+| `titleshot` | `ImageTitle` | `image-titleshot` |
+| `screenshot` | `ImageIngame` | `image-screenshot` |
+
+Only `/Images/<id>.<png, jpg, gif or webp>` paths are fetched, from the images server, and the server's "no image" placeholders are skipped. Images are capped at 16 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `retroachievements/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://retroachievements/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. Downloads stop when the image folder would drop below 500 MB free.
+
+## SteamGridDB Behavior
+
+`steamgriddb` is a manual, downloading scraper backed by the [SteamGridDB](https://www.steamgriddb.com) API. It fetches images only and writes no facts, tags or IDs. It supports fill-missing runs, refuses metadata-only runs, and covers every game system.
+
+### Login
+
+The scraper needs the user's own API key, from the SteamGridDB preferences page, saved with `settings.auth.login` (provider `steamgriddb`, the key as `password`), which checks it with one search first; any refusal, a 404 from a wrong base path included, fails the login. The key is stored in `auth.toml` under the base URL as a password with no username, so the installer and other HTTP clients never send it, reported by `settings.auth.status` and cleared with `settings.auth.unlink`. Without one the scraper refuses to start with `ErrNoLogin`. Only a password with no username is read as the key: a bearer token, an Online link or a username login for the same address is passed over, and when several keys apply the most specific address wins. `settings.auth.unlink` removes every key that applies and leaves those other logins.
+
+The key travels in the `Authorization: Bearer` header, only to the configured server, over HTTPS or plain HTTP to localhost or a private address; a plain-HTTP public server makes the run refuse with `ErrInsecureServer`. A redirect to another host, or down to plain HTTP anywhere along the way, is refused rather than followed. An image download may only be redirected within the images server, on the same scheme. The key is never sent to the images server and never appears in a stored value, an error or a log. A refused key ends the run with `ErrBadLogin`, and the last result is kept for `settings.auth.status`.
+
+`[scraper.steamgriddb] base_url` points the API requests at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https` with no query or login; the key is looked up under `base_url`.
+
+### Requests
+
+Requests go one at a time, half a second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth refusal ends the run. Errors name the endpoint only. Each game lookup, title search and image list is asked once per run, however many files share it, and only the image lists a wanted kind needs are asked. Only the first page of each image list is read.
+
+### Matching
+
+1. A Steam launcher row's app ID (`steam://<app ID>/<name>`), else a `property:steam-id` another source stored on the file or its title, looked up with `/games/steam/<app ID>`.
+2. A `property:steamgriddb-id` stored on the file or its title, looked up with `/games/id/<ID>`.
+3. The exact title, searched with `/search/autocomplete/<title>` and compared slugged the way the indexer slugs filenames. When several results share the title, the row's `year` tag must pick exactly one; otherwise the row is a miss. A BIOS dump (`dump:bios`) is never searched for, since SteamGridDB lists consoles under their own names.
+
+A file's own ID wins over its title's. An ID the server does not know falls through to the next step. A row with no match is marked done; a forced run tries again, and a row that matched before loses the SteamGridDB art that match stored. A match also drops earlier SteamGridDB art of the kinds it checked: those the game no longer has an image for, those it stored and those the server no longer has. Art of a kind taken off the media list, or whose download failed or was unusable, stays. A row whose lookups or image lists failed stays pending, and the run goes on with the next row.
+
+### Media
+
+`[scraper.steamgriddb] media`, else `[scraper] media`, lists what is downloaded. When neither is set the list is `poster`, `banner`, `fanart` and `wheel`, not the general default, whose kinds SteamGridDB does not have.
+
+| Kind | SteamGridDB source | Property |
+|---|---|---|
+| `poster` | Grid, 600×900 | `image-poster` |
+| `banner` | Grid, 920×430 | `image-banner` |
+| `fanart` | Hero | `image-fanart` |
+| `wheel` | Logo | `image-wheel` |
+| `square` | Grid, 1024×1024 or 512×512 | `image-square` |
+| `icon` | Icon | `image-icon` |
+
+Image lists are asked for static images with no adult, humor or epilepsy flag, and the reply is checked again: a flagged image, one that is not PNG, JPEG or WebP, a grid in another size, or an address off the images server is skipped. The highest score wins, the lowest image ID on a tie. Grids in other sizes (460×215, 342×482) are not fetched. `square` and `icon` are not in the default list; add them to download them. A Windows `.ico` icon is not a static image type and is skipped.
+
+Images are capped at 32 MB and scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `steamgriddb/<system ID>/<game ID>/<kind>-<image ID>-<size>.<ext>`, recorded as `images://steamgriddb/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. A file that is not a static PNG, JPEG or WebP image, whatever the list said, is skipped and the earlier image of that kind kept. An image the server no longer has is skipped; any other failed download keeps the row pending with the images that did arrive. Downloads stop when the image folder would drop below 500 MB free.
+
+## VPS Behavior
+
+`vps` is a manual, downloading scraper backed by the [Virtual Pinball Spreadsheet](https://virtualpinballspreadsheet.github.io) database. It supports fill-missing and metadata-only runs and covers the `Pinball` system.
+
+`[scraper.vps] base_url` points the database download at another server and `images_url` the image downloads, such as a test fake. Both must be `http` or `https`. A redirect off the configured server is refused rather than followed, and a login in either address never appears in a stored value, an error or a log.
+
+### Database File
+
+The whole database is one JSON file, `db/vpsdb.json` under the base URL, with a change stamp in `lastUpdated.json`. It is kept as `vps/vpsdb.json` in Core's data folder with the stamp beside it, and read once per run, when the first row needs it. Each run reads the server's stamp; an unchanged stamp keeps the stored copy, and a forced run downloads it again. A download is capped at 128 MB, must leave that much plus 500 MB free, and is written beside the stored copy and parsed before it replaces it, so a broken download never replaces a good copy. When the server cannot be reached or the download fails, a stored copy is used as it is; with none, the run fails. A stored copy that cannot be read is downloaded again.
+
+Requests go one at a time, a fifth of a second apart. A rate-limited reply is retried three times, waiting as long as `Retry-After` asks (at most a minute, ten seconds when it does not say); a fourth ends the run. A server error or maintenance reply fails that request only.
+
+### Matching
+
+A row matches, in order:
+
+1. a stored `vps-id` property, the file's own before its title's, naming a game in the database;
+2. the name, manufacturer and year in the file name, or in a virtual path's name such as a PinUP Popper game's, written the way virtual pinball tables are named, such as `Attack from Mars (Bally 1995) VPW 2.0.vpx`;
+3. the title's name with the row's year tag and one of its developer tags.
+
+Names match by slug, manufacturers by their normalized company name, and the year exactly. A key two games share matches neither, and a title alone never matches, because many tables share a name. A row that does not match is marked done, and withdraws the IDs and VPS art an earlier match stored; only a forced run looks at it again. A fill-missing run looks at every row, marked or not, and keeps what an earlier match stored when a row no longer matches.
+
+### Field Mapping
+
+| VPS field | Destination | Notes |
+|---|---|---|
+| `id` | `MediaProperties: vps-id` | |
+| `ipdbUrl` | `MediaProperties: ipdb-id` | The machine number of an `ipdb.org` link; any other link stores nothing |
+| `year` | `MediaTitleTags: year` | |
+| `players` | `MediaTitleTags: players` | Counts with no canonical value are reported as unmapped |
+| `manufacturer` | `MediaTitleTags: developer` | `Original`, a table made for virtual pinball, writes `MediaTags: release:homebrew` instead |
+| (every table) | `MediaTitleTags: genre` | `parlor:pinball` and `parlor` |
+| `type` | `MediaTitleTags: pinball` | `EM` electromechanical, `SS` solid state, `PM` mechanical, `DG` digital only |
+| `MPU` | `MediaTitleTags: arcadeboard` | Board names map onto `arcadeboard` values; `Intel Celeron`, a PC, has none |
+| `designers` | `MediaTitleTags: designer` | Normalized person names, the raw name kept as the label |
+| `theme` | `MediaTitleTags: theme`, `based`, `art`, `pinball`, `genre`, `search`, `designer` | See below |
+
+Themes the vocabulary names map onto `theme` with their parent. A few stand for several themes (`Las Vegas` is `theme` Las Vegas and Gambling). Source themes map onto `based` (`Movie`, `TV Show`, `Video Game`, `Comics`, `Licensed Theme`), psychedelic art onto `art:psychedelic`, `Flipperless` and `Bagatelle` onto `pinball:flipperless`, test and tutorial tables onto a not-a-game genre, and themes that name a table's designer onto `designer`. `Pinball`, which is every table, is dropped, as is any theme with no mapping.
+
+The write carries everything VPS knows about a game, so the tags it stores are claimed for `vps` and earlier ones it no longer reports are withdrawn.
+
+### Media
+
+`[scraper.vps] media`, else `[scraper] media`, lists what is downloaded; the default is `marquee` and `screenshot`.
+
+| Kind | VPS image | Property |
+|---|---|---|
+| `marquee` | The game's backglass image, else the newest backglass file's | `image-marquee` |
+| `screenshot` | The newest playfield image of the row's table format (`.vpx`, `.fpt` and so on), else of any format | `image-screenshot` |
+
+VPS has no cover art and lists wheel images without addresses, so no other kind is fetched. Only the file name is taken from the database: an image is always fetched from the configured images server, and a name that is not a plain `webp`, `png` or `jpg` file name is skipped. Images are capped at 32 MB, must be PNG, JPEG or WebP, and are scaled down to `[scraper] max_image_size`. Files are stored under the image folder as `vps/<system ID>/<game ID>/<kind>-<file name>-<size>.<ext>`, with the server file name's dot a dash, recorded as `images://vps/...`, so a replaced image or a changed size downloads again. A file already on disk is reused unless the run is forced. An image the server no longer has withdraws the earlier art of its kind, while a file name that is skipped keeps it; an image that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free.
 
 ## Kodi Behavior
 
@@ -992,13 +1237,13 @@ Text goes on the title; streams and artwork go on the file.
 | `studio`, album `albumlabel` | `MediaTitleTags: credit` | `NormalizeCompanyName` |
 | `country` | `MediaTitleTags: country` | ISO codes and English names |
 | `artist`, `albumartist`, `album` | `MediaTitleTags: artist`, `albumartist`, `album` | An album's artists are its album artists |
-| `uniqueid` `tmdb`, `imdb`, `tvdb` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id` | Only well-formed IDs |
+| `uniqueid` `tmdb`, `imdb`, `tvdb`, `anidb`, `tvmaze` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id`, `anidb-id`, `tvmaze-id` | Only well-formed IDs |
 | `musicbrainztrackid`, `musicbrainzalbumid`, first `musicbrainzartistid` | `MediaTitleProperties: musicbrainz-id` | Lower case |
-| `streamdetails.video` (the first) | `MediaTags: resolution`, `hdr` | |
-| `streamdetails.audio` | `MediaTags: audiochannels`, `audiolang` | Layouts for 1, 2, 3, 6, 7 and 8 channels; other counts are dropped and counted. `und` is not a language |
+| `streamdetails.video` (the first) | `MediaTags: resolution`, `hdr`, `videocodec` | |
+| `streamdetails.audio` | `MediaTags: audiochannels`, `audiocodec`, `audiolang` | Kodi gives only a channel count: layouts for 1, 2, 6, 7 and 8 channels; 3, 4 and 5 are each two layouts (3.0 or 2.1) and are dropped and counted, as are other counts. Codecs by FFmpeg's names (`dca` is `dts`, `dtshd_ma` is `dtshd`, every `pcm_*` is `pcm`). `und` is not a language |
 | `streamdetails.subtitle` | `MediaTags: subtitle` | |
 
-An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kodi's own tags, trailers, original titles, vote counts, a show's status, a song's comment and track number, album release types, artists' dates and video and audio codecs are not stored.
+An episode also gets its show's `filmgenre`, `credit` and `agerating`. An episode's season and episode numbers and a song's track and disc numbers are `season`, `episode`, `track` and `disc` media tags; Kodi's episode labels have no SxxEyy for the indexer to read them from, and a 0 (unknown, or a special's season) writes nothing. A movie's set is its `collection` (TMDb's " Collection" suffix is dropped). A movie's or show's `originaltitle` is its `original-title` property when it differs from the title, and its `trailer` its `trailer` property when it is an https address; a YouTube add-on address becomes a YouTube watch address, and local, share and other add-on paths are dropped. A show's `status` is its `showstatus`; Kodi sends it, and a show's trailer, only from JSON-RPC 14 (Kodi 22), so they are asked for only of such a server. An album's MusicBrainz types (`type`, else `releasetype`, plus `compilation`) are its `albumtype`. A song's `displaycomposer` names its `composer`s. Kodi's own tags, vote counts, a song's comment and length and artists' dates are not stored.
 
 ### Media
 
@@ -1006,7 +1251,7 @@ An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kod
 
 | Kind | Kodi art | Property |
 |---|---|---|
-| `poster` | `poster`; episodes `tvshow.poster` | `image-poster` |
+| `poster` | `poster`, else `keyart`; episodes `season.poster`, else `tvshow.poster` | `image-poster` |
 | `fanart` | `fanart`; episodes `tvshow.fanart`; songs and albums fall back to `artist.fanart` | `image-fanart` |
 | `wheel` | `clearlogo`; episodes `tvshow.clearlogo` | `image-wheel` |
 | `banner` | `banner` | `image-banner` |
@@ -1015,6 +1260,8 @@ An episode also gets its show's `filmgenre`, `credit` and `agerating`. Sets, Kod
 | `thumbnail` | an episode's still, an artist's photo | `image-thumbnail` |
 | `boxart` | album cover; songs `thumb`, else `album.thumb` | `image-boxart` |
 | `boxartback`, `boxartside` | album `back`, `spine` | `image-boxartback`, `image-boxartside` |
+| `boxart3d` | album `3dcase` | `image-boxart3d` |
+| `landscape` | `landscape` (wide art with the title on it) | `image-landscape` |
 
 Images come from the server's `/image/` endpoint at their original size, capped at 16 MB, and are scaled down to `[scraper] max_image_size`. Each art reference is stored once per server as `kodi/<server>/<xx>/<digest>-<size>.<ext>`, where `<server>` is a digest of the server URL and `<digest>` one of the art reference, and recorded as `images://kodi/...`; every episode of a show and every song of an album shares one file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
 
@@ -1048,13 +1295,13 @@ Text goes on the title; streams and artwork go on the file.
 | `Studios` (an album's are its record labels) | `MediaTitleTags: credit` | `NormalizeCompanyName` |
 | `ProductionLocations` | `MediaTitleTags: country` | ISO codes and English names |
 | `Artists`, `AlbumArtists`, `Album`; an album's and artist's `Name` | `MediaTitleTags: artist`, `albumartist`, `album` | |
-| `ProviderIds` `Tmdb`, `Imdb`, `Tvdb` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id` | Any case; only well-formed IDs |
+| `ProviderIds` `Tmdb`, `Imdb`, `Tvdb`, `AniDB`, `TvMaze` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id`, `anidb-id`, `tvmaze-id` | Any case; only well-formed IDs. TVRage IDs are not stored: the service closed in 2015 |
 | `ProviderIds` `MusicBrainzTrack`, `MusicBrainzAlbum`, `MusicBrainzArtist` | `MediaTitleProperties: musicbrainz-id` | Lower case |
-| `MediaStreams` video (the first) | `MediaTags: resolution`, `hdr` | `VideoRangeType`; a Dolby Vision file with an HDR10, HDR10+ or HLG layer gets both |
-| `MediaStreams` audio | `MediaTags: audiochannels`, `audiolang` | As Kodi's audio streams |
+| `MediaStreams` video (the first) | `MediaTags: resolution`, `hdr`, `videocodec` | `Codec`; `VideoRangeType`; a Dolby Vision file with an HDR10, HDR10+ or HLG layer gets both |
+| `MediaStreams` audio | `MediaTags: audiochannels`, `audiocodec`, `audiolang` | `ChannelLayout` (`stereo`, `2.1`, `5.1(side)`) names the layout, which tells 2.1 from 3.0; without it, as Kodi's audio streams. A `dts` track with a DTS-HD `Profile` (`DTS-HD MA`) is `dtshd` |
 | `MediaStreams` subtitle | `MediaTags: subtitle` | |
 
-An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collections, user tags, original titles, vote counts, a series' status and air days, season, episode, track and disc numbers, a song's length, producers and other crew, IDs from other providers and video and audio codecs are not stored.
+An episode also gets its series' `filmgenre`, `credit` and `agerating`; its season and episode numbers come from the SxxEyy in its indexed name. A song's `IndexNumber` and `ParentIndexNumber` are its `track` and `disc` media tags. A film's TMDb collection is its `collection`: a film names it only by ID (`ProviderIds` `TmdbCollection`), so one listing of the library's collections names it, and a collection with no TMDb ID is not matched. `OriginalTitle`, the first https `RemoteTrailers` address and a series' `Status` are stored as for Kodi. `Producer` and `Composer` people are `producer` and `composer`; other crew is not stored. Jellyfin's `Tags` (mostly TMDb keywords), air days, vote counts and a song's length are not stored.
 
 ### Media
 
@@ -1069,7 +1316,63 @@ An episode also gets its series' `filmgenre`, `credit` and `agerating`. Collecti
 | `clearart` | `Art`; episodes fall back to the series' | `image-clearart` |
 | `physical` | `Disc` | `image-physical` |
 | `thumbnail` | an episode's `Primary`, an artist's `Primary` | `image-thumbnail` |
-| `boxart` | an album's `Primary`; songs their own `Primary`, else the album's | `image-boxart` |
+| `boxart` | an album's `Primary`; songs their own `Primary`, else the album's; a film's `Box` | `image-boxart` |
+| `screenshot` | a film's `Screenshot` | `image-screenshot` |
 | `boxartback` | an album's `BoxRear` | `image-boxartback` |
 
-`Thumb`, `Box`, `Screenshot` and `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
+A film's or series' `Thumb` is its `landscape` art (`image-landscape`). `Menu` images are not stored. Images come from the server's `/Items/<id>/Images/<type>/<index>` endpoint, which scales them to fit `[scraper] max_image_size` and re-encodes them at quality 90 before sending; a reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image reference (item, type, index and image tag) is stored once per server as `jellyfin/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://jellyfin/...`; every episode of a series and every song of an album shares one file, and a changed image gets a new tag and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering.
+
+## Plex Behavior
+
+`plex` reads the Plex library the Plex launchers index: films (`plex-movie://`), TV shows (`plex-show://`), episodes (`plex-episode://`), songs (`plex-song://`), albums (`plex-album://`) and artists (`plex-artist://`). The server and its token are the Plex launcher's settings and link; no scraper setting names them. It runs after every index that read Plex's library, at the library-server step, and can be run by hand. It supports fill-missing and metadata-only runs.
+
+### Matching
+
+Each row's path carries its Plex rating key, so a match is exact. Each library section is listed a page at a time, then its items' full metadata is read in batches of 100 rating keys, since a listing shortens tag lists and leaves out streams and the image list; there are no per-item requests. Songs are too many to read in full and are taken from the listing, with what they share from their album. Episodes also read the show list once, and songs the album list, for what they share. Rows in the same systems that Plex does not own are left alone. A row whose item the server no longer has is skipped for the index to drop, as are the "Various Artists" placeholders. A fill-missing run skips a system whose items (a digest of each item's reply, and for episodes and songs of every show or album) are as its last completed run left them, so an edit in Plex is read on the next run.
+
+A server that cannot be reached, or that refuses a request because Core holds no token for it, ends the run with a log line rather than an error, as the launcher's scanner passes it over. A server that refuses the stored token while the library is read ends the run with an error, since the user has to link Plex again; a refusal while artwork downloads only stops the downloads, and those rows are tried again on the next run. The token is sent only in the `X-Plex-Token` request header; errors and stored paths never carry it.
+
+### Field Mapping
+
+Text goes on the title; streams and artwork go on the file.
+
+| Plex | Stored as | Notes |
+|---|---|---|
+| `summary` | `MediaTitleProperties: description` | At most 4000 bytes |
+| `tagline` | `MediaTitleProperties: tagline` | Films and shows |
+| `duration` | `MediaTitleProperties: runtime` | Films, shows and episodes; whole minutes |
+| `year`, else `originallyAvailableAt`; an episode's `originallyAvailableAt`, else `year` | `MediaTitleTags: year` | Songs take their album's |
+| `Genre` (films, shows) | `MediaTitleTags: filmgenre` | Unlisted genres are dropped and counted |
+| `Genre` (albums, artists) | `MediaTitleTags: musicgenre`, else `musicstyle` | As Kodi's music genres |
+| `Style` | `MediaTitleTags: musicstyle` | Free text |
+| `Mood` | `MediaTitleTags: musicmood` | Unlisted moods are dropped and counted |
+| `contentRating` | `MediaTitleTags: agerating` | `tags.ParseCertification`; Plex's `gb/15` form is read as `GB-15`, and a rating with no country is read as US |
+| `audienceRating` | `MediaTitleTags: rating` | Out of 10, times 10 |
+| `rating` | `MediaTitleTags: criticrating` when `ratingImage` is Rotten Tomatoes', else `rating` when there is no `audienceRating` | Out of 10, times 10 |
+| `Director`, `Writer` | `MediaTitleTags: director`, `writer` | `NormalizePersonName`, the source spelling as the label |
+| `Role` | `MediaTitleTags: cast`, `MediaTitleProperties: cast` | As Kodi's cast; Plex lists roles in billing order |
+| `studio` (an album's is its record label) | `MediaTitleTags: credit` | `NormalizeCompanyName` |
+| `Country` | `MediaTitleTags: country` | ISO codes and English names |
+| a song's `originalTitle`, else `grandparentTitle`; its `grandparentTitle`, `parentTitle`; an album's `parentTitle`, `title`; an artist's `title` | `MediaTitleTags: artist`, `albumartist`, `album` | Plex sets a song's own artist only when it differs from the album's |
+| `Guid` `tmdb://`, `imdb://`, `tvdb://`, `anidb://`, `tvmaze://` | `MediaTitleProperties: tmdb-id`, `imdb-id`, `tvdb-id`, `anidb-id`, `tvmaze-id` | Any case; only well-formed IDs |
+| `Guid` `mbid://` | `MediaTitleProperties: musicbrainz-id` | Lower case |
+| first `Media` version, first `Part`, the first video `Stream` | `MediaTags: resolution`, `hdr`, `videocodec` | `colorTrc` `smpte2084` is HDR10, or HDR10+ when the stream's display title says so, and `arib-std-b67` is HLG; `DOVIPresent` is Dolby Vision, with HDR10 or HLG by `DOVIBLCompatID`. A file Plex has not analysed takes the version's `width` and `height` |
+| audio `Stream`s | `MediaTags: audiochannels`, `audiocodec`, `audiolang` | `languageCode`, else `languageTag`; `audioChannelLayout` names the layout, as Jellyfin's `ChannelLayout` does. A `dca` track with profile `ma` or `hra` is `dtshd`. Films and episodes only, from the first part of the first version |
+| subtitle `Stream`s | `MediaTags: subtitle` | Films and episodes only, from the first part of the first version |
+
+When its show is in the library, an episode also gets the show's `filmgenre`, `credit`, `agerating` and `country`, and its own `contentRating` only when the show has none; otherwise it keeps its own `contentRating`. When its album is in the library, a song also gets the album's `musicgenre`, `musicstyle`, `musicmood`, `year` and `credit`, and its own `year` only when the album has none; otherwise it keeps its own `year`. A track's `index` and `parentIndex` are its `track` and `disc` media tags, and an episode's season and episode numbers come from the SxxEyy in its indexed name. A film's `editionTitle` is an `edition` media tag when it names a known edition (Director's Cut, Anniversary, Collector's, Remastered, Ultimate, Special, Limited, Deluxe, Complete); any other edition is reported as unmapped. An artist's `Country` is its `country`. Films, shows, albums and artists get their `Collection`s as `collection`; a film's or show's `originalTitle` is its `original-title` (a song's `originalTitle` is its artist); `Producer`s are `producer`; a show's `network` is a `credit`; an album's `Format` and `Subformat` are its `albumtype`. Plex labels, a song's length and its own genres and moods, character names, other crew, similar artists, other versions and files of an item and viewing state are not stored; Plex sends no vote counts.
+
+### Media
+
+`[scraper.plex] media`, else `[scraper] media`, lists what is downloaded. Plex has the same default as Kodi: poster, fanart, wheel, thumbnail and box art.
+
+| Kind | Plex image | Property |
+|---|---|---|
+| `poster` | a film's or show's `thumb`; episodes the show's `grandparentThumb` | `image-poster` |
+| `fanart` | `art`; episodes fall back to the show's `grandparentArt`, songs to the artist's | `image-fanart` |
+| `wheel` | the `clearLogo` of the image list; an episode's is its show's | `image-wheel` |
+| `banner` | `banner` | `image-banner` |
+| `thumbnail` | an episode's `thumb`, an artist's `thumb` | `image-thumbnail` |
+| `boxart` | an album's `thumb`; songs their own `thumb`, else the album's `parentThumb` | `image-boxart` |
+
+A film's or show's `backgroundSquare` image is its `square` art (`image-square`), which is not in the default list. Theme music is not stored: no Zaparoo client plays it. An image reference must be a server image path, `/library/metadata/<key>/<thumb|art|banner|clearLogo|squareArt>/<version>`; any other value is ignored and never requested. Images come through the server's `/photo/:/transcode` endpoint, which scales them to fit `[scraper] max_image_size` without enlarging them; logos are asked for as PNG to keep their transparency. A reply is capped at 16 MB, and anything still larger than the setting is scaled down after download. Each image path is stored once per server as `plex/<server>/<xx>/<digest>-<size>.<ext>`, recorded as `images://plex/...`; every episode of a show and every song of an album shares one file, and a changed image gets a new version in its path and so a new file. A file already on disk is reused unless the run is forced. Art the server no longer has is skipped and the row is done; art that failed to download leaves the row's text written but the row not done, so the next run fetches it. Downloads stop when the image folder would drop below 500 MB free or the server stops answering or refuses the token.

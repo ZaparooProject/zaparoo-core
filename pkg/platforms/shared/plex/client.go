@@ -54,9 +54,16 @@ const (
 	requestTimeout   = 30 * time.Second
 )
 
-// ErrNotFound reports a library item, PIN or endpoint the server says does
-// not exist.
-var ErrNotFound = errors.New("plex: not found")
+var (
+	// ErrNotFound reports a library item, PIN or endpoint the server says
+	// does not exist.
+	ErrNotFound = errors.New("plex: not found")
+	// ErrUnauthorized reports a request the server refused the token for.
+	// The client wraps it with ErrScannerSourceUnreachable, so a scan keeps
+	// the existing index; the scraper returns it bare when a stored token is
+	// refused, so the run ends with an error.
+	ErrUnauthorized = errors.New("plex refused the token, link Plex again")
+)
 
 // PlexClient is the part of a Plex server client the launchers use.
 //
@@ -102,6 +109,12 @@ var _ PlexClient = (*Client)(nil)
 // NewClientWithLauncherID builds a client from the server_url and client
 // settings that apply to a launcher and its groups.
 func NewClientWithLauncherID(cfg *config.Instance, launcherID string, groups []string) PlexClient {
+	return NewLauncherClient(cfg, launcherID, groups)
+}
+
+// NewLauncherClient is NewClientWithLauncherID for callers that need the
+// full client, such as the library scraper.
+func NewLauncherClient(cfg *config.Instance, launcherID string, groups []string) *Client {
 	var serverURL, playerName string
 	if cfg != nil {
 		defaults := cfg.LookupLauncherDefaults(launcherID, groups)
@@ -246,8 +259,8 @@ func doRawRequest(
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNotFound
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("%w: plex refused the request (status %d), link Plex again",
-			platforms.ErrScannerSourceUnreachable, resp.StatusCode)
+		return nil, fmt.Errorf("%w: %w (status %d)",
+			platforms.ErrScannerSourceUnreachable, ErrUnauthorized, resp.StatusCode)
 	case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
 		return nil, fmt.Errorf("%w: unexpected HTTP status from plex: %d",
 			platforms.ErrScannerSourceUnreachable, resp.StatusCode)
@@ -322,6 +335,29 @@ func (c *Client) Leaves(ctx context.Context, ratingKey string, fn func([]Metadat
 }
 
 func (c *Client) paged(ctx context.Context, path string, query url.Values, fn func([]Metadata) error) error {
+	return pagedList(ctx, c, path, query, func(md *Metadata) string { return md.RatingKey }, fn)
+}
+
+// listPage is one page of a listing, decoded into the item type the caller
+// asks for.
+//
+//nolint:tagliatelle // Plex's JSON names these fields.
+type listPage[T any] struct {
+	MediaContainer listContainer[T] `json:"MediaContainer"`
+}
+
+//nolint:tagliatelle // Plex's JSON names these fields.
+type listContainer[T any] struct {
+	Metadata  []T     `json:"Metadata"`
+	TotalSize FlexInt `json:"totalSize"`
+}
+
+// pagedList pages through a listing, handing each page to fn. key names an
+// item, to tell a repeated first page from a new one.
+func pagedList[T any](
+	ctx context.Context, c *Client, path string, query url.Values,
+	key func(*T) string, fn func([]T) error,
+) error {
 	start := 0
 	total := 0
 	firstKey := ""
@@ -334,7 +370,7 @@ func (c *Client) paged(ctx context.Context, path string, query url.Values, fn fu
 		header := http.Header{}
 		header.Set("X-Plex-Container-Start", strconv.Itoa(start))
 		header.Set("X-Plex-Container-Size", strconv.Itoa(pageSize))
-		var resp containerResponse
+		var resp listPage[T]
 		if err := c.serverRequest(ctx, http.MethodGet, path, query, header, &resp); err != nil {
 			return fmt.Errorf("failed to list plex items: %w", err)
 		}
@@ -344,7 +380,7 @@ func (c *Client) paged(ctx context.Context, path string, query url.Values, fn fu
 		items := resp.MediaContainer.Metadata
 		// A server that ignores the paging parameters returns the first page
 		// again, so a repeat ends the listing like an empty page does.
-		repeated := start > 0 && len(items) > 0 && items[0].RatingKey != "" && items[0].RatingKey == firstKey
+		repeated := start > 0 && len(items) > 0 && key(&items[0]) != "" && key(&items[0]) == firstKey
 		if len(items) == 0 || repeated {
 			if start < total {
 				return fmt.Errorf("%w: plex listing stopped at %d of %d items",
@@ -353,7 +389,7 @@ func (c *Client) paged(ctx context.Context, path string, query url.Values, fn fu
 			return nil
 		}
 		if start == 0 {
-			firstKey = items[0].RatingKey
+			firstKey = key(&items[0])
 		}
 		if err := fn(items); err != nil {
 			return err

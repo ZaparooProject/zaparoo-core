@@ -209,10 +209,11 @@ func TestTagCache_TagsForSystems_MergedResultIsReusedAndIsolated(t *testing.T) {
 		},
 	}
 	both := []systemdefs.System{{ID: "nes"}, {ID: "snes"}}
+	// Types in the order they first appear, then the most used first.
 	want := []database.TagInfo{
 		{Type: "genre", Tag: "action", Count: 5},
-		{Type: "region", Tag: "us", Count: 1},
 		{Type: "genre", Tag: "rpg", Count: 4},
+		{Type: "region", Tag: "us", Count: 1},
 	}
 
 	var memo mergedSystemTagsMemo
@@ -231,9 +232,9 @@ func TestTagCache_TagsForSystems_MergedResultIsReusedAndIsolated(t *testing.T) {
 		{Type: "region", Tag: "us", Count: 1},
 	}, memo.tagsForSystems(cache, []systemdefs.System{{ID: "snes"}, {ID: "nes"}}))
 	assert.Equal(t, []database.TagInfo{
+		{Type: "genre", Tag: "puzzle", Count: 5},
 		{Type: "genre", Tag: "action", Count: 2},
 		{Type: "region", Tag: "us", Count: 1},
-		{Type: "genre", Tag: "puzzle", Count: 5},
 	}, memo.tagsForSystems(cache, []systemdefs.System{{ID: "nes"}, {ID: "gb"}}))
 	assert.Equal(t, want, memo.tagsForSystems(cache, both))
 

@@ -36,11 +36,15 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -318,15 +322,23 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	catalog := gamedatabase.NewPlatformScraper(nil)
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
+	launchBox := launchbox.NewPlatformScraper(nil)
+	retroAchievements := retroachievements.NewPlatformScraper(nil)
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	scrapers := map[string]platforms.Scraper{
-		thumbnails.ID:      thumbnails,
-		screenScraper.ID:   screenScraper,
-		hasheousScraper.ID: hasheousScraper,
-		folderCovers.ID:    folderCovers,
-		catalog.ID:         catalog,
-		mameData.ID:        mameData,
-		arcadeDB.ID:        arcadeDB,
-		rommServer.ID:      rommServer,
+		thumbnails.ID:        thumbnails,
+		screenScraper.ID:     screenScraper,
+		hasheousScraper.ID:   hasheousScraper,
+		folderCovers.ID:      folderCovers,
+		catalog.ID:           catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
 	}
 	if p.host != nil {
 		apps := p.appScraper()

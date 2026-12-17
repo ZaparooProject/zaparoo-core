@@ -50,9 +50,27 @@ type UIChoice struct {
 	Current bool `json:"-"`
 }
 
+// UIProgress is how far the work behind an event has got, such as a
+// download behind a loader.
+type UIProgress struct {
+	// Percent is omitted when BytesTotal is unknown.
+	Percent *int   `json:"percent,omitempty"`
+	Stage   string `json:"stage"`
+	// BytesTotal is omitted when the size is unknown.
+	BytesTotal int64 `json:"bytesTotal,omitempty"`
+	BytesDone  int64 `json:"bytesDone"`
+}
+
+// UIUpdatedParams is the payload of ui.updated: the active event after a
+// progress update.
+type UIUpdatedParams struct {
+	Event UIEvent `json:"event"`
+}
+
 type UIEvent struct {
 	CreatedAt        time.Time   `json:"createdAt"`
 	ExpiresAt        *time.Time  `json:"expiresAt,omitempty"`
+	Progress         *UIProgress `json:"progress,omitempty"`
 	ID               string      `json:"id"`
 	Kind             UIEventKind `json:"kind"`
 	Title            string      `json:"title,omitempty"`
@@ -197,7 +215,10 @@ type SearchResults struct {
 }
 
 type TagsResponse struct {
-	Tags []database.TagInfo `json:"tags"`
+	// Untagged is set on a scoped request that names types: per type, how
+	// many matching media carry no tag of it.
+	Untagged map[string]int     `json:"untagged,omitempty"`
+	Tags     []database.TagInfo `json:"tags"`
 }
 
 type BrowseEntry struct {
@@ -386,13 +407,19 @@ type SystemsResponse struct {
 	Systems []System `json:"systems"`
 }
 
+// HistoryResponseEntry is one recorded token run. Source, ReaderID and the
+// failure fields are absent on entries recorded before Core stored them.
 type HistoryResponseEntry struct {
-	Time    time.Time `json:"time"`
-	Type    string    `json:"type"`
-	UID     string    `json:"uid"`
-	Text    string    `json:"text"`
-	Data    string    `json:"data"`
-	Success bool      `json:"success"`
+	Time            time.Time `json:"time"`
+	Type            string    `json:"type"`
+	UID             string    `json:"uid"`
+	Text            string    `json:"text"`
+	Data            string    `json:"data"`
+	Source          string    `json:"source,omitempty"`
+	ReaderID        string    `json:"readerId,omitempty"`
+	FailureCategory string    `json:"failureCategory,omitempty"`
+	FailureMessage  string    `json:"failureMessage,omitempty"`
+	Success         bool      `json:"success"`
 }
 
 type HistoryResponse struct {
@@ -524,11 +551,14 @@ type IndexingStatusResponse struct {
 	// Scan reports a system's folder scan while it runs. A scan can take many
 	// minutes on a large library, and without it nothing visibly moves.
 	// Absent outside a scan.
-	Scan       *IndexingScanResponse `json:"scan,omitempty"`
-	Exists     bool                  `json:"exists"`
-	Indexing   bool                  `json:"indexing"`
-	Optimizing bool                  `json:"optimizing"`
-	Paused     bool                  `json:"paused"`
+	Scan *IndexingScanResponse `json:"scan,omitempty"`
+	// Error is why indexing failed, on the final notification of a failed
+	// run only.
+	Error      string `json:"error,omitempty"`
+	Exists     bool   `json:"exists"`
+	Indexing   bool   `json:"indexing"`
+	Optimizing bool   `json:"optimizing"`
+	Paused     bool   `json:"paused"`
 	// Throttled reports that indexing is running at reduced speed while
 	// media plays.
 	Throttled bool `json:"throttled,omitempty"`
@@ -1516,7 +1546,36 @@ type SettingsAuthClaimResponse struct {
 type SettingsAuthStatusResponse struct {
 	// ScreenScraper is set when the request named that provider.
 	ScreenScraper *ScreenScraperAuthStatus `json:"screenscraper,omitempty"`
-	Linked        bool                     `json:"linked"`
+	// RetroAchievements is set when the request named that provider.
+	RetroAchievements *RetroAchievementsAuthStatus `json:"retroachievements,omitempty"`
+	// SteamGridDB is set when the request named that provider.
+	SteamGridDB *SteamGridDBAuthStatus `json:"steamgriddb,omitempty"`
+	Linked      bool                   `json:"linked"`
+}
+
+// SteamGridDBAuthStatus reports whether a SteamGridDB API key is saved and
+// what the server last said about it. It never carries the key.
+type SteamGridDBAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until a
+	// login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether an API key is saved.
+	Set bool `json:"set"`
+}
+
+// RetroAchievementsAuthStatus is the saved RetroAchievements username and
+// what the server last said about it. It never carries the web API key.
+type RetroAchievementsAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until
+	// a login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	Username  string  `json:"username,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether a username and web API key are saved.
+	Set bool `json:"set"`
 }
 
 // ScreenScraperQuota is the request allowance ScreenScraper reported.
@@ -1585,6 +1644,12 @@ const (
 	// AuthLinkProviderScreenScraper is a username and password login
 	// (settings.auth.login), not a link flow.
 	AuthLinkProviderScreenScraper = "screenscraper"
+	// AuthLinkProviderRetroAchievements is a username and web API key
+	// login (settings.auth.login); the key goes in the password field.
+	AuthLinkProviderRetroAchievements = "retroachievements"
+	// AuthLinkProviderSteamGridDB is an API key login (settings.auth.login);
+	// the key goes in the password field and the username is unused.
+	AuthLinkProviderSteamGridDB = "steamgriddb"
 )
 
 // Auth link session statuses (settings.auth.link).

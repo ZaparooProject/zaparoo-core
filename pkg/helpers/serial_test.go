@@ -216,3 +216,12 @@ func TestFilterDarwinPorts(t *testing.T) {
 		"/dev/tty.wchusbserial1420",
 	}, filterDarwinPorts(ports))
 }
+
+func TestSerialListerMissingDirectory(t *testing.T) {
+	t.Parallel()
+
+	l := &serialLister{dev: filepath.Join(t.TempDir(), "missing"), sysTTY: t.TempDir()}
+	devices, err := l.list()
+	require.NoError(t, err)
+	assert.Empty(t, devices)
+}

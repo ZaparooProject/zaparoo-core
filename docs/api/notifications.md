@@ -212,6 +212,41 @@ Event and resolution fields are defined under [`ui`](./methods.md#ui-event-objec
 }
 ```
 
+### ui.updated
+
+The work behind the active UI event made progress, such as a download behind a loader. Carries the whole event as it now stands, with its [`progress`](./methods.md#ui-progress-object) and, when the text changed with it, its new `message`, `messageKey` and `params`.
+
+Progress is not a state transition: `ui.updated` does not change the `revision`, and no `ui.changed` is sent for it. A [`ui`](./methods.md#ui) query returns the latest progress. Apply an update only to an event with the same `id` in the current snapshot, and ignore one for any other event: it may arrive after the event closed.
+
+Core sends at most one a second for an event, and only when the whole percent changed, or for a download of unknown size, when at least another megabyte arrived. `ui.updated` is latest-wins coalescible, and a backed-up Bluetooth link may skip it. An update already on its way when a client queries `ui` can arrive after that answer, so progress may briefly step back until the next update.
+
+#### Parameters
+
+| Key   | Type   | Required | Description |
+| :---- | :----- | :------- | :---------- |
+| event | object | Yes      | The active [UI event](./methods.md#ui-event-object). |
+
+#### Download progress
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "ui.updated",
+  "params": {
+    "event": {
+      "id": "0b6e3f43-3a52-4f5e-9bb7-2f1f2f4c8a10",
+      "kind": "loader",
+      "message": "Downloading Super Metroid... 45% (12.3 / 27.0 MB)",
+      "messageKey": "installer.downloading.progress",
+      "params": {"name": "Super Metroid", "percent": "45", "done": "12.3", "total": "27.0"},
+      "dismissible": true,
+      "createdAt": "2026-07-16T12:00:00Z",
+      "progress": {"stage": "download", "bytesDone": 12897485, "bytesTotal": 28311552, "percent": 45}
+    }
+  }
+}
+```
+
 Launch guard continues emitting `tokens.staged` and `tokens.staged.ready` for compatibility while also opening a global `confirm` UI event for API clients. Core does not present this specific confirmation through host platform renderer, preserving existing sound and card re-tap behavior during active media.
 
 ## Media
@@ -293,7 +328,7 @@ Media has stopped on server.
 | launcherId | string | Yes      | ID of the launcher.                            |
 | elapsed    | number | Yes      | Duration of the media session in seconds.      |
 | slot       | string | No       | Media slot: `primary`, or `background` for background audio. |
-| reason     | string | No       | Why the media stopped: `finished` (it reached its natural end), `exited` (it ended without Core asking, such as a player quitting a game), `stopped` (Core stopped it on request) or `replaced` (other media took its place). Omitted by Core versions that do not report it, so treat a missing value as unknown. |
+| reason     | string | No       | Why the media stopped: `finished` (it reached its natural end), `exited` (it ended without Core asking, such as a player quitting a game), `stopped` (Core stopped it on request), `idle` (kiosk mode's idle reset stopped it on a locked device left untouched) or `replaced` (other media took its place). Omitted by Core versions that do not report it, so treat a missing value as unknown. |
 
 #### Example
 
@@ -436,6 +471,12 @@ Sent during media database generation to indicate indexing progress and completi
 | totalFiles         | number  | No       | Total number of media files discovered during indexing.                                          |
 | totalMedia         | number  | No       | Total number of media entries in the database. Only included when database exists and is ready.  |
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
+| paused             | boolean | Yes      | True if indexing is paused.                                                                      |
+| throttled          | boolean | No       | True if indexing is running at reduced speed while media plays.                                  |
+| missingMedia       | number  | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove.        |
+| systemsCompleted   | number  | No       | Number of systems indexed so far, so clients can serve partial results during a scan.            |
+| systemsTotal       | number  | No       | Number of systems the current scan covers.                                                       |
+| error              | string  | No       | Why indexing failed. Only included on the final notification of a failed run.                    |
 
 **Indexing Progress:** Track using `currentStep` out of `totalSteps` systems processed. A system's folder scan can run for many minutes on a large library; while it does, `scan` updates every few seconds.
 

@@ -54,24 +54,24 @@ func TestPropertyLookupsDriveFromPropertyTable(t *testing.T) {
 		{
 			name:      "media properties",
 			query:     mediaPropertyQuery("WHERE mp.MediaDBID IN ("+inList+")", propertyGroupInclude),
-			wantFirst: "SEARCH mp USING INDEX mediaproperties_media_idx (MediaDBID=?)",
+			wantFirst: "SEARCH mp USING INDEX sqlite_autoindex_MediaProperties_1 (MediaDBID=?)",
 		},
 		{
 			name:      "media property metadata",
 			query:     mediaPropertyMetadataQuery("WHERE mp.MediaDBID IN ("+inList+")", propertyGroupInclude),
-			wantFirst: "SEARCH mp USING INDEX mediaproperties_media_idx (MediaDBID=?)",
+			wantFirst: "SEARCH mp USING INDEX sqlite_autoindex_MediaProperties_1 (MediaDBID=?)",
 		},
 		{
 			name:      "title properties",
 			query:     mediaTitlePropertyQuery("WHERE mtp.MediaTitleDBID IN ("+inList+")", propertyGroupInclude),
-			wantFirst: "SEARCH mtp USING INDEX mediatitleproperties_title_idx (MediaTitleDBID=?)",
+			wantFirst: "SEARCH mtp USING INDEX sqlite_autoindex_MediaTitleProperties_1 (MediaTitleDBID=?)",
 		},
 		{
 			name: "title property metadata",
 			query: mediaTitlePropertyMetadataQuery(
 				"WHERE mtp.MediaTitleDBID IN ("+inList+")", propertyGroupInclude,
 			),
-			wantFirst: "SEARCH mtp USING INDEX mediatitleproperties_title_idx (MediaTitleDBID=?)",
+			wantFirst: "SEARCH mtp USING INDEX sqlite_autoindex_MediaTitleProperties_1 (MediaTitleDBID=?)",
 		},
 	}
 	for _, tt := range tests {

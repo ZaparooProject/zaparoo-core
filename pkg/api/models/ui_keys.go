@@ -29,6 +29,14 @@ const (
 
 	// UIKeyDownloadingMessage is a loader's "Downloading {name}...".
 	UIKeyDownloadingMessage = "installer.downloading.message"
+	// UIKeyDownloadProgressMessage is "Downloading {name}... {percent}%
+	// ({done} / {total} MB)", a loader's text once the size is known.
+	UIKeyDownloadProgressMessage = "installer.downloading.progress"
+	// UIKeyDownloadProgressUnknownMessage is "Downloading {name}... {done}
+	// MB", a loader's text when the size is unknown.
+	UIKeyDownloadProgressUnknownMessage = "installer.downloading.progress_unknown"
+	// UIKeyExtractingMessage is "Extracting {name}... {percent}%".
+	UIKeyExtractingMessage = "installer.extracting.progress"
 
 	// UIKeyPlaylistUpNextTitle is "Up next: {item}".
 	UIKeyPlaylistUpNextTitle = "playlist.up_next.title"

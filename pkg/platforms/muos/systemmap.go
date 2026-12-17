@@ -136,7 +136,7 @@ var systemKeyMap = map[string]string{
 	"Uzebox":                               systemdefs.SystemUzebox,
 	"VeMUlator":                            systemdefs.SystemVMU,
 	"Vircon32":                             systemdefs.SystemPC,
-	"WASM-4":                               systemdefs.SystemPC,
+	"WASM-4":                               systemdefs.SystemWASM4,
 	"Watara Supervision":                   systemdefs.SystemSuperVision,
 	"Wolfenstein 3D":                       systemdefs.SystemPC,
 	"Zelda Classic":                        systemdefs.SystemPC,

@@ -139,3 +139,51 @@ func TestCmdPlaylistOpen_PickerChoicesCarryMedia(t *testing.T) {
 	assert.False(t, choices[1].Current)
 	require.NoError(t, ui.Respond(state.Events[0].ID, apimodels.UIResponseActionDismiss, ""))
 }
+
+func TestPlaylistItemLabel(t *testing.T) {
+	t.Parallel()
+	indexed := &apimodels.UIChoiceMedia{System: "SNES", Path: pickerMarioPath, Name: "Super Mario World"}
+	tests := []struct {
+		media *apimodels.UIChoiceMedia
+		name  string
+		item  playlists.PlaylistItem
+		want  string
+	}{
+		{
+			name:  "own name wins",
+			item:  playlists.PlaylistItem{Name: "Mario", ZapScript: "**launch:" + pickerMarioPath + "?system=SNES"},
+			media: indexed, want: "Mario",
+		},
+		{
+			name:  "indexed game name",
+			item:  playlists.PlaylistItem{ZapScript: "**launch:" + pickerMarioPath + "?system=SNES"},
+			media: indexed, want: "Super Mario World",
+		},
+		{
+			name: "title launch names the game",
+			item: playlists.PlaylistItem{ZapScript: "**launch.title:SNES/Super Mario Bros. 3"},
+			want: "Super Mario Bros. 3",
+		},
+		{
+			name: "launch command names the file",
+			item: playlists.PlaylistItem{ZapScript: "**launch:/games/NES/Contra (USA).nes"},
+			want: "Contra (USA)",
+		},
+		{
+			name: "plain path names the file",
+			item: playlists.PlaylistItem{ZapScript: "/games/NES/Contra (USA).nes"},
+			want: "Contra (USA)",
+		},
+		{
+			name: "other commands show the script",
+			item: playlists.PlaylistItem{ZapScript: "**input.keyboard:{f12}"},
+			want: "**input.keyboard:{f12}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, playlistItemLabel(&tt.item, tt.media))
+		})
+	}
+}

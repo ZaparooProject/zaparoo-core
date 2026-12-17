@@ -142,12 +142,12 @@ func TestHookCDTVCoreOnlyAndSetName(t *testing.T) {
 	t.Parallel()
 	core, err := GetCore("CommodoreCDTV")
 	require.NoError(t, err)
-	override, err := RunSystemHook(nil, core, "")
+	override, err := RunSystemHook(nil, nil, core, "")
 	require.NoError(t, err)
 	assert.Empty(t, override)
 	custom := *core
 	custom.SetNameSameDir = true
-	_, err = RunSystemHook(nil, &custom, filepath.Join(misterconfig.SDRootDir, "Game.chd"))
+	_, err = RunSystemHook(nil, nil, &custom, filepath.Join(misterconfig.SDRootDir, "Game.chd"))
 	require.ErrorContains(t, err, "without same_dir")
 }
 

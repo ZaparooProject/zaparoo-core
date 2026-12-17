@@ -546,7 +546,7 @@ func TestProfilesSwitchUnderKiosk(t *testing.T) {
 // runAndCapture calls HandleRun and returns the token it queued.
 func runAndCapture(t *testing.T, env requests.RequestEnv, script string) tokens.Token { //nolint:gocritic // test helper
 	t.Helper()
-	queue := make(chan tokens.Token, 1)
+	queue := make(chan *tokens.Token, 1)
 	env.TokenQueue = queue
 	raw, err := json.Marshal(script)
 	require.NoError(t, err)
@@ -556,7 +556,11 @@ func runAndCapture(t *testing.T, env requests.RequestEnv, script string) tokens.
 	var captured tokens.Token
 	go func() {
 		defer close(done)
-		captured = <-queue
+		queued := <-queue
+		if queued == nil {
+			return
+		}
+		captured = *queued
 		captured.Completion.Complete(nil)
 	}()
 	_, err = HandleRun(env)
@@ -792,12 +796,22 @@ func TestKioskStatusResponseListsWhatThePlatformLeavesOpen(t *testing.T) {
 	until := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 	unlocked := kiosk.Status{State: kiosk.StateUnlocked, Settings: settings, UnlockUntil: until}
 	resp = KioskStatusResponse(pl, &unlocked)
+	assert.Nil(t, resp.LastIdleReset, "no idle reset has happened")
 	assert.False(t, resp.Seal.Sealed)
 	assert.Equal(t, []string{platforms.KioskUnsealedHostMenus, platforms.KioskUnsealedIdleReset}, resp.Seal.Unsealed)
 	require.NotNil(t, resp.UnlockUntil)
 	assert.Equal(t, "2026-11-17T09:30:00Z", *resp.UnlockUntil)
 	require.NotNil(t, resp.Settings)
 	assert.Equal(t, kiosk.PresetPublic, resp.Settings.Preset)
+
+	unlocked.LastIdleReset = time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
+	resp = KioskStatusResponse(pl, &unlocked)
+	require.NotNil(t, resp.LastIdleReset)
+	assert.Equal(t, "2026-11-17T09:00:00Z", *resp.LastIdleReset)
+
+	off.LastIdleReset = unlocked.LastIdleReset
+	resp = KioskStatusResponse(pl, &off)
+	assert.Nil(t, resp.LastIdleReset, "kiosk mode is off")
 }
 
 func TestKioskErrorPassesOtherErrorsThrough(t *testing.T) {

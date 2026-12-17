@@ -89,7 +89,10 @@ type StageMediaPathParams struct {
 	// a game ID, has none stored, and could not be identified this time. The
 	// scanner reads such a file again on every index.
 	GameIDUnresolved *int
-	PrefixPolicy     browseprefix.Policy
+	// GameIDIndexed, when set, answers "is a game ID already stored for this
+	// path" from one per-system load instead of a query per file.
+	GameIDIndexed *GameIDIndexedPaths
+	PrefixPolicy  browseprefix.Policy
 	// Producers names the scan sources that reported this path.
 	Producers []string
 	NoExt     bool
@@ -123,7 +126,7 @@ func StageMediaPath(params *StageMediaPathParams) error {
 		}
 	}
 	properties, gameIDUnresolved := stagedPropertiesFromPath(
-		params.DB, params.SystemID, pf.Path, params.GameIDMisses)
+		params.DB, params.SystemID, pf.Path, params.GameIDMisses, params.GameIDIndexed)
 	if gameIDUnresolved && params.GameIDUnresolved != nil {
 		*params.GameIDUnresolved++
 	}
@@ -254,15 +257,60 @@ func normalizeScanSource(mediaPath string, source *platforms.MediaSource) (*data
 	}, nil
 }
 
+// GameIDIndexedPaths is the set of a system's media paths that already carry
+// a game ID, loaded from the database the first time a candidate file asks.
+// One load per system replaces two queries per disc image. Each path is
+// staged once per system, and nothing the system's own staging does writes a
+// game ID before reconcile, so the set loaded at the first candidate answers
+// every later one the way a per-file query would.
+type GameIDIndexedPaths struct {
+	db       database.MediaDBI
+	paths    map[string]struct{}
+	systemID string
+	loaded   bool
+	failed   bool
+}
+
+// NewGameIDIndexedPaths returns a lazy loader for systemID's stored game IDs.
+func NewGameIDIndexedPaths(db database.MediaDBI, systemID string) *GameIDIndexedPaths {
+	return &GameIDIndexedPaths{db: db, systemID: systemID}
+}
+
+// has reports whether path has a stored game ID. ok is false when the set
+// could not be loaded, and the caller asks the database directly instead.
+func (g *GameIDIndexedPaths) has(path string) (has, ok bool) {
+	if g == nil || g.failed {
+		return false, false
+	}
+	if !g.loaded {
+		paths, err := g.db.MediaPathsWithProperty(
+			context.Background(), g.systemID, string(tags.TagPropertyGameID))
+		if err != nil {
+			log.Warn().Err(err).Str("system", g.systemID).
+				Msg("failed to load stored gameid properties; checking each file")
+			g.failed = true
+			return false, false
+		}
+		g.paths = paths
+		g.loaded = true
+	}
+	_, has = g.paths[pathutil.CanonicalMediaPath(path)]
+	return has, true
+}
+
 func stagedPropertiesFromPath(
-	db database.MediaDBI, systemID, path string, misses *gameIDMisses,
+	db database.MediaDBI, systemID, path string, misses *gameIDMisses, indexed *GameIDIndexedPaths,
 ) (properties []database.ScanStagedProperty, unresolved bool) {
 	if !gameid.IsCandidate(path, systemID) {
 		return nil, false
 	}
 
 	property := string(tags.TagPropertyGameID)
-	has, err := db.HasMediaPropertyForPath(context.Background(), systemID, path, property)
+	has, ok := indexed.has(path)
+	var err error
+	if !ok {
+		has, err = db.HasMediaPropertyForPath(context.Background(), systemID, path, property)
+	}
 	if err != nil {
 		log.Warn().Err(err).Str("system", systemID).Str("path", path).Msg("failed to check existing gameid property")
 	} else if has {

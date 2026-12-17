@@ -491,6 +491,66 @@ func TestApplyMediaUserFieldReachesLinkedMedia(t *testing.T) {
 	assert.False(t, present, "a reset reaches the alias too")
 }
 
+// An edit made on a symlink alias itself stays on the alias: syncing the
+// alias with its target must not replace or drop the user's art.
+func TestApplyMediaUserFieldOnLinkedMediaKeepsEdit(t *testing.T) {
+	ctx := context.Background()
+	mediaDB, mediaCleanup := testhelpers.NewInMemoryMediaDB(t)
+	t.Cleanup(mediaCleanup)
+	userDB, userCleanup := testhelpers.NewInMemoryUserDB(t)
+	t.Cleanup(userCleanup)
+	root := t.TempDir()
+	targetPath := filepath.ToSlash(filepath.Join(root, "Alpha.nes"))
+	aliasPath := filepath.ToSlash(filepath.Join(root, "_Organized", "Alpha (Alias).nes"))
+	scantest.IndexScanResults(t, mediaDB, "NES", database.ScanReconcileOpts{},
+		platforms.ScanResult{Path: targetPath},
+		platforms.ScanResult{Path: aliasPath, LinkTarget: targetPath},
+	)
+	system, err := mediaDB.FindSystemBySystemID("NES")
+	require.NoError(t, err)
+	media, err := mediaDB.FindMediaBySystemAndPaths(ctx, system.DBID, []string{targetPath, aliasPath})
+	require.NoError(t, err)
+	target, alias := media[targetPath], media[aliasPath]
+
+	db := &database.Database{
+		MediaDB: mediaDB, UserDB: userDB,
+		UserImages: fakeUserImages{
+			"cover.png":  "/data/media/images-user/cover.png",
+			"target.png": "/data/media/images-user/target.png",
+		},
+	}
+	targetRow, err := mediaDB.GetMediaWithTitleAndSystem(ctx, target.DBID)
+	require.NoError(t, err)
+	_, err = database.ApplyMediaUserField(ctx, db, targetRow, database.MediaUserFieldImagePrefix+"boxart",
+		ptr("target.png"))
+	require.NoError(t, err)
+	row, err := mediaDB.GetMediaWithTitleAndSystem(ctx, alias.DBID)
+	require.NoError(t, err)
+	_, err = database.ApplyMediaUserField(ctx, db, row, database.MediaUserFieldImagePrefix+"boxart", ptr("cover.png"))
+	require.NoError(t, err)
+
+	props, err := mediaDB.GetMediaProperties(ctx, alias.DBID)
+	require.NoError(t, err)
+	text, present := propertyText(props, tags.TagPropertyImageBoxart)
+	assert.True(t, present, "the alias keeps the art set on it")
+	assert.Equal(t, "/data/media/images-user/cover.png", text)
+
+	require.NoError(t, mediaDB.SyncLinkedMedia(ctx, []string{"NES"}, nil))
+	props, err = mediaDB.GetMediaProperties(ctx, alias.DBID)
+	require.NoError(t, err)
+	text, present = propertyText(props, tags.TagPropertyImageBoxart)
+	assert.True(t, present, "a later sync keeps the art set on the alias")
+	assert.Equal(t, "/data/media/images-user/cover.png", text)
+
+	_, err = database.ApplyMediaUserField(ctx, db, row, database.MediaUserFieldImagePrefix+"boxart", nil)
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.SyncLinkedMedia(ctx, []string{"NES"}, nil))
+	props, err = mediaDB.GetMediaProperties(ctx, alias.DBID)
+	require.NoError(t, err)
+	text, _ = propertyText(props, tags.TagPropertyImageBoxart)
+	assert.Equal(t, "/data/media/images-user/target.png", text, "a reset alias shows its target's art again")
+}
+
 // failingTitleMediaDB fails to list the files of one title.
 type failingTitleMediaDB struct {
 	*mediadb.MediaDB

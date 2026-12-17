@@ -103,6 +103,10 @@ func HandleSettingsAuthStatus(env requests.RequestEnv) (any, error) {
 	case "":
 	case models.AuthLinkProviderScreenScraper:
 		return screenScraperAuthStatus(&env)
+	case models.AuthLinkProviderRetroAchievements:
+		return retroAchievementsAuthStatus(&env)
+	case models.AuthLinkProviderSteamGridDB:
+		return steamGridDBAuthStatus(&env)
 	default:
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unsupported provider")
 	}
@@ -155,6 +159,10 @@ func HandleSettingsAuthUnlink(env requests.RequestEnv) (any, error) {
 	case "", models.AuthLinkProviderZaparoo:
 	case models.AuthLinkProviderScreenScraper:
 		return unlinkScreenScraper(&env)
+	case models.AuthLinkProviderRetroAchievements:
+		return unlinkRetroAchievements(&env)
+	case models.AuthLinkProviderSteamGridDB:
+		return unlinkSteamGridDB(&env)
 	default:
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: unsupported provider")
 	}

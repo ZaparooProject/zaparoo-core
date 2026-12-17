@@ -23,6 +23,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,29 +58,111 @@ var scanRulesVersion = 4
 // ok is false for a system the scanner must always reconcile: one with linked
 // media, whose rows also follow their link targets' scraped data.
 func scanWalkMarker(cfg *config.Instance, files []platforms.ScanResult) (marker string, ok bool) {
-	records := make([]string, 0, len(files))
+	// The marker hashes one record per entry, the entry's fields joined with
+	// NUL, in sorted order. Building and sorting those records held a copy of
+	// every path of the system at once, the largest live allocation of an
+	// index on a big system. The records are instead sorted as indexes into
+	// files, compared field by field the way the joined strings compare, and
+	// written to the hash one at a time. The marker is byte for byte what the
+	// joined form produced, so stored markers stay valid.
+	var sources map[int]string
 	for i := range files {
 		file := &files[i]
 		if file.LinkTarget != "" {
 			return "", false
 		}
-		source := ""
 		if file.Source != nil {
-			source = fmt.Sprintf("%+v", *file.Source)
+			if sources == nil {
+				sources = make(map[int]string)
+			}
+			sources[i] = fmt.Sprintf("%+v", *file.Source)
 		}
-		records = append(records, strings.Join([]string{
-			file.Path, file.Name, file.UnicodeFileName, strconv.FormatBool(file.NoExt), source,
-		}, "\x00"))
 	}
-	sort.Strings(records)
+	for i := range files {
+		if walkMarkerFieldsHoldNUL(&files[i], sources[i]) {
+			// Field-wise comparison only matches the joined order when no
+			// field holds the separator itself.
+			return joinedScanWalkMarker(cfg, files, sources), true
+		}
+	}
 
+	order := make([]int32, len(files))
+	for i := range order {
+		order[i] = int32(i) //nolint:gosec // A system never holds 2^31 files.
+	}
+	slices.SortFunc(order, func(x, y int32) int {
+		return compareWalkMarkerRecords(&files[x], &files[y], sources[int(x)], sources[int(y)])
+	})
+
+	digest := newWalkMarkerDigest(cfg, len(files))
+	var buf []byte
+	for _, idx := range order {
+		file := &files[idx]
+		buf = append(buf[:0], file.Path...)
+		buf = append(buf, 0)
+		buf = append(buf, file.Name...)
+		buf = append(buf, 0)
+		buf = append(buf, file.UnicodeFileName...)
+		buf = append(buf, 0)
+		buf = strconv.AppendBool(buf, file.NoExt)
+		buf = append(buf, 0)
+		buf = append(buf, sources[int(idx)]...)
+		buf = append(buf, '\n')
+		_, _ = digest.Write(buf)
+	}
+	return hex.EncodeToString(digest.Sum(nil)), true
+}
+
+func newWalkMarkerDigest(cfg *config.Instance, entries int) hash.Hash {
 	digest := sha256.New()
 	_, _ = fmt.Fprintf(digest, "rules=%d\narcade=%s\nscummvm=%s\nfilenameTags=%t\nentries=%d\n",
 		scanRulesVersion, arcadenames.Version(), scummvmnames.Version(),
-		cfg != nil && cfg.FilenameTags(), len(records))
+		cfg != nil && cfg.FilenameTags(), entries)
+	return digest
+}
+
+func walkMarkerFieldsHoldNUL(file *platforms.ScanResult, source string) bool {
+	return strings.IndexByte(file.Path, 0) >= 0 || strings.IndexByte(file.Name, 0) >= 0 ||
+		strings.IndexByte(file.UnicodeFileName, 0) >= 0 || strings.IndexByte(source, 0) >= 0
+}
+
+// joinedScanWalkMarker is the marker built from joined record strings, kept
+// for the rare system whose fields hold a NUL.
+func joinedScanWalkMarker(cfg *config.Instance, files []platforms.ScanResult, sources map[int]string) string {
+	records := make([]string, 0, len(files))
+	for i := range files {
+		file := &files[i]
+		records = append(records, strings.Join([]string{
+			file.Path, file.Name, file.UnicodeFileName, strconv.FormatBool(file.NoExt), sources[i],
+		}, "\x00"))
+	}
+	sort.Strings(records)
+	digest := newWalkMarkerDigest(cfg, len(records))
 	for _, record := range records {
 		_, _ = digest.Write([]byte(record))
 		_, _ = digest.Write([]byte{'\n'})
 	}
-	return hex.EncodeToString(digest.Sum(nil)), true
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// compareWalkMarkerRecords orders two entries exactly as strings.Compare
+// orders their marker fields joined with NUL, given that no field holds a
+// NUL: a field that is a prefix of the other is followed by the separator in
+// its joined record, which sorts before any other byte, just as the shorter
+// string sorts first here. Paths are almost always distinct, so the later
+// fields are rarely read.
+func compareWalkMarkerRecords(a, b *platforms.ScanResult, sourceA, sourceB string) int {
+	if c := strings.Compare(a.Path, b.Path); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.Name, b.Name); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.UnicodeFileName, b.UnicodeFileName); c != 0 {
+		return c
+	}
+	if c := strings.Compare(strconv.FormatBool(a.NoExt), strconv.FormatBool(b.NoExt)); c != 0 {
+		return c
+	}
+	return strings.Compare(sourceA, sourceB)
 }

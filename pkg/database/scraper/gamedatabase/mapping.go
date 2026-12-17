@@ -246,7 +246,7 @@ func (b *writeBuilder) addTitle(row *gdb.Row, parsed *rowTags) {
 	board := false
 	for i := range parsed.values {
 		value := parsed.values[i]
-		if _, written := titleTypes[value.Type]; !written {
+		if _, written := titleTypes()[value.Type]; !written {
 			continue
 		}
 		// A title holds one board. Upstream names the manufacturer and its

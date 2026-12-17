@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/go-slugs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -111,6 +112,42 @@ func BenchmarkResolveTitle_CacheHit(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkResolveTitle_CacheHitForLaunch is a cache hit for a launch, which
+// reads the cached answer without the media's tags.
+func BenchmarkResolveTitle_CacheHitForLaunch(b *testing.B) {
+	b.Run("10k", func(b *testing.B) {
+		b.ReportAllocs()
+		db, gameNames, cleanup := setupResolveBenchDB(b, 10_000)
+		defer cleanup()
+
+		ctx := context.Background()
+		params := &ResolveParams{
+			MediaDB:   db,
+			SystemID:  "nes",
+			GameName:  gameNames[0],
+			MediaType: slugs.MediaTypeGame,
+			Launchers: benchLaunchers,
+			ForLaunch: true,
+		}
+		first, err := ResolveTitle(ctx, params)
+		if err != nil {
+			b.Fatalf("initial resolve failed: %v", err)
+		}
+		// Stored here rather than left to the background write, so every
+		// timed call is a hit.
+		if err := db.SetCachedSlugResolution(ctx, "nes", slugs.Slugify(slugs.MediaTypeGame, gameNames[0]), nil,
+			database.SlugResolution{
+				MediaDBID: first.Result.MediaID, Strategy: first.Strategy, Confidence: first.Confidence,
+			}); err != nil {
+			b.Fatal(err)
+		}
+
+		for b.Loop() {
+			_, _ = ResolveTitle(ctx, params)
+		}
+	})
 }
 
 func BenchmarkResolveTitle_ExactMatch(b *testing.B) {

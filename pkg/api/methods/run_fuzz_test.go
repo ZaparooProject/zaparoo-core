@@ -80,8 +80,8 @@ func FuzzHandleRun(f *testing.F) {
 	}()
 
 	f.Fuzz(func(t *testing.T, params []byte) {
-		itq := make(chan tokens.Token)
-		seen := make(chan tokens.Token, 1)
+		itq := make(chan *tokens.Token)
+		seen := make(chan *tokens.Token, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 

@@ -23,11 +23,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/kodilib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -69,10 +74,12 @@ type Platform struct {
 	stopTracker     func() error
 	cfg             *config.Instance
 	lastKnownGame   *models.ActiveMedia
-	launchLog       *gamehandoff.LaunchLog
-	watchGame       func(ctx context.Context, path string) (<-chan gamehandoff.Kind, error)
-	activeMedia     func() *models.ActiveMedia
-	opts            Options
+	// lastKodiProbe is when the idle tracker last probed Kodi.
+	lastKodiProbe time.Time
+	launchLog     *gamehandoff.LaunchLog
+	watchGame     func(ctx context.Context, path string) (<-chan gamehandoff.Kind, error)
+	activeMedia   func() *models.ActiveMedia
+	opts          Options
 	shared.InputManager
 	maxStartupRetries int
 	processMu         syncutil.RWMutex
@@ -169,9 +176,9 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 		p.clock = clockwork.NewRealClock()
 	}
 
-	// Virtual gamepad is disabled by default on EmulationStation systems
-	// TODO: see if we can enable a safe list of launchers where the virtual
-	//       gamepad does not interfere with the real devices
+	// The virtual gamepad is off by default on EmulationStation systems, as
+	// emulators can give it the player 1 slot ahead of the real controllers.
+	// input.gamepad_enabled turns it on.
 	if err := p.InitDevices(cfg, false); err != nil {
 		return fmt.Errorf("failed to initialize input devices: %w", err)
 	}
@@ -590,7 +597,6 @@ func (p *Platform) shouldKeepRunningInstance(cfg *config.Instance, newLauncher *
 	}
 
 	// Find the current launcher to check if it shares the same running instance
-	// TODO: This performs an O(N) linear scan over all launchers on every media launch.
 	launchers := p.Launchers(cfg)
 	for i := range launchers {
 		if launchers[i].ID == activeMedia.LauncherID {
@@ -619,19 +625,13 @@ func isRemoteServerLauncher(launcherID string) bool {
 	}, launcherID)
 }
 
-// isKodiLauncher checks if the given launcher ID is a Kodi launcher
-// TODO: shouldn't be hardcoding this list
+// isKodiLauncher reports a launcher that plays through a running Kodi.
 func isKodiLauncher(launcherID string) bool {
-	kodiLaunchers := []string{
-		"KodiLocalVideo", "KodiMovie", "KodiTVEpisode", "KodiLocalAudio",
-		"KodiSong", "KodiAlbum", "KodiArtist", "KodiTVShow",
-	}
-	for _, id := range kodiLaunchers {
-		if launcherID == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains([]string{
+		shared.LauncherKodiLocalVideo, shared.LauncherKodiMovie, shared.LauncherKodiTVEpisode,
+		shared.LauncherKodiTVShow, shared.LauncherKodiLocalAudio, shared.LauncherKodiSong,
+		shared.LauncherKodiAlbum, shared.LauncherKodiArtist,
+	}, launcherID)
 }
 
 // stopKodi stops Kodi based on the stop intent:
@@ -1291,6 +1291,7 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	kodiServer := kodilib.NewPlatformScraper()
 	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -1299,13 +1300,22 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	catalog := gamedatabase.NewPlatformScraper(nil)
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
+	launchBox := launchbox.NewPlatformScraper(nil)
+	retroAchievements := retroachievements.NewPlatformScraper(nil)
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
-		mameData.ID:       mameData,
-		arcadeDB.ID:       arcadeDB,
-		rommServer.ID:     rommServer,
-		kodiServer.ID:     kodiServer,
-		jellyfinServer.ID: jellyfinServer,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
+		kodiServer.ID:        kodiServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 }

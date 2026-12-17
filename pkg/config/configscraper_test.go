@@ -467,3 +467,307 @@ func TestScraperMedia_JellyfinDefault(t *testing.T) {
 	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("jellyfin"))
 	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("jellyfin"))
 }
+
+func TestScraperLaunchBoxURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{name: "unset", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.launchbox]\nbase_url = \"http://127.0.0.1:8080/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL,
+			toml: "[scraper.launchbox]\nbase_url = \"https://example.test/?key=x\"\n" +
+				"images_url = \"https://example.test/?key=x\"\n",
+		},
+		{
+			name: "not http", wantBase: DefaultLaunchBoxBaseURL, wantImages: DefaultLaunchBoxImagesURL,
+			toml: "[scraper.launchbox]\nbase_url = \"file:///tmp\"\nimages_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperLaunchBoxBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperLaunchBoxImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultLaunchBoxBaseURL, (*Instance)(nil).ScraperLaunchBoxBaseURL())
+	assert.Equal(t, DefaultLaunchBoxImagesURL, (*Instance)(nil).ScraperLaunchBoxImagesURL())
+}
+
+func TestScraperLaunchBoxSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	cfg.SetScraperLaunchBoxBaseURL("http://127.0.0.1:9003")
+	cfg.SetScraperLaunchBoxImagesURL("http://127.0.0.1:9004")
+	cfg.SetScraperLaunchBoxMedia([]string{"boxart", "wheel"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9003", reloaded.ScraperLaunchBoxBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9004", reloaded.ScraperLaunchBoxImagesURL())
+	assert.Equal(t, []string{"boxart", "wheel"}, reloaded.ScraperMedia("launchbox"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("arcadedb"), "an override is per scraper")
+
+	reloaded.SetScraperLaunchBoxBaseURL("")
+	reloaded.SetScraperLaunchBoxImagesURL("")
+	reloaded.SetScraperLaunchBoxMedia(nil)
+	assert.Equal(t, DefaultLaunchBoxBaseURL, reloaded.ScraperLaunchBoxBaseURL())
+	assert.Equal(t, DefaultLaunchBoxImagesURL, reloaded.ScraperLaunchBoxImagesURL())
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"))
+}
+
+func TestScraperRetroAchievementsURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{
+			name: "unset", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+		},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.retroachievements]\nbase_url = \"http://127.0.0.1:8080/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+			toml: "[scraper.retroachievements]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultRetroAchievementsBaseURL,
+			wantImages: DefaultRetroAchievementsImagesURL,
+			toml: "[scraper.retroachievements]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperRetroAchievementsBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperRetroAchievementsImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultRetroAchievementsBaseURL, (*Instance)(nil).ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, DefaultRetroAchievementsImagesURL, (*Instance)(nil).ScraperRetroAchievementsImagesURL())
+}
+
+func TestScraperRetroAchievementsSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	cfg.SetScraperRetroAchievementsBaseURL("http://127.0.0.1:9005")
+	cfg.SetScraperRetroAchievementsImagesURL("http://127.0.0.1:9006")
+	cfg.SetScraperRetroAchievementsMedia([]string{"boxart", "titleshot"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9005", reloaded.ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9006", reloaded.ScraperRetroAchievementsImagesURL())
+	assert.Equal(t, []string{"boxart", "titleshot"}, reloaded.ScraperMedia("retroachievements"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperRetroAchievementsBaseURL("")
+	reloaded.SetScraperRetroAchievementsImagesURL("")
+	reloaded.SetScraperRetroAchievementsMedia(nil)
+	assert.Equal(t, DefaultRetroAchievementsBaseURL, reloaded.ScraperRetroAchievementsBaseURL())
+	assert.Equal(t, DefaultRetroAchievementsImagesURL, reloaded.ScraperRetroAchievementsImagesURL())
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("retroachievements"))
+}
+
+func TestScraperMedia_PlexOverride(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(
+		"[scraper]\nmedia = [\"boxart\"]\n[scraper.plex]\nmedia = [\"poster\", \"banner\"]\n",
+	))
+	assert.Equal(t, []string{"poster", "banner"}, cfg.ScraperMedia("plex"))
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("jellyfin"), "an override is per scraper")
+
+	cfg.SetScraperPlexMedia([]string{"poster"})
+	assert.Equal(t, []string{"poster"}, cfg.ScraperMedia("plex"))
+	cfg.SetScraperPlexMedia(nil)
+	assert.Equal(t, []string{"boxart"}, cfg.ScraperMedia("plex"))
+}
+
+func TestScraperMedia_PlexDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{}
+	require.NoError(t, cfg.LoadTOML(""))
+	assert.Equal(t, DefaultScraperMediaKodi, cfg.ScraperMedia("plex"))
+	assert.Equal(t, DefaultScraperMediaKodi, (*Instance)(nil).ScraperMedia("plex"))
+}
+
+func TestScraperSteamGridDBURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		toml        string
+		wantBase    string
+		wantImages  string
+		wantInvalid bool
+	}{
+		{name: "unset", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080/api/v2", wantImages: "http://127.0.0.1:8081",
+			toml: "[scraper.steamgriddb]\nbase_url = \"http://127.0.0.1:8080/api/v2/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL,
+			wantInvalid: true,
+			toml: "[scraper.steamgriddb]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultSteamGridDBBaseURL, wantImages: DefaultSteamGridDBImagesURL,
+			wantInvalid: true,
+			toml: "[scraper.steamgriddb]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperSteamGridDBBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperSteamGridDBImagesURL())
+			login, ok := cfg.ScraperSteamGridDBLoginURL()
+			assert.Equal(t, !tt.wantInvalid, ok)
+			if ok {
+				assert.Equal(t, tt.wantBase, login)
+			}
+		})
+	}
+	assert.Equal(t, DefaultSteamGridDBBaseURL, (*Instance)(nil).ScraperSteamGridDBBaseURL())
+	assert.Equal(t, DefaultSteamGridDBImagesURL, (*Instance)(nil).ScraperSteamGridDBImagesURL())
+	login, ok := (*Instance)(nil).ScraperSteamGridDBLoginURL()
+	assert.True(t, ok)
+	assert.Equal(t, DefaultSteamGridDBBaseURL, login)
+}
+
+func TestScraperSteamGridDBSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, cfg.ScraperMedia("steamgriddb"))
+	cfg.SetScraperSteamGridDBBaseURL("http://127.0.0.1:9005")
+	cfg.SetScraperSteamGridDBImagesURL("http://127.0.0.1:9006")
+	cfg.SetScraperSteamGridDBMedia([]string{"poster", "wheel"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9005", reloaded.ScraperSteamGridDBBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9006", reloaded.ScraperSteamGridDBImagesURL())
+	assert.Equal(t, []string{"poster", "wheel"}, reloaded.ScraperMedia("steamgriddb"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperSteamGridDBBaseURL("")
+	reloaded.SetScraperSteamGridDBImagesURL("")
+	reloaded.SetScraperSteamGridDBMedia(nil)
+	assert.Equal(t, DefaultSteamGridDBBaseURL, reloaded.ScraperSteamGridDBBaseURL())
+	assert.Equal(t, DefaultSteamGridDBImagesURL, reloaded.ScraperSteamGridDBImagesURL())
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, reloaded.ScraperMedia("steamgriddb"))
+	assert.Equal(t, DefaultScraperMediaSteamGridDB, (*Instance)(nil).ScraperMedia("steamgriddb"))
+}
+
+func TestScraperVPSURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		toml       string
+		wantBase   string
+		wantImages string
+	}{
+		{name: "unset", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL},
+		{
+			name: "mirror", wantBase: "http://127.0.0.1:8080/vps-db", wantImages: "http://127.0.0.1:8081/img",
+			toml: "[scraper.vps]\nbase_url = \"http://127.0.0.1:8080/vps-db/\"\n" +
+				"images_url = \"http://127.0.0.1:8081/img/\"\n",
+		},
+		{
+			name: "query", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL,
+			toml: "[scraper.vps]\nbase_url = \"https://example.test/?y=x\"\n" +
+				"images_url = \"https://example.test/?y=x\"\n",
+		},
+		{
+			name: "credentials", wantBase: DefaultVPSBaseURL, wantImages: DefaultVPSImagesURL,
+			toml: "[scraper.vps]\nbase_url = \"https://u:p@example.test\"\n" +
+				"images_url = \"ftp://x\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			assert.Equal(t, tt.wantBase, cfg.ScraperVPSBaseURL())
+			assert.Equal(t, tt.wantImages, cfg.ScraperVPSImagesURL())
+		})
+	}
+	assert.Equal(t, DefaultVPSBaseURL, (*Instance)(nil).ScraperVPSBaseURL())
+	assert.Equal(t, DefaultVPSImagesURL, (*Instance)(nil).ScraperVPSImagesURL())
+}
+
+func TestScraperVPSSettingsSurviveSave(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	cfg, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultScraperMediaVPS, cfg.ScraperMedia("vps"))
+	cfg.SetScraperVPSBaseURL("http://127.0.0.1:9007")
+	cfg.SetScraperVPSImagesURL("http://127.0.0.1:9008")
+	cfg.SetScraperVPSMedia([]string{"marquee"})
+	require.NoError(t, cfg.Save())
+
+	reloaded, err := NewConfig(configDir, BaseDefaults)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:9007", reloaded.ScraperVPSBaseURL())
+	assert.Equal(t, "http://127.0.0.1:9008", reloaded.ScraperVPSImagesURL())
+	assert.Equal(t, []string{"marquee"}, reloaded.ScraperMedia("vps"))
+	assert.Equal(t, DefaultScraperMedia, reloaded.ScraperMedia("launchbox"), "an override is per scraper")
+
+	reloaded.SetScraperVPSBaseURL("")
+	reloaded.SetScraperVPSImagesURL("")
+	reloaded.SetScraperVPSMedia(nil)
+	assert.Equal(t, DefaultVPSBaseURL, reloaded.ScraperVPSBaseURL())
+	assert.Equal(t, DefaultVPSImagesURL, reloaded.ScraperVPSImagesURL())
+	assert.Equal(t, DefaultScraperMediaVPS, reloaded.ScraperMedia("vps"))
+	assert.Equal(t, DefaultScraperMediaVPS, (*Instance)(nil).ScraperMedia("vps"))
+}

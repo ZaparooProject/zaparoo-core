@@ -1112,32 +1112,19 @@ func cmdPlaylistOpen(pl platforms.Platform, env platforms.CmdEnv) (platforms.Cmd
 	if env.UI != nil {
 		media = playlistChoiceMedia(&env, pls.Items)
 	}
-	for i, m := range pls.Items {
-		var name string
-
-		// TODO: this should actually parse the script and check if a name is possible
-		if strings.TrimSpace(m.Name) == "" {
-			if !strings.HasPrefix(m.ZapScript, "**") {
-				name = filepath.Base(m.ZapScript)
-				name = strings.TrimSuffix(name, filepath.Ext(name))
-			} else {
-				name = m.ZapScript
-			}
-		} else {
-			name = m.Name
+	for i := range pls.Items {
+		var itemMedia *apimodels.UIChoiceMedia
+		if i < len(media) {
+			itemMedia = media[i]
 		}
-
 		zapscript := "**playlist.goto:" + strconv.Itoa(i+1) + "?slot=" + slot + "||**playlist.play?slot=" + slot
 
-		choice := uievents.Choice{
-			Label:   name,
+		choices = append(choices, uievents.Choice{
+			Label:   playlistItemLabel(&pls.Items[i], itemMedia),
 			Value:   zapscript,
 			Current: i == pls.Index,
-		}
-		if i < len(media) {
-			choice.Media = media[i]
-		}
-		choices = append(choices, choice)
+			Media:   itemMedia,
+		})
 	}
 
 	log.Info().Any("items", playlistItemsForLog(pls.Items)).Msgf("open playlist: %s", env.Cmd.Args)

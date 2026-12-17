@@ -646,6 +646,23 @@ func TestLaunchers_HasKodi(t *testing.T) {
 	assert.True(t, hasKodiLauncher(&Options{ID: "knulli", API: &fakeAPI{}, HasKodi: func() bool { return true }}))
 }
 
+// TestIsKodiLauncher_CoversEveryKodiInstanceLauncher keeps isKodiLauncher in
+// step with the launchers that play through a running Kodi.
+func TestIsKodiLauncher_CoversEveryKodiInstanceLauncher(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := helpers.NewTestConfig(helpers.NewMemoryFS(), t.TempDir())
+	require.NoError(t, err)
+	found := 0
+	for _, l := range New(&Options{ID: "batocera", API: &fakeAPI{}}).Launchers(cfg) {
+		if l.UsesRunningInstance == platforms.InstanceKodi {
+			found++
+			assert.True(t, isKodiLauncher(l.ID), l.ID)
+		}
+	}
+	assert.Positive(t, found)
+}
+
 // esReloadPlatform is a platform whose ES lists the NES system at roms/nes.
 func esReloadPlatform(t *testing.T, api *fakeAPI) (p *Platform, game string) {
 	t.Helper()

@@ -21,6 +21,7 @@ package mediascanner
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -703,9 +704,50 @@ func TestStagedPropertiesFromPath_SkipsIdentifyWhenPropertyExists(t *testing.T) 
 		"HasMediaPropertyForPath", mock.Anything, systemdefs.SystemPSX, path, string(tags.TagPropertyGameID),
 	).Return(true, nil).Once()
 
-	props, _ := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, nil)
+	props, _ := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, nil, nil)
 
 	require.Empty(t, props)
+	mockDB.AssertExpectations(t)
+}
+
+func TestStagedPropertiesFromPath_IndexedPathsLoadOncePerSystem(t *testing.T) {
+	t.Parallel()
+
+	mockDB := &helpers.MockMediaDBI{}
+	known := filepath.Join("roms", systemdefs.SystemPSX, "Final Fantasy VII (Disc 1).cue")
+	mockDB.On(
+		"MediaPathsWithProperty", mock.Anything, systemdefs.SystemPSX, string(tags.TagPropertyGameID),
+	).Return(map[string]struct{}{pathutil.CanonicalMediaPath(known): {}}, nil).Once()
+
+	indexed := NewGameIDIndexedPaths(mockDB, systemdefs.SystemPSX)
+	for range 3 {
+		props, unresolved := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, known, nil, indexed)
+		require.Empty(t, props)
+		require.False(t, unresolved)
+	}
+
+	mockDB.AssertExpectations(t)
+	mockDB.AssertNotCalled(t, "HasMediaPropertyForPath", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestStagedPropertiesFromPath_IndexedPathsFallBackWhenLoadFails(t *testing.T) {
+	t.Parallel()
+
+	mockDB := &helpers.MockMediaDBI{}
+	path := filepath.Join("roms", systemdefs.SystemPSX, "Final Fantasy VII (Disc 1).cue")
+	mockDB.On(
+		"MediaPathsWithProperty", mock.Anything, systemdefs.SystemPSX, string(tags.TagPropertyGameID),
+	).Return(nil, errors.New("boom")).Once()
+	mockDB.On(
+		"HasMediaPropertyForPath", mock.Anything, systemdefs.SystemPSX, path, string(tags.TagPropertyGameID),
+	).Return(true, nil).Twice()
+
+	indexed := NewGameIDIndexedPaths(mockDB, systemdefs.SystemPSX)
+	for range 2 {
+		props, _ := stagedPropertiesFromPath(mockDB, systemdefs.SystemPSX, path, nil, indexed)
+		require.Empty(t, props)
+	}
+
 	mockDB.AssertExpectations(t)
 }
 
@@ -715,7 +757,7 @@ func TestStagedPropertiesFromPath_NonCandidateSkipsAllDBWork(t *testing.T) {
 	mockDB := &helpers.MockMediaDBI{}
 	path := filepath.Join("roms", systemdefs.SystemNES, "Super Mario Bros.nes")
 
-	props, _ := stagedPropertiesFromPath(mockDB, systemdefs.SystemNES, path, nil)
+	props, _ := stagedPropertiesFromPath(mockDB, systemdefs.SystemNES, path, nil, nil)
 
 	require.Empty(t, props)
 	mockDB.AssertNotCalled(t, "HasMediaPropertyForPath", mock.Anything, mock.Anything, mock.Anything, mock.Anything)

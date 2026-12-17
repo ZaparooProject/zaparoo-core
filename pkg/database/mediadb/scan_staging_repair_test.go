@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/jonboulle/clockwork"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -195,7 +196,6 @@ func TestClearScanStage_RecreatesMissingScratchTables(t *testing.T) {
 		require.Zero(t, inMain, "%s must not shadow the scratch table", table)
 	}
 	for _, index := range []string{
-		"scanstage_slug_idx",
 		"scanstagetags_type_tag_path_idx",
 		"scanstageproperties_property_idx",
 	} {
@@ -205,6 +205,11 @@ func TestClearScanStage_RecreatesMissingScratchTables(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, index, name)
 	}
+	// The slug index is built at reconcile, not with the tables.
+	var slugIndexes int
+	require.NoError(t, inspect.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM scan.sqlite_master WHERE name = 'scanstage_slug_idx'").Scan(&slugIndexes))
+	require.Zero(t, slugIndexes)
 }
 
 // newUpsertStagedMediaTestDB builds a minimal schema covering only the
@@ -447,4 +452,32 @@ func TestUpsertStagedMedia_UpdatesChangedRowsAcrossChunks(t *testing.T) {
 			"AND (ParentDir = 'wrong' OR SortName = 'wrong' OR IsMissing <> 0)",
 		systemDBID).Scan(&stillWrong))
 	require.Zero(t, stillWrong)
+}
+
+// TestBatchTransactionAfterRollbackHasStagingTables checks that a batch
+// transaction rolled back right after creating the staging tables does not
+// leave the next one believing they exist.
+func TestBatchTransactionAfterRollbackHasStagingTables(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupTempMediaDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.NoError(t, mediaDB.BeginTransaction(true))
+	require.NoError(t, mediaDB.RollbackTransaction())
+
+	require.NoError(t, mediaDB.BeginTransaction(true))
+	defer func() { _ = mediaDB.RollbackTransaction() }()
+	_, err := sqlScanStageCount(ctx, mediaDB.conn())
+	require.NoError(t, err, "staging tables must exist in a batch transaction after a rollback")
+
+	// The rollback also restores the main-database copies the staging DDL
+	// drops; staging must still resolve to the scratch database, not to them.
+	var inMain, inScratch int
+	require.NoError(t, mediaDB.conn().QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM main.sqlite_master WHERE name = 'ScanStage'").Scan(&inMain))
+	require.NoError(t, mediaDB.conn().QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM "+scanScratchSchema+".sqlite_master WHERE name = 'ScanStage'").Scan(&inScratch))
+	assert.Zero(t, inMain, "no staging table may be left in the main database")
+	assert.Equal(t, 1, inScratch)
 }

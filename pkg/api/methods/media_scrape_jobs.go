@@ -41,6 +41,39 @@ func IsScrapeJobRetired(err error) bool {
 	return errors.Is(err, errScrapeJobRetired)
 }
 
+func errScrapeJobsPending() error {
+	return models.ClientErrf(models.ErrorCategoryBusy,
+		"scraping jobs are pending; cancel them before starting another scrape")
+}
+
+// storedScrapeJob is the durable scrape job and whether it is still waiting
+// to run or resume.
+type storedScrapeJob struct {
+	operation database.ScrapingOperation
+	found     bool
+	resumable bool
+}
+
+func readStoredScrapeJob(db database.MediaDBI) (storedScrapeJob, error) {
+	operation, found, err := db.GetScrapingOperation()
+	if err != nil {
+		return storedScrapeJob{}, fmt.Errorf("read pending scrape jobs: %w", err)
+	}
+	job := storedScrapeJob{operation: operation, found: found}
+	if !found {
+		return job, nil
+	}
+	status := operation.Status
+	if operation.Version == 0 || status == "" {
+		status, err = db.GetScrapingStatus()
+		if err != nil {
+			return job, fmt.Errorf("read pending scrape status: %w", err)
+		}
+	}
+	job.resumable = operation.IsResumable(status)
+	return job, nil
+}
+
 // persistStart rechecks recovery after acquiring the write lease. Cancellation
 // and queue acceptance use the same mutex, so stale recovery cannot revive work.
 func (s *scrapingStatus) persistStart(db database.MediaDBI, operation *database.ScrapingOperation, resume bool) error {
@@ -49,29 +82,22 @@ func (s *scrapingStatus) persistStart(db database.MediaDBI, operation *database.
 	if s.cancelRequested {
 		return context.Canceled
 	}
-	stored, found, err := db.GetScrapingOperation()
+	job, err := readStoredScrapeJob(db)
 	if err != nil {
-		return fmt.Errorf("read pending scrape jobs: %w", err)
+		return err
 	}
-	if resume && (!found || stored.ScraperID != operation.ScraperID || stored.RunID != operation.RunID) {
+	stored := job.operation
+	if resume && (!job.found || stored.ScraperID != operation.ScraperID || stored.RunID != operation.RunID) {
 		return errScrapeJobRetired
 	}
-	if found {
-		status := stored.Status
-		if stored.Version == 0 || status == "" {
-			status, err = db.GetScrapingStatus()
-			if err != nil {
-				return fmt.Errorf("read pending scrape status: %w", err)
-			}
-		}
+	if job.found {
 		if resume {
-			if !stored.IsResumable(status) {
+			if !job.resumable {
 				return errScrapeJobRetired
 			}
 			*operation = stored
-		} else if stored.IsResumable(status) {
-			return models.ClientErrf(models.ErrorCategoryBusy,
-				"scraping jobs are pending; cancel them before starting another scrape")
+		} else if job.resumable {
+			return errScrapeJobsPending()
 		}
 	}
 	if err := operation.Validate(); err != nil {

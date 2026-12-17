@@ -96,7 +96,7 @@ func TestDetectIncludesUSBSerialAdapters(t *testing.T) {
 		return nil, errors.New("not a display")
 	}
 
-	got := reader.Detect([]string{"pn532_uart:usbserial:1-3"})
+	got := reader.Detect([]string{"usbserial:1-3"})
 	assert.Equal(t, "tty2oled:usbserial:1-4", got)
 
 	mu.Lock()

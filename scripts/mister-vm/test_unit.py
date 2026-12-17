@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 from xml.sax.saxutils import escape
 
+import scenarios
 import setup
 
 spec = importlib.util.spec_from_file_location('main_sim', Path(__file__).parent / 'main-sim.py')
@@ -31,7 +32,7 @@ class SimulatorTests(unittest.TestCase):
         self.game = sim.ROOT / 'games/SNES/VM Test & Game.sfc'
         self.game.write_text('fixture')
         self.mgl = sim.ROOT / 'test.mgl'
-        self.mgl.write_text('<mistergamedescription><rbf>_Console/SNES</rbf><file delay="2" type="f" index="0" path="' + escape(str(self.game)) + '"/></mistergamedescription>')
+        self.mgl.write_text('<mistergamedescription><rbf>_Console/SNES_20260905</rbf><file delay="2" type="f" index="1" path="' + escape(str(self.game)) + '"/></mistergamedescription>')
         self.command = 'load_core ' + str(self.mgl)
 
     def test_menu(self):
@@ -50,8 +51,17 @@ class SimulatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RBF'):
             sim.resolve(self.command)
 
+    def test_bare_rbf_name(self):
+        self.mgl.write_text(self.mgl.read_text().replace('SNES_20260905', 'SNES'))
+        self.assertEqual(sim.resolve(self.command), ('SNES', str(self.game)))
+
+    def test_other_rbf(self):
+        self.mgl.write_text(self.mgl.read_text().replace('SNES_20260905', 'SNES_20250101'))
+        with self.assertRaisesRegex(ValueError, 'core'):
+            sim.resolve(self.command)
+
     def test_wrong_slot(self):
-        self.mgl.write_text(self.mgl.read_text().replace('index="0"', 'index="1"'))
+        self.mgl.write_text(self.mgl.read_text().replace('index="1"', 'index="0"'))
         with self.assertRaisesRegex(ValueError, 'slot'):
             sim.resolve(self.command)
 
@@ -116,6 +126,41 @@ class FetchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Download checksum'):
                 setup.fetch(self.pin, self.cache)
         self.assertFalse((self.cache / self.pin['name']).exists())
+
+
+class FakeSocket:
+    def __init__(self, messages, end):
+        self.messages, self.end, self.closed = list(messages), end, False
+
+    def recv(self, timeout):
+        if self.messages:
+            return self.messages.pop(0)
+        raise self.end
+
+    def close(self):
+        self.closed = True
+
+
+class DrainTests(unittest.TestCase):
+    def harness(self, socket):
+        h = scenarios.Harness(None, None, 0, None, None)
+        h.notifications.append({'method': 'buffered'})
+        h.socket = socket
+        return h
+
+    def test_reads_notifications_after_last_response(self):
+        h = self.harness(FakeSocket(['{"method": "run.failed"}'], TimeoutError()))
+        self.assertEqual([x['method'] for x in h.drain()], ['buffered', 'run.failed'])
+        self.assertIsNotNone(h.socket)
+
+    def test_closed_socket_disconnects(self):
+        socket = FakeSocket([], scenarios.WebSocketException())
+        h = self.harness(socket)
+        with self.assertRaises(scenarios.WebSocketException):
+            h.drain()
+        self.assertTrue(socket.closed)
+        self.assertIsNone(h.socket)
+        self.assertEqual(h.drain(), [{'method': 'buffered'}])
 
 
 if __name__ == '__main__':

@@ -25,12 +25,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/misterdocs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -110,10 +114,21 @@ type arcadeCardLaunchCache struct {
 	mu        syncutil.RWMutex
 }
 
+// shownNotice is the notice or loader widget on screen and the event it
+// shows.
+type shownNotice struct {
+	eventID  string
+	argsPath string
+}
+
 type Platform struct {
-	dbLoadTime          time.Time
-	lastUIHidden        time.Time
-	launcherRBFCache    launcherRBFCache
+	dbLoadTime   time.Time
+	lastUIHidden time.Time
+	// notice is the notice or loader on screen, guarded by platformMu.
+	notice           shownNotice
+	launcherRBFCache launcherRBFCache
+	// launcherCaches holds the launcher lists kept between Launchers calls.
+	launcherCaches      atomic.Pointer[launcherCaches]
 	ctx                 context.Context
 	fs                  afero.Fs
 	launcherManager     platforms.LauncherContextManager
@@ -123,20 +138,22 @@ type Platform struct {
 	tracker             *tracker.Tracker
 	uidMap              map[string]string
 	stopMappingsWatcher func() error
-	cmdMappings         map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
-	lastScan            *tokens.Token
-	stopTracker         func() error
-	setActiveMedia      func(*models.ActiveMedia)
-	trackedProcess      *os.Process
-	textMap             map[string]string
-	consoleManager      *MiSTerConsoleManager
-	stopRequestedProc   *os.Process
-	battery             *batteryBoard
-	launchShortCore     func(string) error
-	launchBasicFile     func(string) error
-	launchCoreAtRBF     func(cores.RBFInfo) error
-	launchSystemCore    func(*config.Instance, platforms.Platform, *cores.Core) error
-	closeConsole        func() error
+	// tlsDone is closed once StartPre's CA bundle load has finished.
+	tlsDone           chan struct{}
+	cmdMappings       map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
+	lastScan          *tokens.Token
+	stopTracker       func() error
+	setActiveMedia    func(*models.ActiveMedia)
+	trackedProcess    *os.Process
+	textMap           map[string]string
+	consoleManager    *MiSTerConsoleManager
+	stopRequestedProc *os.Process
+	battery           *batteryBoard
+	launchShortCore   func(string) error
+	launchBasicFile   func(string) error
+	launchCoreAtRBF   func(cores.RBFInfo) error
+	launchSystemCore  func(*config.Instance, platforms.Platform, *cores.Core) error
+	closeConsole      func() error
 	// consoleGlyphs caches what the widget console's font can draw, once
 	// it has been read.
 	consoleGlyphs i18n.CanDraw
@@ -180,6 +197,12 @@ func NewPlatform() *Platform {
 	p.profileData = newProfileDataManager(p.fs)
 	p.battery = newBatteryBoard()
 	return p
+}
+
+// ContainerExtensions are the files MiSTer opens as folders in a launch
+// path: zip and 7z archives, .txt game lists and .vhd disk images.
+func (*Platform) ContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
 }
 
 func (p *Platform) setLastLauncher(l *platforms.Launcher) {
@@ -255,11 +278,17 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
 	startPreStart := time.Now()
-	configureTLSRootFallback()
-
-	if err := p.InitDevices(cfg, true); err != nil {
-		return fmt.Errorf("failed to initialize input devices: %w", err)
-	}
+	// Loading the CA bundles takes about half a second of CPU here and
+	// creating the uinput devices is mostly a fixed wait. Both run while the
+	// service opens its databases, and FinishStartPre waits for them before
+	// anything can use the network or press input.
+	p.StartDevices(cfg, true)
+	tlsDone := make(chan struct{})
+	p.tlsDone = tlsDone
+	go func() {
+		defer close(tlsDone)
+		configureTLSRootFallback()
+	}()
 	// A previous Core run may have exited with a player button pressed.
 	if p.playerInput.Available() {
 		if err := p.playerInput.ReleaseAll(); err != nil {
@@ -338,6 +367,18 @@ func configureTLSRootFallback() {
 	}
 
 	log.Info().Str("path", usedPath).Msg("configured MiSTer TLS CA fallback bundle")
+}
+
+// FinishStartPre waits for the CA bundles and input devices StartPre began
+// loading and creating.
+func (p *Platform) FinishStartPre() error {
+	if p.tlsDone != nil {
+		<-p.tlsDone
+	}
+	if err := p.WaitDevices(); err != nil {
+		return fmt.Errorf("failed to initialize input devices: %w", err)
+	}
+	return nil
 }
 
 func (p *Platform) StartPost(
@@ -591,7 +632,7 @@ func (p *Platform) ScanHook(token *tokens.Token) error {
 }
 
 func (*Platform) RootDirs(cfg *config.Instance) []string {
-	// don't change this, only update misterconfig.RootDirs
+	// Shared with MiSTeX, so the list itself lives in misterconfig.
 	return misterconfig.RootDirs(cfg)
 }
 
@@ -1122,7 +1163,6 @@ func (p *Platform) LaunchMedia(
 	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
 	path = p.NormalizeLaunchPath(path)
-	launchers := helpers.PathToLaunchers(cfg, p, path)
 
 	if launcher == nil {
 		foundLauncher, err := helpers.FindLauncher(cfg, p, path)
@@ -1132,10 +1172,15 @@ func (p *Platform) LaunchMedia(
 		launcher = &foundLauncher
 	}
 
+	// Counting every launcher that matches the path asks all of them, so it
+	// is only done when debug logging would show it.
+	if e := log.Debug(); e.Enabled() {
+		e.Int("available_launchers", len(helpers.PathToLaunchers(cfg, p, path))).
+			Str("path", path).Msg("launchers matching media")
+	}
 	log.Info().
 		Str("launcher", launcher.ID).
 		Str("path", path).
-		Int("available_launchers", len(launchers)).
 		Msg("launching media")
 	err := platforms.DoLaunch(&platforms.LaunchParams{
 		Context:        p.ctx,
@@ -1151,11 +1196,19 @@ func (p *Platform) LaunchMedia(
 		return fmt.Errorf("launch media: error launching: %w", err)
 	}
 
-	// Allow core to settle before accepting another launch
-	time.Sleep(2 * time.Second)
+	// The core is left to settle before another launch is sent, but this
+	// one returns now: the next launch waits out what is left.
+	p.coreLoads.settleAfterLaunch(time.Now())
 
 	p.setLastLauncher(launcher)
 	return nil
+}
+
+// WaitForLaunchSettle implements platforms.LaunchSettler: a command that
+// follows a launch in the same script waits, as the next launch does, for the
+// launched core to settle.
+func (p *Platform) WaitForLaunchSettle(ctx context.Context) error {
+	return p.coreLoads.waitSettled(ctx)
 }
 
 func (p *Platform) ForwardCmd(env *platforms.CmdEnv) (platforms.CmdResult, error) {
@@ -1696,7 +1749,7 @@ func misterCoreBacked(launcherID, systemID string) bool {
 	if cores.GlobalRBFCache.AltCorePaths(launcherID) != nil {
 		return true
 	}
-	system, ok := cores.Systems[systemID]
+	system, ok := cores.Systems()[systemID]
 	return ok && system.RBF != ""
 }
 
@@ -1759,7 +1812,7 @@ func misterExpectedCorePath(cfg *config.Instance, launcherID, systemID string) s
 	if paths := cores.GlobalRBFCache.AltCorePaths(launcherID); len(paths) > 0 {
 		return paths[0]
 	}
-	if system, ok := cores.Systems[systemID]; ok {
+	if system, ok := cores.Systems()[systemID]; ok {
 		return system.RBF
 	}
 	return systemID
@@ -1832,6 +1885,45 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	cores.GlobalRBFCache.SetPersistPath(filepath.Join(helpers.DataDir(p), config.CacheDir, cores.RBFCacheFileName))
 	cores.GlobalRBFCache.Refresh()
 
+	// The built-in launchers depend only on the core index, so they are
+	// built again only when it changes. The parts that read the config are
+	// applied on every call, so a reloaded config is always seen.
+	return p.launchersFor(cfg, cores.GlobalRBFCache.Generation())
+}
+
+// launchersFor returns the launcher list for the core index generation.
+func (p *Platform) launchersFor(cfg *config.Instance, generation uint64) []platforms.Launcher {
+	caches := p.caches()
+	built := caches.builtIn.get(generation, p.buildBuiltInLaunchers)
+	// Scanners that remember what they found keep it for one index run, as
+	// they did when every call built its own list, so each call gets its own.
+	bindScanState(p, built, caches.builtIn.neoGeoBase())
+	custom := caches.custom.get(p, cfg.CustomLaunchers())
+	return helpers.CombineParsedLaunchers(custom, prioritizeNGPCCore(cfg, built))
+}
+
+// bindScanState gives the launchers whose scanners share results within an
+// index run new shared state: the arcade systems' classification and the
+// NeoGeo folder walk NeoGeoMVS reuses.
+func bindScanState(p *Platform, ls []platforms.Launcher, neoGeoBase launcherScanner) {
+	bindArcadeSystemScanners(p, ls)
+	if neoGeoBase == nil {
+		return
+	}
+	neo, mvs := neoGeoMVSScanners(neoGeoBase)
+	for i := range ls {
+		switch ls[i].ID {
+		case systemdefs.SystemNeoGeo:
+			ls[i].Scanner = neo
+		case systemdefs.SystemNeoGeoMVS:
+			ls[i].Scanner = mvs
+		}
+	}
+}
+
+// buildBuiltInLaunchers builds MiSTer's own launchers from the core index,
+// and returns the NeoGeo folder scanner before NeoGeoMVS shares it.
+func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoGeoScan launcherScanner) {
 	amiga := platforms.Launcher{
 		ID:         systemdefs.SystemAmiga,
 		SystemID:   systemdefs.SystemAmiga,
@@ -2038,20 +2130,20 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 		},
 	}
 
+	neoGeoBase := neogeo.Scanner
 	neogeo, neogeoMVS := addNeoGeoMVSLauncher(p, &neogeo)
 	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, CreateLaunchers(p))))
 	ls = append(ls, withCoreReadiness(p, withCoreControls(p, []platforms.Launcher{amiga, neogeo, neogeoMVS}))...)
 	ls = append(
 		ls,
 		createMediaCenterLauncher(p), createVideoLauncher(p), createScummVMLauncher(p),
-		createMoonlightLauncher(p), createAudioScannerLauncher(),
+		createMoonlightLauncher(p), createAudioScannerLauncher(p),
 		createScriptsLauncher(p),
 	)
 	ls = append(ls, createDiscLaunchers(p)...)
 	ls = applyNoArchiveExtensions(ls)
 	setCoreAvailability(ls)
-
-	return helpers.CombineLaunchers(cfg, p, prioritizeNGPCCore(cfg, ls))
+	return ls, neoGeoBase
 }
 
 func (*Platform) MinimumUIDisplay(kind models.UIEventKind) time.Duration {
@@ -2115,6 +2207,9 @@ func (p *Platform) PresentUI(
 			p.platformMu.Lock()
 			defer p.platformMu.Unlock()
 			p.lastUIHidden = time.Now()
+			if p.notice.argsPath == argsPath {
+				p.notice = shownNotice{}
+			}
 			return hideNotice(p.filesystem(), argsPath)
 		}
 	}
@@ -2125,7 +2220,7 @@ func (p *Platform) PresentUI(
 		if text == "" {
 			text = event.Title
 		}
-		argsPath, err := showNotice(p, widgetmodels.NoticeArgs{
+		argsPath, err := showNotice(p, &widgetmodels.NoticeArgs{
 			Text:        text,
 			EventID:     event.ID,
 			Timeout:     orphanTimeoutSeconds,
@@ -2133,6 +2228,11 @@ func (p *Platform) PresentUI(
 		}, event.Kind == models.UIEventKindLoader)
 		if err != nil {
 			return nil, err
+		}
+		if event.Kind == models.UIEventKindLoader {
+			p.platformMu.Lock()
+			p.notice = shownNotice{eventID: event.ID, argsPath: argsPath}
+			p.platformMu.Unlock()
 		}
 		return closeEvent(argsPath), nil
 	case models.UIEventKindPicker, models.UIEventKindConfirm:
@@ -2179,6 +2279,23 @@ func (p *Platform) PresentUI(
 	}
 }
 
+// UpdateUI shows new text on the loader on screen, as a download behind it
+// reports progress. The widget runs in its own process and picks the text up
+// from a file beside its arguments. An event that is not the loader on screen
+// is ignored.
+func (p *Platform) UpdateUI(_ context.Context, event *models.UIEvent) error {
+	text := event.Message
+	if text == "" {
+		text = event.Title
+	}
+	p.platformMu.Lock()
+	defer p.platformMu.Unlock()
+	if text == "" || p.notice.eventID == "" || p.notice.eventID != event.ID {
+		return nil
+	}
+	return writeNoticeProgress(p.filesystem(), p.notice.argsPath, text)
+}
+
 func (p *Platform) ConsoleManager() platforms.ConsoleManager {
 	return p.consoleManager
 }
@@ -2223,13 +2340,21 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	catalog := gamedatabase.NewPlatformScraper(gamedatabase.SetNameCache(NewArcadeSetNameCache(p)))
 	mameData := mame.NewPlatformScraper(mame.SetNameCache(NewArcadeSetNameCache(p)))
 	arcadeDB := adbscraper.NewPlatformScraper(adbscraper.SetNameCache(NewArcadeSetNameCache(p)))
+	launchBox := launchbox.NewPlatformScraper(launchbox.SetNameCache(NewArcadeSetNameCache(p)))
+	retroAchievements := retroachievements.NewPlatformScraper(retroachievements.SetNameCache(NewArcadeSetNameCache(p)))
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, docs.ID: docs, arcade.ID: arcade, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper,
-		catalog.ID:    catalog,
-		mameData.ID:   mameData,
-		arcadeDB.ID:   arcadeDB,
-		rommServer.ID: rommServer,
+		catalog.ID:           catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
 	}
 }
 

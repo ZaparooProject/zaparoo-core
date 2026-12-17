@@ -20,6 +20,7 @@
 package screenscraper
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/scrapertest"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newUnmapped() *scraper.UnmappedValues { return &scraper.UnmappedValues{} }
@@ -121,6 +123,29 @@ func TestBuildMetadataCompoundGenreKeepsTheme(t *testing.T) {
 	}
 }
 
+func TestBuildMetadataMapsGenresOutsideTheGenreVocabulary(t *testing.T) {
+	t.Parallel()
+	g := &apiGame{ID: "1", NotGame: "true", Genres: []apiCategory{cat("MMO"), cat("Compilation"), cat("Family")}}
+	unmapped := newUnmapped()
+	r := &run{unmapped: unmapped}
+	p := prefs{langs: []string{"en"}}
+	title := tagStrings(r.buildMetadata(matched{game: g}, &p).TitleTags)
+	assert.Contains(t, title, "players:mmo")
+	assert.Contains(t, title, "multigame:compilation")
+	assert.Contains(t, title, "genre:notagame")
+	assert.Equal(t, 1, unmapped.Count(tags.TagTypeGenre), "only Family is unmapped")
+}
+
+func TestBuildMetadataPlayableGameIsNotTaggedNotAGame(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"", "false", "0"} {
+		r := &run{unmapped: newUnmapped()}
+		p := prefs{langs: []string{"en"}}
+		title := tagStrings(r.buildMetadata(matched{game: &apiGame{ID: "1", NotGame: v}}, &p).TitleTags)
+		assert.NotContains(t, title, "genre:notagame", v)
+	}
+}
+
 func TestBuildMetadataFileFieldsOnlyFromFileMatch(t *testing.T) {
 	t.Parallel()
 	g := &apiGame{ID: "1", Rom: &apiRom{Regions: "us", Langues: "en"}, Rotation: "90"}
@@ -129,6 +154,27 @@ func TestBuildMetadataFileFieldsOnlyFromFileMatch(t *testing.T) {
 	write := r.buildMetadata(matched{game: g}, &p)
 	assert.Empty(t, write.MediaTags, "a title match says nothing about the file's region")
 	assert.Equal(t, []string{"search:" + string(tags.TagSearchTateCW)}, tagStrings(write.TitleTags))
+}
+
+func TestBuildMetadataRomFlags(t *testing.T) {
+	t.Parallel()
+	var g apiGame
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"1","rom":{"romregions":"us","beta":"0","proto":"1",`+
+		`"trad":1,"hack":"1","unl":"0","demo":"","retroachievement":"1"}}`), &g))
+	r := &run{unmapped: newUnmapped()}
+	p := prefs{langs: []string{"en"}}
+
+	media := tagStrings(r.buildMetadata(matched{game: &g, byFile: true}, &p).MediaTags)
+	assert.ElementsMatch(t, []string{
+		"region:us", "unfinished:proto", "unlicensed:translation", "unlicensed:hack",
+		"achievements:" + string(tags.TagAchievementsRetroAchievements),
+	}, media)
+
+	byTitle := r.buildMetadata(matched{game: &g}, &p)
+	assert.Empty(t, byTitle.MediaTags, "a title match says nothing about the file")
+	assert.Subset(t, byTitle.KeepMediaTagTypes, []string{
+		string(tags.TagTypeUnfinished), string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+	}, "a title match keeps the flags an earlier file match found")
 }
 
 func TestBuildMetadataBounds(t *testing.T) {
@@ -179,8 +225,10 @@ func TestBuildMetadata_IDMatchKeepsFileTags(t *testing.T) {
 
 	byID := r.buildMetadata(matched{game: g}, &p)
 	assert.Empty(t, byID.MediaTags)
-	assert.ElementsMatch(t,
-		[]string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}, byID.KeepMediaTagTypes)
+	assert.ElementsMatch(t, []string{
+		string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+		string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+	}, byID.KeepMediaTagTypes)
 
 	noLangs := r.buildMetadata(matched{game: &apiGame{ID: "1234", Rom: &apiRom{Regions: "jp"}}, byFile: true}, &p)
 	assert.Contains(t, tagStrings(noLangs.MediaTags), "region:jp")

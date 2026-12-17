@@ -1019,7 +1019,7 @@ func TestGameVariantTagSQLPredicate_AgreesWithGo(t *testing.T) {
 	probes := make([]pair, 0, 128)
 	probeTypes := []tags.TagType{tags.TagTypeUnlicensed, tags.TagTypeDump, tags.TagTypeRelease, tags.TagTypeCopyright}
 	for _, tagType := range probeTypes {
-		for _, value := range tags.CanonicalTagDefinitions[tagType] {
+		for _, value := range tags.CanonicalTagDefinitions()[tagType] {
 			probes = append(probes, pair{string(tagType), tags.PadTagValue(string(value))})
 		}
 	}

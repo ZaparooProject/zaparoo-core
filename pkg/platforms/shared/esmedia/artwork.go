@@ -261,6 +261,11 @@ func NewDirNames(fs afero.Fs) *DirNames {
 // MayContain reports whether dir can hold an entry called name. It is false
 // only when dir was listed, or does not exist, and has no such entry.
 func (d *DirNames) MayContain(dir, name string) bool {
+	return d.mayContainLower(dir, strings.ToLower(name))
+}
+
+// mayContainLower is MayContain for a name that is already lowercase.
+func (d *DirNames) mayContainLower(dir, lowerName string) bool {
 	if d == nil {
 		return true
 	}
@@ -274,7 +279,7 @@ func (d *DirNames) MayContain(dir, name string) bool {
 		// absent, so nothing is known about it.
 		return true
 	}
-	_, ok := names[strings.ToLower(name)]
+	_, ok := names[lowerName]
 	return ok
 }
 
@@ -343,16 +348,27 @@ func FindFileIn(
 	candidates []string,
 	availableDirs map[string]string,
 ) *File {
-	if len(fallbackNames) == 0 {
-		return nil
-	}
+	lookups := PrepareArtworkLookups(fallbackNames)
+	return FindPreparedIn(fs, names, &lookups, candidates, availableDirs)
+}
+
+// ArtworkLookups is a list of fallback names taken apart once, so one game's
+// names can be searched for in every artwork type's candidate directories
+// without splitting and lowercasing them again for each type.
+type ArtworkLookups struct {
+	items []artworkLookup
+}
+
+type artworkLookup struct {
+	name, dir, base, lowerBase string
+}
+
+// PrepareArtworkLookups takes fallbackNames apart for FindPreparedIn.
+func PrepareArtworkLookups(fallbackNames []string) ArtworkLookups {
 	// Each name is taken apart once. Joining and cleaning every name against
 	// every candidate directory was a quarter of the artwork scraper's CPU
 	// time on a first scrape of a large library.
-	type lookup struct {
-		name, dir, base string
-	}
-	lookups := make([]lookup, 0, len(fallbackNames))
+	lookups := make([]artworkLookup, 0, len(fallbackNames))
 	for _, name := range fallbackNames {
 		if name == "" || name == "." || name == ".." {
 			continue
@@ -362,9 +378,9 @@ func FindFileIn(
 		// filepath.Dir, was a third of the artwork scraper's CPU time.
 		if sep := cleanRelativeSplit(name); sep >= -1 {
 			if sep == -1 {
-				lookups = append(lookups, lookup{name: name, dir: ".", base: name})
+				lookups = append(lookups, artworkLookup{name: name, dir: ".", base: name})
 			} else {
-				lookups = append(lookups, lookup{name: name, dir: name[:sep], base: name[sep+1:]})
+				lookups = append(lookups, artworkLookup{name: name, dir: name[:sep], base: name[sep+1:]})
 			}
 			continue
 		}
@@ -373,7 +389,27 @@ func FindFileIn(
 			strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) {
 			continue
 		}
-		lookups = append(lookups, lookup{name: name, dir: filepath.Dir(cleanName), base: filepath.Base(cleanName)})
+		lookups = append(lookups, artworkLookup{
+			name: name, dir: filepath.Dir(cleanName), base: filepath.Base(cleanName),
+		})
+	}
+	for i := range lookups {
+		lookups[i].lowerBase = strings.ToLower(lookups[i].base)
+	}
+	return ArtworkLookups{items: lookups}
+}
+
+// FindPreparedIn is FindFileIn for names PrepareArtworkLookups took apart.
+func FindPreparedIn(
+	fs afero.Fs,
+	names *DirNames,
+	lookups *ArtworkLookups,
+	candidates []string,
+	availableDirs map[string]string,
+) *File {
+	items := lookups.items
+	if len(items) == 0 {
+		return nil
 	}
 	for _, dir := range candidates {
 		dirPath, ok := availableDirs[dir]
@@ -381,15 +417,15 @@ func FindFileIn(
 			continue
 		}
 		lastDir, lastJoined := "", ""
-		for i := range lookups {
-			if i == 0 || lookups[i].dir != lastDir {
-				lastDir = lookups[i].dir
+		for i := range items {
+			if i == 0 || items[i].dir != lastDir {
+				lastDir = items[i].dir
 				lastJoined = filepath.Join(dirPath, lastDir)
 			}
-			if !names.MayContain(lastJoined, lookups[i].base) {
+			if !names.mayContainLower(lastJoined, items[i].lowerBase) {
 				continue
 			}
-			candidate := filepath.Join(dirPath, lookups[i].name)
+			candidate := filepath.Join(dirPath, items[i].name)
 			if exists, err := afero.Exists(fs, candidate); err == nil && exists {
 				return &File{Path: filepath.ToSlash(candidate), ContentType: MimeFromExt(candidate)}
 			}

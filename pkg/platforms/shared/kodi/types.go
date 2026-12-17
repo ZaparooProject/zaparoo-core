@@ -94,6 +94,7 @@ const (
 	APIMethodPlayerStop              APIMethod = "Player.Stop"
 	APIMethodVideoLibraryGetMovies   APIMethod = "VideoLibrary.GetMovies"
 	APIMethodVideoLibraryGetTVShows  APIMethod = "VideoLibrary.GetTVShows"
+	APIMethodJSONRPCVersion          APIMethod = "JSONRPC.Version"
 	APIMethodVideoLibraryGetEpisodes APIMethod = "VideoLibrary.GetEpisodes"
 
 	APIMethodVideoLibraryGetMovieDetails   APIMethod = "VideoLibrary.GetMovieDetails"

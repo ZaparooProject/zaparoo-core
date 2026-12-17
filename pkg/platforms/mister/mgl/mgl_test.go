@@ -40,7 +40,7 @@ func TestGenerate(t *testing.T) {
 	}
 	want := "<mistergamedescription>\n" +
 		"\t<rbf>_Console/NES</rbf>\n" +
-		"\t<file delay=\"2\" type=\"f\" index=\"1\" path=\"../../../../../media/fat/games/NES/" +
+		"\t<file delay=\"2\" type=\"f\" index=\"0\" path=\"../../../../../media/fat/games/NES/" +
 		"Mario &amp; &quot;Luigi&quot;.nes\"/>\n" +
 		"</mistergamedescription>"
 	if got != want {

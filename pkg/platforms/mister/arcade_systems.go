@@ -409,7 +409,28 @@ func addNeoGeoMVSLauncher(
 	neoGeo *platforms.Launcher,
 ) (updatedNeoGeo, neoGeoMVS platforms.Launcher) {
 	updatedNeoGeo = *neoGeo
-	baseScanner := updatedNeoGeo.Scanner
+	neoScanner, mvsScanner := neoGeoMVSScanners(updatedNeoGeo.Scanner)
+	updatedNeoGeo.Scanner = neoScanner
+
+	neoGeoMVS = platforms.Launcher{
+		ID:         systemdefs.SystemNeoGeoMVS,
+		SystemID:   systemdefs.SystemNeoGeoMVS,
+		Folders:    []string{"NEOGEO"},
+		Extensions: []string{".neo", ".zip"},
+		Test: func(_ *config.Instance, path string) bool {
+			return filepath.Ext(path) == ""
+		},
+		SkipFilesystemScan: true,
+		Launch:             launchNeoGeoMVS(platform),
+		Scanner:            mvsScanner,
+	}
+	return updatedNeoGeo, neoGeoMVS
+}
+
+// neoGeoMVSScanners wraps the NeoGeo scanner so a NeoGeoMVS scan in the same
+// index run reuses its results rather than walking the folder again. The
+// memo they share belongs to one pair; a new index run needs a new pair.
+func neoGeoMVSScanners(baseScanner launcherScanner) (neoGeo, neoGeoMVS launcherScanner) {
 	var mu syncutil.Mutex
 	var cached []platforms.ScanResult
 	var loaded bool
@@ -430,35 +451,22 @@ func addNeoGeoMVSLauncher(
 		mu.Unlock()
 		return scanned, nil
 	}
-	updatedNeoGeo.Scanner = scanAndCache
-
-	neoGeoMVS = platforms.Launcher{
-		ID:         systemdefs.SystemNeoGeoMVS,
-		SystemID:   systemdefs.SystemNeoGeoMVS,
-		Folders:    []string{"NEOGEO"},
-		Extensions: []string{".neo", ".zip"},
-		Test: func(_ *config.Instance, path string) bool {
-			return filepath.Ext(path) == ""
-		},
-		SkipFilesystemScan: true,
-		Launch:             launchNeoGeoMVS(platform),
-		Scanner: func(
-			ctx context.Context,
-			cfg *config.Instance,
-			_ string,
-			_ []platforms.ScanResult,
-		) ([]platforms.ScanResult, error) {
-			mu.Lock()
-			wasLoaded := loaded
-			results := append([]platforms.ScanResult(nil), cached...)
-			mu.Unlock()
-			if wasLoaded {
-				return results, nil
-			}
-			return scanAndCache(ctx, cfg, systemdefs.SystemNeoGeo, nil)
-		},
+	mvs := func(
+		ctx context.Context,
+		cfg *config.Instance,
+		_ string,
+		_ []platforms.ScanResult,
+	) ([]platforms.ScanResult, error) {
+		mu.Lock()
+		wasLoaded := loaded
+		results := append([]platforms.ScanResult(nil), cached...)
+		mu.Unlock()
+		if wasLoaded {
+			return results, nil
+		}
+		return scanAndCache(ctx, cfg, systemdefs.SystemNeoGeo, nil)
 	}
-	return updatedNeoGeo, neoGeoMVS
+	return scanAndCache, mvs
 }
 
 func launchNeoGeoMVS(platform *Platform) func(
@@ -483,6 +491,27 @@ func neoGeoMVSLaunchOptions(opts *platforms.LaunchOptions) platforms.LaunchOptio
 		launchOpts.SetNameSameDir = "true"
 	}
 	return launchOpts
+}
+
+// bindArcadeSystemScanners gives the Arcade launcher and the granular arcade
+// launchers in ls scanners sharing one new classification cache, so what one
+// index run captured and classified is never served to the next.
+func bindArcadeSystemScanners(platform *Platform, ls []platforms.Launcher) {
+	cache := newArcadeSystemCache(platform)
+	granular := make(map[string]bool, len(misterArcadeSystemSpecs))
+	for _, spec := range misterArcadeSystemSpecs {
+		granular[spec.systemID] = true
+	}
+	arcadeBound := false
+	for i := range ls {
+		switch {
+		case !arcadeBound && ls[i].ID == systemdefs.SystemArcade:
+			ls[i].Scanner = cache.captureScanner
+			arcadeBound = true
+		case granular[ls[i].ID]:
+			ls[i].Scanner = cache.scanner(ls[i].SystemID)
+		}
+	}
 }
 
 func addArcadeSystemLaunchers(platform *Platform, launchers []platforms.Launcher) []platforms.Launcher {

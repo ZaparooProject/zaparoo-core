@@ -75,7 +75,7 @@ func TestHostUnixListener(t *testing.T) {
 		APIKeys:  func() []string { return []string{"host-test-key"} },
 	}
 	go func() {
-		done <- StartWithListener(listenerOptions, platform, cfg, st, make(chan tokens.Token), nil, db,
+		done <- StartWithListener(listenerOptions, platform, cfg, st, make(chan *tokens.Token), nil, db,
 			nil, nil, broker, nil, nil, nil, nil, nil, nil, ready, nil)
 	}()
 	select {

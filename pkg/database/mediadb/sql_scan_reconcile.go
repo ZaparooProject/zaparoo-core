@@ -69,11 +69,18 @@ const (
 	// ~1.1-1.6ms/row rate seen at every observed system scale — see
 	// sqlUpsertStagedMedia and #1279.
 	scanUpsertMediaBatchSize = 2000
-	// Title-scoped disambiguation performs poorly on large media databases even
-	// for modest touched sets because SQLite repeatedly plans around a long ID
-	// scope. During scan reconcile, recomputing the current system in one pass is
-	// faster and still bounded; keep single-title updates scoped for tiny changes.
-	scanSystemDisambiguationThreshold = 1
+	// Above this many touched titles the reconcile recomputes the whole system
+	// instead of the touched titles. Measured (BenchmarkRecomputeDisambiguation_
+	// Titles, _TitlesInLargeDB, _System and _SystemInLargeDB): the title-scoped
+	// recompute costs about 11 µs per touched title plus a fixed ~0.5 ms, the
+	// system one about 10 µs per title the system holds, with or without
+	// planner statistics and other systems in the database. A rescan that
+	// touched a handful of titles in a 50,000-title system therefore paid
+	// ~500 ms for the system pass against ~1 ms scoped. Since a system holds at
+	// least as many titles as were touched, the scoped pass is never much
+	// dearer below this bound, and a fresh or heavily changed system still
+	// takes the single system-wide statement.
+	scanSystemDisambiguationThreshold = 1024
 	// #1279: on a 66k-file system this filter (used by "capture stale tag
 	// titles" and "delete stale tag links") and "capture tag additions" cost
 	// 205s combined finding zero rows. EXPLAIN QUERY PLAN at 50k synthetic
@@ -129,7 +136,7 @@ const scanScratchSchema = "scan"
 // scanStagingTables are the scanner's scratch tables, children first.
 var scanStagingTables = []string{
 	"ScanStageLinks", "ScanStageSources", "ScanStageProducers", "ScanStageProperties", "ScanStageTags",
-	"ScanStage", "ScanTouchedTitles",
+	"ScanStage", "ScanTouchedTitles", "ScanStaleLinks",
 }
 
 // scanScratchQueryable marks a connection that has the scratch database
@@ -173,7 +180,6 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 			SlugWordCount INTEGER NOT NULL,
 			SecondarySlug TEXT
 		) WITHOUT ROWID`,
-		`CREATE INDEX IF NOT EXISTS ` + schema + `scanstage_slug_idx ON ScanStage(Slug)`,
 		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanStageTags (
 			Path    TEXT NOT NULL,
 			TagType TEXT NOT NULL,
@@ -210,7 +216,19 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanTouchedTitles (
 			TitleDBID INTEGER PRIMARY KEY
 		) WITHOUT ROWID`,
+		`CREATE TABLE IF NOT EXISTS ` + schema + `ScanStaleLinks (
+			MediaDBID      INTEGER NOT NULL,
+			TagDBID        INTEGER NOT NULL,
+			MediaTitleDBID INTEGER NOT NULL,
+			PRIMARY KEY (MediaDBID, TagDBID)
+		) WITHOUT ROWID`,
 	}...)
+	if schema == "" {
+		// Only the scratch stage builds its slug index at reconcile. The main
+		// schema's is kept, as its migration made it, so staging into the main
+		// file never changes its schema.
+		statements = append(statements, scanStageSlugIndexDDL(schema))
+	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("failed to ensure scan staging schema: %w", err)
@@ -219,12 +237,81 @@ func sqlEnsureScanStagingTables(ctx context.Context, db sqlQueryable) error {
 	return nil
 }
 
+// scanInsertTitlesSQL adds a title for every staged slug the system lacks.
+// Its per-slug MIN(Path) lookup is what the stage's slug index is for.
+const scanInsertTitlesSQL = `
+	INSERT INTO MediaTitles (SystemDBID, Slug, Name, SlugLength, SlugWordCount, SecondarySlug)
+	SELECT ?, s.Slug, s.TitleName, s.SlugLength, s.SlugWordCount, NULLIF(s.SecondarySlug, '')
+	FROM ScanStage s
+	WHERE s.Path = (SELECT MIN(s2.Path) FROM ScanStage s2 WHERE s2.Slug = s.Slug)
+	  AND NOT EXISTS (
+		SELECT 1 FROM MediaTitles t WHERE t.SystemDBID = ? AND t.Slug = s.Slug
+	  )`
+
+// scanStageSlugIndex is the index reconcile looks staged rows up by slug with.
+const scanStageSlugIndex = "scanstage_slug_idx"
+
+func scanStageSlugIndexDDL(schema string) string {
+	return "CREATE INDEX IF NOT EXISTS " + schema + scanStageSlugIndex + " ON ScanStage(Slug)"
+}
+
+// sqlBuildScanStageSlugIndex builds the scratch stage's slug index once the
+// stage is loaded. Staging writes rows in path order, which is not slug order,
+// so an index kept up while staging took its inserts at random leaves, and
+// once it outgrew the scratch cache its pages were written again and again.
+// Built here it is one sorted pass: staging 60,000 files took 31% fewer write
+// calls to commit, and on the MiSTer test device the 66,000-file C64 folder
+// spent 37 s less committing and reconciling. Nothing reads the index before
+// reconcile. A stage in the main schema keeps the index the migration made, so
+// this does nothing there.
+func sqlBuildScanStageSlugIndex(ctx context.Context, db sqlQueryable) error {
+	if _, scratch := db.(scanScratchQueryable); !scratch {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, scanStageSlugIndexDDL(scanScratchSchema+".")); err != nil {
+		return fmt.Errorf("failed to build scan stage slug index: %w", err)
+	}
+	return nil
+}
+
+// sqlDropScanStageSlugIndex drops the scratch stage's slug index so the next
+// system stages without it. A scratch file without the index is left alone:
+// dropping nothing must not write.
+func sqlDropScanStageSlugIndex(ctx context.Context, db sqlQueryable) error {
+	if _, scratch := db.(scanScratchQueryable); !scratch {
+		return nil
+	}
+	var present bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+scanScratchSchema+
+		".sqlite_master WHERE type = 'index' AND name = ?)", scanStageSlugIndex).Scan(&present)
+	if err == nil && present {
+		_, err = db.ExecContext(ctx, "DROP INDEX IF EXISTS "+scanScratchSchema+"."+scanStageSlugIndex)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to drop scan stage slug index: %w", err)
+	}
+	return nil
+}
+
 // sqlClearScanStage empties all scanner staging tables. Called before staging a
 // system (clearing any rows a crashed run left behind) and after its reconcile.
 func sqlClearScanStage(ctx context.Context, db sqlQueryable) error {
+	// Dropped before the rows go, so the delete has no index to clear.
+	if err := sqlDropScanStageSlugIndex(ctx, db); err != nil {
+		return err
+	}
 	for _, table := range scanStagingTables {
 		start := time.Now()
-		if _, err := db.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+		// An empty table is left alone: deleting from it still rewrites its
+		// root page and the file header, and the stage is empty at the start
+		// of nearly every system. On a card mounted sync every one of those
+		// writes is flushed; clearing an empty stage cost 19 write calls.
+		var hasRows bool
+		err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+table+")").Scan(&hasRows)
+		if err == nil && hasRows {
+			_, err = db.ExecContext(ctx, "DELETE FROM "+table)
+		}
+		if err != nil {
 			if sqlErrorIsMissingScanStage(err) {
 				// Expected at the first clear of every run: the scratch file
 				// is deleted when the previous run ends.
@@ -240,7 +327,7 @@ func sqlClearScanStage(ctx context.Context, db sqlQueryable) error {
 			log.Warn().Str("table", table).Dur("elapsed", elapsed).Msg("scan staging clear took longer than expected")
 		}
 	}
-	return sqlEnsureScanStagingTables(ctx, db)
+	return nil
 }
 
 func sqlScanStageCount(ctx context.Context, db sqlQueryable) (int64, error) {
@@ -728,17 +815,17 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 			Msg("scan reconcile fresh system: skipping pre-existing-state steps")
 	}
 
+	indexStart := clock.Now()
+	err = sqlBuildScanStageSlugIndex(ctx, db)
+	recordStep("index stage slugs", clock.Since(indexStart))
+	if err != nil {
+		return stats, err
+	}
+
 	// New titles: one row per staged slug not yet present for this system. The
 	// per-slug representative row is the lowest path, so multi-file titles pick
 	// their metadata deterministically.
-	stats.TitlesInserted, err = execStep("insert titles", `
-		INSERT INTO MediaTitles (SystemDBID, Slug, Name, SlugLength, SlugWordCount, SecondarySlug)
-		SELECT ?, s.Slug, s.TitleName, s.SlugLength, s.SlugWordCount, NULLIF(s.SecondarySlug, '')
-		FROM ScanStage s
-		WHERE s.Path = (SELECT MIN(s2.Path) FROM ScanStage s2 WHERE s2.Slug = s.Slug)
-		  AND NOT EXISTS (
-			SELECT 1 FROM MediaTitles t WHERE t.SystemDBID = ? AND t.Slug = s.Slug
-		  )`, systemDBID, systemDBID)
+	stats.TitlesInserted, err = execStep("insert titles", scanInsertTitlesSQL, systemDBID, systemDBID)
 	if err != nil {
 		return stats, err
 	}
@@ -1119,28 +1206,45 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 	// writers cannot have touched media that did not exist, and reconcile holds
 	// the only write transaction.
 	//
+	// The filter has to visit every existing (media, tag) pair of the staged
+	// media to prove none is stale, and it almost never finds one. It used to
+	// run twice, once to capture titles and once to delete; now it runs once
+	// into ScanStaleLinks and the other two steps only run when it found
+	// something.
+	//
 	// A lone title only disambiguates on game-variant tags, so losing one of
 	// those is the only stale link that changes a single-file title.
 	if !freshSystem {
-		staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
-		staleTagTitleArgs := append([]any{systemDBID}, scanNonScannerTypeArgs(systemDBID)...)
-		staleTagTitleArgs = append(staleTagTitleArgs, staleVariantArgs...)
-		if _, err = execStep("capture stale tag titles",
-			"WITH multi_titles AS ("+
-				"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
-				"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
-				"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT m.MediaTitleDBID"+scanStaleLinkFilter+
-				" AND (EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = m.MediaTitleDBID)"+
-				" OR "+staleVariantClause+")",
-			staleTagTitleArgs...); err != nil {
-			return stats, err
-		}
-		stats.TagLinksDeleted, err = execStep("delete stale tag links",
-			"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN (SELECT mt.MediaDBID, mt.TagDBID"+
-				scanStaleLinkFilter+")",
+		staleLinks, staleErr := execStep("capture stale tag links",
+			"INSERT OR IGNORE INTO ScanStaleLinks (MediaDBID, TagDBID, MediaTitleDBID) "+
+				"SELECT mt.MediaDBID, mt.TagDBID, m.MediaTitleDBID"+scanStaleLinkFilter,
 			scanNonScannerTypeArgs(systemDBID)...)
-		if err != nil {
-			return stats, err
+		if staleErr != nil {
+			return stats, staleErr
+		}
+		if staleLinks > 0 {
+			staleVariantClause, staleVariantArgs := tags.GameVariantTagSQLPredicate("tt.Type", "t.Tag")
+			staleTagTitleArgs := append([]any{systemDBID}, staleVariantArgs...)
+			//nolint:gosec // staleVariantClause is a parameterized predicate built from constants.
+			if _, err = execStep("capture stale tag titles",
+				"WITH multi_titles AS ("+
+					"SELECT MediaTitleDBID FROM Media WHERE SystemDBID = ? AND IsMissing = 0 "+
+					"GROUP BY MediaTitleDBID HAVING COUNT(*) > 1) "+
+					"INSERT OR IGNORE INTO ScanTouchedTitles (TitleDBID) SELECT sl.MediaTitleDBID "+
+					"FROM ScanStaleLinks sl "+
+					"JOIN Tags t ON t.DBID = sl.TagDBID "+
+					"JOIN TagTypes tt ON tt.DBID = t.TypeDBID "+
+					"WHERE EXISTS (SELECT 1 FROM multi_titles mtit WHERE mtit.MediaTitleDBID = sl.MediaTitleDBID)"+
+					" OR "+staleVariantClause,
+				staleTagTitleArgs...); err != nil {
+				return stats, err
+			}
+			stats.TagLinksDeleted, err = execStep("delete stale tag links",
+				"DELETE FROM MediaTags WHERE (MediaDBID, TagDBID) IN "+
+					"(SELECT MediaDBID, TagDBID FROM ScanStaleLinks)")
+			if err != nil {
+				return stats, err
+			}
 		}
 	}
 
@@ -1262,10 +1366,8 @@ func sqlReconcileStagedSystem( //nolint:gocognit,funlen // linear statement sequ
 		} else {
 			// Only the title-scoped path needs the actual IDs; the system-wide
 			// path above recomputes by systemDBID and never touches this slice.
-			// With scanSystemDisambiguationThreshold this small, large scans
-			// almost always take the system-wide branch, so deferring this
-			// load until here avoids allocating every touched title ID for
-			// scans that never use them.
+			// Deferring this load until here avoids allocating every touched
+			// title ID for scans that take the system-wide branch.
 			var touched []int64
 			touched, err = sqlReadScanTouchedTitles(ctx, db)
 			if err == nil {
@@ -1403,7 +1505,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 	// Dedupe within the statement: the NOT EXISTS anti-join only sees rows
 	// already in the table, not other rows of the same INSERT ... SELECT.
 	seenTypes := map[string]struct{}{}
-	typeRows := make([]canonicalTypeRow, 0, len(tags.CanonicalTagDefinitions)+2)
+	typeRows := make([]canonicalTypeRow, 0, len(tags.CanonicalTagDefinitions())+2)
 	addType := func(tagType tags.TagType) {
 		name := string(tagType)
 		if _, ok := seenTypes[name]; ok {
@@ -1412,7 +1514,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 		seenTypes[name] = struct{}{}
 		typeRows = append(typeRows, canonicalTypeRow{name, tags.IsExclusiveType(tagType)})
 	}
-	for tagType := range tags.CanonicalTagDefinitions {
+	for tagType := range tags.CanonicalTagDefinitions() {
 		addType(tagType)
 	}
 
@@ -1426,7 +1528,7 @@ func sqlSeedCanonicalTags(ctx context.Context, db sqlQueryable) (bool, error) {
 		seenTags[key] = struct{}{}
 		tagRows = append(tagRows, canonicalTagRow{typeName: typeName, value: value})
 	}
-	for tagType, values := range tags.CanonicalTagDefinitions {
+	for tagType, values := range tags.CanonicalTagDefinitions() {
 		for _, value := range values {
 			addTag(string(tagType), tags.PadTagValue(strings.ToLower(string(value))))
 		}

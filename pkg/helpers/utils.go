@@ -224,6 +224,21 @@ func IsZip(filePath string) bool {
 	return strings.EqualFold(filepath.Ext(filePath), ".zip")
 }
 
+// SplitZipPath splits a path to a file inside a zip into the zip's path and
+// the entry name within it. Like MiSTer Main, it takes the first ".zip/" in
+// the path as the archive, so folders named *.zip inside it stay part of the
+// entry name.
+func SplitZipPath(mediaPath string) (zipPath, inner string, ok bool) {
+	slashed := filepath.ToSlash(mediaPath)
+	const marker = ".zip/"
+	for i := 0; i+len(marker) <= len(slashed); i++ {
+		if strings.EqualFold(slashed[i:i+len(marker)], marker) {
+			return slashed[:i+len(".zip")], slashed[i+len(marker):], true
+		}
+	}
+	return "", "", false
+}
+
 // ZIP format constants for central directory parsing.
 const (
 	zipSigCentralDir = uint32(0x02014b50)

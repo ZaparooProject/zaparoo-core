@@ -45,6 +45,9 @@ func TestUserStopSeq_CountsStopsWithOrWithoutMedia(t *testing.T) {
 
 	st.RecordMediaStop(models.MediaStopReasonReplaced)
 	assert.Equal(t, uint64(2), st.UserStopSeq(), "replacing media for a launch is not a stop request")
+
+	st.RecordMediaStop(models.MediaStopReasonIdle)
+	assert.Equal(t, uint64(3), st.UserStopSeq(), "an idle reset calls off a launch like any stop")
 }
 
 func newLaunchStopState(t *testing.T) (*State, *mocks.MockPlatform, chan struct{}) {

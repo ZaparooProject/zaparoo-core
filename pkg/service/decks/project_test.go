@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,16 @@ func TestParseTitleLaunch(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "SNES", system.ID)
 	assert.Equal(t, "Super Mario World (unlicensed:hack)", game)
+
+	// A backslash separates the system on Windows only.
+	system, game, ok = decks.ParseTitleLaunch(`**launch.title:SNES\Super Mario World`)
+	if runtime.GOOS == "windows" {
+		require.True(t, ok)
+		assert.Equal(t, "SNES", system.ID)
+		assert.Equal(t, "Super Mario World", game)
+	} else {
+		assert.False(t, ok)
+	}
 
 	for _, script := range []string{
 		"**launch.random:SNES",

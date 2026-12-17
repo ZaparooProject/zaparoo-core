@@ -30,8 +30,8 @@ const BenchSeed = 42
 // BenchFilenames returns n fictional ROM paths of the form
 // /roms/system/<title>.nes for benchmarks, the same for every call. Titles
 // carry no region or dump tags, so title resolution stays confident. Some
-// repeat. The committed benchmark baseline was measured on exactly these
-// inputs, so changing them invalidates it.
+// repeat. A/B benchmark runs compare commits on exactly these inputs, so
+// changing them makes results before and after the change incomparable.
 func BenchFilenames(n int) []string {
 	prefixes := []string{
 		"Super", "Mega", "Ultra", "Final", "Grand", "Dark", "Crystal",

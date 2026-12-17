@@ -56,15 +56,15 @@ func TestGenreTableCoversCatver(t *testing.T) {
 
 func TestGenreTableValuesAreCanonical(t *testing.T) {
 	t.Parallel()
-	for key, values := range genreTable {
+	for key, values := range genreTable() {
 		assert.NotEmpty(t, values, key)
 		for _, v := range values {
 			assert.True(t, tags.IsCanonicalValue(tags.TagTypeGenre, v), "%s: %s", key, v)
 		}
-		_, dropped := notGenres[key]
+		_, dropped := notGenres()[key]
 		assert.False(t, dropped, "%s is both mapped and dropped", key)
 	}
-	for key, reason := range notGenres {
+	for key, reason := range notGenres() {
 		assert.NotEmpty(t, reason, key)
 	}
 	assert.True(t, tags.IsCanonicalValue(tags.TagTypeTheme, themeErotic))
@@ -110,4 +110,31 @@ func TestGenreTagsAddsParent(t *testing.T) {
 
 	_, known = genreTags("maze / something new")
 	assert.False(t, known)
+}
+
+func TestGenreTagsBoardGames(t *testing.T) {
+	t.Parallel()
+	for category, want := range map[string]tags.TagValue{
+		"board game / checker machine":         tags.TagGameGenreBoardCheckers,
+		"board game / chinese's chess machine": tags.TagGameGenreBoardXiangqi,
+		"tabletop / chinese's chess machine":   tags.TagGameGenreBoardXiangqi,
+		"tabletop / renju":                     tags.TagGameGenreBoardRenju,
+		"gambling / bingo":                     tags.TagGameGenreBoardBingo,
+		"medal game / bingo":                   tags.TagGameGenreBoardBingo,
+	} {
+		got, known := genreTags(category)
+		assert.True(t, known, category)
+		assert.Contains(t, got, want, category)
+		assert.Contains(t, got, tags.TagGameGenreBoard, category)
+	}
+}
+
+func TestCategoryThemesAreInTheVocabulary(t *testing.T) {
+	t.Parallel()
+	for category, name := range categoryThemes {
+		_, found := tags.LookupTheme(name)
+		assert.True(t, found, category)
+		_, known := genreTags(category)
+		assert.True(t, known, "%s is a known category", category)
+	}
 }

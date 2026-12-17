@@ -134,7 +134,7 @@ tasks:
     # scripts/mister/bench-run.sh. MediaDB and the media scanner run only the
     # benchmarks listed in scripts/mister/bench-patterns.txt: their full sets
     # take more than ten hours on the card. BENCH_PATTERNS=/dev/null runs all.
-    desc: Run benchmark binaries on MiSTer (BENCH_OUT=testdata/benchmarks/baseline-mister.txt replaces the baseline)
+    desc: Run benchmark binaries on MiSTer (results to BENCH_OUT, default /tmp/zaparoo-bench-mister.txt)
     vars:
       BENCH_OUT: '{{default "/tmp/zaparoo-bench-mister.txt" .BENCH_OUT}}'
     cmds:

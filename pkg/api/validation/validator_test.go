@@ -23,6 +23,7 @@ package validation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -415,6 +416,28 @@ func TestValidateAndUnmarshal(t *testing.T) {
 				assert.NoError(t, err)
 			}
 		})
+	}
+}
+
+// Every method prefixes a params error with "invalid params", so a decode
+// error must say what was wrong instead of repeating that phrase.
+func TestValidateAndUnmarshalDecodeErrorText(t *testing.T) {
+	t.Parallel()
+
+	type testParams struct {
+		Count int `json:"count"`
+	}
+
+	for input, want := range map[string]string{
+		`{"count": "five"}`: "count must be int",
+		`{invalid}`:         "params must be a JSON object matching the method",
+		`[1]`:               "params must be a JSON object matching the method",
+	} {
+		var params testParams
+		err := ValidateAndUnmarshal(json.RawMessage(input), &params)
+		require.ErrorIs(t, err, ErrInvalidParams, input)
+		assert.Equal(t, want, err.Error(), input)
+		assert.Equal(t, "invalid params: "+want, fmt.Errorf("invalid params: %w", err).Error())
 	}
 }
 

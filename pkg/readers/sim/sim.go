@@ -233,7 +233,28 @@ func (h *Hub) List() []DeviceStatus {
 	return out
 }
 
-func (h *Hub) detect(excluded []string) string {
+// HotplugToken returns a string that changes whenever a device is added,
+// removed, plugged, unplugged, opened or closed, which is everything
+// auto-detection's answer depends on.
+func (h *Hub) HotplugToken() string {
+	h.mu.Lock()
+	devices := make([]*Device, 0, len(h.devices))
+	for _, d := range h.devices {
+		devices = append(devices, d)
+	}
+	h.mu.Unlock()
+	sort.Slice(devices, func(i, j int) bool { return devices[i].name < devices[j].name })
+	var b strings.Builder
+	for _, d := range devices {
+		d.mu.Lock()
+		plugged, open, auto := d.plugged, d.attached != nil, !d.opts.NoAutoDetect
+		d.mu.Unlock()
+		fmt.Fprintf(&b, "%s=%t,%t,%t;", d.name, plugged, open, auto)
+	}
+	return b.String()
+}
+
+func (h *Hub) detect(ignorePaths []string) string {
 	h.mu.Lock()
 	names := make([]string, 0, len(h.devices))
 	for name := range h.devices {
@@ -249,23 +270,11 @@ func (h *Hub) detect(excluded []string) string {
 		d.mu.Lock()
 		ok := d.plugged && d.attached == nil && !d.opts.NoAutoDetect
 		d.mu.Unlock()
-		if ok && !isExcluded(name, excluded) {
+		if ok && !slices.Contains(ignorePaths, name) {
 			return DriverID + ":" + name
 		}
 	}
 	return ""
-}
-
-func isExcluded(name string, excluded []string) bool {
-	for _, e := range excluded {
-		if e == name {
-			return true
-		}
-		if _, p, ok := strings.Cut(e, ":"); ok && p == name {
-			return true
-		}
-	}
-	return false
 }
 
 // Name returns the device name.
@@ -590,8 +599,8 @@ func (r *Reader) Close() error {
 
 // Detect implements readers.Reader. Plugged, unopened devices are found as
 // if they had just been connected.
-func (r *Reader) Detect(excluded []string) string {
-	return r.hub.detect(excluded)
+func (r *Reader) Detect(ignorePaths []string) string {
+	return r.hub.detect(ignorePaths)
 }
 
 // Path implements readers.Reader.

@@ -200,6 +200,37 @@ var modePlayers = map[string]tags.TagValue{
 	"mmo":                      tags.TagPlayersMMO,
 }
 
+// genreExtras maps ScreenScraper genres that ssgenre drops onto values of
+// other tag types.
+var genreExtras = map[string]struct {
+	Type  tags.TagType
+	Value tags.TagValue
+}{
+	"mmo":         {tags.TagTypePlayers, tags.TagPlayersMMO},
+	"compilation": {tags.TagTypeMultigame, tags.TagMultigameCompilation},
+}
+
+// addRomFlags writes what the matched file's own rom block says it is.
+func addRomFlags(media *tagSet, rom *apiRom) {
+	for _, f := range []struct {
+		typ   tags.TagType
+		value tags.TagValue
+		set   apiFlag
+	}{
+		{tags.TagTypeUnfinished, tags.TagUnfinishedBeta, rom.Beta},
+		{tags.TagTypeUnfinished, tags.TagUnfinishedDemo, rom.Demo},
+		{tags.TagTypeUnfinished, tags.TagUnfinishedProto, rom.Proto},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensedTranslation, rom.Trad},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensedHack, rom.Hack},
+		{tags.TagTypeUnlicensed, tags.TagUnlicensed, rom.Unl},
+		{tags.TagTypeAchievements, tags.TagAchievementsRetroAchievements, rom.RetroAchievement},
+	} {
+		if f.set {
+			media.add(f.typ, f.value, "")
+		}
+	}
+}
+
 // buildMetadata maps a game's metadata onto title and media tags and
 // properties. Images are added separately.
 func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
@@ -245,9 +276,11 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		if len(values) == 0 && len(unmapped) == 0 {
 			// ssgenre drops names that are themes (Horror, Sandbox,
 			// Stealth, Adults) or say nothing about play.
-			// TODO: MMO (players:mmo), Family, Casual Game, Demo,
-			// Compilation and Various have no home here yet.
-			if !addTheme(name) {
+			// Family, Casual Game and Various name an audience or nothing,
+			// and ssgenre drops them on purpose.
+			if extra, ok := genreExtras[strings.ToLower(strings.TrimSpace(name))]; ok {
+				title.add(extra.Type, extra.Value, "")
+			} else if !addTheme(name) {
 				note(tags.TagTypeGenre, name)
 			}
 		} else {
@@ -289,7 +322,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		} else if name != "" && !strings.HasPrefix(strings.ToLower(name), "single-player") &&
 			!strings.HasPrefix(strings.ToLower(name), "multiplayer") {
 			// Single-player and plain multiplayer modes add nothing the
-			// player count does not. TODO: other modes.
+			// player count does not. Other modes are noted as unmapped.
 			note(tags.TagTypePlayers, name)
 		}
 	}
@@ -337,13 +370,19 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 		title.add(tags.TagTypeSearch, tags.TagSearchTateCCW, "")
 	default:
 	}
-	// TODO: notgame, cloneof, the rom block's hack/beta/demo flags and
-	// RetroAchievements marker, actions, tips and staff are not mapped.
+	if v := strings.TrimSpace(g.NotGame); strings.EqualFold(v, "true") || v == "1" {
+		title.add(tags.TagTypeGenre, tags.TagGameGenreNotAGame, "")
+	}
+	// TODO: cloneof, actions, tips and staff are not mapped.
 
 	if !m.byFile || g.Rom == nil {
-		// Region and language come only from the file's own rom block;
-		// without it, keep what an earlier file match found.
-		write.KeepMediaTagTypes = []string{string(tags.TagTypeRegion), string(tags.TagTypeLang)}
+		// Region, language and the release flags come only from the
+		// file's own rom block; without it, keep what an earlier file match
+		// found.
+		write.KeepMediaTagTypes = []string{
+			string(tags.TagTypeRegion), string(tags.TagTypeLang), string(tags.TagTypeUnfinished),
+			string(tags.TagTypeUnlicensed), string(tags.TagTypeAchievements),
+		}
 	} else {
 		// A blank field is unknown, not an empty list: keep what an
 		// earlier match found for it.
@@ -371,6 +410,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 				note(tags.TagTypeLang, c)
 			}
 		}
+		addRomFlags(&media, g.Rom)
 	}
 
 	if d := truncateRunes(pickText(g.Synopsis, p.langs, true), maxDescriptionLength); d != "" {
@@ -378,8 +418,7 @@ func (r *run) buildMetadata(m matched, p *prefs) *database.ScrapeWrite {
 			TypeTag: tags.PropertyTypeTag(tags.TagPropertyDescription), Text: d,
 		})
 	}
-	// TODO: noms (localized titles) are not stored; titles come from the
-	// file name.
+	// noms (localized titles) are not stored; titles come from the file name.
 	if isDigits(g.ID) {
 		write.MediaProps = append(write.MediaProps, database.MediaProperty{
 			TypeTag: tags.PropertyTypeTag(tags.TagPropertyScreenScraperID), Text: g.ID,

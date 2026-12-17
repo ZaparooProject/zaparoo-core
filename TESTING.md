@@ -35,7 +35,8 @@ Tests need the build tags `validator_novalidatefn,expr_static_methods`. `task te
 | One scenario | `go test -race -count=1 -tags=validator_novalidatefn,expr_static_methods ./pkg/platforms/sim/ -v -run TestScripts/<file-name>` |
 | All fuzz targets (30s each) | `task fuzz`, or `FUZZ_TIME=2m task fuzz` |
 | One fuzz target | `go test -run '^$' -fuzz=FuzzParseVirtualPathStr -fuzztime=30s ./pkg/helpers/virtualpath/` |
-| Benchmarks | `task bench`, `task bench-db`; `task bench-baseline`, then `task bench-compare` |
+| Benchmarks | `task bench`, `task bench-db`; A/B against `origin/main`: `task bench-compare` |
+| Performance on a device | `scripts/device-perf/device-perf.sh` (idle, scan, index, scrape, compare); see `docs/optimization-targets.md` |
 | Lock-order checks (go-deadlock) | `task deadlock` |
 | Build and serve the sim | `task sim:build` (writes `_build/sim/zaparoo-sim`); `task sim:run` (foreground, root `_build/sim/root` unless `ROOT=...`) |
 | Everything the pre-push hook runs | `task validate` (lint-fix, then tests and both cross-lints at once) |

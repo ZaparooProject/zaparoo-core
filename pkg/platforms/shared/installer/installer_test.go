@@ -84,10 +84,9 @@ func TestInstallRemoteFile_NilContext(t *testing.T) {
 	assert.NotEmpty(t, path)
 	assert.NotNil(t, receivedCtx, "downloader should receive a non-nil context")
 
-	// Verify it has the emergency timeout
-	deadline, hasDeadline := receivedCtx.Deadline()
-	assert.True(t, hasDeadline, "context should have a deadline from emergency timeout")
-	assert.WithinDuration(t, time.Now().Add(maxDownloadTimeout), deadline, 5*time.Second)
+	// A long download is ended by a stall, never by a fixed deadline.
+	_, hasDeadline := receivedCtx.Deadline()
+	assert.False(t, hasDeadline, "a download must not carry an overall deadline")
 }
 
 func TestInstallRemoteFile_NilDownloader(t *testing.T) {
@@ -199,9 +198,8 @@ func TestInstallRemoteFile_ContextPassedToDownloader(t *testing.T) {
 	require.NoError(t, err)
 	// Verify the context is a child of our original (value should be accessible)
 	assert.Equal(t, "test-value", receivedCtx.Value(ctxKey{}), "context should preserve parent values")
-	// Verify it has the emergency timeout
 	_, hasDeadline := receivedCtx.Deadline()
-	assert.True(t, hasDeadline, "context should have emergency timeout deadline")
+	assert.False(t, hasDeadline, "a download must not carry an overall deadline")
 }
 
 func TestInstallRemoteFile_ContextCancellation(t *testing.T) {

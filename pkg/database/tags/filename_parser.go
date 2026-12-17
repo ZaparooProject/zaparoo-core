@@ -22,6 +22,7 @@ package tags
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/ZaparooProject/go-slugs"
@@ -32,34 +33,56 @@ import (
 // These are compiled once at initialization for optimal performance.
 var (
 	// Special pattern extraction (complex patterns that still use regex)
-	reTransBracketed    = regexp.MustCompile(`^T([+-]?)([A-Za-z]{2,3})(?:.*?v(\d+(?:\.\d+)*))?`)
-	reSquareBracket     = regexp.MustCompile(`\[([^\[\]]+)]`)
-	rePatchVersion      = regexp.MustCompile(`(?:^|-)v(\d+(?:-\d+)*)$`)
-	reFontPatch         = regexp.MustCompile(`^([a-z]{2})-font$`)
-	reHTGDBHackMarker   = regexp.MustCompile(`(?i)\((?:hack|patch)\)`)
-	reHTGDBPatchVersion = regexp.MustCompile(`(?i)(?:^|[\s_+\-])v(\d+(?:\.\d+)*)`)
-	reHTGDBPatchLabel   = regexp.MustCompile(`(?i)\b(?:` +
-		`(?:ted[\s_-]+)?woolsey[\s_-]+uncensored[\s_-]+edition|` +
-		`stereo\s*\+\s*bug[\s_-]*fix(?:es)?|gba[\s_-]+script[\s_-]+port|` +
-		`splash[\s_-]+screen[\s_-]+removed|quality[\s_-]+of[\s_-]+life|` +
-		`music[\s_-]+restore|sram[\s_-]+expansion|faster[\s_-]+rom|` +
-		`fast[\s_-]*rom|slow[\s_-]*rom|all[\s_-]+bugs[\s_-]+fix|` +
-		`bug[\s_-]*fix(?:es)?|uncensor(?:ed)?|relocalized|restoration|` +
-		`performance|retouch|overhaul|tweak|wide[\s_-]*screen|` +
-		`msu[\s_-]*1|sa[\s_-]*1|colori[sz](?:ation|ed)|redux|qol` +
-		`)\b`)
+	reTransBracketed = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^T([+-]?)([A-Za-z]{2,3})(?:.*?v(\d+(?:\.\d+)*))?`)
+	})
+	reSquareBracket = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\[([^\[\]]+)]`)
+	})
+	rePatchVersion = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:^|-)v(\d+(?:-\d+)*)$`)
+	})
+	reFontPatch = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^([a-z]{2})-font$`)
+	})
+	reHTGDBHackMarker = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\((?:hack|patch)\)`)
+	})
+	reHTGDBPatchVersion = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:^|[\s_+\-])v(\d+(?:\.\d+)*)`)
+	})
+	reHTGDBPatchLabel = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:` +
+			`(?:ted[\s_-]+)?woolsey[\s_-]+uncensored[\s_-]+edition|` +
+			`stereo\s*\+\s*bug[\s_-]*fix(?:es)?|gba[\s_-]+script[\s_-]+port|` +
+			`splash[\s_-]+screen[\s_-]+removed|quality[\s_-]+of[\s_-]+life|` +
+			`music[\s_-]+restore|sram[\s_-]+expansion|faster[\s_-]+rom|` +
+			`fast[\s_-]*rom|slow[\s_-]*rom|all[\s_-]+bugs[\s_-]+fix|` +
+			`bug[\s_-]*fix(?:es)?|uncensor(?:ed)?|relocalized|restoration|` +
+			`performance|retouch|overhaul|tweak|wide[\s_-]*screen|` +
+			`msu[\s_-]*1|sa[\s_-]*1|colori[sz](?:ation|ed)|redux|qol` +
+			`)\b`)
+	})
 
 	// "side-N-of-M" — a disk side plus the total disk/side count.
-	reSideOf = regexp.MustCompile(`^side-(\d+)-of-(\d+)$`)
+	reSideOf = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^side-(\d+)-of-(\d+)$`)
+	})
 
 	// Raw TOSEC/GoodTools dump-flag bracket grammar: a 1-2 letter flag, an optional numeric
 	// index ("f1", "a2"), and/or a whitespace-separated cracker/group name ("cr XOR",
 	// "h ASS", "t +2 XOR"). A hyphen after the flag is deliberately NOT accepted, so
 	// hyphenated words like "b-side"/"a-team" are never misread as flag+credit.
-	reDumpFlag = regexp.MustCompile(`^([a-z]{1,2})(\d+)?(?:\s+(\S.*))?$`)
+	reDumpFlag = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^([a-z]{1,2})(\d+)?(?:\s+(\S.*))?$`)
+	})
 
-	reIssueNumber = regexp.MustCompile(`(?i)#(\d+)|(?:Issue|No\.?)\s*(\d+)`)
-	reTrackNumber = regexp.MustCompile(`^(\d{1,3})[\s.\-_]+|(?i)^track\s*(\d{1,3})[\s.\-_]+`)
+	reIssueNumber = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)#(\d+)|(?:Issue|No\.?)\s*(\d+)`)
+	})
+	reTrackNumber = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(\d{1,3})[\s.\-_]+|(?i)^track\s*(\d{1,3})[\s.\-_]+`)
+	})
 )
 
 // editionSuffixFallbacks maps trailing dash-tokens that mark a paren group as an edition
@@ -74,78 +97,83 @@ var editionSuffixFallbacks = map[string]TagValue{
 
 // patchLabelAliases contains patch labels observed in ROM-hack collections.
 // Unknown bracket labels remain available to the general filename parser.
-var patchLabelAliases = map[string]TagValue{
-	"all-bugs-fix":                   "bugfix",
-	"bug-fix":                        "bugfix",
-	"bug-fixes":                      "bugfix",
-	"bugfix":                         "bugfix",
-	"bugfixes":                       "bugfix",
-	"color":                          "color",
-	"colorisation":                   "color",
-	"colorised":                      "color",
-	"colorization":                   "color",
-	"colorized":                      "color",
-	"fast-rom":                       "fastrom",
-	"faster-rom":                     "fastrom",
-	"fastrom":                        "fastrom",
-	"fix":                            "fix",
-	"fixes":                          "fix",
-	"gba-script-port":                "script-port",
-	"hack":                           "hack",
-	"msu-1":                          "msu1",
-	"msu1":                           "msu1",
-	"music":                          "music",
-	"music-restore":                  "music",
-	"no-sram":                        "no-sram",
-	"overhaul":                       "overhaul",
-	"performance":                    "performance",
-	"quality-of-life":                "qol",
-	"qol":                            "qol",
-	"redux":                          "redux",
-	"relocalized":                    "relocalized",
-	"restoration":                    "restoration",
-	"retouch":                        "retouch",
-	"sa-1":                           "sa1",
-	"sa1":                            "sa1",
-	"script-port":                    "script-port",
-	"slow-rom":                       "slowrom",
-	"slowrom":                        "slowrom",
-	"splash-screen-removed":          "splash-screen-removed",
-	"sram":                           "sram",
-	"sram-expansion":                 "sram",
-	"stereo-bug-fixes":               "bugfix",
-	"tweak":                          "tweak",
-	"uncensor":                       "uncensored",
-	"uncensored":                     "uncensored",
-	"wide-screen":                    "widescreen",
-	"widescreen":                     "widescreen",
-	"woolsey-uncensored-edition":     "uncensored",
-	"ted-woolsey-uncensored-edition": "uncensored",
-}
+var patchLabelAliases = sync.OnceValue(func() map[string]TagValue {
+	return map[string]TagValue{
+		"all-bugs-fix":                   "bugfix",
+		"bug-fix":                        "bugfix",
+		"bug-fixes":                      "bugfix",
+		"bugfix":                         "bugfix",
+		"bugfixes":                       "bugfix",
+		"color":                          "color",
+		"colorisation":                   "color",
+		"colorised":                      "color",
+		"colorization":                   "color",
+		"colorized":                      "color",
+		"fast-rom":                       "fastrom",
+		"faster-rom":                     "fastrom",
+		"fastrom":                        "fastrom",
+		"fix":                            "fix",
+		"fixes":                          "fix",
+		"gba-script-port":                "script-port",
+		"hack":                           "hack",
+		"msu-1":                          "msu1",
+		"msu1":                           "msu1",
+		"music":                          "music",
+		"music-restore":                  "music",
+		"no-sram":                        "no-sram",
+		"overhaul":                       "overhaul",
+		"performance":                    "performance",
+		"quality-of-life":                "qol",
+		"qol":                            "qol",
+		"redux":                          "redux",
+		"relocalized":                    "relocalized",
+		"restoration":                    "restoration",
+		"retouch":                        "retouch",
+		"sa-1":                           "sa1",
+		"sa1":                            "sa1",
+		"script-port":                    "script-port",
+		"slow-rom":                       "slowrom",
+		"slowrom":                        "slowrom",
+		"splash-screen-removed":          "splash-screen-removed",
+		"sram":                           "sram",
+		"sram-expansion":                 "sram",
+		"stereo-bug-fixes":               "bugfix",
+		"tweak":                          "tweak",
+		"uncensor":                       "uncensored",
+		"uncensored":                     "uncensored",
+		"wide-screen":                    "widescreen",
+		"widescreen":                     "widescreen",
+		"woolsey-uncensored-edition":     "uncensored",
+		"ted-woolsey-uncensored-edition": "uncensored",
+	}
+})
 
 // editionQualifiers maps recognized qualifier strings (after stripping the suffix and "the-")
 // to their canonical TagEdition* values. Unrecognized qualifiers fall back to the generic
 // suffix marker via editionSuffixFallbacks.
-var editionQualifiers = map[string]TagValue{
-	"special":          TagEditionSpecial,
-	"collectors":       TagEditionCollectors,
-	"collector":        TagEditionCollectors,
-	"limited":          TagEditionLimited,
-	"deluxe":           TagEditionDeluxe,
-	"ultimate":         TagEditionUltimate,
-	"complete":         TagEditionComplete,
-	"anniversary":      TagEditionAnniversary,
-	"goty":             TagEditionGoty,
-	"game-of-the-year": TagEditionGoty,
-	"directors-cut":    TagEditionDirectorsCut, // "Director's Cut Edition" slugs to "directors-cut" + suffix "edition"
-	"directors":        TagEditionDirectorsCut, // "Director's Cut" slugs to "directors" + suffix "cut"
-}
+var editionQualifiers = sync.OnceValue(func() map[string]TagValue {
+	return map[string]TagValue{
+		"special":          TagEditionSpecial,
+		"collectors":       TagEditionCollectors,
+		"collector":        TagEditionCollectors,
+		"limited":          TagEditionLimited,
+		"deluxe":           TagEditionDeluxe,
+		"ultimate":         TagEditionUltimate,
+		"complete":         TagEditionComplete,
+		"anniversary":      TagEditionAnniversary,
+		"goty":             TagEditionGoty,
+		"game-of-the-year": TagEditionGoty,
+		// "Director's Cut Edition" slugs to "directors-cut" + suffix "edition"
+		"directors-cut": TagEditionDirectorsCut,
+		"directors":     TagEditionDirectorsCut, // "Director's Cut" slugs to "directors" + suffix "cut"
+	}
+})
 
 // resolveEditionTag returns the canonical edition CanonicalTag for a paren group
 // whose last token is a recognized edition suffix. tokens must already have the suffix
 // stripped; suffix is the raw suffix string (e.g. "edition", "remake").
 func resolveEditionTag(qualifier, suffix string, src TagSource) CanonicalTag {
-	if v, ok := editionQualifiers[qualifier]; ok {
+	if v, ok := editionQualifiers()[qualifier]; ok {
 		return CanonicalTag{Type: TagTypeEdition, Value: v, Source: src}
 	}
 	fallback := editionSuffixFallbacks[suffix]
@@ -158,23 +186,25 @@ func resolveEditionTag(qualifier, suffix string, src TagSource) CanonicalTag {
 // structuralPrefixes are leading dash-tokens that mark a paren group as a media-structure
 // descriptor (disc/part number, etc.) rather than a company name. Only triggered when the
 // group has two or more tokens (e.g. "disc-3", not bare "disc" which allTagMappings handles).
-var structuralPrefixes = map[string]bool{
-	"disc":    true,
-	"disk":    true,
-	"file":    true,
-	"part":    true,
-	"tape":    true,
-	"cd":      true,
-	"side":    true,
-	"book":    true,
-	"program": true,
-	"chapter": true,
-	"episode": true,
-	"ep":      true,
-	"track":   true,
-	"vol":     true,
-	"volume":  true,
-}
+var structuralPrefixes = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"disc":    true,
+		"disk":    true,
+		"file":    true,
+		"part":    true,
+		"tape":    true,
+		"cd":      true,
+		"side":    true,
+		"book":    true,
+		"program": true,
+		"chapter": true,
+		"episode": true,
+		"ep":      true,
+		"track":   true,
+		"vol":     true,
+		"volume":  true,
+	}
+})
 
 var structuralMediaPrefixes = map[string]TagValue{
 	"disc": TagMediaDisc,
@@ -199,7 +229,9 @@ var structuralRomanNumbers = map[string]string{
 }
 
 // catalogNumberRE matches catalog/part-number shapes like "kd02", "ap009", "pbpx-95205", "v512".
-var catalogNumberRE = regexp.MustCompile(`^[a-z]{1,5}-?\d{2,}[a-z0-9-]*$`)
+var catalogNumberRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z]{1,5}-?\d{2,}[a-z0-9-]*$`)
+})
 
 // adminNoiseSubstrings are substrings (in normalized form) that mark a paren group as admin
 // metadata noise rather than real game metadata — typically LaunchBox database artifacts.
@@ -291,14 +323,14 @@ func classifyUnmappedParen(normalized, _ string) ([]CanonicalTag, bool) {
 	}
 
 	// Catalog/part-number shape — drop, no tag
-	if catalogNumberRE.MatchString(normalized) {
+	if catalogNumberRE().MatchString(normalized) {
 		return nil, true
 	}
 
 	tokens := strings.Split(normalized, "-")
 	last := tokens[len(tokens)-1]
 	first := tokens[0]
-	if qualifier, ok := editionQualifiers[normalized]; ok {
+	if qualifier, ok := editionQualifiers()[normalized]; ok {
 		return []CanonicalTag{{Type: TagTypeEdition, Value: qualifier, Source: TagSourceBracketed}}, true
 	}
 
@@ -371,7 +403,7 @@ func classifyUnmappedParen(normalized, _ string) ([]CanonicalTag, bool) {
 	}
 
 	// Structural prefixes with a qualifier — drop, no tag ("disc-3", "part-ii")
-	if structuralPrefixes[first] && len(tokens) >= 2 {
+	if structuralPrefixes()[first] && len(tokens) >= 2 {
 		return nil, true
 	}
 
@@ -511,13 +543,15 @@ func parseStructuralSetTag(normalized string, source TagSource) ([]CanonicalTag,
 }
 
 // langMap maps 3-letter ROM language codes to 2-letter ISO 639-1 codes.
-var langMap = map[string]string{
-	"eng": "en", "ger": "de", "fre": "fr", "spa": "es", "ita": "it",
-	"rus": "ru", "por": "pt", "dut": "nl", "swe": "sv", "nor": "no",
-	"fin": "fi", "dan": "da", "pol": "pl", "cze": "cs", "gre": "el",
-	"hun": "hu", "tur": "tr", "ara": "ar", "heb": "he", "jpn": "ja",
-	"kor": "ko", "chi": "zh", "bra": "pt",
-}
+var langMap = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"eng": "en", "ger": "de", "fre": "fr", "spa": "es", "ita": "it",
+		"rus": "ru", "por": "pt", "dut": "nl", "swe": "sv", "nor": "no",
+		"fin": "fi", "dan": "da", "pol": "pl", "cze": "cs", "gre": "el",
+		"hun": "hu", "tur": "tr", "ara": "ar", "heb": "he", "jpn": "ja",
+		"kor": "ko", "chi": "zh", "bra": "pt",
+	}
+})
 
 // BracketType represents the type of bracket enclosing a tag.
 // Different bracket types follow different conventions (No-Intro/TOSEC).
@@ -649,7 +683,7 @@ func buildTranslationTags(plusMinus, langCode, versionNum string, source TagSour
 	var tags []CanonicalTag
 
 	// Convert 3-letter to 2-letter if needed
-	if mappedLang, ok := langMap[langCode]; ok {
+	if mappedLang, ok := langMap()[langCode]; ok {
 		langCode = mappedLang
 	}
 
@@ -705,7 +739,7 @@ func parseTranslationPattern(tag string, source TagSource, isBracketed bool) ([]
 
 	// For bracketed tags like [T+Chi] or [T+Chi(Big5)100_Kuyagi]
 	// Match pattern: ^T([+-]?)([A-Za-z]{2,3})(?:.*?v(\d+(?:\.\d+)*))?
-	matches := reTransBracketed.FindStringSubmatch(tag)
+	matches := reTransBracketed().FindStringSubmatch(tag)
 	if len(matches) == 0 {
 		return nil, false
 	}
@@ -739,7 +773,7 @@ func extractSpecialPatterns(filename string) (tags []CanonicalTag, remaining str
 
 // splitPatchVersion removes a trailing patch version such as "-v1-1".
 func splitPatchVersion(normalized string) (label, version string) {
-	match := rePatchVersion.FindStringSubmatchIndex(normalized)
+	match := rePatchVersion().FindStringSubmatchIndex(normalized)
 	if match == nil {
 		return normalized, ""
 	}
@@ -747,7 +781,7 @@ func splitPatchVersion(normalized string) (label, version string) {
 }
 
 func canonicalPatchLabel(label string) (TagValue, bool) {
-	value, ok := patchLabelAliases[label]
+	value, ok := patchLabelAliases()[label]
 	return value, ok
 }
 
@@ -766,7 +800,7 @@ func versionedPatchValue(value TagValue, version string) TagValue {
 func parsePatchBracket(content string) ([]CanonicalTag, bool) {
 	normalized := cachedNormalizeTag(content)
 
-	if match := reFontPatch.FindStringSubmatch(normalized); match != nil {
+	if match := reFontPatch().FindStringSubmatch(normalized); match != nil {
 		return []CanonicalTag{{
 			Type:   TagTypePatch,
 			Value:  TagValue("font:" + match[1]),
@@ -866,21 +900,21 @@ func parseHTGDBPatchSuffix(filename string) ([]CanonicalTag, string, bool) {
 	}
 
 	stem, extension := splitPatchFilenameExtension(filename)
-	markers := reHTGDBHackMarker.FindAllStringIndex(stem, -1)
+	markers := reHTGDBHackMarker().FindAllStringIndex(stem, -1)
 	if len(markers) == 0 {
 		return nil, filename, false
 	}
 
 	marker := markers[len(markers)-1]
 	prefix := stem[:marker[0]]
-	labelMatches := reHTGDBPatchLabel.FindAllStringIndex(prefix, -1)
+	labelMatches := reHTGDBPatchLabel().FindAllStringIndex(prefix, -1)
 	if len(labelMatches) == 0 {
 		return nil, filename, false
 	}
 
 	stripStart := labelMatches[0][0]
 	version := ""
-	if match := reHTGDBPatchVersion.FindStringSubmatch(stem[stripStart:]); match != nil {
+	if match := reHTGDBPatchVersion().FindStringSubmatch(stem[stripStart:]); match != nil {
 		version = strings.ReplaceAll(match[1], ".", "-")
 	}
 
@@ -928,7 +962,7 @@ func extractPatchBrackets(filename string) (patchTags []CanonicalTag, remaining 
 	}
 	patchTags = make([]CanonicalTag, 0)
 	seen := make(map[string]struct{})
-	remaining = reSquareBracket.ReplaceAllStringFunc(filename, func(group string) string {
+	remaining = reSquareBracket().ReplaceAllStringFunc(filename, func(group string) string {
 		parsed, ok := parsePatchBracket(group[1 : len(group)-1])
 		if !ok {
 			return group
@@ -1112,7 +1146,7 @@ func extractSpecialPatternsForMedia(
 	// Examples: "Amazing Spider-Man #47", "Batman Issue 100"
 	// Skipped for Game and Music — not applicable to those media types.
 	if mediaType != slugs.MediaTypeGame && mediaType != slugs.MediaTypeMusic {
-		if matches := reIssueNumber.FindStringSubmatch(remaining); len(matches) > 0 {
+		if matches := reIssueNumber().FindStringSubmatch(remaining); len(matches) > 0 {
 			// The regex has two capture groups - try both
 			issueNum := matches[1]
 			if issueNum == "" && len(matches) > 2 {
@@ -1133,7 +1167,7 @@ func extractSpecialPatternsForMedia(
 				})
 
 				// Remove pattern from remaining to clean title
-				remaining = reIssueNumber.ReplaceAllString(remaining, " ")
+				remaining = reIssueNumber().ReplaceAllString(remaining, " ")
 			}
 		}
 	}
@@ -1144,7 +1178,7 @@ func extractSpecialPatternsForMedia(
 	// Only extract if at start of filename (not in middle of title)
 	// Skipped for non-Music types when mediaType is specified.
 	if mediaType == "" || mediaType == slugs.MediaTypeMusic {
-		if matches := reTrackNumber.FindStringSubmatch(remaining); len(matches) > 0 {
+		if matches := reTrackNumber().FindStringSubmatch(remaining); len(matches) > 0 {
 			// The regex has two capture groups - try both
 			trackNum := matches[1]
 			if trackNum == "" && len(matches) > 2 {
@@ -1171,7 +1205,7 @@ func extractSpecialPatternsForMedia(
 					})
 
 					// Remove pattern from remaining to clean title
-					remaining = reTrackNumber.ReplaceAllString(remaining, "")
+					remaining = reTrackNumber().ReplaceAllString(remaining, "")
 				}
 			}
 		}
@@ -1644,7 +1678,7 @@ func parseProtectionChip(normalized string) ([]CanonicalTag, bool) {
 // parseSideOfToken maps "side-N-of-M" (e.g. "Side 1 of 2") to a media side value plus the
 // disc/side total. Returns the tags and true on a match.
 func parseSideOfToken(normalized string) ([]CanonicalTag, bool) {
-	m := reSideOf.FindStringSubmatch(normalized)
+	m := reSideOf().FindStringSubmatch(normalized)
 	if m == nil {
 		return nil, false
 	}
@@ -1664,11 +1698,13 @@ func parseSideOfToken(normalized string) ([]CanonicalTag, bool) {
 }
 
 // dumpFlagValues maps a TOSEC/GoodTools bracket dump-flag letter to its canonical value.
-var dumpFlagValues = map[string]TagValue{
-	"a": TagDumpAlternate, "b": TagDumpBad, "cr": TagDumpCracked, "f": TagDumpFixed,
-	"h": TagDumpHacked, "m": TagDumpModified, "o": TagDumpOverdump, "p": TagDumpPirated,
-	"t": TagDumpTrained, "tr": TagDumpTranslated, "u": TagDumpUnderdump, "v": TagDumpVirus,
-}
+var dumpFlagValues = sync.OnceValue(func() map[string]TagValue {
+	return map[string]TagValue{
+		"a": TagDumpAlternate, "b": TagDumpBad, "cr": TagDumpCracked, "f": TagDumpFixed,
+		"h": TagDumpHacked, "m": TagDumpModified, "o": TagDumpOverdump, "p": TagDumpPirated,
+		"t": TagDumpTrained, "tr": TagDumpTranslated, "u": TagDumpUnderdump, "v": TagDumpVirus,
+	}
+})
 
 // parseDumpFlagBracket handles the TOSEC/GoodTools dump-flag bracket grammar: a flag letter
 // optionally followed by an index ("[f1]", "[a2]") and/or a whitespace-separated cracker/
@@ -1678,11 +1714,11 @@ var dumpFlagValues = map[string]TagValue{
 // words like "b-side"/"a-team" must not be misread as flag+credit. Must run AFTER explicit
 // keyword mappings so tokens like "a000" (a load address) are not misread as flag "a".
 func parseDumpFlagBracket(rawTag string) ([]CanonicalTag, bool) {
-	m := reDumpFlag.FindStringSubmatch(strings.ToLower(strings.TrimSpace(rawTag)))
+	m := reDumpFlag().FindStringSubmatch(strings.ToLower(strings.TrimSpace(rawTag)))
 	if m == nil {
 		return nil, false
 	}
-	value, ok := dumpFlagValues[m[1]]
+	value, ok := dumpFlagValues()[m[1]]
 	if !ok {
 		return nil, false
 	}

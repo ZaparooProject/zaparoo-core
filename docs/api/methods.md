@@ -308,6 +308,18 @@ None.
 | dismissible     | boolean   | Yes      | Whether `dismiss` is accepted. |
 | createdAt       | string    | Yes      | RFC3339 creation timestamp. |
 | expiresAt       | string    | No       | Authoritative RFC3339 expiry. Omitted for producer-controlled events such as loaders. |
+| progress        | [UI progress](#ui-progress-object) | No | How far the work behind the event has got, such as a download behind a loader. Updated through [`ui.updated`](./notifications.md#uiupdated). Omitted for events without progress. |
+
+##### UI progress object
+
+| Key        | Type   | Required | Description |
+| :--------- | :----- | :------- | :---------- |
+| stage      | string | Yes      | What is under way: `download` while a file is fetched, `extract` while a downloaded archive is unpacked. Clients should show unknown stages without a stage label. |
+| bytesDone  | number | Yes      | Bytes done so far in this stage. A resumed download starts from the bytes it already had. |
+| bytesTotal | number | No       | Bytes the stage will reach. Omitted when the size is unknown. |
+| percent    | number | No       | Whole percent done, 0 to 100. Omitted when `bytesTotal` is. |
+
+A download's loader is dismissible. Dismissing it stops the download. What was fetched is kept and the next launch of the same media resumes from it, as long as the server can confirm the file has not changed since: an HTTP server has to send an `ETag` or `Last-Modified` header. Otherwise the next launch downloads the file again from the start.
 
 ##### UI choice object
 
@@ -328,6 +340,9 @@ Keys let a client show Core's own prompts in the user's language. A client trans
 | :-- | :------ | :----- |
 | `launch_guard.change_game.title` | Change game? | |
 | `installer.downloading.message` | Downloading {name}... | `name` |
+| `installer.downloading.progress` | Downloading {name}... {percent}% ({done} / {total} MB) | `name`, `percent`, `done`, `total` |
+| `installer.downloading.progress_unknown` | Downloading {name}... {done} MB | `name`, `done` |
+| `installer.extracting.progress` | Extracting {name}... {percent}% | `name`, `percent` |
 | `playlist.up_next.title` | Up next: {item} | `item` |
 | `playlist.switching_to.title` | Switching to {item} | `item` |
 | `playlist.paused.title` | Playlist paused | |
@@ -564,14 +579,18 @@ None.
 
 ##### Launch entry object
 
-| Key     | Type    | Required | Description                                     |
-| :------ | :------ | :------- | :---------------------------------------------- |
-| data    | string  | Yes      | Raw data of the token as hexadecimal string.    |
-| success | boolean | Yes      | True if the launch was successful.              |
-| text    | string  | Yes      | Text content of the token.                      |
-| time    | string  | Yes      | Timestamp of the launch time in RFC3339 format. |
-| type    | string  | Yes      | Type of token.                                  |
-| uid     | string  | Yes      | UID of the token.                               |
+| Key             | Type    | Required | Description                                                                                                         |
+| :-------------- | :------ | :------- | :------------------------------------------------------------------------------------------------------------------ |
+| data            | string  | Yes      | Raw data of the token as hexadecimal string.                                                                        |
+| success         | boolean | Yes      | True if the launch was successful.                                                                                  |
+| text            | string  | Yes      | Text content of the token.                                                                                          |
+| time            | string  | Yes      | Timestamp of the launch time in RFC3339 format.                                                                     |
+| type            | string  | Yes      | Type of token.                                                                                                      |
+| uid             | string  | Yes      | UID of the token.                                                                                                   |
+| source          | string  | No       | What started the run: `Reader`, `API`, `Playlist`, `Hook`, `Control`, `Remote` or `GMC`. Absent on older entries.   |
+| readerId        | string  | No       | ID of the reader the token was scanned on.                                                                          |
+| failureCategory | string  | No       | Error category of a failed run, the same value `run.failed` reports. Absent when the run succeeded or on older entries. |
+| failureMessage  | string  | No       | Short description of why a failed run failed, the same text `run.failed` reports; never contains a path or token contents. |
 
 #### Example
 
@@ -599,7 +618,20 @@ None.
         "text": "**launch.system:snes",
         "time": "2024-09-24T17:49:42.938167429+08:00",
         "type": "",
-        "uid": ""
+        "uid": "",
+        "source": "API"
+      },
+      {
+        "data": "",
+        "success": false,
+        "text": "@SNES/Missing Game",
+        "time": "2024-09-24T17:48:10.112233445+08:00",
+        "type": "NTAG",
+        "uid": "04a2b3c4d5e680",
+        "source": "Reader",
+        "readerId": "pn532-1",
+        "failureCategory": "media_not_found",
+        "failureMessage": "no matching game found"
       }
     ]
   }
@@ -730,6 +762,11 @@ None.
 | totalFiles         | number | No       | Total number of files to index.                 |
 | totalMedia         | number | No       | Total number of media entries in the database. Only included when database exists and is not indexing. |
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
+| paused             | boolean| Yes      | True if indexing is paused.                      |
+| throttled          | boolean| No       | True if indexing is running at reduced speed while media plays. |
+| missingMedia       | number | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove. |
+| systemsCompleted   | number | No       | Number of systems indexed so far, so clients can serve partial results during a scan. |
+| systemsTotal       | number | No       | Number of systems the current scan covers.       |
 
 ##### Active media object
 
@@ -859,6 +896,7 @@ An object:
 | maxResults | number   | No       | Max number of results to return. Default is 100.                                                                               |
 | cursor     | string   | No       | Cursor for pagination. Omit for first page, use `nextCursor` from previous response for subsequent pages with the same scope and sort. |
 | tags       | string[] | No       | Filter results by case-sensitive tags. Maximum 50 tags, each up to 128 characters. Default and `+` filters require matches, `-` excludes matches, and `~` joins alternatives of the same tag type: a result must match at least one `~` filter of every type given, so `~genre:rpg ~genre:platformer ~region:us ~region:jp` means (rpg or platformer) and (us or jp). Can be used without query or systems for tag-only searches. |
+| untagged   | string[] | No       | Tag types the results must carry no tag of, over media and title tags. `["publisher"]` returns the games with no publisher. Combined with `tags` and every other filter. Each entry must be a known tag type. Repeat on subsequent pages. |
 | letter     | string   | No       | Filter results by first character of game name. Supports: A-Z (single letters), "0-9" (numbers), "#" (symbols). Case-insensitive. |
 | sort       | string   | No       | Explicit order: `name-asc`, `name-desc`, `filename-asc`, `filename-desc` or `added-desc`. Name uses the returned display name with SQLite's case-insensitive collation; filename uses full indexed path. `added-desc` orders by when each game got a flag; see [Sorting by date added](#sorting-by-date-added). Omitted preserves legacy database order. |
 | fuzzySystem | boolean | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
@@ -1837,20 +1875,28 @@ Query the media database and return available tags for filtering.
 
 This method returns all available tags (with their types) for the specified systems. Use this to build dynamic filter UIs showing available tag options.
 
+With `tags` or `untagged` set, the call is scoped: it returns the tags of the media those filters match, each with the number of matching media that carry it, the same set a [media.search](#mediasearch) with the same `systems`, `tags` and `untagged` returns. A scoped call can list the publishers of a user's favorites, for example, with `tags: ["user:favorite"]` and `types: ["publisher"]`. Hidden entries are left out as `media.search` leaves them out, and a scoped call is not capped.
+
 #### Parameters
 
 | Key     | Type     | Required | Description                                                                                         |
 | :------ | :------- | :------- | :-------------------------------------------------------------------------------------------------- |
 | systems     | string[] | No       | Case-sensitive list of system IDs to restrict tags to. A missing key or empty list will get all systems. |
 | fuzzySystem | boolean  | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
+| tags        | string[] | No       | Scope the call to the media these tag filters match. Same syntax and rules as `tags` on [media.search](#mediasearch). |
+| untagged    | string[] | No       | Scope the call to media carrying no tag of these types, as `untagged` on [media.search](#mediasearch). |
+| types       | string[] | No       | Return only tags of these types. On a scoped call, also the types counted in the `untagged` result. Each entry must be a known tag type. |
+| rollup      | boolean  | No       | Count hierarchical values under their first segment: `genre:action` and `genre:action:platformer` are both counted as `genre:action`, and a game carrying both counts once. Only on a scoped call; an unscoped call with `rollup` is an invalid params error. |
+| includeHidden | boolean | No      | Count hidden entries on a scoped call. Defaults to `false`. |
 
 #### Result
 
-| Key  | Type                     | Required | Description                    |
-| :--- | :----------------------- | :------- | :----------------------------- |
-| tags | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags.       |
+| Key      | Type                         | Required | Description                    |
+| :------- | :--------------------------- | :------- | :----------------------------- |
+| tags     | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags. On a scoped call, sorted by type, then by value. |
+| untagged | object                       | No       | Scoped calls with `types` only. Maps each requested type to the number of matching media carrying no tag of it. Omitted when no type is requested. |
 
-**Tag Capping:** To prevent large responses, long-tail tag types are capped at 100 entries
+**Tag Capping:** To prevent large responses, long-tail tag types on an unscoped call are capped at 100 entries
 per type. Tags within each type are sorted by usage count (most popular first), then
 alphabetically. Every tag type is either a closed list of canonical values, a strict format,
 or one of the three free-text company types (`developer`, `publisher`, `credit`). Closed
@@ -1866,6 +1912,8 @@ and feature values run long, are capped.
 | :--- | :----- | :------- | :------------------------------------ |
 | tag  | string | Yes      | The tag value.                        |
 | type | string | Yes      | The tag type (e.g., "genre", "year"). |
+| label | string | No      | The tag's display name, when it has one. |
+| count | number | No      | The number of media carrying the tag. On a scoped call, only the matching media. |
 
 #### Example
 
@@ -2962,7 +3010,7 @@ An object identifying the media row by `mediaId` or by `system` and canonical `p
 | name             | string\|null | No       | The title's display name, 1 to 255 characters after trimming, with no control characters. `null` puts back the name read from the filename. |
 | description      | string\|null | No       | The title's description, up to 10,000 characters. `null` resets it. |
 | tags             | object       | No       | Tag type to a list of values, or `null` to reset that type. The types are `developer`, `publisher`, `year`, `genre` and `players`. A list is the full set the title carries for the type and replaces whatever was there; an empty list is a title with none. `year` and other single-value types take one value. `genre`, `players` and `year` values must be ones Core knows; `developer` and `publisher` take any name. |
-| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot`, `map`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner` and `clearart`, each the `property:image-<kind>` property of the file. |
+| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot`, `map`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner`, `clearart`, `square`, `icon` and `landscape`, each the `property:image-<kind>` property of the file. |
 
 ##### Media image source object
 
@@ -3174,7 +3222,7 @@ An object identifying a media row by `mediaId`, media/directory content by `(sys
 | maxSize    | number   | No       | Longest-edge size hint in pixels. When set, the server resizes the image to fit a `maxSize`×`maxSize` box and caches the result; omit it for the full-size image. Required for `localPath` delivery. |
 | delivery   | string   | No       | `inline` (default) or `localPath`. `localPath` requires a positive `maxSize` and returns a path on the Core host. |
 
-Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, `fanart`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner`, and `clearart`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
+Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, `fanart`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner`, `clearart`, `square`, `icon`, and `landscape`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
 
 Resizing is intended for grid and preview views where transferring and holding full-size art is expensive. `maxSize` is snapped up to the nearest of a small set of standard tiers (`32`, `64`, `128`, `256`, `512`, `768`) server-side. The returned image is **never larger than the snapped tier and never larger than the source**: when the source already fits the tier it is returned at its native dimensions, so the result may still be larger than the exact `maxSize` you asked for. Request your true display size (logical size × pixel ratio) and downscale to the final size on the client. The snapped tiers bound how many resized variants are cached per image. Output that had to be scaled down is re-encoded as WebP (lossy, alpha preserved) regardless of source format, and cached on disk so repeat requests are cheap. A source that already fits the box is re-encoded as WebP too when it is larger than 64 KiB, so a near-native request for large art still gets the smaller WebP. The original bytes and content type are returned instead when the source already fits the box and is at most 64 KiB (the encode costs far more than the few kilobytes it would save on constrained devices), when WebP would not shrink them (already-compact sources), when `maxSize` is omitted/non-positive (full size), or when the source cannot be decoded. A resized request can therefore return `image/jpeg` or `image/png` as well as `image/webp`: read `contentType` rather than assuming WebP. The same applies to `localPath` delivery, where the cached file keeps the original's extension.
 
@@ -4683,7 +4731,7 @@ Report whether Core holds a stored bearer credential for an auth server URL. The
 
 Status probes are only answered for official Zaparoo API hosts over HTTPS and for the configured online base URL. Any other URL returns `linked: false` without revealing whether a credential exists.
 
-With `provider: "screenscraper"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password is never returned.
+With `provider: "screenscraper"`, `provider: "retroachievements"` or `provider: "steamgriddb"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password or API key is never returned.
 
 #### Parameters
 
@@ -4692,7 +4740,7 @@ An object:
 | Key      | Type   | Required | Description                            |
 | :------- | :----- | :------- | :------------------------------------- |
 | url      | string | No       | Auth server URL to check link state for. Used when `provider` is omitted. |
-| provider | string | No       | `screenscraper` to report the saved ScreenScraper login. Any other value is refused. |
+| provider | string | No       | `screenscraper`, `retroachievements` or `steamgriddb` to report that service's saved login. Any other value is refused. |
 
 #### Result
 
@@ -4700,6 +4748,8 @@ An object:
 | :------------ | :----- | :------- | :------------------------------------------------------- |
 | linked        | boolean | Yes     | Whether a stored bearer credential exists for the URL, or with `provider`, whether a login is saved. |
 | screenscraper | object | No       | With `provider: "screenscraper"`, a [ScreenScraper status](#screenscraper-status-object). |
+| retroachievements | object | No   | With `provider: "retroachievements"`, a [RetroAchievements status](#retroachievements-status-object). |
+| steamgriddb   | object | No       | With `provider: "steamgriddb"`, a [SteamGridDB status](#steamgriddb-status-object). |
 
 ##### ScreenScraper status object
 
@@ -4711,6 +4761,23 @@ An object:
 | checkedAt      | string  | No       | RFC 3339 time ScreenScraper last answered, through a login check or a scrape, since Core started. |
 | error          | string  | No       | Why the last request failed, when it did. |
 | quota          | object  | No       | The last [ScreenScraper quota](#screenscraper-quota-object) the server reported. |
+
+##### RetroAchievements status object
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| set       | boolean | Yes      | Whether a username and web API key are saved. |
+| username  | string  | No       | The saved username. |
+| checkedAt | string  | No       | RFC 3339 time RetroAchievements last answered, through a login check or a scrape, since Core started. |
+| error     | string  | No       | Why the last request failed, when it did. |
+
+##### SteamGridDB status object
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| set       | boolean | Yes      | Whether an API key is saved. |
+| checkedAt | string  | No       | RFC 3339 time SteamGridDB last accepted the key, through a login check or a scrape, since Core started. |
+| error     | string  | No       | Why the last request failed, when it did. |
 
 ##### ScreenScraper quota object
 
@@ -4759,7 +4826,7 @@ Remove the device's online account credentials — the inverse of `settings.auth
 
 Requires a localhost client or an authenticated admin client, including a valid static API-key admin.
 
-With `provider: "screenscraper"` it removes only the login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
+With `provider: "screenscraper"`, `provider: "retroachievements"` or `provider: "steamgriddb"` it removes only that service's login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
 
 #### Parameters
 
@@ -4767,7 +4834,7 @@ None, or an object:
 
 | Key      | Type   | Required | Description |
 | :------- | :----- | :------- | :---------- |
-| provider | string | No       | `screenscraper` to remove the saved ScreenScraper login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
+| provider | string | No       | `screenscraper`, `retroachievements` or `steamgriddb` to remove that service's saved login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
 
 #### Result
 
@@ -4803,7 +4870,11 @@ None, or an object:
 
 **Access:** Localhost or paired admin.
 
-Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. Only ScreenScraper is supported. Core asks ScreenScraper for the account's quota with the login; a refused login saves nothing and is not retried. The login is stored under the configured `screenScraperBaseUrl`.
+Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. ScreenScraper, RetroAchievements and SteamGridDB are supported. A refused login saves nothing and is not retried.
+
+- `screenscraper`: Core asks ScreenScraper for the account's quota with the login. The login is stored under the configured `screenScraperBaseUrl`.
+- `retroachievements`: the password is the account's web API key, from the RetroAchievements settings page, not the account password. Core asks for the user's profile with it. The login is stored under `[scraper.retroachievements] base_url`, and the key is sent only to that server over HTTPS, or plain HTTP to localhost or a private address.
+- `steamgriddb`: the password is the account's API key, from the SteamGridDB preferences page, and `username` is not used. Surrounding spaces are trimmed. Core runs one search with it. The key is stored under `[scraper.steamgriddb] base_url` with no username, and sent only to that server, in the `Authorization` header, over HTTPS or plain HTTP to localhost or a private address.
 
 Requires a localhost client or a paired admin client over an encrypted session. API keys, unpaired clients and the remote dispatcher are refused, and so is every client while the kiosk lock is on. The password is never returned by any method or written to the log.
 
@@ -4813,19 +4884,19 @@ An object:
 
 | Key      | Type   | Required | Description |
 | :------- | :----- | :------- | :---------- |
-| provider | string | Yes      | `screenscraper`. |
-| username | string | Yes      | Account username, up to 256 bytes. Surrounding spaces are trimmed. |
-| password | string | Yes      | Account password, up to 256 bytes. |
+| provider | string | Yes      | `screenscraper`, `retroachievements` or `steamgriddb`. |
+| username | string | No       | Account username, up to 256 bytes. Surrounding spaces are trimmed. Required except for `steamgriddb`, which ignores it. |
+| password | string | Yes      | Account password, the web API key for `retroachievements`, or the API key for `steamgriddb`, up to 256 bytes. |
 
 #### Result
 
 | Key      | Type   | Required | Description |
 | :------- | :----- | :------- | :---------- |
 | provider | string | Yes      | The provider the login was saved for. |
-| username | string | Yes      | The saved username. |
-| quota    | object | No       | The account's [ScreenScraper quota](#screenscraper-quota-object). |
+| username | string | Yes      | The saved username; empty for `steamgriddb`. |
+| quota    | object | No       | For `screenscraper`, the account's [ScreenScraper quota](#screenscraper-quota-object). |
 
-A refused login, a build without ScreenScraper developer credentials, a busy server or a used-up daily quota each return an error with a short reason.
+A refused login, a build without ScreenScraper developer credentials, a busy server, a used-up daily quota or an insecure RetroAchievements or SteamGridDB server address each return an error with a short reason.
 
 #### Example
 
@@ -6447,6 +6518,7 @@ None.
 | state       | string | Yes      | `off`, `locked` or `unlocked`.                                              |
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
+| lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
 | seal        | object | Yes      | [Seal status](#seal-status).                                                |
 
 ##### Kiosk settings
@@ -6459,7 +6531,7 @@ None.
 | profileSwitching   | boolean | The active profile can be changed between non-admin profiles while locked.                  |
 | extensionCard      | boolean | The playtime extension card keeps working while locked.                                     |
 | downloads          | string  | Which media downloads a card may ask for while locked. Only `none` is defined.              |
-| idleReset          | boolean | Stop the running media after `idleTimeout` without input.                                   |
+| idleReset          | boolean | Stop the running media after `idleTimeout` without input; `media.stopped` reports `idle`. |
 | idleTimeout        | number  | Seconds without input before idle reset stops the media. At least 30.                       |
 | unlockDuration     | number  | Seconds a temporary unlock lasts. 30 to 3600.                                               |
 
@@ -7941,7 +8013,7 @@ Persistent `{press:key}` and `{release:key}` input is available only over suppor
 
 Press, release and hold accept a shifted character (`{press:M}`, `{press:!}`), which holds Shift together with the key, and a modifier combo (`{press:ctrl+c}`, `{press:shift+a}`). A release matches the press that names the same keys in any order, so `{release:shift+m}` releases `{press:M}` and `{release:shift+ctrl+a}` releases `{press:ctrl+shift+a}`. Keys are reference counted per WebSocket: a modifier stays down until the last held key that needs it is released. A WebSocket can hold at most 128 distinct key combinations at once. Each WebSocket owns its held keys and buttons; one connection cannot release another connection's input. Core releases all owned input when the WebSocket disconnects, input execution fails, or Core shuts down. HTTP JSON-RPC requests reject persistent press and release tokens because HTTP has no durable session lifecycle.
 
-Keys sent by a client that is neither localhost nor an admin are checked against the `allow` and `block` lists in the `[zapscript.input]` config section, the same lists the ZapScript input commands use. On desktop platforms a default block list rejects keys such as `{alt+f4}`, `{ctrl+alt+delete}` and the Linux TTY switches. Wrapping a key in a `{press:...}`, `{release:...}` or `{hold:...}` macro does not evade the lists. Setting `block = []` clears the defaults. Unlike the ZapScript path, the API does not apply the `mode` setting, so plain characters can always be typed by a client that holds `input`.
+Keys sent by a client that is neither localhost nor an admin are checked against the `allow` and `block` lists in the `[zapscript.input]` config section, the same lists the ZapScript input commands use. On desktop platforms a default block list rejects keys such as `{alt+f4}`, `{ctrl+alt+delete}` and the Linux TTY switches. Wrapping a key in a `{press:...}`, `{release:...}` or `{hold:...}` macro does not evade the lists. The block list matches the keys pressed, not the spelling: `{lwin}`, `{rmeta}` and `{lalt+f4}` are blocked by `{super}` and `{alt+f4}`, and a single-key entry also blocks any combo that includes that key. An upper-case letter presses Shift, so `{ctrl+M}` is the same combo as `{ctrl+shift+m}`. Gamepad buttons are matched by name, so blocking `{shift}` does not block button `A`. Setting `block = []` clears the defaults. Unlike the ZapScript path, the API does not apply the `mode` setting, so plain characters can always be typed by a client that holds `input`.
 
 On Windows, Core runs unelevated in the user's desktop session, so two limits apply that Core cannot detect or work around: keys sent to a window belonging to an elevated program are silently discarded by Windows, and nothing reaches the secure desktop, meaning UAC prompts, the lock screen and Ctrl+Alt+Del. Keys are injected as scancodes, so which character a key produces still depends on the active keyboard layout.
 

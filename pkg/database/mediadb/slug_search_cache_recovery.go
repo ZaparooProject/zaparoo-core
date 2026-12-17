@@ -144,6 +144,7 @@ func (db *MediaDB) publishSlugCache(
 	if cache.complete {
 		s.dirty = false
 	}
+	db.prepareTitleOrder(cache)
 	return nil
 }
 

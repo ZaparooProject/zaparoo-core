@@ -44,7 +44,7 @@ type fakeOnline struct {
 	decks        map[string]*fakeDeck
 	cards        map[string]fakeCard
 	takenDeckIDs map[string]bool
-	t            *testing.T
+	t            testing.TB
 	stateRows    map[string]*fakeStateRow
 	ordinals     map[string]uint32
 	rejected     map[string]string
@@ -214,7 +214,7 @@ type fakeInventory struct {
 	generation int64
 }
 
-func newFakeOnline(t *testing.T) *fakeOnline {
+func newFakeOnline(t testing.TB) *fakeOnline {
 	t.Helper()
 	f := &fakeOnline{
 		t:            t,

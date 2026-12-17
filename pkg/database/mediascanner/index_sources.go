@@ -73,33 +73,61 @@ func newIndexSourceCollector(
 	}
 }
 
+// record notes which of a system's launchers accept at least one of its
+// indexed files, in launcher order. Each file is prepared for matching once
+// and tried against every launcher still unmatched, rather than walking the
+// file list once per launcher: a launcher that accepts none of a large
+// system's files would otherwise normalize every path again.
 func (c *indexSourceCollector) record(
-	systemID string, files []platforms.ScanResult, launcher *platforms.Launcher,
+	systemID string, files []platforms.ScanResult, launchers []*platforms.Launcher,
 	succeeded map[string]bool, incomplete bool,
 ) {
-	if c == nil || !c.all && !c.wanted[launcher.ID] {
+	if c == nil {
 		return
 	}
-	// The index-local cache intentionally does not evaluate launch availability.
-	// Check only opted-in sources, without changing ordinary indexing behavior.
-	unavailable := launcher.AvailabilityReason != "" ||
-		launcher.Availability != nil && launcher.Availability(c.cfg) != nil
-	if unavailable && !c.all {
-		return
+	type candidate struct {
+		launcher    *platforms.Launcher
+		unavailable bool
+		found       bool
 	}
-	if launcher.Scanner != nil && !succeeded[launcher.ID] {
-		return
+	candidates := make([]candidate, 0, len(launchers))
+	for _, launcher := range launchers {
+		if !c.all && !c.wanted[launcher.ID] {
+			continue
+		}
+		// The index-local cache intentionally does not evaluate launch availability.
+		// Check only opted-in sources, without changing ordinary indexing behavior.
+		unavailable := launcher.AvailabilityReason != "" ||
+			launcher.Availability != nil && launcher.Availability(c.cfg) != nil
+		if unavailable && !c.all {
+			continue
+		}
+		if launcher.Scanner != nil && !succeeded[launcher.ID] {
+			continue
+		}
+		if incomplete && !launcher.SkipFilesystemScan {
+			continue
+		}
+		candidates = append(candidates, candidate{launcher: launcher, unavailable: unavailable})
 	}
-	if incomplete && !launcher.SkipFilesystemScan {
-		return
+	pending := len(candidates)
+	for i := 0; i < len(files) && pending > 0; i++ {
+		path := helpers.NewScanPath(files[i].Path)
+		for j := range candidates {
+			if candidates[j].found || !c.matcher.MatchLauncherScanPath(candidates[j].launcher, &path) {
+				continue
+			}
+			candidates[j].found = true
+			pending--
+		}
 	}
-	for _, file := range files {
-		if !c.matcher.MatchLauncherFileForScan(launcher, file.Path) {
+	for i := range candidates {
+		if !candidates[i].found {
 			continue
 		}
 		c.sources = append(c.sources, IndexedSource{
-			LauncherID: launcher.ID, SystemID: systemID, HasFiles: true, Unavailable: unavailable,
+			LauncherID: candidates[i].launcher.ID, SystemID: systemID,
+			HasFiles: true, Unavailable: candidates[i].unavailable,
 		})
-		return
 	}
 }

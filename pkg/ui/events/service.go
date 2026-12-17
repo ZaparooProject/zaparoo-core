@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/bits"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -147,6 +148,10 @@ type TimedRenderer interface {
 // Publisher broadcasts an authoritative UI state snapshot.
 type Publisher func(models.UIStateResponse)
 
+// UpdatePublisher broadcasts the active event after a progress update. It is
+// not a state transition: the revision stays as it was.
+type UpdatePublisher func(*models.UIEvent)
+
 // Choice combines public display text with a private caller-owned value. Value
 // is returned only to producer and is never serialized into public event.
 type Choice struct {
@@ -204,6 +209,20 @@ type Update struct {
 	Dismissible *bool
 }
 
+// MaxProgressStageBytes caps a progress stage name.
+const MaxProgressStageBytes = 32
+
+// ProgressUpdate reports how far the work behind the active event has got.
+// A non-empty Message replaces the event's text, with MessageKey and Params
+// as its translation, so a renderer that only draws text still shows the
+// progress.
+type ProgressUpdate struct {
+	Params     map[string]string
+	Message    string
+	MessageKey string
+	Progress   models.UIProgress
+}
+
 // Result is delivered once when an external response, timeout, cancellation,
 // or supersession resolves request. Value contains private selected choice value.
 type Result struct {
@@ -250,6 +269,15 @@ func (h *Handle) Update(update Update) error {
 	return h.service.Update(h.ID, update)
 }
 
+// Progress reports progress on the event. A stale handle is reported to the
+// caller, which can ignore it: the event was replaced or answered.
+func (h *Handle) Progress(update *ProgressUpdate) error {
+	if h == nil || h.service == nil {
+		return ErrEventNotActive
+	}
+	return h.service.Progress(h.ID, update)
+}
+
 type activeEvent struct {
 	stopContext   func() bool
 	closeRenderer func() error
@@ -271,6 +299,8 @@ type Service struct {
 	clock    clockwork.Clock
 	renderer Renderer
 	publish  Publisher
+	// publishUpdate carries progress updates, nil when nothing listens.
+	publishUpdate UpdatePublisher
 	// hostLocalizer returns the language the host renderer draws in, or nil
 	// for English.
 	hostLocalizer func() *i18n.Localizer
@@ -300,6 +330,14 @@ func (s *Service) SetHostLocalizer(fn func() *i18n.Localizer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hostLocalizer = fn
+}
+
+// SetUpdatePublisher sets where progress updates are broadcast. Call it
+// before the first Open.
+func (s *Service) SetUpdatePublisher(fn UpdatePublisher) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publishUpdate = fn
 }
 
 // Open replaces current request, if any, and returns producer handle.
@@ -481,6 +519,57 @@ func (s *Service) Update(id string, update Update) error {
 	}
 	if resetTimer {
 		s.attachTimer(id, generation, timeout)
+	}
+	return nil
+}
+
+// Progress records how far the work behind one active event has got and
+// broadcasts the event through the update publisher. Progress is frequent and
+// is not a state transition, so it neither bumps the revision nor publishes
+// ui.changed; the event as returned by State carries it all the same.
+func (s *Service) Progress(id string, update *ProgressUpdate) error {
+	if err := validateProgress(update); err != nil {
+		return err
+	}
+	progress := update.Progress
+	progress.Percent = nil
+	if progress.BytesTotal > 0 {
+		pct := percentOf(progress.BytesDone, progress.BytesTotal)
+		progress.Percent = &pct
+	}
+
+	s.mu.Lock()
+	entry, err := s.activeForIDLocked(id)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if s.eventExpired(entry) {
+		state, resolution := s.expireLocked(entry)
+		s.mu.Unlock()
+		closeRenderer(entry)
+		s.publishState(state)
+		s.deliverResult(entry, Result{Resolution: resolution})
+		return ErrEventExpired
+	}
+	entry.event.Progress = &progress
+	if update.Message != "" {
+		entry.event.Message = update.Message
+		entry.event.MessageKey = update.MessageKey
+		entry.event.Params = maps.Clone(update.Params)
+	}
+	event := cloneEvent(&entry.event)
+	skipHostRenderer := entry.skipHostRenderer
+	publish := s.publishUpdate
+	s.mu.Unlock()
+
+	if publish != nil {
+		publish(&event)
+	}
+	if updatingRenderer, ok := s.renderer.(UpdatingRenderer); ok && !skipHostRenderer {
+		if err = updatingRenderer.UpdateUI(context.Background(), localizeEvent(s.localizer(), &event)); err != nil {
+			log.Warn().Err(err).Str("event_id", id).Msg("host UI renderer progress update failed")
+		}
 	}
 	return nil
 }
@@ -965,6 +1054,32 @@ func validateUpdate(update Update) error {
 	return nil
 }
 
+// percentOf is done as a whole percent of total, which must be positive. The
+// product is taken in 128 bits so no count a caller may send overflows it.
+func percentOf(done, total int64) int {
+	//nolint:gosec // both counts are non-negative here, total positive
+	hi, lo := bits.Mul64(uint64(max(min(done, total), 0)), 100)
+	pct, _ := bits.Div64(hi, lo, uint64(total)) //nolint:gosec // total is positive
+	return int(pct)                             //nolint:gosec // at most 100
+}
+
+func validateProgress(update *ProgressUpdate) error {
+	if update == nil {
+		return fmt.Errorf("%w: progress is required", ErrInvalidRequest)
+	}
+	p := update.Progress
+	if p.Stage == "" || len(p.Stage) > MaxProgressStageBytes {
+		return fmt.Errorf("%w: progress stage must be 1 to %d bytes", ErrInvalidRequest, MaxProgressStageBytes)
+	}
+	if p.BytesDone < 0 || p.BytesTotal < 0 {
+		return fmt.Errorf("%w: progress bytes must not be negative", ErrInvalidRequest)
+	}
+	if len(update.Message) > MaxMessageBytes {
+		return fmt.Errorf("%w: message exceeds %d bytes", ErrInvalidRequest, MaxMessageBytes)
+	}
+	return validateParams(update.Params)
+}
+
 func validateResponse(
 	entry *activeEvent,
 	action models.UIResponseAction,
@@ -1063,6 +1178,14 @@ func cloneEvent(event *models.UIEvent) models.UIEvent {
 	if event.ExpiresAt != nil {
 		expiresAt := *event.ExpiresAt
 		cloned.ExpiresAt = &expiresAt
+	}
+	if event.Progress != nil {
+		progress := *event.Progress
+		if progress.Percent != nil {
+			pct := *progress.Percent
+			progress.Percent = &pct
+		}
+		cloned.Progress = &progress
 	}
 	cloned.Params = maps.Clone(event.Params)
 	cloned.Choices = append([]models.UIChoice(nil), event.Choices...)

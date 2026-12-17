@@ -36,9 +36,11 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb/boltmigration"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -217,24 +219,30 @@ func makeDatabase(
 
 	// migrate old boltdb mappings if required
 	log.Debug().Msg("checking for boltdb migration")
+	stepStarted := time.Now()
 	err = boltmigration.MaybeMigrate(pl, userDB)
 	if err != nil {
 		log.Error().Err(err).Msg("error migrating old boltdb mappings")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("boltdb migration checked")
 
 	// One-time import of favorites/launcher overrides that older versions wrote
 	// only to media.db, so they live in UserDB (the source of truth) and survive a
 	// future media.db rebuild. media.db is still there to retry from next boot, so a
 	// failure here is only logged.
+	stepStarted = time.Now()
 	if err := backfillMediaUserData(ctx, db, nil); err != nil {
 		log.Warn().Err(err).Msg("failed to backfill media user data into the user database")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("media user data backfill checked")
 	// Either database may have been replaced since they last agreed on which
 	// folders are hidden. UserDB holds the truth, so a failure only leaves the
 	// projection stale until the next sync.
+	stepStarted = time.Now()
 	if err := database.SyncHiddenDirectories(ctx, db.UserDB, db.MediaDB); err != nil {
 		log.Warn().Err(err).Msg("failed to project hidden directories into the media database")
 	}
+	log.Debug().Dur("duration", time.Since(stepStarted)).Msg("hidden directories synced")
 
 	repairBrowseSortIndex(mediaDB)
 
@@ -435,11 +443,13 @@ func backfillMediaUserData(ctx context.Context, db *database.Database, rescued [
 		return nil
 	}
 
-	existing, err := db.UserDB.ListMediaUserData()
+	// Only whether a row exists matters here, and reading them all took about
+	// 0.6 s at startup on a MiSTer with 2,000 of them.
+	existing, err := db.UserDB.HasMediaUserData()
 	if err != nil {
 		return fmt.Errorf("reading media user data from user database: %w", err)
 	}
-	if len(existing) > 0 {
+	if existing {
 		return nil
 	}
 	// A restored user database with no media user data is the user's data, not
@@ -683,10 +693,35 @@ func cleanupHistoryRetention(
 	}
 }
 
-func closeHangingMediaHistoryOnStartup(db *database.Database) {
+// closeHangingMediaHistoryOnStartup closes sessions an unclean shutdown left
+// open. The play heartbeat is applied first, so a session cut off by a power
+// loss closes with the play time it had reached rather than the time last
+// committed to its row.
+func closeHangingMediaHistoryOnStartup(db *database.Database, fs afero.Fs, heartbeatPath string) {
 	log.Info().Msg("closing hanging media history entries")
-	if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
-		log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+	record, ok, hbErr := playheartbeat.Read(fs, heartbeatPath)
+	if hbErr != nil {
+		log.Warn().Err(hbErr).Msg("could not read play heartbeat")
+	}
+	if !ok {
+		if hangingErr := db.UserDB.CloseHangingMediaHistory(); hangingErr != nil {
+			log.Error().Err(hangingErr).Msg("error closing hanging media history entries")
+		}
+		return
+	}
+	// One transaction: if it fails, the session stays open with the
+	// heartbeat still unapplied rather than closing short.
+	applied, err := db.UserDB.CloseHangingMediaHistoryWithHeartbeat(database.MediaHistoryHeartbeat{
+		SessionID: record.SessionID,
+		DBID:      record.DBID,
+		PlayTime:  record.PlayTime,
+	})
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("error closing hanging media history entries")
+	case applied:
+		log.Info().Int64("dbid", record.DBID).Int("playTime", record.PlayTime).
+			Msg("recovered play time for an interrupted session")
 	}
 }
 
@@ -838,6 +873,7 @@ func runMediaDBStartupMaintenanceWork(
 	if runErr := coordinator.RunBackgroundOptimizationWithLease(nil, pauser, lease); runErr != nil {
 		log.WithLevel(optimizationFailureLevel(runErr)).Err(runErr).Msg("temporary media repair optimization failed")
 	}
+	memrelease.Release("temporary media repair")
 }
 
 // optimizationFailureLevel is the level to log a failed background

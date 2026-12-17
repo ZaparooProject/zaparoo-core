@@ -231,6 +231,7 @@ func TestDownloadHTTPFile_HTTPError(t *testing.T) {
 				url:       server.URL + "/game.rom",
 				tempPath:  tempPath,
 				finalPath: finalPath,
+				fetch:     &fetchOptions{deps: instantRetries()},
 			})
 
 			require.Error(t, err)
@@ -259,10 +260,11 @@ func TestDownloadHTTPFile_IncompleteDownload(t *testing.T) {
 		url:       server.URL + "/game.rom",
 		tempPath:  tempPath,
 		finalPath: finalPath,
+		fetch:     &fetchOptions{deps: instantRetries()},
 	})
 
-	// When Content-Length exceeds actual data, io.Copy returns "unexpected EOF"
-	// This is detected as a download error and temp file is cleaned up
+	// A short body is retried; the server gives no validator to resume
+	// against, so once the retries run out the partial is deleted.
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "error downloading file")
 
@@ -283,6 +285,7 @@ func TestDownloadHTTPFile_InvalidURL(t *testing.T) {
 		url:       "http://localhost:99999/nonexistent", // Invalid port
 		tempPath:  tempPath,
 		finalPath: finalPath,
+		fetch:     &fetchOptions{deps: instantRetries()},
 	})
 
 	require.Error(t, err)

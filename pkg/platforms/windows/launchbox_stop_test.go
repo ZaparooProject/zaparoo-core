@@ -24,6 +24,8 @@ package windows
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +38,7 @@ func TestStopGame_UnsupportedWithoutHandshake(t *testing.T) {
 
 	// A plugin predating the Hello handshake cannot stop games; Core must say
 	// so immediately so it can fall back to killing the process tree.
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	err := server.StopGame(context.Background(), "game-1")
@@ -46,7 +48,7 @@ func TestStopGame_UnsupportedWithoutHandshake(t *testing.T) {
 func TestHandleEvent_HelloRecordsCapabilities(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	assert.False(t, server.SupportsStop())
@@ -69,7 +71,7 @@ func TestHandleEvent_HelloRecordsCapabilities(t *testing.T) {
 func TestHandleEvent_StopResultCompletesPendingRequest(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	respChan := make(chan launchBoxStopResultEvent, 1)
@@ -96,7 +98,7 @@ func TestHandleEvent_StopResultCompletesPendingRequest(t *testing.T) {
 func TestHandleEvent_StopResultIgnoresOtherGame(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	respChan := make(chan launchBoxStopResultEvent, 1)
@@ -124,7 +126,7 @@ func TestHandleEvent_ErrorForStopUnblocksPendingRequest(t *testing.T) {
 
 	// The plugin's Error event used to be dropped as an unknown type, leaving
 	// a failed stop to wait out the full timeout.
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	respChan := make(chan launchBoxStopResultEvent, 1)
@@ -186,7 +188,7 @@ func TestHandleEvent_DuplicateStopResultDoesNotWedgeReader(t *testing.T) {
 	// outcome twice must not block it: the response channel holds one result,
 	// and a blocking send would hold pendingStopReqMu forever, stopping every
 	// later event from being processed.
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	respChan := make(chan launchBoxStopResultEvent, 1)
@@ -220,7 +222,7 @@ func TestHandleEvent_DuplicateStopResultDoesNotWedgeReader(t *testing.T) {
 func TestStopGame_RejectsConcurrentRequests(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 	server.setHandshake("1.3.0", launchBoxStopProtocolVersion)
 
@@ -240,7 +242,7 @@ func TestStopGame_FailsWhenPluginNotConnected(t *testing.T) {
 	t.Parallel()
 
 	// The handshake says stop is supported, but the pipe has since dropped.
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 	server.setHandshake("1.3.0", launchBoxStopProtocolVersion)
 
@@ -254,7 +256,7 @@ func TestHandleEvent_StopResultAfterRequestClearedIsDropped(t *testing.T) {
 
 	// A result arriving after StopGame gave up must be discarded quietly
 	// rather than blocking or panicking on a closed request.
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	result, err := json.Marshal(launchBoxStopResultEvent{
@@ -270,7 +272,7 @@ func TestHandleEvent_StopResultAfterRequestClearedIsDropped(t *testing.T) {
 func TestHandleEvent_MediaProcessReportsResolvedPID(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	var gotID string
@@ -305,4 +307,58 @@ func TestTrackLaunchBoxProcess_IgnoresReplacedGame(t *testing.T) {
 	tracked := p.trackedProcess
 	p.processMu.RUnlock()
 	assert.Nil(t, tracked)
+}
+
+// The pipe server stops with the service context it was started under.
+func TestLaunchBoxPipeServerStopsWithParentContext(t *testing.T) {
+	t.Parallel()
+	parent, cancel := context.WithCancel(t.Context())
+	server := NewLaunchBoxPipeServer(parent)
+	cancel()
+	select {
+	case <-server.ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("pipe server context not cancelled with its parent")
+	}
+}
+
+// closeTrackingListener blocks in Accept until it is closed, and counts
+// closes.
+type closeTrackingListener struct {
+	closed chan struct{}
+	closes atomic.Int32
+}
+
+func (l *closeTrackingListener) Accept() (net.Conn, error) {
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *closeTrackingListener) Close() error {
+	if l.closes.Add(1) == 1 {
+		close(l.closed)
+	}
+	return nil
+}
+
+func (*closeTrackingListener) Addr() net.Addr { return &net.UnixAddr{Name: "test", Net: "unix"} }
+
+func TestLaunchBoxPipeServer_ParentCancelClosesListener(t *testing.T) {
+	t.Parallel()
+
+	ln := &closeTrackingListener{closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	server := NewLaunchBoxPipeServer(ctx)
+	server.listen = func() (net.Listener, error) { return ln, nil }
+	require.NoError(t, server.Start())
+
+	cancel()
+	select {
+	case <-ln.closed:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "cancelling the parent did not close the listener")
+	}
+
+	server.Stop()
+	assert.Equal(t, int32(1), ln.closes.Load(), "the listener is closed once")
 }

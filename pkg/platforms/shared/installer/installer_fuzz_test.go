@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -88,7 +89,7 @@ func FuzzExtractZip(f *testing.F) {
 			t.Fatal(err)
 		}
 		dest := filepath.Join(base, "out")
-		_ = extractZip(context.Background(), zipPath, dest, 1<<20)
+		_ = extractZip(context.Background(), zipPath, dest, 1<<20, nil)
 
 		err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -107,6 +108,57 @@ func FuzzExtractZip(f *testing.F) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// FuzzParseContentRange checks the header a server sends with a resumed
+// download: whatever it says, an accepted range is ordered and inside the
+// file, and no number passes the size limit.
+func FuzzParseContentRange(f *testing.F) {
+	for _, seed := range []string{
+		"bytes 0-99/100", "bytes 100-199/*", "bytes 5-4/10", "bytes */100",
+		"bytes 0-1099511627776/1099511627777", "bytes 00-01/2", "bytes 1-2/3/4", "",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, header string) {
+		r, err := parseContentRange(header)
+		if err == nil {
+			if r.first < 0 || r.last < r.first || r.last > maxDownloadSize {
+				t.Fatalf("bad range accepted: %q -> %+v", header, r)
+			}
+			if r.complete != -1 && (r.complete <= r.last || r.complete > maxDownloadSize) {
+				t.Fatalf("bad total accepted: %q -> %+v", header, r)
+			}
+		}
+		if n, unsatErr := parseUnsatisfiedRange(header); unsatErr == nil && (n < 0 || n > maxDownloadSize) {
+			t.Fatalf("bad unsatisfied total accepted: %q -> %d", header, n)
+		}
+	})
+}
+
+// FuzzParseSidecar checks the JSON kept beside a partial download. It sits in
+// a game folder other programs write to, so anything it accepts must be in
+// range and safe to send back to a server.
+func FuzzParseSidecar(f *testing.F) {
+	f.Add([]byte(`{"v":1,"urlHash":"` + urlHash("u") + `","etag":"\"a\"","total":10,"updated":"2026-01-01T00:00:00Z"}`))
+	f.Add([]byte(`{"v":1,"urlHash":"` + urlHash("u") + `","lastModified":"Wed, 21 Oct 2026 07:28:00 GMT",` +
+		`"total":-1,"updated":"2026-01-01T00:00:00Z"}`))
+	f.Add([]byte(`{"v":1,"etag":"\"a\r\nX-Injected: 1\""}`))
+	f.Add([]byte(`{`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		sc, err := parseSidecar(data)
+		if err != nil {
+			return
+		}
+		if sc.Total < -1 || sc.Total > maxDownloadSize {
+			t.Fatalf("total out of range: %d", sc.Total)
+		}
+		for _, v := range []string{sc.ETag, sc.LastModified} {
+			if len(v) > maxValidatorLen || strings.ContainsAny(v, "\r\n\x00") {
+				t.Fatalf("unsafe validator accepted: %q", v)
+			}
 		}
 	})
 }

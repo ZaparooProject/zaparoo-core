@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -136,17 +137,27 @@ func applyMediaLauncherOverrideForPath(
 	path string,
 	replaceCurrent bool,
 ) string {
-	launcherID, _ := mediaLauncherOverrideForPath(pl, env, path, replaceCurrent)
+	launcherID, _ := mediaLauncherOverrideForPath(pl, env, path, replaceCurrent, nil)
 	return launcherID
 }
 
+// indexedMedia is the media row a launch found for its path before the
+// launch was resolved, so it is not looked up a second time.
+type indexedMedia struct {
+	systemID string
+	path     string // as the index stores it
+	dbid     int64
+}
+
 // mediaLauncherOverrideForPath applies the launcher override of the media
-// indexed at path and reports whether it set one.
+// indexed at path and reports whether it set one. known, when not nil, is the
+// row already found for a path, used when it is the one this lookup wants.
 func mediaLauncherOverrideForPath(
 	pl platforms.Platform,
 	env *platforms.CmdEnv,
 	path string,
 	replaceCurrent bool,
+	known *indexedMedia,
 ) (string, bool) {
 	current := env.Cmd.AdvArgs.Get(zapscript.KeyLauncher)
 	if current != "" && !replaceCurrent {
@@ -169,6 +180,9 @@ func mediaLauncherOverrideForPath(
 	ctx, cancel := mediaDBLookupContext(env)
 	defer cancel()
 	if found && launcher.SystemID != "" {
+		if known != nil && known.systemID == launcher.SystemID && known.path == path {
+			return mediaLauncherOverride(pl, env, known.dbid, launcher.SystemID, replaceCurrent)
+		}
 		if mediaDBID, ok := findMediaInSystem(ctx, env, launcher.SystemID, path); ok {
 			return mediaLauncherOverride(pl, env, mediaDBID, launcher.SystemID, replaceCurrent)
 		}
@@ -193,13 +207,22 @@ func mediaLauncherOverrideForPath(
 // a path no system claims is left alone, since comparing it would mean
 // reading every path in the library.
 func indexedPathSpelling(pl platforms.Platform, env *platforms.CmdEnv, systemID, path string) string {
+	spelled, _ := indexedPathMedia(pl, env, systemID, path)
+	return spelled
+}
+
+// indexedPathMedia is indexedPathSpelling that also returns the media row
+// it found when the index has path spelled as given, for the launch to reuse.
+func indexedPathMedia(
+	pl platforms.Platform, env *platforms.CmdEnv, systemID, path string,
+) (string, *indexedMedia) {
 	if env.Database == nil || env.Database.MediaDB == nil || helpers.ReURI.MatchString(path) {
-		return path
+		return path, nil
 	}
 	if systemID == "" {
 		launcher, found := inferLauncherForPath(pl, env, path)
 		if !found || launcher.SystemID == "" {
-			return path
+			return path, nil
 		}
 		systemID = launcher.SystemID
 	}
@@ -207,19 +230,22 @@ func indexedPathSpelling(pl platforms.Platform, env *platforms.CmdEnv, systemID,
 	defer cancel()
 	system, err := env.Database.MediaDB.FindSystemBySystemID(systemID)
 	if err != nil {
-		return path
+		return path, nil
 	}
 	canonical := pathutil.CanonicalMediaPath(path)
-	if media, findErr := env.Database.MediaDB.FindMediaBySystemAndPath(ctx, system.DBID, canonical); findErr != nil ||
-		media != nil {
-		return path
+	media, findErr := env.Database.MediaDB.FindMediaBySystemAndPath(ctx, system.DBID, canonical)
+	if findErr != nil {
+		return path, nil
+	}
+	if media != nil {
+		return path, &indexedMedia{systemID: systemID, path: canonical, dbid: media.DBID}
 	}
 	spelled, found, err := env.Database.MediaDB.FindMediaPathIgnoringCase(ctx, system.DBID, canonical)
 	if err != nil || !found {
-		return path
+		return path, nil
 	}
 	log.Debug().Str("requested", path).Str("indexed", spelled).Msg("launch path follows the indexed spelling")
-	return filepath.FromSlash(spelled)
+	return filepath.FromSlash(spelled), nil
 }
 
 // virtualIDPath matches a virtual path that names its media by ID alone, such
@@ -429,29 +455,31 @@ func resolveLauncherRefInList(
 	systemID string,
 	requireAvailable bool,
 ) (string, bool) {
+	// Availability can look at the card, so it is asked only of launchers the
+	// ref and system already pick out, never of every launcher.
 	isEligible := func(launcher *platforms.Launcher) bool {
 		return !requireAvailable || launcher.Availability == nil || launcher.Availability(env.Cfg) == nil
 	}
 	for i := range launchers {
-		if isEligible(&launchers[i]) && strings.EqualFold(launchers[i].SystemID, systemID) &&
-			strings.EqualFold(launchers[i].ID, ref) {
+		if strings.EqualFold(launchers[i].SystemID, systemID) && strings.EqualFold(launchers[i].ID, ref) &&
+			isEligible(&launchers[i]) {
 			return launchers[i].ID, true
 		}
 	}
 
 	for i := range launchers {
-		if !isEligible(&launchers[i]) || !strings.EqualFold(launchers[i].SystemID, systemID) {
+		if !strings.EqualFold(launchers[i].SystemID, systemID) {
 			continue
 		}
 		for _, group := range launchers[i].Groups {
-			if strings.EqualFold(group, ref) {
+			if strings.EqualFold(group, ref) && isEligible(&launchers[i]) {
 				return launchers[i].ID, true
 			}
 		}
 	}
 
 	for i := range launchers {
-		if !isEligible(&launchers[i]) || !strings.EqualFold(launchers[i].ID, ref) {
+		if !strings.EqualFold(launchers[i].ID, ref) || !isEligible(&launchers[i]) {
 			continue
 		}
 		if launchers[i].SystemID == "" || strings.EqualFold(launchers[i].SystemID, systemID) {
@@ -490,13 +518,13 @@ func inferLauncherForPathWithAvailability(
 	requireAvailable bool,
 ) (platforms.Launcher, bool) {
 	launchers := env.Launchers.Get(pl, env.Cfg)
+	matches := env.Launchers.PathMatches(pl, env.Cfg, path, func(l *platforms.Launcher) bool {
+		return helpers.PathIsLauncher(env.Cfg, pl, l, path)
+	})
 	best := -1
 	bestScore := -1
 	bestMissing := true
-	for i := range launchers {
-		if !helpers.PathIsLauncher(env.Cfg, pl, &launchers[i], path) {
-			continue
-		}
+	for _, i := range matches {
 		if requireAvailable && launchers[i].Availability != nil && launchers[i].Availability(env.Cfg) != nil {
 			continue
 		}
@@ -868,11 +896,7 @@ func cmdRandomWithFS(fs afero.Fs, pl platforms.Platform, env *platforms.CmdEnv) 
 
 	// perform a search similar to launch.search and pick randomly
 	// looking for <system>/<query> format
-	// TODO: use parser for launch command
-	ps := strings.SplitN(query, "/", 2)
-	if len(ps) == 2 {
-		systemID, searchQuery := ps[0], ps[1]
-
+	if systemID, searchQuery, ok := helpers.CutSystemPath(query); ok {
 		var systemTiers [][]systemdefs.System
 		if strings.EqualFold(systemID, "all") {
 			allSystems, openErr := openSystems(env)
@@ -1178,7 +1202,9 @@ func (invalidLaunchFormatError) Unwrap() error { return ErrInvalidArguments }
 type launchTarget struct {
 	// audioStream is an http(s) URL already probed as audio, played by
 	// native audio with the probe's connection.
-	audioStream           *radio.Probe
+	audioStream *radio.Probe
+	// indexed is the media row already found for path, if any.
+	indexed               *indexedMedia
 	path                  string
 	systemID              string
 	mediaID               int64
@@ -1213,7 +1239,16 @@ func getLaunchClosure(
 			// A RomM game is fetched into its system's game folder and
 			// launched from there like any local file, with the launcher
 			// chosen for its system rather than the RomM placeholder.
-			localPath, systemID, err := romm.Install(env.LauncherCtx, env.Cfg, pl, env.UI, target.path)
+			installCtx, stopInstall := installContext(env)
+			localPath, systemID, err := romm.Install(installCtx, env.Cfg, pl, env.UI, target.path)
+			// Asking RomM about the game is part of the install, so a stop
+			// while it answers is a cancelled download like one during the
+			// transfer.
+			if err != nil && installCtx.Err() != nil && errors.Is(err, context.Canceled) &&
+				!errors.Is(err, installer.ErrCancelled) {
+				err = fmt.Errorf("%w: %w", installer.ErrCancelled, err)
+			}
+			stopInstall()
 			if err != nil {
 				return fmt.Errorf("failed to install romm game: %w", err)
 			}
@@ -1221,6 +1256,7 @@ func getLaunchClosure(
 			target.path = localPath
 			target.systemID = systemID
 			target.mediaID = 0
+			target.indexed = nil
 			target.resolveMediaByPath = true
 			target.guideLauncherBySystem = true
 			if !explicit || strings.EqualFold(env.Cmd.AdvArgs.Get(zapscript.KeyLauncher), romm.LauncherID) {
@@ -1256,7 +1292,7 @@ func getLaunchClosure(
 			if target.mediaID != 0 && target.systemID != "" {
 				_, overridden = mediaLauncherOverride(pl, env, target.mediaID, target.systemID, true)
 			} else if target.resolveMediaByPath {
-				_, overridden = mediaLauncherOverrideForPath(pl, env, target.path, true)
+				_, overridden = mediaLauncherOverrideForPath(pl, env, target.path, true, target.indexed)
 			}
 			if !overridden && rommMediaID != 0 && target.systemID != "" {
 				_, overridden = mediaLauncherOverride(pl, env, rommMediaID, target.systemID, true)
@@ -1462,6 +1498,12 @@ func getLaunchClosure(
 			}
 			opts.PrepareStart = env.PrepareArcadeCard
 		}
+		if !env.ScanTime.IsZero() {
+			log.Debug().
+				Dur("sinceScan", time.Since(env.ScanTime)).
+				Str("source", env.Source).
+				Msg("scan to launch")
+		}
 		return pl.LaunchMedia(env.Cfg, target.path, launcher, env.Database, opts)
 	}
 }
@@ -1529,8 +1571,9 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 				return platforms.CmdResult{}, fmt.Errorf("%w: %w", ErrLaunchNotAdmitted, admitErr)
 			}
 		}
+		installCtx, stopInstall := installContext(&env)
 		installPath, err := installer.InstallRemoteFile(
-			env.LauncherCtx,
+			installCtx,
 			env.Cfg, pl, env.UI,
 			path,
 			args.System,
@@ -1538,11 +1581,16 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 			args.Name,
 			dler,
 		)
+		stopInstall()
 		if err != nil {
 			return platforms.CmdResult{}, fmt.Errorf("failed to install remote file: %w", err)
 		}
 		path = installPath
 	}
+
+	// The lookups below try the same paths more than once, so they share
+	// what they find for the rest of this command.
+	fs = newLaunchLookupFs(fs)
 
 	requestedSystemID := ""
 	if args.System != "" {
@@ -1556,9 +1604,10 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	}
 
 	launch := getLaunchClosure(pl, &env, explicitLauncher)
-	requestedPathTarget := func(resolvedPath string) launchTarget {
+	requestedPathTarget := func(resolvedPath string, indexed *indexedMedia) launchTarget {
 		return launchTarget{
 			path:                  resolvedPath,
+			indexed:               indexed,
 			systemID:              requestedSystemID,
 			resolveMediaByPath:    true,
 			guideLauncherBySystem: requestedSystemID != "",
@@ -1575,11 +1624,11 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		if findErr != nil {
 			return platforms.CmdResult{}, findErr
 		}
-		found = indexedPathSpelling(pl, &env, requestedSystemID, found)
+		found, indexed := indexedPathMedia(pl, &env, requestedSystemID, found)
 		log.Debug().Msgf("launching absolute path: %s", found)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(requestedPathTarget(found))
+		}, launch(requestedPathTarget(found, indexed))
 	}
 
 	// A plain http(s) URL is asked what it serves: an audio stream plays
@@ -1600,7 +1649,7 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		log.Debug().Msgf("launching uri: %s", path)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(requestedPathTarget(path))
+		}, launch(requestedPathTarget(path, nil))
 	}
 
 	// for relative paths, perform a basic check if the file exists in a games folder
@@ -1608,11 +1657,11 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	var findErr error
 	var p string
 	if p, findErr = findFile(fs, pl, env.Cfg, env.Launchers, path, env.PathRoot); findErr == nil {
-		p = indexedPathSpelling(pl, &env, requestedSystemID, p)
-		log.Debug().Msgf("launching found relative path: %s", p)
+		spelled, indexed := indexedPathMedia(pl, &env, requestedSystemID, p)
+		log.Debug().Msgf("launching found relative path: %s", spelled)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(requestedPathTarget(p))
+		}, launch(requestedPathTarget(spelled, indexed))
 	}
 	log.Debug().Err(findErr).Msgf("error finding file: %s", path)
 
@@ -1621,15 +1670,17 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	// title format so a path with no extension, or one inside a zip, is not
 	// mistaken for a title. A directory is left to the title check, where a
 	// game's own folder name has always resolved.
-	if systemPart, lookupPath, ok := cutSystemPath(path); ok && lookupPath != "" {
+	if systemPart, lookupPath, ok := helpers.CutSystemPath(path); ok && lookupPath != "" {
 		if system, lookupErr := systemdefs.LookupSystem(systemPart); lookupErr == nil {
 			fp, foundSystemID, found := findSystemFile(fs, pl, &env, system, lookupPath)
 			if found && !isDirectory(fs, fp) {
-				fp = indexedPathSpelling(pl, &env, foundSystemID, fp)
-				log.Debug().Msgf("launching found system path: %s", fp)
+				spelled, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
+				log.Debug().Msgf("launching found system path: %s", spelled)
 				return platforms.CmdResult{
 					MediaChanged: true,
-				}, launch(launchTarget{path: fp, systemID: foundSystemID, resolveMediaByPath: true})
+				}, launch(launchTarget{
+					path: spelled, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed,
+				})
 			}
 		}
 	}
@@ -1640,9 +1691,8 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 		return cmdTitle(pl, env)
 	}
 
-	// TODO: create central function for parsing the <system>/<path> format
 	// attempt to parse the <system>/<path> format
-	systemID, lookupPath, ok := cutSystemPath(path)
+	systemID, lookupPath, ok := helpers.CutSystemPath(path)
 	if !ok {
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrInvalidLaunchFormat, path)
 	}
@@ -1655,11 +1705,11 @@ func cmdLaunchWithFS(fs afero.Fs, pl platforms.Platform, env platforms.CmdEnv) (
 	log.Info().Msgf("launching system: %s, path: %s", systemID, lookupPath)
 
 	if fp, foundSystemID, found := findSystemFile(fs, pl, &env, system, lookupPath); found && !isDirectory(fs, fp) {
-		fp = indexedPathSpelling(pl, &env, foundSystemID, fp)
-		log.Debug().Msgf("launching found system path: %s", fp)
+		spelled, indexed := indexedPathMedia(pl, &env, foundSystemID, fp)
+		log.Debug().Msgf("launching found system path: %s", spelled)
 		return platforms.CmdResult{
 			MediaChanged: true,
-		}, launch(launchTarget{path: fp, systemID: foundSystemID, resolveMediaByPath: true})
+		}, launch(launchTarget{path: spelled, systemID: foundSystemID, resolveMediaByPath: true, indexed: indexed})
 	}
 
 	gamesdb := env.Database.MediaDB
@@ -1752,18 +1802,6 @@ func findSystemFile(
 	return "", "", false
 }
 
-// cutSystemPath splits the <system>/<path> format at its first separator. The
-// host's own separator counts as well as a forward slash, so a path typed with
-// backslashes on Windows names the same file. Elsewhere a backslash is a
-// filename character and only a forward slash splits.
-func cutSystemPath(path string) (systemPart, rest string, ok bool) {
-	i := strings.IndexAny(path, "/"+string(filepath.Separator))
-	if i < 0 {
-		return "", "", false
-	}
-	return path[:i], path[i+1:], true
-}
-
 // isDirectory reports whether path is an existing directory. A path that
 // cannot be read, such as one inside a zip, is not one.
 func isDirectory(fs afero.Fs, path string) bool {
@@ -1800,7 +1838,8 @@ func cmdSearch(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult
 	// unless the search asks for a user tag such as user:hidden.
 	excludeHidden := !filters.IncludesHidden(tagFilters, false)
 
-	if !strings.Contains(query, "/") {
+	systemID, searchQuery, hasSystem := helpers.CutSystemPath(query)
+	if !hasSystem {
 		// search all systems
 		allSystems, openErr := openSystems(&env)
 		if openErr != nil {
@@ -1827,13 +1866,6 @@ func cmdSearch(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult
 		target := launchTarget{path: res[0].Path, systemID: res[0].SystemID, mediaID: res[0].MediaID}
 		return platforms.CmdResult{MediaChanged: true}, launch(target)
 	}
-
-	ps := strings.SplitN(query, "/", 2)
-	if len(ps) < 2 {
-		return platforms.CmdResult{}, fmt.Errorf("invalid search format: %s", query)
-	}
-
-	systemID, searchQuery := ps[0], ps[1]
 
 	if searchQuery == "" {
 		return platforms.CmdResult{}, errors.New("no query specified")

@@ -20,6 +20,7 @@
 package mediadb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/rs/zerolog/log"
 )
 
@@ -100,6 +102,134 @@ func (db *MediaDB) LibraryMediaPage(
 		return nil, fmt.Errorf("iterate library media page: %w", err)
 	}
 	return page, nil
+}
+
+const libraryMediaIdentityTagsSelect = `
+	SELECT MediaTags.MediaDBID, TagTypes.Type, Tags.Tag
+	FROM MediaTags
+	INNER JOIN Tags ON Tags.DBID = MediaTags.TagDBID
+	INNER JOIN TagTypes ON TagTypes.DBID = Tags.TypeDBID`
+
+const libraryMediaIdentityTagsQuery = libraryMediaIdentityTagsSelect + `
+	WHERE MediaTags.MediaDBID >= ? AND MediaTags.MediaDBID <= ?`
+
+// libraryTagsDenseSpan is how many DBIDs a page's range may span per media
+// row before its tags are looked up by ID instead. Within it, one range scan
+// of the MediaTags key beats probing the key once per row; past it, the range
+// is mostly rows the page does not hold, such as missing media, whose tags
+// the scan would read for nothing.
+const libraryTagsDenseSpan = 4
+
+// libraryTagsCancelCheck is how many tag rows are read between checks for
+// cancellation. The read itself runs without the context, as the page read
+// does, so the driver steps rows without a goroutine each.
+const libraryTagsCancelCheck = 4096
+
+// LibraryMediaIdentityTags returns the scanner-owned file tags of the given
+// media rows, keyed by media DBID, for building the identity of each row of
+// a LibraryMediaPage. mediaDBIDs must be in ascending order. Tags of other
+// types, which an identity leaves out, are not returned, and neither are
+// labels. A row's tags come in no particular order and a value can repeat;
+// identity building sorts and deduplicates them.
+//
+// When the rows are dense in DBID order, their tags are one primary-key
+// range scan of MediaTags, where looking the rows up by ID would probe the
+// index once per row and sort the result. A sparse page, such as one past
+// many missing media, is looked up by ID, so the read stays proportional to
+// the page. Either way only the given rows' tags are kept.
+func (db *MediaDB) LibraryMediaIdentityTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	result := make(map[int64][]database.TagInfo)
+	if len(mediaDBIDs) == 0 {
+		return result, nil
+	}
+	sqlDB, err := db.readConn()
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[int64]struct{}, len(mediaDBIDs))
+	for _, id := range mediaDBIDs {
+		wanted[id] = struct{}{}
+	}
+	first, last := mediaDBIDs[0], mediaDBIDs[len(mediaDBIDs)-1]
+	owned := make(map[string]bool)
+	if last-first < int64(libraryTagsDenseSpan*len(mediaDBIDs)) {
+		err = readLibraryIdentityTags(ctx, sqlDB, libraryMediaIdentityTagsQuery,
+			[]any{first, last}, wanted, owned, result)
+		return result, err
+	}
+	for chunk := range slices.Chunk(mediaDBIDs, batchLookupIDsPerQuery) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		query := libraryMediaIdentityTagsSelect + `
+	WHERE MediaTags.MediaDBID IN (` + prepareVariadic("?", ",", len(chunk)) + `)`
+		if err := readLibraryIdentityTags(ctx, sqlDB, query, args, wanted, owned, result); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// readLibraryIdentityTags runs one identity tag query and adds the
+// scanner-owned tags of the wanted rows to result. owned caches which tag
+// types are scanner-owned, since a page holds only a handful of types.
+func readLibraryIdentityTags(
+	ctx context.Context,
+	sqlDB *sql.DB,
+	query string,
+	args []any,
+	wanted map[int64]struct{},
+	owned map[string]bool,
+	result map[int64][]database.TagInfo,
+) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("library media identity tags: %w", ctxErr)
+	}
+	rows, err := sqlDB.QueryContext(context.WithoutCancel(ctx), query, args...)
+	if err != nil {
+		return fmt.Errorf("query library media identity tags: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var (
+		mediaDBID int64
+		tagType   string
+		tag       string
+		read      int
+	)
+	for rows.Next() {
+		read++
+		if read%libraryTagsCancelCheck == 0 {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("library media identity tags: %w", ctxErr)
+			}
+		}
+		if scanErr := rows.Scan(&mediaDBID, &tagType, &tag); scanErr != nil {
+			return fmt.Errorf("scan library media identity tag: %w", scanErr)
+		}
+		if _, ok := wanted[mediaDBID]; !ok {
+			continue
+		}
+		keep, known := owned[tagType]
+		if !known {
+			keep = tags.IsScannerOwnedType(tags.TagType(tagType))
+			owned[tagType] = keep
+		}
+		if !keep {
+			continue
+		}
+		result[mediaDBID] = append(result[mediaDBID], database.TagInfo{
+			Type: tagType,
+			Tag:  tags.UnpadTagValue(tag),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate library media identity tags: %w", err)
+	}
+	return nil
 }
 
 // GetLibraryOrdinals returns the cached resolve answers for the fingerprints
@@ -219,15 +349,18 @@ func (db *MediaDB) MarkLibraryOrdinalsSeen(ctx context.Context, fingerprints []s
 		}
 		keys = append(keys, key)
 	}
+	// In key order each update lands next to the last one in the cache's
+	// primary key, so the pages it touches are already in cache.
+	slices.SortFunc(keys, func(a, b any) int { return bytes.Compare(a.([]byte), b.([]byte)) })
 	return db.libraryCacheWrite(ctx, "mark library ordinals seen", func(tx *sql.Tx) error {
-		for chunk := range slices.Chunk(keys, batchLookupIDsPerQuery) {
-			args := make([]any, 0, len(chunk)+1)
-			args = append(args, generation)
-			args = append(args, chunk...)
-			//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?".
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE LibraryOrdinalCache SET SeenGeneration = ?
-				WHERE Fingerprint IN (`+prepareVariadic("?", ",", len(chunk))+`)`, args...); err != nil {
+		stmt, err := tx.PrepareContext(ctx,
+			"UPDATE LibraryOrdinalCache SET SeenGeneration = ? WHERE Fingerprint = ?")
+		if err != nil {
+			return fmt.Errorf("prepare library ordinal generation update: %w", err)
+		}
+		defer func() { _ = stmt.Close() }()
+		for _, key := range keys {
+			if _, err := stmt.ExecContext(ctx, generation, key); err != nil {
 				return fmt.Errorf("update library ordinal generation: %w", err)
 			}
 		}

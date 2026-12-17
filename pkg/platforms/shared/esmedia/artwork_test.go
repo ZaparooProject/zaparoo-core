@@ -469,6 +469,34 @@ func TestFindFileIn_ListsEachDirectoryOnceAndKeepsTheFilesystemsAnswer(t *testin
 	assert.Equal(t, found.Path, plain.Path)
 }
 
+// Names prepared once find what FindFileIn finds, for every candidate list
+// they are searched in, mixed case and nested names included.
+func TestFindPreparedIn_MatchesFindFileIn(t *testing.T) {
+	t.Parallel()
+	fs := afero.NewMemMapFs()
+	media := filepath.Join("roms", "media")
+	for _, file := range []string{
+		filepath.Join("boxart", "Mario.png"), filepath.Join("snaps", "RPGs", "Zelda.JPG"),
+		filepath.Join("wheel", "mario.png"),
+	} {
+		require.NoError(t, fs.MkdirAll(filepath.Dir(filepath.Join(media, file)), 0o750))
+		require.NoError(t, afero.WriteFile(fs, filepath.Join(media, file), []byte("x"), 0o600))
+	}
+	dirs := map[string]string{
+		"boxart": filepath.Join(media, "boxart"), "snaps": filepath.Join(media, "snaps"),
+		"wheel": filepath.Join(media, "wheel"),
+	}
+	names := []string{"", "..", "Mario.png", filepath.Join("RPGs", "Zelda.JPG"), "Missing.png"}
+	lookups := PrepareArtworkLookups(names)
+	for _, candidates := range [][]string{{"boxart"}, {"snaps"}, {"wheel"}, {"covers"}, {"covers", "snaps", "boxart"}} {
+		want := FindFileIn(fs, NewDirNames(fs), names, candidates, dirs)
+		got := FindPreparedIn(fs, NewDirNames(fs), &lookups, candidates, dirs)
+		assert.Equal(t, want, got, "candidates %v", candidates)
+	}
+	empty := PrepareArtworkLookups(nil)
+	assert.Nil(t, FindPreparedIn(fs, nil, &empty, []string{"boxart"}, dirs))
+}
+
 // countingFs counts the stats and directory listings a search makes.
 type countingFs struct {
 	afero.Fs

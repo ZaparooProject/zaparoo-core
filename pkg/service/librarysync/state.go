@@ -353,10 +353,10 @@ func (s *Service) SyncState(ctx context.Context) (StateResult, error) {
 	if linkErr := pass.checkLink(); linkErr != nil {
 		return StateResult{}, linkErr
 	}
-	if loadErr := pass.loadBases(); loadErr != nil {
-		return StateResult{}, loadErr
-	}
-	if loadErr := pass.loadGames(ctx); loadErr != nil {
+	// Read before the rows, so a write that lands while they are read
+	// changes it and the rows are not kept.
+	generation := s.db.UserDB.LibraryStateGeneration()
+	if loadErr := pass.load(ctx, s.takeStateCache(generation)); loadErr != nil {
 		return StateResult{}, loadErr
 	}
 	pending, settling, err := s.restoreToSettle(func(p *database.LibraryRestorePending) bool { return p.StateDone })
@@ -375,6 +375,7 @@ func (s *Service) SyncState(ctx context.Context) (StateResult, error) {
 	if err := pass.push(ctx); err != nil {
 		return pass.result, err
 	}
+	s.keepStateCache(pass, generation)
 	if pass.result.Pulled > 0 || pass.result.Pushed > 0 || pass.result.Conflicts > 0 {
 		log.Info().Int("pulled", pass.result.Pulled).Int("pushed", pass.result.Pushed).
 			Int("conflicts", pass.result.Conflicts).Int("rejected", pass.result.Rejected).
@@ -422,6 +423,54 @@ func (p *statePass) checkLink() error {
 		return fmt.Errorf("store library state link: %w", err)
 	}
 	return nil
+}
+
+// stateCache is a state pass's view of the bookkeeping and local rows, kept
+// for the next pass. Reading them costs about a second of CPU on a MiSTer
+// with a large library, and a pass runs every few minutes whether or not
+// anything changed.
+type stateCache struct {
+	userDB     database.UserDBI
+	bases      map[string]*database.LibraryStateSyncRow
+	games      map[string]*localGame
+	generation uint64
+}
+
+// takeStateCache returns the kept view when nothing it was read from has
+// changed since, and forgets it either way: a pass changes the maps it is
+// handed, so a view is only kept again by a pass that ends clean.
+func (s *Service) takeStateCache(generation uint64) *stateCache {
+	cached := s.stateCache
+	s.stateCache = nil
+	if cached == nil || cached.userDB != s.db.UserDB || cached.generation != generation {
+		return nil
+	}
+	return cached
+}
+
+// keepStateCache keeps a pass's view for the next pass when it still matches
+// the database: nothing was written since the rows were read, by this pass or
+// anyone else, which also means the pass changed nothing in the maps, since
+// every change it makes is written. A row whose identity could not be looked
+// up is retried by reading again next time, so such a view is not kept.
+func (s *Service) keepStateCache(p *statePass, generation uint64) {
+	if p.settling || len(p.changed) > 0 || len(p.unresolved) > 0 ||
+		s.db.UserDB.LibraryStateGeneration() != generation {
+		return
+	}
+	s.stateCache = &stateCache{userDB: s.db.UserDB, generation: generation, bases: p.bases, games: p.games}
+}
+
+// load reads the bookkeeping and local rows, or takes them from cached.
+func (p *statePass) load(ctx context.Context, cached *stateCache) error {
+	if cached != nil {
+		p.bases, p.games = cached.bases, cached.games
+		return nil
+	}
+	if err := p.loadBases(); err != nil {
+		return err
+	}
+	return p.loadGames(ctx)
 }
 
 func (p *statePass) loadBases() error {

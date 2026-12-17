@@ -24,6 +24,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -218,8 +219,20 @@ type sourceTags struct {
 // fetchTagsBySourceIDs runs the media-ID plus title-ID tag query for one
 // batch and fans title-level tags out to every media row sharing the title.
 func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTagIDs) (sourceTags, error) {
+	return fetchTagsBySourceIDsOfTypes(ctx, db, tagIDs, nil)
+}
+
+// fetchTagsBySourceIDsOfTypes is fetchTagsBySourceIDs reading only the given
+// tag types, or every type when types is empty.
+func fetchTagsBySourceIDsOfTypes(
+	ctx context.Context, db sqlQueryable, tagIDs resultTagIDs, types []string,
+) (sourceTags, error) {
 	mediaPlaceholders := prepareVariadic("?", ",", len(tagIDs.mediaIDs))
 	titlePlaceholders := prepareVariadic("?", ",", len(tagIDs.titleIDs))
+	typeCondition := ""
+	if len(types) > 0 {
+		typeCondition = " AND TagTypes.Type IN (" + prepareVariadic("?", ",", len(types)) + ")"
+	}
 	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?"
 	tagsQuery := `
 		SELECT
@@ -231,7 +244,7 @@ func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTag
 		FROM MediaTags
 		JOIN Tags ON Tags.DBID = MediaTags.TagDBID
 		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTags.MediaDBID IN (` + mediaPlaceholders + `)
+		WHERE MediaTags.MediaDBID IN (` + mediaPlaceholders + `)` + typeCondition + `
 
 		UNION ALL
 
@@ -244,14 +257,20 @@ func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTag
 		FROM MediaTitleTags
 		JOIN Tags ON Tags.DBID = MediaTitleTags.TagDBID
 		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTitleTags.MediaTitleDBID IN (` + titlePlaceholders + `)`
+		WHERE MediaTitleTags.MediaTitleDBID IN (` + titlePlaceholders + `)` + typeCondition
 
-	tagsArgs := make([]any, 0, len(tagIDs.mediaIDs)+len(tagIDs.titleIDs))
+	tagsArgs := make([]any, 0, len(tagIDs.mediaIDs)+len(tagIDs.titleIDs)+2*len(types))
 	for _, id := range tagIDs.mediaIDs {
 		tagsArgs = append(tagsArgs, id)
 	}
+	for _, t := range types {
+		tagsArgs = append(tagsArgs, t)
+	}
 	for _, id := range tagIDs.titleIDs {
 		tagsArgs = append(tagsArgs, id)
+	}
+	for _, t := range types {
+		tagsArgs = append(tagsArgs, t)
 	}
 
 	tagsStmt, err := db.PrepareContext(ctx, tagsQuery)
@@ -576,6 +595,31 @@ func searchTagsSkipped(ctx context.Context) bool {
 	return ok && skipped
 }
 
+// AttachSearchTagsOfTypes implements MediaDBI.
+func (db *MediaDB) AttachSearchTagsOfTypes(
+	ctx context.Context, results []database.SearchResultWithCursor, types []string,
+) error {
+	sqlDB := db.sql.Load()
+	if sqlDB == nil {
+		return ErrNullSQL
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	if len(types) == 0 || !allResultsHaveTitleIDs(results) {
+		return attachTagsAndDisambiguation(ctx, sqlDB, results)
+	}
+	chunkSize := max(sqliteMaxParams/2-len(types), 1)
+	for chunk := range slices.Chunk(results, chunkSize) {
+		fetched, err := fetchTagsBySourceIDsOfTypes(ctx, sqlDB, collectResultTagIDs(chunk), types)
+		if err != nil {
+			return err
+		}
+		finishAttachTags(chunk, fetched.tagsMap)
+	}
+	return nil
+}
+
 // AttachSearchTags implements MediaDBI.
 func (db *MediaDB) AttachSearchTags(ctx context.Context, results []database.SearchResultWithCursor) error {
 	sqlDB := db.sql.Load()
@@ -824,114 +868,6 @@ func sqlSearchMediaPathExact(
 		); scanErr != nil {
 			return results, fmt.Errorf("failed to scan search result: %w", scanErr)
 		}
-		results = append(results, result)
-	}
-	err = rows.Err()
-	if err != nil {
-		return results, err
-	}
-	return results, nil
-}
-
-func sqlSearchMediaPathParts(
-	ctx context.Context,
-	db sqlQueryable,
-	systems []systemdefs.System,
-	variantGroups [][]string,
-) ([]database.SearchResult, error) {
-	results := make([]database.SearchResult, 0, 250)
-
-	if len(systems) == 0 {
-		return nil, errors.New("no systems provided for media search")
-	}
-
-	// Build system ID args
-	args := make([]any, 0)
-	for _, sys := range systems {
-		args = append(args, sys.ID)
-	}
-
-	// Build AND-of-ORs WHERE clause for variant groups
-	groupClauses := make([]string, 0, len(variantGroups))
-	variantArgs := make([]any, 0, len(variantGroups)*4)
-
-	for _, variants := range variantGroups {
-		if len(variants) == 0 {
-			continue
-		}
-
-		orConditions := make([]string, 0, len(variants)*2)
-
-		// Add OR conditions for each slug variant
-		for _, variant := range variants {
-			orConditions = append(orConditions, "MediaTitles.Slug LIKE ?")
-			variantArgs = append(variantArgs, "%"+variant+"%")
-
-			// Also search SecondarySlug
-			orConditions = append(orConditions, "MediaTitles.SecondarySlug LIKE ?")
-			variantArgs = append(variantArgs, "%"+variant+"%")
-		}
-
-		// Combine OR conditions for this part into a group
-		groupClauses = append(groupClauses, "("+strings.Join(orConditions, " OR ")+")")
-	}
-
-	// If no variant groups (shouldn't happen), search for anything
-	variantCondition := ""
-	if len(groupClauses) > 0 {
-		variantCondition = " AND " + strings.Join(groupClauses, " AND ")
-	}
-
-	//nolint:gosec // Safe: WHERE clause built from sanitized components
-	stmt, err := db.PrepareContext(ctx, `
-		select
-			Systems.SystemID,
-			Media.Path,
-			Media.DBID
-		from Systems
-		inner join MediaTitles
-			on Systems.DBID = MediaTitles.SystemDBID
-		inner join Media
-			on MediaTitles.DBID = Media.MediaTitleDBID
-		where Systems.SystemID IN (`+
-		prepareVariadic("?", ",", len(systems))+
-		`)
-		and Media.IsMissing = 0`+
-		variantCondition+
-		` LIMIT 250
-	`)
-	if err != nil {
-		return results, fmt.Errorf("failed to prepare media path parts search statement: %w", err)
-	}
-	defer func() {
-		if closeErr := stmt.Close(); closeErr != nil {
-			log.Warn().Err(closeErr).Msg("failed to close sql statement")
-		}
-	}()
-
-	// Assemble final args: systems → variants
-	finalArgs := append([]any(nil), args...)      // System IDs
-	finalArgs = append(finalArgs, variantArgs...) // Variant args
-
-	rows, err := stmt.QueryContext(ctx, finalArgs...)
-	if err != nil {
-		return results, fmt.Errorf("failed to execute media path parts search query: %w", err)
-	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			log.Warn().Err(closeErr).Msg("failed to close sql rows")
-		}
-	}()
-	for rows.Next() {
-		result := database.SearchResult{}
-		if scanErr := rows.Scan(
-			&result.SystemID,
-			&result.Path,
-			&result.MediaID,
-		); scanErr != nil {
-			return results, fmt.Errorf("failed to scan search result: %w", scanErr)
-		}
-		result.Name = helpers.FilenameFromPath(result.Path)
 		results = append(results, result)
 	}
 	err = rows.Err()

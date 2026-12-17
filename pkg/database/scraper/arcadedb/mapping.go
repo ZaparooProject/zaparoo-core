@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper"
@@ -40,68 +41,81 @@ const maxPlayers = 16
 var (
 	// yearPattern accepts only a plain four-digit year; MAME writes an
 	// unknown one as "198?".
-	yearPattern = regexp.MustCompile(`^\d{4}$`)
+	yearPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\d{4}$`)
+	})
 	// rotationPattern reads the rotation MAME appends to a screen
 	// resolution: "256x224px @59.63Hz R270".
-	rotationPattern = regexp.MustCompile(`(?i)\bR(90|180|270)\b`)
+	rotationPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\bR(90|180|270)\b`)
+	})
 	// playersPattern reads one nplayers.ini mode: "2P sim", "1P".
-	playersPattern = regexp.MustCompile(`^(\d+)P(?:\s+(alt|sim))?$`)
+	playersPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(\d+)P(?:\s+(alt|sim))?$`)
+	})
 	// joystickPattern reads a MAME joystick control: "joystick (8-way)",
 	// "double joystick (4-way)".
-	joystickPattern = regexp.MustCompile(`^(double\s+)?joystick(?:\s*\((.+)\))?$`)
+	joystickPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(double\s+)?joystick(?:\s*\((.+)\))?$`)
+	})
 	// historyLeadPattern matches the line the service starts every history
 	// with, which names the hardware and the game's age: "Arcade Video game
 	// published 35 years ago:", "Capcom CPS-II cart. published 32 years ago:".
 	// The age goes stale, so the line is dropped.
-	historyLeadPattern = regexp.MustCompile(`(?i)^.{0,80}\bpublished \d+ years? ago:?$`)
+	historyLeadPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^.{0,80}\bpublished \d+ years? ago:?$`)
+	})
 )
 
 // joystickWays maps a joystick's ways, as MAME names them, to the input
-// value naming that throw. Ways with no value write a plain joystick.
-//
-// TODO: 16-way, 5 (half8), 1-way and strange2 have no input value.
+// value naming that throw. Ways with no value, such as strange2 (two
+// directions that are not opposite), write a plain joystick. MAME writes
+// 1-way when a game reads a single direction, as guitar, drum and gear-lever
+// games do; that is no joystick, so it writes nothing.
 //
 //nolint:gochecknoglobals // Static mapping table.
 var joystickWays = map[string]tags.TagValue{
+	"16":         tags.TagInputJoystick16,
 	"8":          tags.TagInputJoystick8,
+	"5 (half8)":  tags.TagInputJoystick5,
 	"4":          tags.TagInputJoystick4,
+	"3 (half4)":  tags.TagInputJoystick3,
 	"2":          tags.TagInputJoystick2H,
 	"vertical2":  tags.TagInputJoystick2V,
 	"vertical 2": tags.TagInputJoystick2V,
-	"3 (half4)":  tags.TagInputJoystick3,
+	"1":          "",
 }
 
 // controlValues maps MAME's other control types, as the service spells
 // them, to input values.
 //
 //nolint:gochecknoglobals // Static mapping table.
-var controlValues = map[string]tags.TagValue{
-	"stick":      tags.TagInputStick,
-	"paddle":     tags.TagInputPaddle,
-	"dial":       tags.TagInputDial,
-	"trackball":  tags.TagInputTrackball,
-	"lightgun":   tags.TagInputLightgun,
-	"pedal":      tags.TagInputPedals1,
-	"positional": tags.TagInputPositional,
-	"mahjong":    tags.TagInputKeyboardMahjong,
-}
+var controlValues = sync.OnceValue(func() map[string]tags.TagValue {
+	return map[string]tags.TagValue{
+		"stick":      tags.TagInputStick,
+		"paddle":     tags.TagInputPaddle,
+		"dial":       tags.TagInputDial,
+		"trackball":  tags.TagInputTrackball,
+		"lightgun":   tags.TagInputLightgun,
+		"pedal":      tags.TagInputPedals1,
+		"positional": tags.TagInputPositional,
+		"mahjong":    tags.TagInputKeyboardMahjong,
+		"keyboard":   tags.TagInputKeyboard,
+		"keypad":     tags.TagInputKeypad,
+		"mouse":      tags.TagInputMouse,
+		"hanafuda":   tags.TagInputKeyboardHanafuda,
+		"gambling":   tags.TagInputKeyboardGambling,
+	}
+})
 
 // ignoredControls write nothing. "only buttons" says the machine has no
 // stick, which the button count already covers.
-//
-// TODO: hanafuda and gambling panels, keyboards, keypads and the mouse have
-// no input value.
 //
 //nolint:gochecknoglobals // Static lookup set.
 var ignoredControls = map[string]struct{}{
 	"only buttons": {},
 	"only_buttons": {},
 	"buttons only": {},
-	"hanafuda":     {},
-	"gambling":     {},
-	"mouse":        {},
-	"keyboard":     {},
-	"keypad":       {},
 }
 
 // statusValues maps MAME's driver status to its mamestatus value.
@@ -198,7 +212,7 @@ func buildMetadata(g *game, setName string, archive bool, unmapped *scraper.Unma
 }
 
 func titleTags(b *writeBuilder, g *game) {
-	if year := strings.TrimSpace(g.Year); yearPattern.MatchString(year) {
+	if year := strings.TrimSpace(g.Year); yearPattern().MatchString(year) {
 		b.title(tags.TagTypeYear, tags.TagValue(year))
 	}
 	if maker := companyName(g.Manufacturer); maker != "" {
@@ -216,6 +230,13 @@ func titleTags(b *writeBuilder, g *game) {
 	}
 	if mature {
 		b.title(tags.TagTypeTheme, themeErotic)
+	}
+	if name, ok := categoryThemes[key]; ok {
+		if theme, found := tags.LookupTheme(name); found {
+			for _, value := range tags.WithThemeParent(theme) {
+				b.title(tags.TagTypeTheme, value)
+			}
+		}
 	}
 	if series := strings.TrimSpace(g.Serie); series != "" {
 		if value, ok := tags.LookupFranchise(series); ok {
@@ -307,7 +328,7 @@ func playerTags(nplayers string, players int) (values []tags.TagValue, ok bool) 
 	if raw != "" {
 		var parsed []tags.TagValue
 		for _, part := range strings.Split(raw, "/") {
-			m := playersPattern.FindStringSubmatch(strings.TrimSpace(part))
+			m := playersPattern().FindStringSubmatch(strings.TrimSpace(part))
 			if m == nil {
 				parsed = nil
 				break
@@ -348,19 +369,21 @@ func controlTags(raw string) (values []tags.TagValue, unknown []string) {
 		if phrase == "" {
 			continue
 		}
-		if m := joystickPattern.FindStringSubmatch(phrase); m != nil {
+		if m := joystickPattern().FindStringSubmatch(phrase); m != nil {
 			if m[1] != "" {
 				values = append(values, tags.TagInputJoystickDouble)
 			}
 			ways := strings.TrimSuffix(strings.TrimSpace(m[2]), "-way")
 			if value, ok := joystickWays[ways]; ok {
-				values = append(values, value)
+				if value != "" {
+					values = append(values, value)
+				}
 			} else if m[1] == "" {
 				values = append(values, tags.TagInputJoystick)
 			}
 			continue
 		}
-		if value, ok := controlValues[phrase]; ok {
+		if value, ok := controlValues()[phrase]; ok {
 			values = append(values, value)
 			continue
 		}
@@ -374,11 +397,11 @@ func controlTags(raw string) (values []tags.TagValue, unknown []string) {
 // tateValue reads the rotation MAME appends to a screen resolution. MAME
 // turns a screen clockwise by 90 degrees and anticlockwise by 270.
 //
-// TODO: a 180-degree screen is upside down rather than vertical and has no
-// value, and a vertical screen with no rotation in the resolution writes
-// nothing since its direction is unknown.
+// A 180-degree screen is a horizontal monitor mounted upside down, which
+// emulators turn back, so it writes nothing. A vertical screen with no
+// rotation in the resolution writes nothing since its direction is unknown.
 func tateValue(resolution string) tags.TagValue {
-	m := rotationPattern.FindStringSubmatch(resolution)
+	m := rotationPattern().FindStringSubmatch(resolution)
 	if m == nil {
 		return ""
 	}
@@ -443,7 +466,7 @@ func description(g *game) string {
 	text := strings.ReplaceAll(g.History, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	text = strings.TrimSpace(text)
-	if first, rest, found := strings.Cut(text, "\n"); historyLeadPattern.MatchString(strings.TrimSpace(first)) {
+	if first, rest, found := strings.Cut(text, "\n"); historyLeadPattern().MatchString(strings.TrimSpace(first)) {
 		if !found {
 			rest = ""
 		}

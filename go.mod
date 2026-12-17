@@ -1,6 +1,6 @@
 module github.com/ZaparooProject/zaparoo-core/v2
 
-go 1.27.4
+go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
@@ -8,12 +8,12 @@ require (
 	github.com/KarpelesLab/gowebp v0.1.1
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/RoaringBitmap/roaring/v2 v2.32.1
+	github.com/RoaringBitmap/roaring/v2 v2.33.3
 	github.com/ZaparooProject/go-gameid v0.2.0
 	github.com/ZaparooProject/go-pn532 v0.29.0
 	github.com/ZaparooProject/go-slugs v0.1.1
 	github.com/ZaparooProject/go-zapscript v0.28.1
-	github.com/ZaparooProject/zaparoo-core/mister v0.1.1
+	github.com/ZaparooProject/zaparoo-core/mister v0.1.2
 	github.com/adrg/xdg v0.5.3
 	github.com/andygrunwald/vdf v1.1.0
 	github.com/bendahl/uinput v1.7.0
@@ -44,7 +44,7 @@ require (
 	github.com/hbollon/go-edlib v1.8.0
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/klauspost/compress v1.20.5
-	github.com/mackerelio/go-osstat v0.2.8
+	github.com/mackerelio/go-osstat v0.2.9
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/miekg/dns v1.1.74
 	github.com/nixinwang/dialog v0.0.0-20240524023314-b4bad92eff4d
@@ -57,18 +57,18 @@ require (
 	github.com/rs/zerolog v1.35.1
 	github.com/saltosystems/winrt-go v0.0.0-20260513072510-45f10383b2b8
 	github.com/sasha-s/go-deadlock v0.3.9
-	github.com/schollz/pake/v3 v3.2.1
+	github.com/schollz/pake/v3 v3.2.2
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/afero v1.15.0
 	github.com/stretchr/testify v1.12.1
 	go.bug.st/serial v1.8.0
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.1
 	go.uber.org/goleak v1.3.0
 	golang.design/x/clipboard v0.11.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12
@@ -140,7 +140,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go4.org v0.0.0-20200411211856-f5505b9728dd // indirect
 	golang.design/x/x11 v0.2.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp/shiny v0.0.0-20250606033433-dcc06ee1d476 // indirect
 	golang.org/x/mobile v0.0.0-20250606033058-a2a15c67f36f // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
@@ -160,4 +160,4 @@ require (
 replace github.com/ZaparooProject/zaparoo-core/mister => ./mister
 
 // Preserve Expr semantics while enabling the validated static method profile.
-replace github.com/expr-lang/expr => github.com/ZaparooProject/expr v0.0.0-20261111065210-1b1726c0f9e5
+replace github.com/expr-lang/expr => github.com/ZaparooProject/expr v0.0.0-20261211003710-336d3eb6fa4d

@@ -259,7 +259,7 @@ func TestRunSystemHookIntellivisionReadsDisk(t *testing.T) {
 
 	core, err := GetCore("Intellivision")
 	require.NoError(t, err)
-	override, err := RunSystemHook(nil, core, mediaPath)
+	override, err := RunSystemHook(nil, nil, core, mediaPath)
 	require.NoError(t, err)
 	assert.Contains(t, override, `value="CFG mapping"`)
 	assert.Contains(t, override, `index="2" path="../../../../..`+cfgPath+`"`)
@@ -289,27 +289,4 @@ func TestHookIntellivisionIgnoresEmptyCFG(t *testing.T) {
 		assert.Contains(t, document, `value="Raw &amp; Intellicart"`)
 		assert.Equal(t, 1, strings.Count(document, "<file "))
 	})
-}
-
-func TestSplitZipPath(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		path    string
-		zipPath string
-		inner   string
-		ok      bool
-	}{
-		{path: "/games/Games.zip/Game.bin", zipPath: "/games/Games.zip", inner: "Game.bin", ok: true},
-		{path: "/games/GAMES.ZIP/Sub/Game.bin", zipPath: "/games/GAMES.ZIP", inner: "Sub/Game.bin", ok: true},
-		{path: "/media/fat/a.zip/b.zip/Game.bin", zipPath: "/media/fat/a.zip", inner: "b.zip/Game.bin", ok: true},
-		{path: "/media/fat/İ.zip/Game.bin", zipPath: "/media/fat/İ.zip", inner: "Game.bin", ok: true},
-		{path: "/media/fat/ȺȺȺȺȺȺȺȺȺ.zip/Game.bin", zipPath: "/media/fat/ȺȺȺȺȺȺȺȺȺ.zip", inner: "Game.bin", ok: true},
-		{path: "/media/fat/games/Game.zip", ok: false},
-		{path: "/media/fat/games/Game.bin", ok: false},
-	} {
-		zipPath, inner, ok := splitZipPath(tc.path)
-		assert.Equal(t, tc.ok, ok, tc.path)
-		assert.Equal(t, tc.zipPath, zipPath, tc.path)
-		assert.Equal(t, tc.inner, inner, tc.path)
-	}
 }

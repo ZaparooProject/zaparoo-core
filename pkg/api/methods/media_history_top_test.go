@@ -48,7 +48,9 @@ func TestHandleMediaHistoryTop_NoParams(t *testing.T) {
 	mockUserDB := helpers.NewMockUserDBI()
 	now := time.Now()
 
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).Return([]database.MediaHistoryTopEntry{
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{
 			SystemID:      "SNES",
 			SystemName:    "Super Nintendo Entertainment System",
@@ -97,7 +99,9 @@ func TestHandleMediaHistoryTop_WithMediaIDAndRelativePath(t *testing.T) {
 		{ID: "snes-launcher", SystemID: "SNES", Folders: []string{"SNES"}},
 	})
 
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).Return([]database.MediaHistoryTopEntry{
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{
 			SystemID:      "SNES",
 			SystemName:    "Super Nintendo Entertainment System",
@@ -138,7 +142,7 @@ func TestHandleMediaHistoryTop_CustomLimit(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 10).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 10, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{}, nil)
 
 	env := requests.RequestEnv{
@@ -161,7 +165,7 @@ func TestHandleMediaHistoryTop_EmptySystemsArray(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{}, nil)
 
 	env := requests.RequestEnv{
@@ -184,7 +188,9 @@ func TestHandleMediaHistoryTop_SystemFilter(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string{"SNES"}, (*time.Time)(nil), 25).Return([]database.MediaHistoryTopEntry{
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string{"SNES"}, (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{
 			SystemID:      "SNES",
 			SystemName:    "Super Nintendo Entertainment System",
@@ -220,7 +226,7 @@ func TestHandleMediaHistoryTop_MultipleSystems(t *testing.T) {
 	now := time.Now()
 
 	mockUserDB.On(
-		"GetMediaHistoryTop", []string{"SNES", "NES"}, (*time.Time)(nil), 25,
+		"GetMediaHistoryTop", []string{"SNES", "NES"}, (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
 	).Return([]database.MediaHistoryTopEntry{
 		{
 			SystemID:      "SNES",
@@ -264,7 +270,7 @@ func TestHandleMediaHistoryTop_FuzzySystemResolution(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string{"Genesis"}, (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string{"Genesis"}, (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{}, nil)
 
 	env := requests.RequestEnv{
@@ -290,7 +296,9 @@ func TestHandleMediaHistoryTop_SinceFilter(t *testing.T) {
 	sinceStr := "2026-01-01T00:00:00Z"
 	sinceTime, _ := time.Parse(time.RFC3339, sinceStr)
 
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), &sinceTime, 25).Return([]database.MediaHistoryTopEntry{}, nil)
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string(nil), &sinceTime, 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{}, nil)
 
 	env := requests.RequestEnv{
 		Context:  context.Background(),
@@ -315,7 +323,9 @@ func TestHandleMediaHistoryTop_AllFilters(t *testing.T) {
 	sinceStr := "2026-02-01T00:00:00Z"
 	sinceTime, _ := time.Parse(time.RFC3339, sinceStr)
 
-	mockUserDB.On("GetMediaHistoryTop", []string{"Genesis"}, &sinceTime, 5).Return([]database.MediaHistoryTopEntry{
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string{"Genesis"}, &sinceTime, 5, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{
 			SystemID:      "Genesis",
 			SystemName:    "Sega Genesis",
@@ -350,7 +360,7 @@ func TestHandleMediaHistoryTop_EmptyResults(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{}, nil)
 
 	env := requests.RequestEnv{
@@ -441,7 +451,7 @@ func TestHandleMediaHistoryTop_DatabaseError(t *testing.T) {
 	t.Parallel()
 
 	mockUserDB := helpers.NewMockUserDBI()
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).Return(
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).Return(
 		[]database.MediaHistoryTopEntry{}, errors.New("db error"),
 	)
 
@@ -467,7 +477,7 @@ func TestHandleMediaHistoryTop_IncludesTags(t *testing.T) {
 	untaggedPath := filepath.Join(string(filepath.Separator), "games", "untagged.sfc")
 	missingPath := filepath.Join(string(filepath.Separator), "games", "missing.sfc")
 	tags := []database.TagInfo{{Tag: "favorite", Type: "collection", Label: "Favorite"}}
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{
 			{
 				SystemID: "SNES", MediaName: "Tagged", MediaPath: taggedPath,
@@ -533,7 +543,7 @@ func TestHandleMediaHistoryTop_TagLookupFailureIsNonFatal(t *testing.T) {
 	mockUserDB := helpers.NewMockUserDBI()
 	mockMediaDB := helpers.NewMockMediaDBI()
 	mediaPath := filepath.Join(string(filepath.Separator), "games", "top.sfc")
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{
 			{
 				SystemID: "SNES", MediaName: "Top", MediaPath: mediaPath,
@@ -572,7 +582,7 @@ func TestHandleMediaHistoryTop_IdentityLookupFailureIsNonFatal(t *testing.T) {
 	mockUserDB := helpers.NewMockUserDBI()
 	mockMediaDB := helpers.NewMockMediaDBI()
 	mediaPath := filepath.Join(string(filepath.Separator), "games", "top.sfc")
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).
+	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil)).
 		Return([]database.MediaHistoryTopEntry{
 			{
 				SystemID: "SNES", MediaName: "Top", MediaPath: mediaPath,
@@ -617,7 +627,9 @@ func TestHandleMediaHistoryTop_FullPageUsesSingleTagBatch(t *testing.T) {
 			SystemID: "SNES", Path: mediaPath, DBID: int64(1000 + i), MediaTitleDBID: int64(10000 + i),
 		})
 	}
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), pageSize).Return(entries, nil)
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string(nil), (*time.Time)(nil), pageSize, (*database.LiveMediaSession)(nil),
+	).Return(entries, nil)
 	mockMediaDB.On("FindMediaIDsByPaths", mock.Anything, mock.MatchedBy(func(paths []string) bool {
 		return len(paths) == pageSize
 	})).Return(rows, nil).Once()
@@ -651,7 +663,9 @@ func TestHandleMediaHistoryTop_IncludesZapScript(t *testing.T) {
 	mockMediaDB := helpers.NewMockMediaDBI()
 	mediaPath := filepath.Join(string(filepath.Separator), "mock", "roms", "SNES", "smw.sfc")
 
-	mockUserDB.On("GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25).Return([]database.MediaHistoryTopEntry{
+	mockUserDB.On(
+		"GetMediaHistoryTop", []string(nil), (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{SystemID: "SNES", MediaName: "Super Mario World", MediaPath: mediaPath, LastPlayedAt: time.Now()},
 	}, nil)
 	mockMediaDB.On("FindMediaIDsByPaths", mock.Anything, mock.Anything).

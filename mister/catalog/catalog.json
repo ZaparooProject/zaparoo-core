@@ -40,8 +40,7 @@
         {
           "mgl": {
             "method": "s",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".vhd"
@@ -192,7 +191,7 @@
           "mgl": {
             "method": "s",
             "delay": 1,
-            "index": 1
+            "index": 4
           },
           "label": "CD Image",
           "extensions": [
@@ -359,8 +358,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".rka",
@@ -613,8 +611,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "label": "Cartridge",
           "extensions": [
@@ -661,8 +658,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".bin"
@@ -739,7 +735,7 @@
       "slots": [
         {
           "mgl": {
-            "method": "s",
+            "method": "f",
             "delay": 1,
             "index": 1
           },
@@ -852,8 +848,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".lnx"
@@ -1248,8 +1243,7 @@
         {
           "mgl": {
             "method": "s",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".cue",
@@ -1344,8 +1338,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".rom",
@@ -1532,8 +1525,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".col",
@@ -1874,8 +1866,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2,
-            "index": 1
+            "delay": 2
           },
           "extensions": [
             ".fds"
@@ -2002,8 +1993,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2,
-            "index": 1
+            "delay": 2
           },
           "extensions": [
             ".gba"
@@ -2025,8 +2015,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2,
-            "index": 1
+            "delay": 2
           },
           "extensions": [
             ".gba"
@@ -2048,8 +2037,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".tap"
@@ -2189,8 +2177,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".bin"
@@ -2433,8 +2420,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "label": "Tape",
           "extensions": [
@@ -2507,6 +2493,7 @@
           "mgl": {
             "method": "f",
             "delay": 1,
+            "index": 1,
             "resetDelay": 1,
             "resetHold": 1
           },
@@ -2558,8 +2545,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".ace"
@@ -2622,6 +2608,9 @@
         "MSX"
       ],
       "extensions": [
+        ".dsk",
+        ".rom",
+        ".cas",
         ".vhd",
         ".mgl"
       ],
@@ -2632,6 +2621,50 @@
             "delay": 1,
             "index": 1
           },
+          "label": "Drive 1",
+          "extensions": [
+            ".dsk"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 3
+          },
+          "label": "SLOT A",
+          "extensions": [
+            ".rom"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 4
+          },
+          "label": "SLOT B",
+          "extensions": [
+            ".rom"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "f",
+            "delay": 1,
+            "index": 5
+          },
+          "label": "Cas File",
+          "extensions": [
+            ".cas"
+          ]
+        },
+        {
+          "mgl": {
+            "method": "s",
+            "delay": 1
+          },
+          "label": "SD card",
           "extensions": [
             ".vhd"
           ]
@@ -2641,6 +2674,10 @@
     "MSX1": {
       "id": "MSX1",
       "rbf": "_Computer/MSX1",
+      "rbfAliases": [
+        "_Computer/MSX",
+        "_Computer/MSX_*"
+      ],
       "folders": [
         "MSX1"
       ],
@@ -2665,7 +2702,7 @@
           "mgl": {
             "method": "f",
             "delay": 1,
-            "index": 2
+            "index": 3
           },
           "label": "SLOT A",
           "extensions": [
@@ -2676,7 +2713,7 @@
           "mgl": {
             "method": "f",
             "delay": 1,
-            "index": 3
+            "index": 4
           },
           "label": "SLOT B",
           "extensions": [
@@ -2852,9 +2889,9 @@
       "slots": [
         {
           "mgl": {
-            "method": "f",
+            "method": "s",
             "delay": 1,
-            "index": 1
+            "index": 2
           },
           "label": "Pri Floppy",
           "extensions": [
@@ -2863,9 +2900,9 @@
         },
         {
           "mgl": {
-            "method": "f",
+            "method": "s",
             "delay": 1,
-            "index": 2
+            "index": 3
           },
           "label": "Sec Floppy",
           "extensions": [
@@ -3088,8 +3125,7 @@
         {
           "mgl": {
             "method": "s",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".img"
@@ -3195,8 +3231,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2,
-            "index": 1
+            "delay": 2
           },
           "extensions": [
             ".nes"
@@ -3218,8 +3253,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2,
-            "index": 1
+            "delay": 2
           },
           "extensions": [
             ".nsf"
@@ -3334,7 +3368,7 @@
           "mgl": {
             "method": "f",
             "delay": 2,
-            "index": 1
+            "index": 4
           },
           "label": "ROM",
           "extensions": [
@@ -3359,7 +3393,7 @@
           "mgl": {
             "method": "f",
             "delay": 2,
-            "index": 1
+            "index": 4
           },
           "label": "ROM",
           "extensions": [
@@ -3469,8 +3503,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".tap"
@@ -3688,18 +3721,19 @@
       "extensions": [
         ".cue",
         ".chd",
+        ".iso",
         ".mgl"
       ],
       "slots": [
         {
           "mgl": {
             "method": "s",
-            "delay": 1,
-            "index": 2
+            "delay": 1
           },
           "extensions": [
             ".cue",
-            ".chd"
+            ".chd",
+            ".iso"
           ]
         }
       ]
@@ -4278,8 +4312,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".h7x",
@@ -4377,7 +4410,8 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 2
+            "delay": 2,
+            "index": 1
           },
           "extensions": [
             ".sfc",
@@ -4403,7 +4437,7 @@
           "mgl": {
             "method": "f",
             "delay": 2,
-            "index": 1
+            "index": 4
           },
           "extensions": [
             ".spc"
@@ -4488,8 +4522,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "extensions": [
             ".32x"
@@ -5316,8 +5349,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "label": "ASCII",
           "extensions": [
@@ -5342,8 +5374,7 @@
         {
           "mgl": {
             "method": "f",
-            "delay": 1,
-            "index": 1
+            "delay": 1
           },
           "label": "Cartridge",
           "extensions": [
@@ -5370,7 +5401,8 @@
         {
           "mgl": {
             "method": "s",
-            "delay": 1
+            "delay": 1,
+            "index": 1
           },
           "label": "#8",
           "extensions": [
@@ -5382,7 +5414,7 @@
           "mgl": {
             "method": "s",
             "delay": 1,
-            "index": 1
+            "index": 2
           },
           "label": "#9",
           "extensions": [
@@ -6034,6 +6066,7 @@
             "mgl": {
               "method": "f",
               "delay": 1,
+              "index": 1,
               "resetDelay": 1,
               "resetHold": 1
             },
@@ -6073,8 +6106,7 @@
           {
             "mgl": {
               "method": "f",
-              "delay": 2,
-              "index": 1
+              "delay": 2
             },
             "extensions": [
               ".nes"
@@ -6089,8 +6121,7 @@
           {
             "mgl": {
               "method": "f",
-              "delay": 2,
-              "index": 1
+              "delay": 2
             },
             "extensions": [
               ".nsf"
@@ -6106,8 +6137,7 @@
           {
             "mgl": {
               "method": "f",
-              "delay": 2,
-              "index": 1
+              "delay": 2
             },
             "extensions": [
               ".fds"
@@ -6174,7 +6204,8 @@
           {
             "mgl": {
               "method": "f",
-              "delay": 2
+              "delay": 2,
+              "index": 1
             },
             "extensions": [
               ".sfc",
@@ -6193,7 +6224,7 @@
             "mgl": {
               "method": "f",
               "delay": 2,
-              "index": 1
+              "index": 4
             },
             "extensions": [
               ".spc"

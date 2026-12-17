@@ -33,7 +33,7 @@ const (
 	minimigCDTVConfigSize  = 7268
 )
 
-func hookCDTV(_ *config.Instance, core *Core, path string) (string, error) {
+func hookCDTV(_ *config.Instance, _ RootDirLister, core *Core, path string) (string, error) {
 	return hookCDTVWithFS(afero.NewOsFs(), core, path)
 }
 

@@ -56,8 +56,9 @@ type scrapeTagClaims struct {
 // applyWithScrapeTagClaims runs apply, the batch's tag writes, between taking
 // back what each claiming source asserted before and recording what it
 // asserts now. A link a source no longer asserts is deleted once no source
-// claims it. It returns the titles that lost a media tag, whose
-// disambiguation has to be worked out again.
+// claims it, and so is a title property (see titlePropClaims). It returns
+// the titles that lost a media tag, whose disambiguation has to be worked
+// out again.
 //
 // A link nobody claims stays unclaimed when a source writes it again: it came
 // from the scanner, a manual edit or a scrape before ownership was recorded,
@@ -84,11 +85,16 @@ func applyWithScrapeTagClaims(
 		claims.claimers = append(claims.claimers, targets[i])
 		claims.mediaTitle[targets[i].MediaDBID] = targets[i].MediaTitleDBID
 	}
+	var props *titlePropClaims
 	if len(claims.claimers) > 0 {
+		props = newTitlePropClaims(claims)
 		if err := claims.release(ctx, writeCtx.tx); err != nil {
 			return nil, err
 		}
 		if err := claims.findUnowned(ctx, writeCtx.tx); err != nil {
+			return nil, err
+		}
+		if err := props.read(ctx, writeCtx); err != nil {
 			return nil, err
 		}
 	}
@@ -106,6 +112,13 @@ func applyWithScrapeTagClaims(
 		return nil, nil
 	}
 	if err := claims.claim(ctx, writeCtx); err != nil {
+		return nil, err
+	}
+	lost, claimErr := props.claim(ctx, writeCtx.tx)
+	if claimErr != nil {
+		return nil, claimErr
+	}
+	if err := withdrawTitleProps(ctx, writeCtx.tx, lost); err != nil {
 		return nil, err
 	}
 	return claims.withdraw(ctx, writeCtx.tx)
@@ -261,23 +274,55 @@ func readExclusiveClaims(
 
 // restore puts back each held claim whose link the batch wrote again.
 func (h *heldClaims) restore(ctx context.Context, tx *sql.Tx) error {
+	media := lazyStmt{tx: tx, query: `
+		INSERT OR IGNORE INTO MediaTagWriters (MediaDBID, TagDBID, SourceDBID)
+		SELECT MediaDBID, TagDBID, ? FROM MediaTags WHERE MediaDBID = ? AND TagDBID = ?`}
+	defer media.close()
 	for _, c := range h.media {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO MediaTagWriters (MediaDBID, TagDBID, SourceDBID)
-			SELECT MediaDBID, TagDBID, ? FROM MediaTags WHERE MediaDBID = ? AND TagDBID = ?`,
-			c[2], c[0], c[1]); err != nil {
+		if _, err := media.exec(ctx, c[2], c[0], c[1]); err != nil {
 			return fmt.Errorf("restore media tag claim: %w", err)
 		}
 	}
+	title := lazyStmt{tx: tx, query: `
+		INSERT OR IGNORE INTO MediaTitleTagWriters (MediaTitleDBID, TagDBID, SourceDBID, MediaDBID)
+		SELECT MediaTitleDBID, TagDBID, ?, ? FROM MediaTitleTags WHERE MediaTitleDBID = ? AND TagDBID = ?`}
+	defer title.close()
 	for _, c := range h.title {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO MediaTitleTagWriters (MediaTitleDBID, TagDBID, SourceDBID, MediaDBID)
-			SELECT MediaTitleDBID, TagDBID, ?, ? FROM MediaTitleTags WHERE MediaTitleDBID = ? AND TagDBID = ?`,
-			c[2], c[3], c[0], c[1]); err != nil {
+		if _, err := title.exec(ctx, c[2], c[3], c[0], c[1]); err != nil {
 			return fmt.Errorf("restore title tag claim: %w", err)
 		}
 	}
 	return nil
+}
+
+// lazyStmt prepares its statement on first use and reuses it for the rest of
+// a loop. A batch runs the same statement once per tag link, hundreds of
+// times, and SQLite compiling it afresh each time was most of the cost.
+type lazyStmt struct {
+	tx    *sql.Tx
+	stmt  *sql.Stmt
+	query string
+}
+
+func (l *lazyStmt) exec(ctx context.Context, args ...any) (sql.Result, error) {
+	if l.stmt == nil {
+		stmt, err := l.tx.PrepareContext(ctx, l.query)
+		if err != nil {
+			return nil, fmt.Errorf("prepare: %w", err)
+		}
+		l.stmt = stmt
+	}
+	res, err := l.stmt.ExecContext(ctx, args...)
+	if err != nil {
+		return nil, fmt.Errorf("exec: %w", err)
+	}
+	return res, nil
+}
+
+func (l *lazyStmt) close() {
+	if l.stmt != nil {
+		_ = l.stmt.Close()
+	}
 }
 
 // readKept reads the media claims each claimer's source holds on the types
@@ -318,11 +363,13 @@ func (c *scrapeTagClaims) readKept(ctx context.Context, tx *sql.Tx) (map[int64]m
 
 // restoreKept puts back the claims readKept found, so withdraw leaves them.
 func restoreKept(ctx context.Context, tx *sql.Tx, kept map[int64]map[tagLink]struct{}) error {
+	insert := lazyStmt{tx: tx, query: `
+		INSERT OR IGNORE INTO MediaTagWriters (MediaDBID, TagDBID, SourceDBID)
+		VALUES (?, ?, ?)`}
+	defer insert.close()
 	for _, sourceID := range slices.Sorted(maps.Keys(kept)) {
 		for _, link := range sortedTagLinks(kept[sourceID]) {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO MediaTagWriters (MediaDBID, TagDBID, SourceDBID)
-				VALUES (?, ?, ?)`, link.owner, link.tag, sourceID); err != nil {
+			if _, err := insert.exec(ctx, link.owner, link.tag, sourceID); err != nil {
 				return fmt.Errorf("keep media tag claim: %w", err)
 			}
 		}
@@ -433,12 +480,13 @@ func (c *scrapeTagClaims) claim(ctx context.Context, writeCtx *scrapeWriteTxCont
 // of the same tag is the file's own.
 func (c *scrapeTagClaims) withdraw(ctx context.Context, tx *sql.Tx) ([]int64, error) {
 	var dropped []int64
+	media := lazyStmt{tx: tx, query: `
+		DELETE FROM MediaTags
+		WHERE MediaDBID = ? AND TagDBID = ? AND Scraped = 1
+		  AND NOT EXISTS (SELECT 1 FROM MediaTagWriters WHERE MediaDBID = ? AND TagDBID = ?)`}
+	defer media.close()
 	for _, link := range sortedTagLinks(c.prevMedia) {
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM MediaTags
-			WHERE MediaDBID = ? AND TagDBID = ? AND Scraped = 1
-			  AND NOT EXISTS (SELECT 1 FROM MediaTagWriters WHERE MediaDBID = ? AND TagDBID = ?)`,
-			link.owner, link.tag, link.owner, link.tag)
+		res, err := media.exec(ctx, link.owner, link.tag, link.owner, link.tag)
 		if err != nil {
 			return nil, fmt.Errorf("withdraw media tag: %w", err)
 		}
@@ -450,12 +498,13 @@ func (c *scrapeTagClaims) withdraw(ctx context.Context, tx *sql.Tx) ([]int64, er
 			dropped = append(dropped, title)
 		}
 	}
+	title := lazyStmt{tx: tx, query: `
+		DELETE FROM MediaTitleTags
+		WHERE MediaTitleDBID = ? AND TagDBID = ?
+		  AND NOT EXISTS (SELECT 1 FROM MediaTitleTagWriters WHERE MediaTitleDBID = ? AND TagDBID = ?)`}
+	defer title.close()
 	for _, link := range sortedTagLinks(c.prevTitle) {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM MediaTitleTags
-			WHERE MediaTitleDBID = ? AND TagDBID = ?
-			  AND NOT EXISTS (SELECT 1 FROM MediaTitleTagWriters WHERE MediaTitleDBID = ? AND TagDBID = ?)`,
-			link.owner, link.tag, link.owner, link.tag); err != nil {
+		if _, err := title.exec(ctx, link.owner, link.tag, link.owner, link.tag); err != nil {
 			return nil, fmt.Errorf("withdraw title tag: %w", err)
 		}
 	}

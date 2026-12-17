@@ -141,7 +141,7 @@ func MatchesID(m *database.Mapping, t *tokens.Token) bool {
 		log.Trace().Msgf("checking exact match: %s == %s", pattern, uid)
 		return uid == pattern
 	case MatchTypePartial:
-		log.Trace().Msgf("checking partial match: %s contains %s", pattern, uid)
+		log.Trace().Msgf("checking partial match: %s contains %s", uid, pattern)
 		return strings.Contains(uid, pattern)
 	case MatchTypeRegex:
 		log.Trace().Msgf("checking regex match: %s matches %s", m.Pattern, uid)

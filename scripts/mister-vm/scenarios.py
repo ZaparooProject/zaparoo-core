@@ -79,6 +79,19 @@ class Harness:
             self.disconnect()
             raise
 
+    def drain(self, timeout=0.2):
+        """Record notifications that arrived after the last RPC response."""
+        if self.socket is None:
+            return self.notifications
+        try:
+            while True:
+                self.notifications.append(json.loads(self.socket.recv(timeout=timeout)))
+        except TimeoutError:
+            return self.notifications
+        except (OSError, WebSocketException):
+            self.disconnect()
+            raise
+
     def boot(self, install=True):
         self.vm = VM(self.assets, self.output / 'disk.qcow2', self.output / f'boot-{len(self.processes)}.log',
                      port=self.port, fixtures=self.output / 'fixtures.ext4')
@@ -146,15 +159,22 @@ def launch(h):
     h.vm.cmd("printf %s 'load_core /media/fat/fixtures/missing.mgl' > /dev/MiSTer_cmd")
     wait(h.events, lambda r: r[-1]['kind'] == 'rejected')
     assert h.state()['core'] == 'MENU' and not h.rpc('media')['active']
+    before = len(h.events())
     h.scan(MISSING)
-    h.record('trusted_path_history', wait(lambda: h.rpc('tokens.history'), lambda r: any(x['text'] == MISSING and x['success'] for x in r['entries'])))
-    # Owner-confirmed contract: submission is not verified loading. Never add
-    # ZIP inspection to Core's hot path to satisfy this synthetic observer.
+    # An absolute path is checked on disk before anything is launched (#1559):
+    # a stat of the file, or of the archive holding it. Core still never looks
+    # inside a ZIP on this hot path; that contract stands.
+    h.record('missing_path_history', wait(lambda: h.rpc('tokens.history'), lambda r: any(x['text'] == MISSING and not x['success'] for x in r['entries'])))
+    def failed():
+        # The failure can arrive after the last RPC response, so read the
+        # socket rather than only what earlier calls happened to collect.
+        return [x for x in h.drain() if x.get('method') == 'run.failed' and x['params'].get('script') == MISSING]
+
+    h.record('missing_path_failure', wait(failed, lambda r: r and r[-1]['params'].get('category') == 'media_not_found')[-1])
     assert h.state()['core'] == 'MENU'
-    assert any(x['mediaPath'] == MISSING for x in h.rpc('media')['active'])
+    assert not h.rpc('media')['active']
     events = h.events()
-    assert events[-2]['command'] == 'load_core /media/fat/.LASTLAUNCH.mgl'
-    assert events[-1]['kind'] == 'rejected'
+    assert len(events) == before, 'a missing file must not reach Main'
     h.record('fifo_events', events)
     h.scan('')
     wait(lambda: h.rpc('tokens'), lambda r: not r['active'])

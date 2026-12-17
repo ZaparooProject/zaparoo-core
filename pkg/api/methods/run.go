@@ -171,8 +171,9 @@ func HandleRun(env requests.RequestEnv) (any, error) { //nolint:gocritic // sing
 	}
 
 	env.State.SetActiveCard(t)
+	queued := t
 	select {
-	case env.TokenQueue <- t:
+	case env.TokenQueue <- &queued:
 	case <-env.Context.Done():
 		return nil, runContextError(&env, env.Context.Err())
 	}
@@ -277,7 +278,7 @@ func isLocalRequest(r *http.Request) bool {
 func HandleRunRest(
 	cfg *config.Instance,
 	st *state.State,
-	itq chan<- tokens.Token,
+	itq chan<- *tokens.Token,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log.Info().Msg("received REST run request")
@@ -319,7 +320,7 @@ func HandleRunRest(
 
 		st.SetActiveCard(t)
 		select {
-		case itq <- t:
+		case itq <- &t:
 		case <-r.Context().Done():
 			return
 		case <-st.GetContext().Done():

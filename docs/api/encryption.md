@@ -15,11 +15,11 @@ Set `encryption` in `[service]` of `config.toml`:
 
 | Value | Behavior |
 |---|---|
-| unset | Use platform default. Linux and SteamOS default to `true`; other existing platforms retain their platform default. |
+| unset | Use platform default. Linux, SteamOS, Bazzite, ChimeraOS, Armada, Windows and macOS default to `true`; other existing platforms retain their platform default. |
 | `false` | Encryption is optional. The explicit override persists across saves. Remote plaintext full-API access still requires either an authenticated API key or a platform with grandfathered legacy access. |
 | `true` | Remote WebSocket connections must send an encrypted first frame from a paired client. Localhost plaintext connections still work without pairing. |
 
-Upgrading Linux or SteamOS enables encryption when existing configuration omits this key. Use local Core UI/configuration to pair clients or explicitly disable encryption. Static API keys remain an admin escape hatch for clients that cannot implement encrypted WebSockets, but plaintext WebSocket use requires explicitly setting `encryption = false`.
+Upgrading on one of those platforms enables encryption when existing configuration omits this key. Use local Core UI/configuration to pair clients or explicitly disable encryption. Static API keys remain an admin escape hatch for clients that cannot implement encrypted WebSockets, but plaintext WebSocket use requires explicitly setting `encryption = false`.
 
 Remote WebSocket sessions receive no notifications until their encrypted first frame authenticates. Sessions that do not authenticate within 10 seconds are closed.
 

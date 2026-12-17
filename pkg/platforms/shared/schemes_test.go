@@ -85,6 +85,11 @@ func TestIsCustomScheme(t *testing.T) {
 			scheme:   "kodi-show",
 			expected: true,
 		},
+		{
+			name:     "gentleman",
+			scheme:   "gentleman",
+			expected: true,
+		},
 
 		// Case insensitive
 		{
@@ -282,6 +287,7 @@ func TestValidCustomSchemes(t *testing.T) {
 		"scummvm",
 		"popper",
 		"playnite",
+		"gentleman",
 		"romm",
 		"kodi-movie",
 		"kodi-episode",
@@ -341,4 +347,12 @@ func TestAllSchemesAreUnique(t *testing.T) {
 	// Verify we have at least 12 unique schemes (6 custom + 6 kodi + 2 standard)
 	assert.GreaterOrEqual(t, len(seen), 12,
 		"should have at least 12 unique schemes across custom and standard")
+}
+
+func TestGentlemanIsFileBacked(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, IsFileBackedScheme("gentleman"))
+	assert.True(t, IsFileBackedScheme("GENTLEMAN"))
+	assert.False(t, IsFileBackedScheme("playnite"))
 }

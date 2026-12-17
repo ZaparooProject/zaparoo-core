@@ -133,12 +133,29 @@ func mediaSearchTypeGroupsCacheable(groups []mediaSearchTypeGroup) bool {
 	return true
 }
 
+// mediaSearchGroupsNarrowable reports whether the trigram index can narrow
+// the query in every media type group.
+func mediaSearchGroupsNarrowable(cache *SlugSearchCache, groups []mediaSearchTypeGroup) bool {
+	for i := range groups {
+		byteGroups := make([][][]byte, len(groups[i].variantGroups))
+		for w, variants := range groups[i].variantGroups {
+			byteGroups[w] = make([][]byte, len(variants))
+			for v, variant := range variants {
+				byteGroups[w][v] = []byte(variant)
+			}
+		}
+		if !cache.canNarrow(byteGroups) {
+			return false
+		}
+	}
+	return true
+}
+
 func searchMediaTypeGroupsInCache(
 	cache *SlugSearchCache,
 	groups []mediaSearchTypeGroup,
 ) []int64 {
-	seen := make(map[int64]struct{})
-	candidates := make([]int64, 0, 1024)
+	var candidates []int64
 
 	for i := range groups {
 		systemIDs := make([]string, len(groups[i].systems))
@@ -158,16 +175,14 @@ func searchMediaTypeGroupsInCache(
 			}
 		}
 
-		for _, candidate := range cache.Search(systemDBIDs, byteGroups) {
-			if _, ok := seen[candidate]; ok {
-				continue
-			}
-			seen[candidate] = struct{}{}
-			candidates = append(candidates, candidate)
-		}
+		candidates = append(candidates, cache.Search(systemDBIDs, byteGroups)...)
 	}
 
-	return candidates
+	// Every reader of the candidates treats them as a set. Sorting drops any
+	// duplicate for far less than a map did: a one-letter search nominates
+	// most of the library, about 84,000 titles on a MiSTer.
+	slices.Sort(candidates)
+	return slices.Compact(candidates)
 }
 
 func sqliteNoCaseCompare(a, b string) int {

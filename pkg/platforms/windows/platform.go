@@ -41,13 +41,18 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/kodilib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/pinuppopper"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/playnitelib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -58,6 +63,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/deverr"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esapi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/gentleman"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/kodi"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/pinup"
@@ -66,6 +72,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/standalone"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam/steamtracker"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/windows/busycursor"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/windows/windowfocus"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid"
@@ -82,6 +89,7 @@ import (
 	"github.com/adrg/xdg"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/afero"
 	"golang.org/x/sys/windows"
 )
 
@@ -94,6 +102,9 @@ type Platform struct {
 	activeMedia            func() *models.ActiveMedia
 	setActiveMedia         func(*models.ActiveMedia)
 	customPlatformToSystem map[string]string
+	// launchBoxUnmappedStart is a LaunchBox start on a platform that was not
+	// mapped yet, published again when the plugin sends its platform list.
+	launchBoxUnmappedStart *launchBoxStart
 	// standaloneInstalls are the emulator installs the last launcher build
 	// found, reused to find their card folders for backups.
 	standaloneInstalls      map[string]standalone.WindowsInstall
@@ -104,6 +115,8 @@ type Platform struct {
 	steamTracker            *steamtracker.WindowsPlatformIntegration
 	popper                  *pinup.Integration
 	playnite                *playnite.Integration
+	gentleman               *gentleman.Integration
+	busyCursor              *busycursor.Cursor
 	launcherManager         platforms.LauncherContextManager
 	windowFocuser           processWindowFocuser
 	windowFocusCancel       context.CancelFunc
@@ -121,8 +134,11 @@ type Platform struct {
 	launchBoxActiveMu       syncutil.Mutex
 	popperMu                syncutil.Mutex
 	playniteMu              syncutil.Mutex
+	gentlemanMu             syncutil.Mutex
 	standaloneInstallsMu    syncutil.Mutex
 }
+
+var _ platforms.LaunchIndicator = (*Platform)(nil)
 
 const errWindowsInvalidParameter syscall.Errno = 87
 
@@ -179,6 +195,9 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 }
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
+	p.busyCursor = busycursor.New(afero.NewOsFs(), filepath.Join(p.Settings().TempDir, "busy-cursor"))
+	p.busyCursor.RecoverStale()
+
 	// Virtual gamepad emulation needs the ViGEmBus driver, which Core does not
 	// require, so it stays off unless the user asks for it.
 	if err := p.InitDevices(cfg, false); err != nil {
@@ -188,8 +207,14 @@ func (p *Platform) StartPre(cfg *config.Instance) error {
 	return nil
 }
 
+// ShowLaunchIndicator shows the busy pointer while a launch is under way.
+func (p *Platform) ShowLaunchIndicator() { p.busyCursor.Show() }
+
+// HideLaunchIndicator restores the normal pointer.
+func (p *Platform) HideLaunchIndicator() { p.busyCursor.Hide() }
+
 func (p *Platform) StartPost(
-	_ context.Context,
+	ctx context.Context,
 	cfg *config.Instance,
 	launcherManager platforms.LauncherContextManager,
 	activeMedia func() *models.ActiveMedia,
@@ -203,7 +228,7 @@ func (p *Platform) StartPost(
 	p.windowFocuser = windowfocus.New()
 
 	// Initialize LaunchBox pipe server if LaunchBox is installed
-	p.initLaunchBoxPipe(cfg)
+	p.initLaunchBoxPipe(ctx, cfg)
 
 	// Serve the pipe the Playnite extension connects to
 	p.initPlaynitePipe(cfg)
@@ -234,6 +259,7 @@ func (p *Platform) StartPost(
 }
 
 func (p *Platform) Stop() error {
+	p.busyCursor.Close()
 	p.CloseDevices()
 	p.processMu.Lock()
 	if p.retroBatWatchCancel != nil {
@@ -265,6 +291,14 @@ func (p *Platform) Stop() error {
 	p.playniteMu.Unlock()
 	if playniteIntegration != nil {
 		playniteIntegration.Stop()
+	}
+
+	// Stop the Gentleman integration's watchers; a running game keeps running
+	p.gentlemanMu.Lock()
+	gentlemanIntegration := p.gentleman
+	p.gentlemanMu.Unlock()
+	if gentlemanIntegration != nil {
+		gentlemanIntegration.Stop()
 	}
 
 	// Stop LaunchBox named pipe server
@@ -544,8 +578,9 @@ func (p *Platform) clearTrackedProcess(proc *os.Process) {
 // Steam publishes the running AppID in the registry, which is independent of
 // whether Core managed to find the game's process, and is the only source
 // available once process tracking has failed. PinUP Popper tables are checked
-// through the integration, which knows the emulator process it adopted, and
-// Playnite games through the extension's report of what is running.
+// through the integration, which knows the emulator process it adopted,
+// Playnite games through the extension's report of what is running, and
+// Gentleman games through the session Core is following.
 func (p *Platform) mediaStillRunning() bool {
 	if p.activeMedia == nil {
 		return false
@@ -567,6 +602,13 @@ func (p *Platform) mediaStillRunning() bool {
 		integration := p.playnite
 		p.playniteMu.Unlock()
 		return integration != nil && integration.GameRunning()
+	}
+
+	if strings.HasPrefix(strings.ToLower(current.Path), shared.SchemeGentleman+"://") {
+		p.gentlemanMu.Lock()
+		gentlemanIntegration := p.gentleman
+		p.gentlemanMu.Unlock()
+		return gentlemanIntegration != nil && gentlemanIntegration.GameRunning()
 	}
 
 	appID, ok := steam.ExtractAppIDFromPath(current.Path)
@@ -910,6 +952,10 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 
 	launchers = append(launchers, p.retroBatLaunchers()...)
 
+	// Gentleman comes after Playnite and RetroBat: its scanner runs after
+	// theirs, and ID or group lookups reach those frontends first.
+	launchers = append(launchers, gentleman.NewLauncher(p.gentlemanIntegration()))
+
 	// A custom launcher keeps an ID an emulator launcher would also use, so
 	// installing an emulator never removes a launcher the user wrote.
 	custom := helpers.ParseCustomLaunchers(p, cfg.CustomLaunchers())
@@ -950,6 +996,7 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
 	kodiServer := kodilib.NewPlatformScraper()
 	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -958,14 +1005,23 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	catalog := gamedatabase.NewPlatformScraper(nil)
 	mameData := mame.NewPlatformScraper(nil)
 	arcadeDB := arcadedb.NewPlatformScraper(nil)
+	launchBox := launchbox.NewPlatformScraper(nil)
+	retroAchievements := retroachievements.NewPlatformScraper(nil)
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	scrapers := map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, thumbnails.ID: thumbnails,
 		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
-		mameData.ID:       mameData,
-		arcadeDB.ID:       arcadeDB,
-		rommServer.ID:     rommServer,
-		kodiServer.ID:     kodiServer,
-		jellyfinServer.ID: jellyfinServer,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
+		kodiServer.ID:        kodiServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 	integration := p.popperIntegration()
 	if integration.Available(cfg) == nil {

@@ -816,8 +816,8 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 		return RBFInfo{
 			Path:      filepath.Join("media", "fat", dir, name+".rbf"),
 			Filename:  name + ".rbf",
-			ShortName: name,
-			MglName:   filepath.Join(dir, name),
+			ShortName: stripOfficialDateSuffix(name),
+			MglName:   filepath.Join(dir, stripOfficialDateSuffix(name)),
 		}
 	}
 
@@ -868,6 +868,31 @@ func TestBuildFromRBFs_ResolvesCoreByAlias(t *testing.T) {
 
 		_, ok := cache.GetBySystemID("FMTowns")
 		assert.False(t, ok)
+	})
+
+	t.Run("MSX1 falls back to the MSX core", func(t *testing.T) {
+		t.Parallel()
+
+		cache := &RBFCache{}
+		cache.BuildFromRBFs([]RBFInfo{rbf("_Computer", "MSX_20261212")})
+
+		got, ok := cache.GetBySystemID("MSX1")
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join("_Computer", "MSX"), got.MglName)
+	})
+
+	t.Run("installed MSX1 core beats the MSX alias", func(t *testing.T) {
+		t.Parallel()
+
+		cache := &RBFCache{}
+		cache.BuildFromRBFs([]RBFInfo{
+			rbf("_Computer", "MSX_20261212"),
+			rbf("_Computer", "MSX1_20240101"),
+		})
+
+		got, ok := cache.GetBySystemID("MSX1")
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join("_Computer", "MSX1"), got.MglName)
 	})
 }
 
@@ -1416,4 +1441,76 @@ func TestGetByMglPath_GlobPrefersNewestReleaseBuild(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, newer.Path, got.Path)
 	}
+}
+
+func TestRBFCacheGenerationChangesOnRebuild(t *testing.T) {
+	t.Parallel()
+	cache := &RBFCache{}
+	before := cache.Generation()
+	cache.BuildFromRBFs(nil)
+	first := cache.Generation()
+	assert.NotEqual(t, before, first)
+	assert.Equal(t, first, cache.Generation(), "reading it does not change it")
+	cache.BuildFromRBFs(nil)
+	assert.NotEqual(t, first, cache.Generation())
+}
+
+// Wildcard lookups are remembered, but only for the core index they were
+// made against: installing a newer build must be seen at once.
+func TestGetByMglPath_GlobMemoFollowsRebuild(t *testing.T) {
+	t.Parallel()
+
+	older := RBFInfo{
+		Path:      "/media/fat/_Console/GBA_20260527_aaaaaaa_DB9.rbf",
+		Filename:  "GBA_20260527_aaaaaaa_DB9.rbf",
+		ShortName: "GBA_20260527_aaaaaaa_DB9",
+		MglName:   "_Console/GBA_20260527_aaaaaaa_DB9",
+	}
+	newer := RBFInfo{
+		Path:      "/media/fat/_Console/GBA_20260528_ceb4a49_DB9.rbf",
+		Filename:  "GBA_20260528_ceb4a49_DB9.rbf",
+		ShortName: "GBA_20260528_ceb4a49_DB9",
+		MglName:   "_Console/GBA_20260528_ceb4a49_DB9",
+	}
+	const pattern = "_Console/GBA_<date>_<hash>_DB9"
+
+	cache := &RBFCache{}
+	cache.BuildFromRBFs(nil)
+	_, ok := cache.GetByMglPath(pattern)
+	require.False(t, ok)
+	_, ok = cache.GetByMglPath(pattern)
+	require.False(t, ok, "a remembered miss stays a miss")
+
+	cache.BuildFromRBFs([]RBFInfo{older})
+	got, ok := cache.GetByMglPath(pattern)
+	require.True(t, ok, "a rebuild drops the remembered miss")
+	assert.Equal(t, older.Path, got.Path)
+
+	cache.BuildFromRBFs([]RBFInfo{older, newer})
+	got, ok = cache.GetByMglPath(pattern)
+	require.True(t, ok)
+	assert.Equal(t, newer.Path, got.Path)
+	got, ok = cache.GetByMglPath(pattern)
+	require.True(t, ok)
+	assert.Equal(t, newer.Path, got.Path, "the remembered answer is the current one")
+}
+
+// A remembered answer for one directory must not stand for another that the
+// directory match tells apart, even where lower-casing would merge them.
+func TestGetByMglPath_GlobMemoKeepsDirectoriesApart(t *testing.T) {
+	t.Parallel()
+
+	cache := &RBFCache{}
+	cache.BuildFromRBFs([]RBFInfo{{
+		Path:      "/media/fat/_İ/GBA_20260527_aaaaaaa_DB9.rbf",
+		Filename:  "GBA_20260527_aaaaaaa_DB9.rbf",
+		ShortName: "GBA_20260527_aaaaaaa_DB9",
+		MglName:   "_İ/GBA_20260527_aaaaaaa_DB9",
+	}})
+
+	_, ok := cache.GetByMglPath("_i/GBA_<date>_<hash>_DB9")
+	require.False(t, ok, "_i is not _İ")
+	got, ok := cache.GetByMglPath("_İ/GBA_<date>_<hash>_DB9")
+	require.True(t, ok, "the miss for _i must not answer for _İ")
+	assert.Equal(t, "/media/fat/_İ/GBA_20260527_aaaaaaa_DB9.rbf", got.Path)
 }

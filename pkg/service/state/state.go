@@ -66,7 +66,7 @@ type readerWriteState struct {
 
 type State struct {
 	activeToken            tokens.Token
-	lastScanned            tokens.Token
+	lastScanned            *tokens.Token
 	librarySyncSignals     LibrarySyncSignals
 	activeMediaPublishedAt time.Time
 	lastLaunchAt           time.Time
@@ -143,12 +143,27 @@ type State struct {
 	stopService           bool
 }
 
+// NotificationQueueSize is the buffer for the notification queue. It leaves
+// headroom for high-volume events (e.g., MediaIndexing) without dropping
+// critical user-facing notifications (tokens, readers, media state).
+const NotificationQueueSize = 500
+
+// NewState returns a State with its own notification queue, which it returns
+// for the caller to drain.
 func NewState(platform platforms.Platform, bootUUID string) (state *State, notificationCh <-chan models.Notification) {
-	// Buffer size of 500 provides headroom for high-volume events (e.g., MediaIndexing)
-	// without dropping critical user-facing notifications (tokens, readers, media state)
-	ns := make(chan models.Notification, 500)
+	ns := make(chan models.Notification, NotificationQueueSize)
+	return NewStateWithNotifications(platform, bootUUID, ns), ns
+}
+
+// NewStateWithNotifications returns a State that sends its notifications to
+// ns. The caller owns ns and must drain it.
+func NewStateWithNotifications(
+	platform platforms.Platform,
+	bootUUID string,
+	ns chan<- models.Notification,
+) *State {
 	ctx, ctxCancelFunc := context.WithCancel(context.Background())
-	state = &State{
+	state := &State{
 		runZapScript:      true,
 		platform:          platform,
 		readers:           make(map[string]readers.Reader),
@@ -170,7 +185,7 @@ func NewState(platform platforms.Platform, bootUUID string) (state *State, notif
 			Finished:  true,
 		})
 	})
-	return state, ns
+	return state
 }
 
 func (s *State) BackupCoordinator() *backupcoordinator.Coordinator {
@@ -230,7 +245,8 @@ func (s *State) SetActiveCard(card tokens.Token) { //nolint:gocritic // single-u
 	// Prepare notification payload inside lock, send outside
 	added := !s.activeToken.ScanTime.IsZero()
 	if added {
-		s.lastScanned = card
+		lastScanned := card
+		s.lastScanned = &lastScanned
 	}
 	redact := s.tokenRedactor
 
@@ -334,10 +350,16 @@ func (s *State) ActiveProfile() *models.ActiveProfile {
 	return &profileCopy
 }
 
-func (s *State) GetLastScanned() tokens.Token {
+// GetLastScanned returns a copy of the most recently scanned token, or nil
+// if no token has been scanned since startup.
+func (s *State) GetLastScanned() *tokens.Token {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.lastScanned
+	if s.lastScanned == nil {
+		return nil
+	}
+	lastScanned := *s.lastScanned
+	return &lastScanned
 }
 
 func (s *State) StopService() {
@@ -1644,13 +1666,9 @@ func (s *State) notifyDisplayReaders(media *models.ActiveMedia) {
 	}
 }
 
-// safeNotifyReader calls OnMediaChange on a reader with panic recovery.
-// This handles the case where a reader is closed concurrently by RemoveReader.
-//
-// TODO: The proper fix is to make all Reader.OnMediaChange implementations
-// close-safe (return ErrReaderClosed instead of panicking). Then we can remove
-// the panic recovery entirely. The Connected() check narrows the race window
-// but doesn't eliminate it.
+// safeNotifyReader calls OnMediaChange on a reader with panic recovery, in
+// case the reader is closed concurrently by RemoveReader. The built-in readers
+// are close-safe; the recover guards against one that is not.
 func (*State) safeNotifyReader(reader readers.Reader, media *models.ActiveMedia) {
 	// Skip readers that are already disconnected (fast path)
 	if !reader.Connected() {

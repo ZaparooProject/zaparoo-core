@@ -34,19 +34,21 @@ def resolve(command):
         raise ValueError('unsupported MGL root')
     if [child.tag for child in document] != ['rbf', 'file']:
         raise ValueError('expected one SNES file')
-    if document[0].text != '_Console/SNES' or document[0].attrib:
+    cores = list((ROOT / '_Console').glob('SNES_*.rbf'))
+    if len(cores) != 1 or not cores[0].is_file():
+        raise ValueError('expected one SNES RBF')
+    # Core names the exact dated RBF it found; Main also accepts the bare name.
+    if document[0].text not in ('_Console/SNES', '_Console/' + cores[0].stem) or document[0].attrib:
         raise ValueError('unsupported core')
     attributes = document[1].attrib
     if set(attributes) != {'delay', 'type', 'index', 'path'}:
         raise ValueError('unsupported file attributes')
-    if (attributes['delay'], attributes['type'], attributes['index']) != ('2', 'f', '0'):
+    # The SNES core's file menu entry, as in mister/catalog/catalog.json.
+    if (attributes['delay'], attributes['type'], attributes['index']) != ('2', 'f', '1'):
         raise ValueError('unsupported slot')
     game = Path(os.path.normpath(str(ROOT / 'games/SNES' / attributes['path'])))
     if game.parent != ROOT / 'games/SNES' or game.suffix != '.sfc' or not game.is_file():
         raise ValueError('missing or unsupported SNES game')
-    cores = list((ROOT / '_Console').glob('SNES_*.rbf'))
-    if len(cores) != 1 or not cores[0].is_file():
-        raise ValueError('expected one SNES RBF')
     return 'SNES', str(game)
 
 

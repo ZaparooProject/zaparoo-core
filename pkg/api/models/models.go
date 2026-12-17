@@ -34,7 +34,7 @@ const (
 	NotificationTokensModifiers      = "tokens.modifiers" //nolint:gosec // not a credential
 	NotificationStopped              = "media.stopped"
 	NotificationStarted              = "media.started"
-	NotificationMediaIndexing        = "media.indexing" // TODO: rename to generating
+	NotificationMediaIndexing        = "media.indexing"
 	NotificationMediaScraping        = "media.scraping"
 	NotificationMediaVisibility      = "media.visibility"
 	NotificationMediaHistoryChanged  = "media.history.changed"
@@ -50,6 +50,7 @@ const (
 	NotificationProfilesData         = "profiles.data"
 	NotificationDecksChanged         = "decks.changed"
 	NotificationUIChanged            = "ui.changed"
+	NotificationUIUpdated            = "ui.updated"
 	NotificationAuthLinkStatus       = "auth.link.status"
 	NotificationBackupState          = "backup.state"
 	NotificationUpdateState          = "update.state"
@@ -99,6 +100,14 @@ const (
 	UIEventKindLoader  UIEventKind = "loader"
 	UIEventKindPicker  UIEventKind = "picker"
 	UIEventKindConfirm UIEventKind = "confirm"
+)
+
+// UI progress stages reported in a UI event's progress.
+const (
+	// UIProgressStageDownload is a file being fetched onto the device.
+	UIProgressStageDownload = "download"
+	// UIProgressStageExtract is a downloaded archive being unpacked.
+	UIProgressStageExtract = "extract"
 )
 
 type UIResponseAction string

@@ -43,8 +43,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/groovyproxy"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -58,6 +60,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/discovery"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/inbox"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/memtune"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlistmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
@@ -567,8 +571,8 @@ func startServiceWithOptions(
 	})
 	playbackManager.SetNormalizeSource(cfg.AudioNormalize)
 
-	// TODO: define the notifications chan here instead of in state
-	st, ns := state.NewState(pl, bootUUID) // global state, notification queue (source)
+	ns := make(chan models.Notification, state.NotificationQueueSize) // notification queue (source)
+	st := state.NewStateWithNotifications(pl, bootUUID, ns)           // global state
 	st.SetTokenRedactor(zapscript.RedactToken)
 	if opts != nil {
 		stopParentWatch := context.AfterFunc(opts.Context, st.StopService)
@@ -585,6 +589,7 @@ func startServiceWithOptions(
 		st.GetContext(), ns,
 		models.NotificationMediaIndexing,
 		models.NotificationUIChanged,
+		models.NotificationUIUpdated,
 		models.NotificationDeviceChanged,
 		models.NotificationDeviceBluetooth,
 		models.NotificationPlaylistsChanged,
@@ -609,6 +614,9 @@ func startServiceWithOptions(
 	uiRenderer := uiRendererFor(pl, opts)
 	uiEvents := uievents.New(clockwork.NewRealClock(), uiRenderer, func(payload models.UIStateResponse) {
 		notifications.UIChanged(notifBroker.Publish, payload)
+	})
+	uiEvents.SetUpdatePublisher(func(event *models.UIEvent) {
+		notifications.UIUpdated(notifBroker.Publish, event)
 	})
 	uiEvents.SetHostLocalizer(hostLocalizer(helpers.ConfigDir(pl), uievents.RendererGlyphs(uiRenderer)))
 	st.SetUIEvents(uiEvents)
@@ -657,8 +665,7 @@ func startServiceWithOptions(
 		return newStartupFailure(pl, st, startupServer, stopPlatform, headline, detail, cause)
 	}
 
-	// TODO: convert this to a *token channel
-	itq := make(chan tokens.Token)        // input token queue
+	itq := make(chan *tokens.Token)       // input token queue
 	lsq := make(chan softwareTokenUpdate) // launch software queue
 	plq := make(chan *playlists.Playlist) // playlist event queue
 	cfq := make(chan chan error)          // launch guard confirm queue
@@ -717,6 +724,20 @@ func startServiceWithOptions(
 		return nil, startupFailure(true, headline, detail, err)
 	}
 	log.Debug().Dur("duration", time.Since(databaseStarted)).Msg("databases opened")
+	if finisher, ok := pl.(platforms.StartPreFinisher); ok {
+		finishStarted := time.Now()
+		if finishErr := finisher.FinishStartPre(); finishErr != nil {
+			log.Error().Err(finishErr).Msg("platform start pre error")
+			closeDatabase(db)
+			return nil, startupFailure(
+				true,
+				"Zaparoo could not start",
+				"Zaparoo could not start platform support for this device.",
+				fmt.Errorf("platform start pre failed: %w", finishErr),
+			)
+		}
+		log.Debug().Dur("duration", time.Since(finishStarted)).Msg("platform pre start finished")
+	}
 	backupManager := backupsvc.NewManager(cfg, pl, db).WithCoordinator(st.BackupCoordinator())
 	if recoveryErr := backupManager.RecoverRestore(st.GetContext()); recoveryErr != nil {
 		closeDatabase(db)
@@ -727,7 +748,8 @@ func startServiceWithOptions(
 			fmt.Errorf("recovering interrupted backup restore: %w", recoveryErr),
 		)
 	}
-	closeHangingMediaHistoryOnStartup(db)
+	playHeartbeatPath := filepath.Join(helpers.DataDir(pl), playheartbeat.FileName)
+	closeHangingMediaHistoryOnStartup(db, afero.NewOsFs(), playHeartbeatPath)
 	// Before the API starts, so no request reads an image mid-move and the
 	// thumbnail cache opens in its new folder.
 	migrateImageStorage(st.GetContext(), afero.NewOsFs(), helpers.DataDir(pl),
@@ -831,6 +853,7 @@ func startServiceWithOptions(
 		ResolvedLaunchGuard: make(chan *resolvedLaunchConfirmation),
 		BackgroundWG:        backgroundWG,
 	}
+	svc.launchIndicator = newLaunchIndicator(pl, clockwork.NewRealClock())
 	if store, ok := db.UserDB.(database.PlaylistMemoryStore); ok {
 		svc.PlaylistMemory = playlistmemory.New(store, func() string {
 			if profile := st.ActiveProfile(); profile != nil {
@@ -1028,6 +1051,10 @@ func startServiceWithOptions(
 		return nil, fmt.Errorf("api startup failed: %w", apiErr)
 	}
 	log.Debug().Dur("duration", time.Since(apiReadyStarted)).Msg("API service reported ready")
+	// The tag tables are built on first use, so the launcher process and
+	// startup up to here skip them. Build them as soon as the API is up, so
+	// a scan that arrives during the rest of startup finds them ready.
+	backgroundWG.Go(tags.Prewarm)
 
 	if opts == nil {
 		log.Info().Msg("starting mDNS discovery service")
@@ -1126,6 +1153,9 @@ func startServiceWithOptions(
 			// starves foreground browse (observed as 30 s browse timeouts on wake).
 			// Serializing them keeps a connection free for browsing throughout.
 			rebuildStartupSlugSearchCache(db.MediaDB, slugCacheLoaded)
+			// Loading and rebuilding the caches leaves their build
+			// garbage and SQLite's read buffers behind.
+			memrelease.Release("startup media caches")
 
 			// Recover a stale/absent browse cache so large libraries stay browsable
 			// without waiting for a full reindex to finish. Runs after the resume
@@ -1203,7 +1233,7 @@ func startServiceWithOptions(
 	)
 	startUpdaterScheduler(st.GetContext(), cfg, pl, db, st, idleSched, backgroundWG)
 	startDeviceMonitor(st.GetContext(), deviceMonitor, backgroundWG)
-	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, indexPauser)
+	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, db.MediaDB, indexPauser)
 	go watchDecksForPlaylistRefresh(st.GetContext(), notifBroker, svc)
 	// Joined before plq closes: a refresh in flight sends on it.
 	backgroundWG.Go(func() { watchReadersForPlaylistRefresh(st.GetContext(), notifBroker, svc) })
@@ -1227,7 +1257,7 @@ func startServiceWithOptions(
 	}()
 	kioskIdle := newKioskIdleReset(kioskLock, pl, clockwork.NewRealClock(),
 		func() bool { return st.ActiveMedia() != nil },
-		func() { kioskIdleStop(svc) })
+		func() bool { return kioskIdleStop(svc) })
 	backgroundWG.Add(1)
 	go func() {
 		defer backgroundWG.Done()
@@ -1236,11 +1266,13 @@ func startServiceWithOptions(
 
 	// Start media history tracking
 	log.Info().Msg("starting media history listener")
+	playHeartbeat := playheartbeat.NewWriter(afero.NewOsFs(), playHeartbeatPath)
 	historyTracker := &mediaHistoryTracker{
 		st:              st,
 		cfg:             cfg,
 		db:              db,
 		clock:           clockwork.NewRealClock(),
+		heartbeat:       playHeartbeat,
 		requestPlaySync: requestPlaySync,
 	}
 	historyNotifications, _ := notifBroker.Subscribe(100, models.NotificationStarted, models.NotificationStopped)
@@ -1255,6 +1287,14 @@ func startServiceWithOptions(
 		defer close(historyUpdateDone)
 		historyTracker.updatePlayTime(st.GetContext())
 	}()
+
+	// MiSTer shares its ARM side with other programs; see memtune.
+	if pl.ID() == ids.Mister && db != nil && db.MediaDB != nil {
+		memtune.Start(st.GetContext(), func() bool {
+			return activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone ||
+				db.MediaDB.IsOptimizing()
+		})
+	}
 
 	// Start clock reliability monitor for timestamp healing (MiSTer NTP sync)
 	log.Info().Msg("starting clock reliability monitor")
@@ -1339,6 +1379,9 @@ func startServiceWithOptions(
 		notifBroker.Stop()
 		<-historyListenDone
 		<-historyUpdateDone
+		if closeErr := playHeartbeat.Close(); closeErr != nil {
+			log.Warn().Err(closeErr).Msg("error closing play heartbeat")
+		}
 		<-clockMonitorDone
 		<-processTokenQueueDone
 		<-readerManagerDone

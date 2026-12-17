@@ -52,6 +52,9 @@ func newOperatorReader(cfg *config.Instance, fs afero.Fs) *file.Reader {
 		},
 		IDs:            []string{operatorReaderID},
 		AutoDetectPath: operatorTokenPath,
+		// The token file is on tmpfs, so inotify sees every write and the
+		// reader need not read it ten times a second.
+		Watch: true,
 		IsAvailable: func() bool {
 			info, err := fs.Stat(operatorEntryPath)
 			return err == nil && info.Mode().IsRegular()

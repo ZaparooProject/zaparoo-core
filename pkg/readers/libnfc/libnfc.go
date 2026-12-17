@@ -577,7 +577,7 @@ func (r *Reader) IDs() []string {
 	}
 }
 
-func (r *Reader) Detect(connected []string) string {
+func (r *Reader) Detect(ignorePaths []string) string {
 	metadata := r.Metadata()
 	driver := config.DriverInfo{
 		ID:                metadata.ID,
@@ -590,27 +590,24 @@ func (r *Reader) Detect(connected []string) string {
 
 	switch r.mode {
 	case modeACR122Only:
-		return detectACR122Readers(connected)
+		return detectACR122Readers(ignorePaths)
 	case modeLegacyUART:
 		// Only detect UART devices, return with legacy prefix
-		device := detectSerialReaders(connected)
-		if device != "" && !helpers.Contains(connected, device) {
+		if device := detectSerialReaders(ignorePaths); device != "" {
 			return strings.Replace(device, "pn532_uart:", "legacypn532uart:", 1)
 		}
 	case modeLegacyI2C:
 		// Only detect I2C devices, return with legacy prefix
-		device := detectI2CReaders(connected)
-		if device != "" && !helpers.Contains(connected, device) {
+		if device := detectI2CReaders(ignorePaths); device != "" {
 			return strings.Replace(device, "pn532_i2c:", "legacypn532i2c:", 1)
 		}
 	default:
 		// Default mode - detect UART/I2C serial devices
-		device := detectSerialReaders(connected)
-		if device != "" && !helpers.Contains(connected, device) {
+		if device := detectSerialReaders(ignorePaths); device != "" {
 			return device
 		}
 
-		return detectACR122Readers(connected)
+		return detectACR122Readers(ignorePaths)
 	}
 
 	return ""
@@ -739,7 +736,7 @@ func GetSerialBlockListCount() int {
 	return len(serialBlockList)
 }
 
-func detectSerialReaders(connected []string) string {
+func detectSerialReaders(ignorePaths []string) string {
 	devices, err := helpers.GetSerialDeviceList()
 	if err != nil {
 		log.Warn().Msgf("error getting serial devices: %s", err)
@@ -759,8 +756,8 @@ func detectSerialReaders(connected []string) string {
 		}
 		serialCacheMu.RUnlock()
 
-		// ignore if exact same device and reader are connected
-		if helpers.Contains(connected, connStr) {
+		// ignore if any reader is connected at this device
+		if helpers.Contains(ignorePaths, device) {
 			continue
 		}
 
@@ -775,25 +772,8 @@ func detectSerialReaders(connected []string) string {
 			}
 		}
 
-		// ignore if same resolved device and reader connected
-		if realPath != "" && helpers.Contains(connected, realPath) {
-			continue
-		}
-
-		// ignore if different reader already connected
-		match := false
-		for _, c := range connected {
-			if strings.HasSuffix(c, ":"+device) {
-				match = true
-				break
-			}
-		}
-		if match {
-			continue
-		}
-
-		// ignore if different resolved device and reader connected
-		if realPath != "" && strings.HasSuffix(realPath, ":"+device) {
+		// ignore if any reader is connected at the resolved device
+		if realPath != "" && helpers.Contains(ignorePaths, realPath) {
 			continue
 		}
 
@@ -825,7 +805,7 @@ var (
 	i2cBlockList []string
 )
 
-func detectI2CReaders(connected []string) string {
+func detectI2CReaders(ignorePaths []string) string {
 	// Look for I2C devices on Linux (typically /dev/i2c-*)
 	i2cDevices := []string{
 		"/dev/i2c-0",
@@ -850,20 +830,8 @@ func detectI2CReaders(connected []string) string {
 		}
 		i2cCacheMu.RUnlock()
 
-		// ignore if exact same device and reader are connected
-		if helpers.Contains(connected, connStr) {
-			continue
-		}
-
-		// ignore if different reader already connected
-		match := false
-		for _, c := range connected {
-			if strings.HasSuffix(c, ":"+device) {
-				match = true
-				break
-			}
-		}
-		if match {
+		// ignore if any reader is connected at this device
+		if helpers.Contains(ignorePaths, device) {
 			continue
 		}
 
@@ -885,17 +853,17 @@ func detectI2CReaders(connected []string) string {
 	return ""
 }
 
-func detectACR122Readers(connected []string) string {
+func detectACR122Readers(ignorePaths []string) string {
 	devices, err := nfc.ListDevices()
 	if err != nil {
 		log.Trace().Err(err).Msg("error listing libnfc devices")
-		return fallbackAutoACR122(connected)
+		return fallbackAutoACR122(ignorePaths)
 	}
 
-	return detectACR122Device(connected, devices)
+	return detectACR122Device(ignorePaths, devices)
 }
 
-func detectACR122Device(connected, devices []string) string {
+func detectACR122Device(ignorePaths, devices []string) string {
 	foundACR122 := false
 	for _, device := range devices {
 		connStr := strings.TrimRight(device, "\x00")
@@ -905,7 +873,7 @@ func detectACR122Device(connected, devices []string) string {
 		foundACR122 = true
 
 		path := connectionPath(connStr)
-		if path == "" || isConnectedPath(connected, path) {
+		if path == "" || helpers.Contains(ignorePaths, path) {
 			continue
 		}
 
@@ -917,11 +885,13 @@ func detectACR122Device(connected, devices []string) string {
 		return ""
 	}
 
-	return fallbackAutoACR122(connected)
+	return fallbackAutoACR122(ignorePaths)
 }
 
-func fallbackAutoACR122(connected []string) string {
-	if helpers.Contains(connected, autoConnStr) || isConnectedPath(connected, "") {
+// fallbackAutoACR122 returns libnfc's own device search unless a pathless
+// reader, which the search could be, is already connected.
+func fallbackAutoACR122(ignorePaths []string) string {
+	if helpers.Contains(ignorePaths, "") {
 		return ""
 	}
 	return autoConnStr
@@ -937,15 +907,6 @@ func connectionPath(connStr string) string {
 		return ""
 	}
 	return parts[1]
-}
-
-func isConnectedPath(connected []string, path string) bool {
-	for _, connStr := range connected {
-		if connectionPath(connStr) == path {
-			return true
-		}
-	}
-	return false
 }
 
 // toLibnfcConnStr translates internal normalized connection strings to the

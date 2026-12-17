@@ -62,6 +62,17 @@ func main() {
 	}
 }
 
+// macDefaults turns on connection encryption for new installs and, because
+// Service.Encryption is a pointer, for existing configs that never wrote the
+// key. macOS is not a legacy platform, so with encryption off a remote client
+// can only connect with an API key; pairing needs encryption on.
+func macDefaults() config.Values {
+	defaults := config.BaseDefaults
+	enabled := true
+	defaults.Service.Encryption = &enabled
+	return defaults
+}
+
 func run() error {
 	defer telemetry.Close()
 	defer func() {
@@ -115,7 +126,7 @@ func run() error {
 
 	cfg := cli.Setup(
 		pl,
-		config.BaseDefaults,
+		macDefaults(),
 		logWriters,
 	)
 

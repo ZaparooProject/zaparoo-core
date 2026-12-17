@@ -285,3 +285,23 @@ func TestLibraryItemDecodesNulls(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &item))
 	assert.Nil(t, item.CommunityRating)
 }
+
+func TestLibraryCollectionsByTMDbID(t *testing.T) {
+	t.Parallel()
+	s := newLibraryServer(t)
+	s.items["BoxSet"] = []map[string]any{
+		{"Id": id(1), "Name": "Alien Collection", "ProviderIds": map[string]string{"Tmdb": "8091"}},
+		{"Id": id(2), "Name": "My Favourites"},
+		{"Id": id(3), "Name": "", "ProviderIds": map[string]string{"Tmdb": "1"}},
+	}
+	got, err := s.client(t).LibraryCollections(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"8091": "Alien Collection"}, got,
+		"a collection without a TMDb ID cannot be matched to its films")
+	for _, req := range s.recorded() {
+		if req.path == "/Items" {
+			assert.Equal(t, "BoxSet", req.query.Get("IncludeItemTypes"))
+			assert.Equal(t, "ProviderIds", req.query.Get("Fields"))
+		}
+	}
+}

@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/installer"
 )
 
 // ErrInvalidPath is returned for a romm:// path without a usable ROM ID.
@@ -90,6 +91,28 @@ func LayoutFor(rom *Rom) (Layout, error) {
 		return Layout{}, fmt.Errorf("romm rom %d has an unusable file name %q", rom.ID, l.Name)
 	}
 	return l, nil
+}
+
+// compressedExts are the file types RomM hashes by what they hold rather
+// than by their own bytes, so their published hash cannot check a download.
+var compressedExts = map[string]struct{}{
+	".zip": {}, ".7z": {}, ".rar": {}, ".tar": {}, ".gz": {}, ".tgz": {},
+	".bz2": {}, ".tbz2": {}, ".xz": {}, ".txz": {}, ".zst": {},
+}
+
+// PublishedHash is the digest RomM published for the bytes of a single-file
+// ROM, to check the download against. A zip RomM builds on the fly for a
+// multi-file ROM has none, and a compressed file is hashed by its contents,
+// so neither gets one.
+func PublishedHash(rom *Rom, l Layout) installer.FileHash {
+	if l.Archive || len(rom.Files) != 1 {
+		return installer.FileHash{}
+	}
+	f := rom.Files[0]
+	if _, compressed := compressedExts[strings.ToLower(path.Ext(f.FileName))]; compressed {
+		return installer.FileHash{}
+	}
+	return installer.FileHash{SHA1: f.SHA1Hash, MD5: f.MD5Hash, CRC32: f.CRCHash}
 }
 
 // safeName reports whether a server-chosen name is a single path segment that

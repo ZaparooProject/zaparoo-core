@@ -101,7 +101,7 @@ func splitTokens(cell string) (tokens []token, unreadable []string) {
 		fields = fields[:maxTokens]
 	}
 	for _, field := range fields {
-		if fixed, listed := tokenRecoveries[field]; listed {
+		if fixed, listed := tokenRecoveries()[field]; listed {
 			for _, replacement := range fixed {
 				if tok, ok := parseToken(replacement); ok {
 					tokens = append(tokens, tok)

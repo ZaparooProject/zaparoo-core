@@ -373,7 +373,7 @@ func connectReaders(
 	}
 
 	// auto-detect readers
-	if cfg.AutoDetect() && autoDetector != nil {
+	if cfg.AutoDetect() && autoDetector != nil && autoDetector.Due() {
 		if err := autoDetector.DetectReaders(pl, cfg, st, iq); err != nil {
 			return fmt.Errorf("auto-detect failed: %w", err)
 		}
@@ -638,7 +638,7 @@ func timedExit(
 // from the reader.
 func readerManager(
 	svc *ServiceContext,
-	itq chan<- tokens.Token,
+	itq chan<- *tokens.Token,
 	scanQueue chan readers.Scan,
 	player audio.Player,
 	clock clockwork.Clock,
@@ -681,6 +681,7 @@ func readerManager(
 	scheduleHoldRemoval := func(removedToken *tokens.Token) {
 		key := newHoldTokenKey(removedToken)
 		recordPendingHoldRemoval(pendingRemovals, removedToken)
+		stopLiftedCardRun(svc, clock, removedToken)
 		softwareToken := svc.State.GetSoftwareToken()
 		if !helpers.TokensEqual(removedToken, softwareToken) {
 			log.Debug().Msg("removed token does not own active media, skipping exit timer")
@@ -753,7 +754,7 @@ func readerManager(
 		confirmed := *staged
 		svc.State.SetActiveCard(confirmed)
 		select {
-		case itq <- confirmed:
+		case itq <- &confirmed:
 			return nil
 		case <-svc.State.GetContext().Done():
 			return svc.State.GetContext().Err()
@@ -837,14 +838,26 @@ func readerManager(
 					}
 				}
 				lastReaderCount = 0
+				if autoDetector != nil {
+					autoDetector.Wake()
+				}
 			}
 
-			autoDetector = resolveAutoDetector(svc.Config, autoDetector, clock)
+			if next := resolveAutoDetector(svc.Config, autoDetector, clock); next != autoDetector {
+				if next != nil {
+					next.hotplug = readerHotplugSource(svc.Platform)
+				}
+				autoDetector = next
+			}
 
 			readerConnectAttempts++
 			rs := svc.State.ListReaders()
 
 			if len(rs) != lastReaderCount {
+				// A reader that went away may be plugged straight back in.
+				if len(rs) < lastReaderCount && autoDetector != nil {
+					autoDetector.Wake()
+				}
 				if len(rs) == 0 {
 					log.Info().Msg("all readers disconnected")
 				} else {
@@ -871,6 +884,7 @@ func readerManager(
 					if autoDetector != nil {
 						autoDetector.ClearPath(r.Path())
 						autoDetector.ClearFailedPath(r.Path())
+						autoDetector.Wake()
 					}
 				}
 			}
@@ -1046,7 +1060,7 @@ preprocessing:
 				continue preprocessing
 			}
 			select {
-			case itq <- confirmed:
+			case itq <- &confirmed:
 			case <-svc.State.GetContext().Done():
 				result <- svc.State.GetContext().Err()
 				break preprocessing
@@ -1220,7 +1234,7 @@ preprocessing:
 					continue preprocessing
 				}
 				select {
-				case itq <- confirmed:
+				case itq <- &confirmed:
 				case <-svc.State.GetContext().Done():
 					break preprocessing
 				}
@@ -1275,6 +1289,8 @@ preprocessing:
 			}
 
 			delete(pendingRemovals, newHoldTokenKey(scan))
+			// The card is back, so a stop pending from lifting it is off.
+			svc.runs.stopLift(scan)
 
 			select {
 			case <-ignoreOnConnectEnabled:
@@ -1408,8 +1424,9 @@ preprocessing:
 			}
 
 			log.Info().Msgf("sending token to queue: %v", tokenForLog(scan))
+			queued := *scan
 			select {
-			case itq <- *scan:
+			case itq <- &queued:
 			case <-svc.State.GetContext().Done():
 				break preprocessing
 			}

@@ -30,6 +30,22 @@ const (
 	msdosSuperMagic = 0x4D44
 )
 
+// Filesystem magics for local block and memory filesystems, whose stat calls
+// cannot hang the way a lost network mount's can.
+var localFilesystemMagics = map[int64]bool{
+	exfatSuperMagic: true,
+	msdosSuperMagic: true,
+	0xEF53:          true, // ext2/3/4
+	0x9123683E:      true, // btrfs
+	0x58465342:      true, // xfs
+	0xF2F52010:      true, // f2fs
+	0x01021994:      true, // tmpfs
+	0x7366746E:      true, // ntfs3
+	0x5346544E:      true, // ntfs
+	0x3153464A:      true, // jfs
+	0x2FC12FC1:      true, // zfs
+}
+
 // direntTypesReportSymlinks reports whether readdir on the filesystem holding
 // path fills in the symlink type for directory entries.
 //
@@ -52,4 +68,18 @@ func direntTypesReportSymlinks(path string) bool {
 	default:
 		return true
 	}
+}
+
+// rootFilesystemTraits describes what a walk can skip on the filesystem holding
+// path. noSymlinks is set where no entry can be a symlink: msdos/vfat cannot
+// store one. local is set for filesystems known to be local, whose per-entry
+// stat calls do not need a timeout against a hung mount. Anything this cannot
+// identify keeps the cautious answers.
+func rootFilesystemTraits(path string) (noSymlinks, local bool) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(path, &stat); err != nil {
+		return false, false
+	}
+	magic := int64(stat.Type) //nolint:unconvert // Type is int32 on 32-bit
+	return magic == msdosSuperMagic, localFilesystemMagics[magic]
 }

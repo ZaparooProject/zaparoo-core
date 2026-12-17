@@ -619,7 +619,7 @@ func TestBenchFilenames(t *testing.T) {
 	a := BenchFilenames(500)
 	assert.Equal(t, a, BenchFilenames(500))
 	assert.Len(t, a, 500)
-	// The committed benchmark baseline was measured on these inputs.
+	// Benchmarks compared across commits must see the same inputs.
 	assert.Equal(t, []string{
 		"/roms/system/Dark Racer Rising 94.nes",
 		"/roms/system/Dark Fighter Revolution 81.nes",

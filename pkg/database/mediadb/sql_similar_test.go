@@ -276,3 +276,81 @@ func TestSimilar_OnIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
+
+// GetMediaUserTags answers with the user tags of the rows asked about, missing
+// ones included, and nothing about the tags of any other type.
+func TestGetMediaUserTags(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	lib := newVersionTestLibrary(t, "ASO", "Contra", "Gryzor")
+	user := func(flag string) database.MediaTagRef {
+		return database.MediaTagRef{Type: string(tags.TagTypeUser), Tag: flag}
+	}
+	require.NoError(t, lib.db.UpdateMediaTags(ctx, lib.media["ASO"].DBID, nil,
+		[]database.MediaTagRef{user("playlater"), user("favorite")}))
+	require.NoError(t, lib.db.UpdateMediaTags(ctx, lib.media["Contra"].DBID, nil,
+		[]database.MediaTagRef{user("liked")}))
+	require.NoError(t, lib.db.UpdateMediaTags(ctx, lib.media["Gryzor"].DBID, nil,
+		[]database.MediaTagRef{user("favorite")}))
+	_, err := lib.db.sql.Load().ExecContext(ctx, `UPDATE Media SET IsMissing = 1 WHERE DBID = ?`,
+		lib.media["Contra"].DBID)
+	require.NoError(t, err)
+
+	got, err := lib.db.GetMediaUserTags(ctx, []int64{lib.media["ASO"].DBID, lib.media["Contra"].DBID})
+	require.NoError(t, err)
+	want := map[int64][]string{
+		lib.media["ASO"].DBID:    {"favorite", "playlater"},
+		lib.media["Contra"].DBID: {"liked"},
+	}
+	all, err := lib.db.GetMediaTagsByMediaDBIDs(ctx, []int64{lib.media["ASO"].DBID, lib.media["Contra"].DBID})
+	require.NoError(t, err)
+	require.Len(t, got, len(want))
+	for id, flags := range want {
+		names := make([]string, 0, len(got[id]))
+		for _, tag := range got[id] {
+			assert.Equal(t, string(tags.TagTypeUser), tag.Type)
+			names = append(names, tag.Tag)
+			assert.Contains(t, all[id], tag, "the same tag the full read returns")
+		}
+		assert.Equal(t, flags, names)
+	}
+
+	empty, err := lib.db.GetMediaUserTags(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
+// GetMediaTagsOfType answers with what GetMediaTagsByMediaDBIDs holds of that
+// type, for every row asked about.
+func TestGetMediaTagsOfType(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	lib := newVersionTestLibrary(t, "ASO", "Contra", "Gryzor")
+	add := func(name string, refs ...database.MediaTagRef) {
+		require.NoError(t, lib.db.UpdateMediaTags(ctx, lib.media[name].DBID, nil, refs))
+	}
+	region := func(v string) database.MediaTagRef { return database.MediaTagRef{Type: "region", Tag: v} }
+	add("ASO", region("jp"), region("us"), database.MediaTagRef{Type: "lang", Tag: "en"})
+	add("Contra", region("eu"))
+	add("Gryzor", database.MediaTagRef{Type: "lang", Tag: "en"})
+	ids := []int64{lib.media["ASO"].DBID, lib.media["Contra"].DBID, lib.media["Gryzor"].DBID}
+
+	got, err := lib.db.GetMediaTagsOfType(ctx, ids, "region")
+	require.NoError(t, err)
+	all, err := lib.db.GetMediaTagsByMediaDBIDs(ctx, ids)
+	require.NoError(t, err)
+	want := map[int64][]database.TagInfo{}
+	for id, infos := range all {
+		for _, info := range infos {
+			if info.Type == "region" {
+				want[id] = append(want[id], info)
+			}
+		}
+	}
+	require.Len(t, want[lib.media["ASO"].DBID], 2)
+	assert.Equal(t, want, got)
+
+	none, err := lib.db.GetMediaTagsOfType(ctx, ids, "no-such-type")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}

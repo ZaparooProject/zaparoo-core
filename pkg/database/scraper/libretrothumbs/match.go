@@ -24,6 +24,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/go-slugs"
 )
@@ -66,9 +67,13 @@ func mediaFolderName(mediaPath string) string {
 }
 
 var (
-	parenthetical = regexp.MustCompile(`\(([^()]*)\)`)
+	parenthetical = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\(([^()]*)\)`)
+	})
 	// tosecDate is TOSEC's release-date group, such as "1987-09".
-	tosecDate = regexp.MustCompile(`^(19|20)\d\d`)
+	tosecDate = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(19|20)\d\d`)
+	})
 )
 
 // regionAliases folds the region spellings of No-Intro, TOSEC and GoodTools.
@@ -79,7 +84,7 @@ var regionAliases = map[string]string{
 
 func regionTokens(name string) map[string]struct{} {
 	tokens := make(map[string]struct{})
-	for _, group := range parenthetical.FindAllStringSubmatch(name, -1) {
+	for _, group := range parenthetical().FindAllStringSubmatch(name, -1) {
 		for _, token := range strings.Split(group[1], ",") {
 			token = strings.ToLower(strings.TrimSpace(token))
 			if alias, ok := regionAliases[token]; ok {
@@ -115,7 +120,7 @@ func score(candidate string, wanted map[string]struct{}) int {
 		s -= 50
 	}
 	for token := range tokens {
-		if tosecDate.MatchString(token) {
+		if tosecDate().MatchString(token) {
 			s -= 20
 			break
 		}

@@ -65,6 +65,52 @@ func (f *FlexInt) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FlexFloat decodes a JSON number that Plex sends as either a number or a
+// string. Empty and null are 0.
+type FlexFloat float64
+
+// UnmarshalJSON accepts a number, a numeric string, an empty string or null.
+func (f *FlexFloat) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		*f = 0
+		return nil
+	}
+	raw := string(data)
+	if data[0] == '"' {
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return fmt.Errorf("plex number: %w", err)
+		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			*f = 0
+			return nil
+		}
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return fmt.Errorf("plex number %q: %w", raw, err)
+	}
+	*f = FlexFloat(n)
+	return nil
+}
+
+// FlexBool decodes a flag that Plex sends as a boolean, a number or a
+// string. Anything but true, 1 and "1" or "true" is false.
+type FlexBool bool
+
+// UnmarshalJSON accepts true, false, 1, 0, their string forms and null.
+func (f *FlexBool) UnmarshalJSON(data []byte) error {
+	raw := strings.Trim(strings.TrimSpace(string(data)), `"`)
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1":
+		*f = true
+	default:
+		*f = false
+	}
+	return nil
+}
+
 // Section is one library section of a Plex server.
 type Section struct {
 	Key   string `json:"key"`

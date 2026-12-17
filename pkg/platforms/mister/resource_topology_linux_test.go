@@ -25,6 +25,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +35,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func captureLogs(t *testing.T) *bytes.Buffer {
@@ -163,4 +168,196 @@ func TestCoreCPUStaysOffTheForegroundCPU(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, 1, coreCPU(true), "the frontend owns CPU0")
 	assert.Equal(t, 0, coreCPU(false), "Main owns CPU1")
+}
+
+// Core's affinity is applied on start and on each lease change, not on every
+// tick: a thread inherits its creator's affinity, so a steady state needs no
+// reapplying. A failed apply is retried on the next tick.
+func TestRunResourceTopologyManagerAppliesCoreAffinityOnTransitions(t *testing.T) {
+	_ = captureLogs(t)
+
+	leases := []bool{false, false, false, true, true, true, false, false}
+	call := 0
+	var applied []bool
+	hooks := resourceTopologyHooks{
+		leaseActive: func() (bool, error) {
+			active := leases[call]
+			call++
+			return active, nil
+		},
+		setCoreAffinity: func(active bool) error {
+			applied = append(applied, active)
+			return nil
+		},
+		setMMCAffinity: func(bool) error { return nil },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	go func() {
+		runResourceTopologyManager(ctx, ticks, hooks)
+		close(done)
+	}()
+	for range len(leases) - 1 {
+		ticks <- time.Now()
+	}
+	cancel()
+	<-done
+
+	// Start, frontend up, frontend down, then the shutdown restore.
+	assert.Equal(t, []bool{false, true, false, false}, applied)
+}
+
+func TestRunResourceTopologyManagerRetriesFailedCoreAffinity(t *testing.T) {
+	_ = captureLogs(t)
+
+	calls := 0
+	hooks := resourceTopologyHooks{
+		leaseActive: func() (bool, error) { return false, nil },
+		setCoreAffinity: func(bool) error {
+			calls++
+			if calls <= 2 {
+				return errors.New("transient")
+			}
+			return nil
+		},
+		setMMCAffinity: func(bool) error { return nil },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	go func() {
+		runResourceTopologyManager(ctx, ticks, hooks)
+		close(done)
+	}()
+	for range 5 {
+		ticks <- time.Now()
+	}
+	cancel()
+	<-done
+
+	// Two failures, a success on the third pass, nothing after, plus the
+	// shutdown restore.
+	assert.Equal(t, 4, calls)
+}
+
+// A thread created during a pass by a thread the pass has not reached yet
+// inherits the old affinity and is not in the listing that pass took. The
+// next pass must find it, and passes stop once nothing needed changing.
+func TestApplyTaskAffinityCatchesThreadsCreatedMidPass(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var oldSet, newSet unix.CPUSet
+	oldSet.Set(0)
+	oldSet.Set(1)
+	newSet.Set(1)
+	masks := map[int]unix.CPUSet{}
+	addTask := func(tid int) {
+		masks[tid] = oldSet
+		require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(tid)), 0o750))
+	}
+	addTask(100)
+	addTask(101)
+
+	sets := 0
+	spawned := false
+	ops := taskAffinityOps{
+		get: func(tid int, set *unix.CPUSet) error {
+			*set = masks[tid]
+			return nil
+		},
+		set: func(tid int, set *unix.CPUSet) error {
+			sets++
+			masks[tid] = *set
+			if !spawned {
+				// Thread 101, not yet changed, starts a new thread.
+				spawned = true
+				addTask(102)
+			}
+			return nil
+		},
+	}
+
+	require.NoError(t, applyTaskAffinity(dir, &newSet, ops))
+	for tid, mask := range masks {
+		assert.Equal(t, newSet, mask, "thread %d", tid)
+	}
+	assert.Equal(t, 3, sets, "each thread is changed once")
+
+	// Already applied: a pass changes nothing and stops.
+	sets = 0
+	require.NoError(t, applyTaskAffinity(dir, &newSet, ops))
+	assert.Zero(t, sets)
+}
+
+// A thread that exits before it is changed may have started a thread with
+// the old set that the listing missed, so a pass in which one vanished is
+// not taken as settled.
+func TestApplyTaskAffinityRescansAfterAThreadVanishes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var oldSet, newSet unix.CPUSet
+	oldSet.Set(0)
+	oldSet.Set(1)
+	newSet.Set(1)
+	masks := map[int]unix.CPUSet{}
+	addTask := func(tid int) {
+		masks[tid] = oldSet
+		require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(tid)), 0o750))
+	}
+	addTask(100)
+	addTask(101)
+	masks[100] = newSet
+
+	ops := taskAffinityOps{
+		get: func(tid int, set *unix.CPUSet) error {
+			mask, ok := masks[tid]
+			if !ok {
+				return unix.ESRCH
+			}
+			*set = mask
+			return nil
+		},
+		set: func(tid int, set *unix.CPUSet) error {
+			if tid == 101 {
+				// 101 starts 102 with its old set, then exits.
+				addTask(102)
+				delete(masks, 101)
+				require.NoError(t, os.Remove(filepath.Join(dir, "101")))
+				return unix.ESRCH
+			}
+			masks[tid] = *set
+			return nil
+		},
+	}
+
+	require.NoError(t, applyTaskAffinity(dir, &newSet, ops))
+	assert.Equal(t, newSet, masks[102], "the thread started by the vanished one is found and changed")
+}
+
+// Running out of passes is reported, so the manager tries again next tick
+// rather than taking the affinity as applied.
+func TestApplyTaskAffinityReportsAnUnsettledBudget(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var newSet unix.CPUSet
+	newSet.Set(1)
+	next := 100
+	require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(next)), 0o750))
+	ops := taskAffinityOps{
+		get: func(int, *unix.CPUSet) error { return nil }, // never matches
+		set: func(int, *unix.CPUSet) error {
+			// Every change starts another thread with the old set.
+			next++
+			return os.Mkdir(filepath.Join(dir, strconv.Itoa(next)), 0o750)
+		},
+	}
+
+	err := applyTaskAffinity(dir, &newSet, ops)
+	require.ErrorIs(t, err, errAffinityUnsettled)
 }

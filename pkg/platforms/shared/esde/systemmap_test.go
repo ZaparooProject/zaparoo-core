@@ -108,6 +108,20 @@ func TestGetSystemID(t *testing.T) {
 		assert.Equal(t, systemdefs.SystemNES, systemID)
 	})
 
+	t.Run("folders with their own system", func(t *testing.T) {
+		t.Parallel()
+
+		for folder, want := range map[string]string{
+			"apfm1000": systemdefs.SystemAPF,
+			"mugen":    systemdefs.SystemMUGEN,
+			"wasm4":    systemdefs.SystemWASM4,
+		} {
+			systemID, err := GetSystemID(folder)
+			require.NoError(t, err, folder)
+			assert.Equal(t, want, systemID, folder)
+		}
+	})
+
 	t.Run("unknown folder returns error", func(t *testing.T) {
 		t.Parallel()
 

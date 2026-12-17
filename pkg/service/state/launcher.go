@@ -22,12 +22,18 @@ package state
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 )
 
 // ErrLaunchInProgress is returned when a launch is attempted while another is in progress.
 var ErrLaunchInProgress = errors.New("launch already in progress")
+
+// ErrLaunchSuperseded is returned to a launch that was waiting for the launch
+// lock when a newer scan superseded the scan it came from. The run it belongs
+// to was replaced, not refused.
+var ErrLaunchSuperseded = errors.New("launch superseded by a newer scan")
 
 // ErrRunZapScriptDisabled is returned when ZapScript execution is attempted
 // while the user has disabled it via settings.runZapScript. Every source
@@ -54,15 +60,22 @@ var ErrInvalidNextAction = errors.New("invalid next-action command")
 type LauncherManager struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	mu     syncutil.RWMutex
+	// holderScan is the scan generation of the run holding the launch
+	// lock, nil when that run did not come from a scan. Guarded by
+	// launchMu.
+	holderScan context.Context
+	// released is closed when the launch lock is next let go, nil while
+	// nothing waits for that. Guarded by launchMu.
+	released chan struct{}
+	mu       syncutil.RWMutex
 
-	launchMu  syncutil.Mutex
-	launching bool
+	launchMu syncutil.Mutex
 	// pendingPlaylistLaunches counts playlist items whose launch has been
 	// queued but not finished. An item takes the launch lock only once it
 	// has resolved its media, which can take seconds, so the count is what
 	// stops a second playlist move from slipping into that gap.
 	pendingPlaylistLaunches int
+	launching               bool
 }
 
 func NewLauncherManager() *LauncherManager {
@@ -108,7 +121,58 @@ func (lm *LauncherManager) TryStartLaunch() error {
 	}
 
 	lm.launching = true
+	lm.holderScan = nil
 	return nil
+}
+
+// StartScanLaunch takes the launch lock for a run of the scan generation
+// scan. While the lock is held by a run whose own scan a newer one has
+// superseded, it waits for that run to let go, until expired fires or ctx
+// ends: the superseded run is already stopping, as a download it was doing
+// is, and the new tap is the one that should win. A run superseded itself
+// while it waits gets ErrLaunchSuperseded rather than the lock. A lock held by
+// any other launch is refused at once, as TryStartLaunch refuses it. A nil
+// scan is TryStartLaunch.
+func (lm *LauncherManager) StartScanLaunch(
+	ctx context.Context,
+	scan context.Context,
+	expired <-chan time.Time,
+) error {
+	waited := false
+	for {
+		lm.launchMu.Lock()
+		if waited && scan.Err() != nil {
+			lm.launchMu.Unlock()
+			return ErrLaunchSuperseded
+		}
+		if !lm.launching {
+			lm.launching = true
+			lm.holderScan = scan
+			lm.launchMu.Unlock()
+			return nil
+		}
+		holder := lm.holderScan
+		if scan == nil || holder == nil || holder.Err() == nil {
+			lm.launchMu.Unlock()
+			return ErrLaunchInProgress
+		}
+		if lm.released == nil {
+			lm.released = make(chan struct{})
+		}
+		released := lm.released
+		lm.launchMu.Unlock()
+
+		select {
+		case <-released:
+		case <-scan.Done():
+			return ErrLaunchSuperseded
+		case <-expired:
+			return ErrLaunchInProgress
+		case <-ctx.Done():
+			return ctx.Err() //nolint:wrapcheck // bare ctx.Err is the contract
+		}
+		waited = true
+	}
 }
 
 // Launching reports whether a launch holds the launch lock or a playlist item
@@ -159,4 +223,9 @@ func (lm *LauncherManager) EndLaunch() {
 	defer lm.launchMu.Unlock()
 
 	lm.launching = false
+	lm.holderScan = nil
+	if lm.released != nil {
+		close(lm.released)
+		lm.released = nil
+	}
 }

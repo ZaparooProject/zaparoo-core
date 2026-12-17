@@ -17,7 +17,7 @@ Zaparoo Core is a Go daemon that turns token scans into game and media launches 
 - Nil analysis: `task nilcheck`
 - Deadlock detection: `task deadlock`
 - Fuzz targets: `task fuzz`
-- Benchmarks: `task bench`, `task bench-db`, `task bench-compare`
+- Benchmarks: `task bench`, `task bench-db`; A/B against `origin/main`: `task bench-compare`. On a device: `scripts/device-perf/device-perf.sh`
 - Sim binary: `task sim:build`, `task sim:run`
 
 Run targeted tests while iterating, then `task test` and `task lint` before finishing a Go change.
@@ -76,7 +76,7 @@ Core stores media paths with forward slashes on every OS. PR CI runs the full su
 - Breaking a public interface or persisted format.
 - Adding a dependency, platform, reader, launcher or public API surface.
 - Creating a documentation file. Update existing docs only to keep them accurate; put summaries and verification results in the response.
-- Committing, pushing, rewriting history, updating benchmark baselines or changing release state.
+- Committing, pushing, rewriting history or changing release state.
 
 ### Never
 

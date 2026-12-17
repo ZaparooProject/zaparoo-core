@@ -186,3 +186,12 @@ func TestLogRunFailureLevels(t *testing.T) {
 		})
 	}
 }
+
+// A history write cut off by Core shutting down closes the user database's
+// context; that is expected and stays out of error reporting.
+func TestHistoryFailureLevel(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, zerolog.DebugLevel, historyFailureLevel(
+		fmt.Errorf("failed to prepare history insert statement: %w", context.Canceled)))
+	assert.Equal(t, zerolog.ErrorLevel, historyFailureLevel(errors.New("constraint failed")))
+}

@@ -340,7 +340,7 @@ func TestScrapeUnreachableArtwork(t *testing.T) {
 	assert.Equal(t, 3, final.Matched)
 	errs := rowErrors(updates)
 	require.Len(t, errs, 2)
-	var srcErr *scraper.SourceError
+	var srcErr *scraper.RowError
 	require.ErrorAs(t, errs[0], &srcErr)
 	require.ErrorIs(t, errs[0], platforms.ErrScannerSourceUnreachable)
 

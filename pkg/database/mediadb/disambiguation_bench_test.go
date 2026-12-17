@@ -168,3 +168,76 @@ func setupBenchDisambDB(b *testing.B, titles int) (mediaDB *MediaDB, cleanup fun
 
 	return mediaDB, cleanup
 }
+
+// BenchmarkRecomputeDisambiguation_Titles measures the title-scoped recompute a
+// rescan uses when only a few titles of a large system changed, against the
+// same 50,000-title system BenchmarkRecomputeDisambiguation_System sweeps
+// whole. The crossover between the two sets scanSystemDisambiguationThreshold.
+func BenchmarkRecomputeDisambiguation_Titles(b *testing.B) {
+	const systemTitles = 50000
+	for _, touched := range []int{1, 8, 64, 512, 4096, 16384} {
+		b.Run(fmt.Sprintf("touched_%d_of_%d", touched, systemTitles), func(b *testing.B) {
+			b.ReportAllocs()
+			mediaDB, cleanup := setupBenchDisambDB(b, systemTitles)
+			defer cleanup()
+			ctx := context.Background()
+			ids := make([]int64, touched)
+			stride := systemTitles / touched
+			for i := range ids {
+				ids[i] = int64(i*stride + 1)
+			}
+			for b.Loop() {
+				if err := mediaDB.RecomputeTitleDisambiguation(ctx, ids); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkRecomputeDisambiguation_TitlesInLargeDB is the title-scoped
+// counterpart of BenchmarkRecomputeDisambiguation_SystemInLargeDB: touched
+// titles of one 2,000-title system while 99 others share the database, again
+// without ANALYZE statistics.
+func BenchmarkRecomputeDisambiguation_TitlesInLargeDB(b *testing.B) {
+	const titlesPerSystem = 2000
+	for _, touched := range []int{1, 64, 512, 2000} {
+		b.Run(fmt.Sprintf("systems_100_touched_%d_of_%d", touched, titlesPerSystem), func(b *testing.B) {
+			b.ReportAllocs()
+			mediaDB, cleanup := setupBenchDisambMultiSystemDB(b, 100, titlesPerSystem)
+			defer cleanup()
+			ctx := context.Background()
+			ids := make([]int64, touched)
+			stride := titlesPerSystem / touched
+			for i := range ids {
+				ids[i] = int64(i*stride + 1)
+			}
+			for b.Loop() {
+				if err := mediaDB.RecomputeTitleDisambiguation(ctx, ids); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkBeginBatchTransaction measures opening and abandoning one indexing
+// batch transaction: connection setup, pragmas, the scanner scratch database
+// and the staging schema. A full index opens one per system and more.
+func BenchmarkBeginBatchTransaction(b *testing.B) {
+	tempDir := b.TempDir()
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("Settings").Return(platforms.Settings{DataDir: tempDir})
+	mediaDB, err := OpenMediaDB(context.Background(), mockPlatform)
+	require.NoError(b, err)
+	defer func() { _ = mediaDB.Close() }()
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := mediaDB.BeginTransaction(true); err != nil {
+			b.Fatal(err)
+		}
+		if err := mediaDB.RollbackTransaction(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

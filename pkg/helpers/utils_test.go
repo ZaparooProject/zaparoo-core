@@ -690,6 +690,29 @@ func TestIsZip(t *testing.T) {
 	}
 }
 
+func TestSplitZipPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path    string
+		zipPath string
+		inner   string
+		ok      bool
+	}{
+		{path: "/games/Games.zip/Game.bin", zipPath: "/games/Games.zip", inner: "Game.bin", ok: true},
+		{path: "/games/GAMES.ZIP/Sub/Game.bin", zipPath: "/games/GAMES.ZIP", inner: "Sub/Game.bin", ok: true},
+		{path: "/media/fat/a.zip/b.zip/Game.bin", zipPath: "/media/fat/a.zip", inner: "b.zip/Game.bin", ok: true},
+		{path: "/media/fat/İ.zip/Game.bin", zipPath: "/media/fat/İ.zip", inner: "Game.bin", ok: true},
+		{path: "/media/fat/ȺȺȺȺȺȺȺȺȺ.zip/Game.bin", zipPath: "/media/fat/ȺȺȺȺȺȺȺȺȺ.zip", inner: "Game.bin", ok: true},
+		{path: "/media/fat/games/Game.zip", ok: false},
+		{path: "/media/fat/games/Game.bin", ok: false},
+	} {
+		zipPath, inner, ok := SplitZipPath(tc.path)
+		assert.Equal(t, tc.ok, ok, tc.path)
+		assert.Equal(t, tc.zipPath, zipPath, tc.path)
+		assert.Equal(t, tc.inner, inner, tc.path)
+	}
+}
+
 func TestIsValidExtension(t *testing.T) {
 	t.Parallel()
 

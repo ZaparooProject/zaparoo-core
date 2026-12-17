@@ -29,7 +29,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// BatchSize is how many rows a WriteBatch writes in one transaction.
+// BatchSize is how many rows a WriteBatch from NewWriteBatch writes in one
+// transaction.
 const BatchSize = 32
 
 // BatchInterval bounds how long a row waits for its batch, so a slow run
@@ -45,11 +46,19 @@ type WriteBatch struct {
 	db      database.MediaDBI
 	clock   clockwork.Clock
 	pending []database.ScrapeWriteTarget
+	size    int
 }
 
 // NewWriteBatch returns an empty batch writing to db.
 func NewWriteBatch(db database.MediaDBI, clock clockwork.Clock) *WriteBatch {
-	return &WriteBatch{db: db, clock: clock}
+	return NewWriteBatchOf(db, clock, BatchSize)
+}
+
+// NewWriteBatchOf returns an empty batch writing to db that flushes at size
+// rows. A scraper whose rows cost no network round trip fills a batch in
+// moments, so it can use WriteBatchSize and pay for fewer commits.
+func NewWriteBatchOf(db database.MediaDBI, clock clockwork.Clock, size int) *WriteBatch {
+	return &WriteBatch{db: db, clock: clock, size: max(size, 1)}
 }
 
 // Add queues a row and flushes when the batch is due.
@@ -70,10 +79,15 @@ func (b *WriteBatch) Queue(target database.ScrapeWriteTarget) {
 	b.pending = append(b.pending, target)
 }
 
+// Len reports how many rows are waiting to be written.
+func (b *WriteBatch) Len() int {
+	return len(b.pending)
+}
+
 // Due reports whether the batch is full or its oldest row has waited long
 // enough.
 func (b *WriteBatch) Due() bool {
-	return len(b.pending) >= BatchSize ||
+	return len(b.pending) >= b.size ||
 		(len(b.pending) > 0 && b.clock.Since(b.started) >= BatchInterval)
 }
 
@@ -100,4 +114,36 @@ func (b *WriteBatch) Flush(parent context.Context) error {
 		}
 	}
 	return nil
+}
+
+// FlushEach writes the pending rows like Flush, except that one row that
+// cannot be written does not stop the others: when the batch write fails,
+// each row is written on its own, and failed receives every row that still
+// failed. It returns how many rows were written.
+func (b *WriteBatch) FlushEach(
+	parent context.Context, failed func(target database.ScrapeWriteTarget, err error),
+) int {
+	if len(b.pending) == 0 {
+		return 0
+	}
+	ctx := context.WithoutCancel(parent)
+	targets := b.pending
+	b.pending = nil
+	if batcher, ok := b.db.(database.ScrapeResultBatchApplier); ok {
+		batchErr := batcher.ApplyScrapeResults(ctx, targets)
+		if batchErr == nil {
+			return len(targets)
+		}
+		log.Warn().Err(batchErr).Int("targets", len(targets)).
+			Msg("scraper: batch write failed, falling back to per-record writes")
+	}
+	written := 0
+	for _, target := range targets {
+		if err := b.db.ApplyScrapeResult(ctx, target.MediaDBID, target.MediaTitleDBID, target.Write); err != nil {
+			failed(target, err)
+			continue
+		}
+		written++
+	}
+	return written
 }

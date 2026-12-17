@@ -60,6 +60,13 @@ const (
 	inventoryConfirmInterval = time.Hour
 )
 
+// seenFlushSize is how many met fingerprints the walk holds before it
+// records them. Each write rewrites the cache pages the fingerprints land
+// on, which is most of the table for a few thousand of them, so fewer,
+// larger writes cost far less on an SD card; this bounds what is held to
+// about 4 MB. A variable so tests can cross it with a small library.
+var seenFlushSize = 50_000
+
 // syncedMediaTypes are the media types whose files go into the inventory.
 var syncedMediaTypes = map[slugs.MediaType]bool{
 	slugs.MediaTypeGame: true,
@@ -271,6 +278,27 @@ func (s *Service) buildAndCommit(
 	return result, nil
 }
 
+// inventoryWalk is the state of one buildInventory pass.
+type inventoryWalk struct {
+	lastResolve time.Time
+	client      *backup.OnlineClient
+	bitmap      *roaring.Bitmap
+	// queued holds identities the cache has no usable answer for, in the
+	// order the walk met them, until there are enough to fill a resolve
+	// request. Every request waits out the account's pace, so a request per
+	// page would make an update that found a few new games in many folders
+	// take as long as resolving the whole library.
+	queued    []*database.MediaIdentity
+	queuedSet map[string]struct{}
+	// seen holds cached fingerprints the walk met whose SeenGeneration is
+	// not yet recorded. The cache is keyed by a hash, so a page's
+	// fingerprints land all over the table and recording them a page at a
+	// time rewrites most of it for every page.
+	seen       []string
+	result     InventoryResult
+	generation int64
+}
+
 // buildInventory walks every present file of a synced media type, resolving
 // fingerprints the cache has no usable answer for, and returns the bitmap of
 // their ordinals.
@@ -280,72 +308,125 @@ func (s *Service) buildInventory(
 	generation int64,
 ) (*roaring.Bitmap, InventoryResult, error) {
 	mediaDB := s.db.MediaDB
-	bitmap := roaring.New()
-	var result InventoryResult
-	var lastResolve time.Time
+	walk := &inventoryWalk{
+		client:     client,
+		bitmap:     roaring.New(),
+		queuedSet:  make(map[string]struct{}),
+		generation: generation,
+	}
 	after := int64(0)
 	for {
 		// A first sync of a large library runs for a long time at the pace the
 		// account allows, so the walk stops asking the moment the user turns
 		// sync off rather than carrying on until the upload.
 		if !s.cfg.LibrarySyncEnabled() {
-			return nil, result, ErrDisabled
+			return nil, walk.result, ErrDisabled
 		}
 		if err := s.pauser.Wait(ctx); err != nil {
-			return nil, result, fmt.Errorf("library inventory walk: %w", err)
+			return nil, walk.result, fmt.Errorf("library inventory walk: %w", err)
 		}
 		// An index or scrape that starts during the walk makes its result
 		// unusable, and the walk's cache writes would queue behind the same
 		// writer for as long as it carried on.
 		if !mediaDBSettled(mediaDB) {
-			return nil, result, ErrNotSettled
+			return nil, walk.result, ErrNotSettled
 		}
 		page, err := mediaDB.LibraryMediaPage(ctx, after, inventoryPageSize)
 		if err != nil {
-			return nil, result, fmt.Errorf("read library media page: %w", err)
+			return nil, walk.result, fmt.Errorf("read library media page: %w", err)
 		}
 		if len(page) == 0 {
-			return bitmap, result, nil
+			break
 		}
-		after = page[len(page)-1].MediaDBID
-
 		identities, skipped, err := pageIdentities(ctx, mediaDB, page)
+		after = page[len(page)-1].MediaDBID
 		if err != nil {
-			return nil, result, err
+			return nil, walk.result, err
 		}
-		result.Skipped += skipped
+		walk.result.Skipped += skipped
+		// An identity already waiting for a request is asked about once.
+		for fingerprint := range identities {
+			if _, queued := walk.queuedSet[fingerprint]; queued {
+				delete(identities, fingerprint)
+			}
+		}
 		if len(identities) == 0 {
 			continue
 		}
-		pending, err := s.addCachedOrdinals(ctx, bitmap, identities, generation)
+		pending, err := s.addCachedOrdinals(ctx, walk, identities)
 		if err != nil {
-			return nil, result, err
+			return nil, walk.result, err
 		}
-		if len(pending) == 0 {
-			continue
+		for _, identity := range pending {
+			walk.queued = append(walk.queued, identity)
+			walk.queuedSet[identity.ObservationFingerprint] = struct{}{}
 		}
-		answers, err := s.resolvePending(ctx, client, pending, generation, &lastResolve)
-		if err != nil {
-			return nil, result, err
-		}
-		// An identity the account did not answer is not cached, so the next
-		// walk asks again. The generation must not be recorded as committed
-		// meanwhile, or that walk never happens.
-		if unanswered := len(pending) - len(answers); unanswered > 0 {
-			result.Unanswered += unanswered
-		}
-		if err := mediaDB.PutLibraryOrdinals(ctx, answers); err != nil {
-			return nil, result, fmt.Errorf("store library ordinals: %w", err)
-		}
-		for i := range answers {
-			if answers[i].Ordinal > 0 {
-				bitmap.Add(answers[i].Ordinal)
-				result.Resolved++
-			} else {
-				result.Rejected++
+		for len(walk.queued) >= inventoryPageSize {
+			if err := s.resolveQueued(ctx, walk, inventoryPageSize); err != nil {
+				return nil, walk.result, err
 			}
 		}
 	}
+	if err := s.resolveQueued(ctx, walk, len(walk.queued)); err != nil {
+		return nil, walk.result, err
+	}
+	if err := s.flushSeen(ctx, walk); err != nil {
+		return nil, walk.result, err
+	}
+	return walk.bitmap, walk.result, nil
+}
+
+// resolveQueued resolves the first n queued identities in one request, caches
+// the answers and adds the ordinals to the bitmap.
+func (s *Service) resolveQueued(ctx context.Context, walk *inventoryWalk, n int) error {
+	if n == 0 {
+		return nil
+	}
+	pending := walk.queued[:n:n]
+	answers, err := s.resolvePending(ctx, walk.client, pending, walk.generation, &walk.lastResolve)
+	if err != nil {
+		return err
+	}
+	// An identity the account did not answer is not cached, so the next
+	// walk asks again. The generation must not be recorded as committed
+	// meanwhile, or that walk never happens.
+	if unanswered := len(pending) - len(answers); unanswered > 0 {
+		walk.result.Unanswered += unanswered
+	}
+	if err := s.db.MediaDB.PutLibraryOrdinals(ctx, answers); err != nil {
+		return fmt.Errorf("store library ordinals: %w", err)
+	}
+	for i := range answers {
+		if answers[i].Ordinal > 0 {
+			walk.bitmap.Add(answers[i].Ordinal)
+			walk.result.Resolved++
+		} else {
+			walk.result.Rejected++
+		}
+	}
+	// An unanswered identity met again later in the walk is asked about
+	// again, as it was when every page resolved on its own.
+	for _, identity := range pending {
+		delete(walk.queuedSet, identity.ObservationFingerprint)
+	}
+	rest := copy(walk.queued, walk.queued[n:])
+	clear(walk.queued[rest:])
+	walk.queued = walk.queued[:rest]
+	return nil
+}
+
+// flushSeen records the SeenGeneration of the cached fingerprints the walk
+// has met so far.
+func (s *Service) flushSeen(ctx context.Context, walk *inventoryWalk) error {
+	if len(walk.seen) == 0 {
+		return nil
+	}
+	if err := s.db.MediaDB.MarkLibraryOrdinalsSeen(ctx, walk.seen, walk.generation); err != nil {
+		return fmt.Errorf("mark library ordinals seen: %w", err)
+	}
+	clear(walk.seen)
+	walk.seen = walk.seen[:0]
+	return nil
 }
 
 // resolvePending resolves one page's worth of identities at the account's
@@ -417,7 +498,6 @@ func pageIdentities(
 	ctx context.Context, mediaDB database.MediaDBI, page []database.LibraryMediaRow,
 ) (identities map[string]*database.MediaIdentity, skipped int, err error) {
 	kept := make([]database.LibraryMediaRow, 0, len(page))
-	ids := make([]int64, 0, len(page))
 	mediaTypes := make(map[string]slugs.MediaType)
 	for i := range page {
 		mediaType, ok := mediaTypes[page[i].SystemID]
@@ -435,13 +515,16 @@ func pageIdentities(
 			continue
 		}
 		kept = append(kept, page[i])
-		ids = append(ids, page[i].MediaDBID)
 	}
 	identities = make(map[string]*database.MediaIdentity, len(kept))
 	if len(kept) == 0 {
 		return identities, 0, nil
 	}
-	tags, err := mediaDB.GetMediaTagsByMediaDBIDs(context.WithoutCancel(ctx), ids)
+	keptIDs := make([]int64, len(kept))
+	for i := range kept {
+		keptIDs[i] = kept[i].MediaDBID
+	}
+	tags, err := mediaDB.LibraryMediaIdentityTags(ctx, keptIDs)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read library media tags: %w", err)
 	}
@@ -462,14 +545,13 @@ func pageIdentities(
 	return identities, skipped, nil
 }
 
-// addCachedOrdinals adds every usable cached answer to the bitmap, records
-// the cached fingerprints as met by this generation, and returns the
-// identities still to resolve.
+// addCachedOrdinals adds every usable cached answer to the bitmap, queues the
+// cached fingerprints to be recorded as met by this generation, and returns
+// the identities still to resolve.
 func (s *Service) addCachedOrdinals(
 	ctx context.Context,
-	bitmap *roaring.Bitmap,
+	walk *inventoryWalk,
 	identities map[string]*database.MediaIdentity,
-	generation int64,
 ) ([]*database.MediaIdentity, error) {
 	mediaDB := s.db.MediaDB
 	fingerprints := make([]string, 0, len(identities))
@@ -481,7 +563,6 @@ func (s *Service) addCachedOrdinals(
 		return nil, fmt.Errorf("read library ordinal cache: %w", err)
 	}
 	now := s.now()
-	seen := make([]string, 0, len(cached))
 	pending := make([]*database.MediaIdentity, 0, len(identities)-len(cached))
 	for fingerprint, identity := range identities {
 		entry, ok := cached[fingerprint]
@@ -489,16 +570,20 @@ func (s *Service) addCachedOrdinals(
 		case !ok:
 			pending = append(pending, identity)
 		case entry.Ordinal > 0:
-			bitmap.Add(entry.Ordinal)
-			seen = append(seen, fingerprint)
+			walk.bitmap.Add(entry.Ordinal)
+			if entry.SeenGeneration != walk.generation {
+				walk.seen = append(walk.seen, fingerprint)
+			}
 		case now.Sub(entry.ResolvedAt) >= rejectedRetryAfter:
 			pending = append(pending, identity)
-		default:
-			seen = append(seen, fingerprint)
+		case entry.SeenGeneration != walk.generation:
+			walk.seen = append(walk.seen, fingerprint)
 		}
 	}
-	if err := mediaDB.MarkLibraryOrdinalsSeen(ctx, seen, generation); err != nil {
-		return nil, fmt.Errorf("mark library ordinals seen: %w", err)
+	if len(walk.seen) >= seenFlushSize {
+		if err := s.flushSeen(ctx, walk); err != nil {
+			return nil, err
+		}
 	}
 	return pending, nil
 }

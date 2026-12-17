@@ -200,6 +200,30 @@ func TestAlbumArtSlots(t *testing.T) {
 	assert.Equal(t, jellyfin.ImageRef(id(4), "Disc", 0, "cd"), got[tags.TagPropertyImagePhysical])
 }
 
+func TestMovieBoxAndScreenshotSlots(t *testing.T) {
+	t.Parallel()
+	_, art := movieWrite(&jellyfin.LibraryItem{
+		ID: id(7), ImageTags: map[string]string{"Primary": "p", "Box": "case", "Screenshot": "shot"},
+	}, &scraper.UnmappedValues{})
+	got := artByProperty(art)
+	assert.Equal(t, jellyfin.ImageRef(id(7), "Box", 0, "case"), got[tags.TagPropertyImageBoxart])
+	assert.Equal(t, jellyfin.ImageRef(id(7), "Screenshot", 0, "shot"), got[tags.TagPropertyImageScreenshot])
+}
+
+func TestSongTrackAndDisc(t *testing.T) {
+	t.Parallel()
+	var song jellyfin.LibraryItem
+	require.NoError(t, json.Unmarshal([]byte(`{"Id":"s","IndexNumber":7,"ParentIndexNumber":2}`), &song))
+	w, _ := songWrite(&song, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"7"}, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Equal(t, []string{"2"}, scrapertest.MediaTags(w, tags.TagTypeDisc))
+
+	w, _ = songWrite(&jellyfin.LibraryItem{ID: "s"}, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeTrack))
+	assert.Empty(t, scrapertest.MediaTags(w, tags.TagTypeDisc))
+}
+
 func FuzzItemWrites(f *testing.F) {
 	movie, err := json.Marshal(richMovie())
 	require.NoError(f, err)
@@ -225,4 +249,39 @@ func FuzzItemWrites(f *testing.F) {
 		w, _ = episodeWrite(&item, nil, unmapped)
 		scrapertest.RequireValidWrite(t, w)
 	})
+}
+
+func TestMovieCollectionTrailerOriginalTitleAndCrew(t *testing.T) {
+	t.Parallel()
+	m := &jellyfin.LibraryItem{
+		ID: id(9), Name: "Alien", OriginalTitle: "Alien",
+		ProviderIDs: map[string]string{"TmdbCollection": "8091"},
+		RemoteTrailers: []jellyfin.RemoteTrailer{
+			{URL: "http://insecure.example/t"}, {URL: "https://www.youtube.com/watch?v=LjLamj-b0I8"},
+		},
+		People: []jellyfin.Person{
+			{Name: "Walter Hill", Type: "Producer"},
+			{Name: "Jerry Goldsmith", Type: "Composer"},
+			{Name: "Someone", Type: "Editor"},
+		},
+		ImageTags: map[string]string{"Thumb": "land"},
+	}
+	w, art := movieWriteIn(m, map[string]string{"8091": "Alien Collection"}, &scraper.UnmappedValues{})
+	scrapertest.RequireValidWrite(t, w)
+	assert.Equal(t, []string{"alien"}, scrapertest.TitleTags(w, tags.TagTypeCollection))
+	assert.Equal(t, "https://www.youtube.com/watch?v=LjLamj-b0I8",
+		scrapertest.PropText(w.TitleProps, tags.TagPropertyTrailer))
+	assert.Empty(t, scrapertest.PropText(w.TitleProps, tags.TagPropertyOriginalTitle), "the same as the title")
+	assert.Equal(t, []string{"walter-hill"}, scrapertest.TitleTags(w, tags.TagTypeProducer))
+	assert.Equal(t, []string{"jerry-goldsmith"}, scrapertest.TitleTags(w, tags.TagTypeComposer))
+	assert.Equal(t, jellyfin.ImageRef(id(9), "Thumb", 0, "land"), artByProperty(art)[tags.TagPropertyImageLandscape])
+
+	w, _ = movieWrite(m, &scraper.UnmappedValues{})
+	assert.Empty(t, scrapertest.TitleTags(w, tags.TagTypeCollection), "no collection names known")
+}
+
+func TestShowStatus(t *testing.T) {
+	t.Parallel()
+	w, _ := showWrite(&jellyfin.LibraryItem{ID: id(5), Name: "Show", Status: "Ended"}, &scraper.UnmappedValues{})
+	assert.Equal(t, []string{string(tags.TagShowStatusEnded)}, scrapertest.TitleTags(w, tags.TagTypeShowStatus))
 }

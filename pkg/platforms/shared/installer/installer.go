@@ -287,17 +287,27 @@ func isWithinDir(dir, target string) bool {
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// DownloaderArgs is one download handed to a downloader: fetch url into
+// tempPath and move it to finalPath when complete.
 type DownloaderArgs struct {
-	cfg       *config.Instance
-	ctx       context.Context
+	ctx context.Context //nolint:containedctx // carried to the downloader with its request
+	// fetch is what the installer adds for its own downloaders. Nil for none.
+	fetch     *fetchOptions
 	url       string
 	finalPath string
 	tempPath  string
 }
 
-// maxDownloadTimeout is the emergency timeout for downloads. This is a safety
-// backstop for stalled connections, not the primary cancellation mechanism.
-const maxDownloadTimeout = 1 * time.Hour
+// fetchOptions are the parts of a download beyond where it goes.
+type fetchOptions struct {
+	// progress receives bytes done and the total, -1 when unknown.
+	progress func(done, total int64)
+	deps     *downloadDeps
+	// hash is the digest the source published for the file, if any.
+	hash FileHash
+	// archive reserves room for the download's extracted contents too.
+	archive bool
+}
 
 func InstallRemoteFile(
 	ctx context.Context,
@@ -331,6 +341,12 @@ type RemoteMedia struct {
 	DisplayName string
 	// PreNotice is shown once the media is ready, before it launches.
 	PreNotice string
+	// Hash is the digest the source publishes for the downloaded bytes. A
+	// resumed download that does not match is fetched once more from the
+	// start; one fetched whole that still does not match is kept with a
+	// warning, since its size matched and a stale published hash is the
+	// likelier fault. Empty skips the check.
+	Hash FileHash
 	// LaunchExts are the extensions the system's launchers open, used to
 	// pick the file to start from an extracted archive.
 	LaunchExts []string
@@ -350,7 +366,10 @@ const downloadHeadroom = 64 * 1024 * 1024
 var ErrInsufficientSpace = errors.New("not enough free space for download")
 
 // InstallRemoteMedia downloads media into the system's game folder, unless it
-// is already there, and returns the local path to launch.
+// is already there, and returns the local path to launch. A download that is
+// cancelled, by its loader being dismissed or ctx ending, returns an error
+// matching ErrCancelled and keeps what it fetched for the next attempt when
+// the source can resume it.
 func InstallRemoteMedia(
 	ctx context.Context,
 	cfg *config.Instance,
@@ -358,6 +377,18 @@ func InstallRemoteMedia(
 	ui *uievents.Service,
 	media *RemoteMedia,
 	downloader func(opts DownloaderArgs) error,
+) (string, error) {
+	return installMedia(ctx, cfg, pl, ui, media, downloader, nil)
+}
+
+func installMedia(
+	ctx context.Context,
+	cfg *config.Instance,
+	pl platforms.Platform,
+	ui *uievents.Service,
+	media *RemoteMedia,
+	downloader func(opts DownloaderArgs) error,
+	deps *downloadDeps,
 ) (string, error) {
 	if media == nil || media.URL == "" {
 		return "", errors.New("media download url is empty")
@@ -372,8 +403,7 @@ func InstallRemoteMedia(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, maxDownloadTimeout)
-	defer cancel()
+	deps = deps.withDefaults()
 
 	preNotice := decodeDisplayText(media.PreNotice)
 	names := namesFromURL(media.URL, decodeDisplayText(media.DisplayName))
@@ -391,6 +421,15 @@ func InstallRemoteMedia(
 	}
 	log.Debug().Msgf("remote media local path: %s", localPath)
 
+	// A newer tap of the same card cancels this one's run, but the two can
+	// overlap while the older one winds down; only one may touch the
+	// destination's partial at a time.
+	unlock, err := lockPath(ctx, localPath)
+	if err != nil {
+		return "", &cancelledError{err: err}
+	}
+	defer unlock()
+
 	launchPath, err := existingMedia(localPath, media)
 	if err != nil {
 		return "", err
@@ -407,23 +446,41 @@ func InstallRemoteMedia(
 	if err = os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("cannot create directories: %w", err)
 	}
-	if spaceErr := checkFreeSpace(dir, media); spaceErr != nil {
+	partPath := partPathFor(localPath, media.Archive)
+	cleanAbandonedPartials(dir, partPath, deps.clock.Now())
+	if spaceErr := checkFreeSpace(dir, media, partPath, deps); spaceErr != nil {
 		return "", spaceErr
 	}
 
 	log.Info().Msgf("downloading remote media: %s", media.URL)
-	hideLoader := showLoader(ctx, ui, names.display)
+	dlCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	ld := openLoader(dlCtx, ui, deps.clock, names.display, cancel)
 
 	if media.Archive {
-		launchPath, err = downloadArchive(ctx, cfg, media, localPath, downloader)
+		launchPath, err = downloadArchive(dlCtx, media, localPath, downloader, ld, deps)
 	} else {
 		launchPath = localPath
-		err = downloadFile(ctx, cfg, media.URL, localPath, downloader)
+		err = downloadFile(dlCtx, &DownloaderArgs{
+			url:       media.URL,
+			finalPath: localPath,
+			tempPath:  partPath,
+			fetch: &fetchOptions{
+				hash:     media.Hash,
+				progress: ld.stage(models.UIProgressStageDownload),
+				deps:     deps,
+			},
+		}, downloader)
 	}
-	if hideErr := hideLoader(); hideErr != nil {
-		log.Warn().Err(hideErr).Msgf("error hiding loading dialog")
-	}
+	ld.close()
 	if err != nil {
+		if dlCtx.Err() != nil && errors.Is(err, context.Canceled) {
+			log.Info().Err(context.Cause(dlCtx)).Msgf("download of %s stopped", names.display)
+			if errors.Is(err, ErrCancelled) {
+				return "", err
+			}
+			return "", &cancelledError{err: err}
+		}
 		return "", err
 	}
 
@@ -431,6 +488,17 @@ func InstallRemoteMedia(
 		log.Warn().Err(err).Msgf("error showing pre-notice")
 	}
 	return launchPath, nil
+}
+
+// partPathFor is where the download for localPath is kept until it is
+// complete. An archive's zip carries a hidden name, so neither an indexer nor
+// a later launch takes it for a game.
+func partPathFor(localPath string, archive bool) string {
+	if !archive {
+		return localPath + partSuffix
+	}
+	parent, name := filepath.Split(localPath)
+	return filepath.Join(parent, "."+name+".zip"+partSuffix)
 }
 
 // existingMedia returns the launch path of media already on disk at
@@ -456,21 +524,25 @@ func existingMedia(localPath string, media *RemoteMedia) (string, error) {
 
 // checkFreeSpace refuses a download of known size that would leave less than
 // downloadHeadroom free. An archive is counted twice, since the zip is still
-// on disk while it is extracted.
-func checkFreeSpace(dir string, media *RemoteMedia) error {
+// on disk while it is extracted. What a partial download at partPath already
+// holds is not needed again.
+func checkFreeSpace(dir string, media *RemoteMedia, partPath string, deps *downloadDeps) error {
 	if media.Size <= 0 {
 		return nil
 	}
-	free, err := helpers.FreeDiskSpace(dir)
+	free, err := deps.freeSpace(dir)
 	if err != nil {
 		log.Warn().Err(err).Msgf("could not read free space for %s", dir)
 		return nil
 	}
-	need := uint64(media.Size)
-	if media.Archive {
-		need *= 2
+	remaining := media.Size
+	if info, statErr := os.Lstat(partPath); statErr == nil && info.Mode().IsRegular() {
+		remaining = max(media.Size-info.Size(), 0)
 	}
-	need += downloadHeadroom
+	need := addSaturating(uint64(remaining), downloadHeadroom) //nolint:gosec // never negative
+	if media.Archive {
+		need = addSaturating(need, uint64(media.Size))
+	}
 	if free < need {
 		return fmt.Errorf("%w: %d MB free in %s, need %d MB",
 			ErrInsufficientSpace, free/(1024*1024), dir, need/(1024*1024))
@@ -478,46 +550,12 @@ func checkFreeSpace(dir string, media *RemoteMedia) error {
 	return nil
 }
 
-// showLoader opens a loader that says name is downloading.
-func showLoader(ctx context.Context, ui *uievents.Service, name string) func() error {
-	if ui == nil {
-		return func() error { return nil }
-	}
-	handle, err := ui.Open(ctx, &uievents.Request{
-		Kind:       models.UIEventKindLoader,
-		Message:    fmt.Sprintf("Downloading %s...", name),
-		MessageKey: models.UIKeyDownloadingMessage,
-		Params:     map[string]string{"name": name},
-	})
-	if err != nil {
-		log.Warn().Err(err).Msg("error opening loading event")
-		return func() error { return nil }
-	}
-	return func() error {
-		return handle.Complete(models.UIOutcomeCompleted)
-	}
-}
-
-// downloadFile fetches rawURL to finalPath through a .part file, so an
-// interrupted download is never mistaken for a finished one.
-func downloadFile(
-	ctx context.Context,
-	cfg *config.Instance,
-	rawURL, finalPath string,
-	downloader func(opts DownloaderArgs) error,
-) error {
-	tempPath := finalPath + ".part"
-	if err := removeLeftover(tempPath); err != nil {
-		return err
-	}
-	err := downloader(DownloaderArgs{
-		cfg:       cfg,
-		ctx:       ctx,
-		url:       rawURL,
-		finalPath: finalPath,
-		tempPath:  tempPath,
-	})
-	if err != nil {
+// downloadFile runs one download. The downloader keeps the partial and its
+// sidecar at a.tempPath, so an interrupted download is never mistaken for a
+// finished one and can be resumed.
+func downloadFile(ctx context.Context, a *DownloaderArgs, downloader func(opts DownloaderArgs) error) error {
+	a.ctx = ctx
+	if err := downloader(*a); err != nil {
 		return fmt.Errorf("error downloading file: %w", err)
 	}
 	return nil
@@ -538,46 +576,69 @@ func removeLeftover(p string) error {
 	return nil
 }
 
+// removePartial deletes a partial download and its sidecar.
+func removePartial(partPath string) {
+	for _, p := range []string{partPath, sidecarPath(partPath)} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn().Err(err).Msgf("error removing downloaded archive: %s", p)
+		}
+	}
+}
+
 // downloadArchive fetches a zipped game and extracts it into gameDir. The zip
 // and the half-extracted folder carry hidden names until the game is
 // complete, so neither an indexer nor a later launch takes a partial game for
-// a finished one.
+// a finished one. The finished zip stays a partial download until it is
+// extracted, so a cancelled extraction resumes without fetching it again.
 func downloadArchive(
 	ctx context.Context,
-	cfg *config.Instance,
 	media *RemoteMedia,
 	gameDir string,
 	downloader func(opts DownloaderArgs) error,
+	ld *loader,
+	deps *downloadDeps,
 ) (string, error) {
 	parent, name := filepath.Split(gameDir)
-	zipPath := filepath.Join(parent, "."+name+".zip")
+	zipPath := partPathFor(gameDir, true)
 	staging := filepath.Join(parent, "."+name+".extracting")
 
-	if err := removeLeftover(zipPath); err != nil {
+	// Earlier versions moved the finished zip to this name before extracting.
+	if err := removeLeftover(filepath.Join(parent, "."+name+".zip")); err != nil {
 		return "", err
 	}
 	if err := removeLeftover(staging); err != nil {
 		return "", err
 	}
-	if err := downloadFile(ctx, cfg, media.URL, zipPath, downloader); err != nil {
-		return "", err
-	}
-	defer func() {
-		if err := os.Remove(zipPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Err(err).Msgf("error removing downloaded archive: %s", zipPath)
-		}
-	}()
-
-	budget, err := extractionBudget(parent)
+	err := downloadFile(ctx, &DownloaderArgs{
+		url:       media.URL,
+		finalPath: zipPath,
+		tempPath:  zipPath,
+		fetch: &fetchOptions{
+			hash:     media.Hash,
+			progress: ld.stage(models.UIProgressStageDownload),
+			deps:     deps,
+			archive:  true,
+		},
+	}, downloader)
 	if err != nil {
 		return "", err
 	}
-	if extractErr := extractZip(ctx, zipPath, staging, budget); extractErr != nil {
+
+	budget, err := extractionBudget(parent, deps)
+	if err != nil {
+		return "", err
+	}
+	extractErr := extractZip(ctx, zipPath, staging, budget, ld.stage(models.UIProgressStageExtract))
+	if extractErr != nil {
 		if rmErr := os.RemoveAll(staging); rmErr != nil {
 			log.Warn().Err(rmErr).Msgf("error removing partial extraction: %s", staging)
 		}
+		if ctx.Err() == nil {
+			removePartial(zipPath)
+		}
 		return "", fmt.Errorf("error extracting %s: %w", name, extractErr)
 	}
+	removePartial(zipPath)
 
 	dropSingleDiscPlaylists(staging, media.LaunchExts)
 	launchFile, err := pickLaunchFile(staging, media.LaunchExts)
@@ -603,8 +664,8 @@ func downloadArchive(
 // extractionBudget is how much an archive may write into dir: the free space
 // less downloadHeadroom. Without a reading, extraction is not bounded by
 // space, only by the disk filling.
-func extractionBudget(dir string) (int64, error) {
-	free, err := helpers.FreeDiskSpace(dir)
+func extractionBudget(dir string, deps *downloadDeps) (int64, error) {
+	free, err := deps.freeSpace(dir)
 	if err != nil {
 		log.Warn().Err(err).Msgf("could not read free space for %s", dir)
 		return math.MaxInt64 - 1, nil
@@ -613,4 +674,13 @@ func extractionBudget(dir string) (int64, error) {
 		return 0, fmt.Errorf("%w: %d MB free in %s", ErrInsufficientSpace, free/(1024*1024), dir)
 	}
 	return int64(min(free-downloadHeadroom, math.MaxInt64-1)), nil //nolint:gosec // capped
+}
+
+// addSaturating adds two sizes, stopping at the largest value rather than
+// wrapping, so a hostile size reads as too big rather than as small.
+func addSaturating(a, b uint64) uint64 {
+	if a > math.MaxUint64-b {
+		return math.MaxUint64
+	}
+	return a + b
 }

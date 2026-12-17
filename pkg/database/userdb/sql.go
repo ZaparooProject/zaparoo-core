@@ -41,8 +41,8 @@ import (
 var migrationFiles embed.FS
 
 func sqlMigrateUp(db *sql.DB, dbPath string) error {
-	sidecarPath := schemaVersionSidecarPath(dbPath)
-	if err := database.MigrateUp(db, migrationFiles, "migrations", dbPath, sidecarPath); err != nil {
+	database.RemoveLegacySchemaVersionSidecar(legacySchemaVersionSidecarPath(dbPath))
+	if err := database.MigrateUp(db, migrationFiles, "migrations", dbPath); err != nil {
 		return fmt.Errorf("failed to run user database migrations: %w", err)
 	}
 	// Note which build owns this schema now, so an older one that later
@@ -55,7 +55,9 @@ func sqlAllocate(db *sql.DB, dbPath string) error {
 	return sqlMigrateUp(db, dbPath)
 }
 
-func schemaVersionSidecarPath(dbPath string) string {
+// legacySchemaVersionSidecarPath returns where older builds kept the schema
+// version sidecar for dbPath, or "" for an in-memory database.
+func legacySchemaVersionSidecarPath(dbPath string) string {
 	if dbPath == "" {
 		return ""
 	}
@@ -127,8 +129,9 @@ func sqlAddHistory(ctx context.Context, db *sql.DB, entry database.HistoryEntry)
 	stmt, err := db.PrepareContext(ctx, `
 		insert into History(
 			ID, Time, Type, TokenID, TokenValue, TokenData, Success,
-			ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID
-		) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID,
+			Source, ReaderID, FailureCategory, FailureMessage
+		) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare history insert statement: %w", err)
@@ -157,6 +160,10 @@ func sqlAddHistory(ctx context.Context, db *sql.DB, entry database.HistoryEntry)
 		entry.MonotonicStart,
 		entry.CreatedAt.Unix(),
 		deviceID,
+		entry.Source,
+		entry.ReaderID,
+		entry.FailureCategory,
+		entry.FailureMessage,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to execute history insert: %w", err)
@@ -174,7 +181,8 @@ func sqlGetHistoryWithOffset(ctx context.Context, db *sql.DB, lastID int64) ([]d
 	q, err := db.PrepareContext(ctx, `
 		select
 		DBID, ID, Time, Type, TokenID, TokenValue, TokenData, Success,
-		ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID
+		ClockReliable, BootUUID, MonotonicStart, CreatedAt, DeviceID,
+		Source, ReaderID, FailureCategory, FailureMessage
 		from History
 		where DBID < ?
 		order by DBID DESC
@@ -218,6 +226,10 @@ func sqlGetHistoryWithOffset(ctx context.Context, db *sql.DB, lastID int64) ([]d
 			&row.MonotonicStart,
 			&createdAtInt,
 			&deviceID,
+			&row.Source,
+			&row.ReaderID,
+			&row.FailureCategory,
+			&row.FailureMessage,
 		)
 		if scanErr != nil {
 			return list, fmt.Errorf("failed to scan history row: %w", scanErr)

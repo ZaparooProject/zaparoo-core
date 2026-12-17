@@ -4,7 +4,9 @@ package mister
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -22,7 +24,7 @@ func preNoticeTime() time.Duration {
 
 func showNotice(
 	pl *Platform,
-	args widgetmodels.NoticeArgs,
+	args *widgetmodels.NoticeArgs,
 	loader bool,
 ) (string, error) {
 	log.Info().Msgf("showing notice: %s", args.Text)
@@ -36,6 +38,9 @@ func showNotice(
 	}
 	argsPath := filepath.Join(pl.Settings().TempDir, argsName)
 	args.Complete = argsPath + ".complete"
+	if loader {
+		args.Progress = noticeProgressPath(argsPath)
+	}
 
 	log.Debug().Msg("launching script notice")
 	if writeErr := writeNoticeArgs(pl.filesystem(), argsPath, args); writeErr != nil {
@@ -55,7 +60,7 @@ func showNotice(
 	return argsPath, nil
 }
 
-func writeNoticeArgs(fs afero.Fs, argsPath string, args widgetmodels.NoticeArgs) error {
+func writeNoticeArgs(fs afero.Fs, argsPath string, args *widgetmodels.NoticeArgs) error {
 	argsJSON, err := json.Marshal(args)
 	if err != nil {
 		return fmt.Errorf("error marshalling notice args: %w", err)
@@ -66,7 +71,33 @@ func writeNoticeArgs(fs afero.Fs, argsPath string, args widgetmodels.NoticeArgs)
 	return nil
 }
 
+// noticeProgressPath is the file a loader's progress text is written to.
+func noticeProgressPath(argsPath string) string {
+	return argsPath + ".progress"
+}
+
+// writeNoticeProgress replaces a loader's progress text. It is written
+// beside the file and renamed over it, so the widget never reads half.
+func writeNoticeProgress(fs afero.Fs, argsPath, text string) error {
+	data, err := json.Marshal(widgetmodels.NoticeProgress{Text: text})
+	if err != nil {
+		return fmt.Errorf("error marshalling notice progress: %w", err)
+	}
+	path := noticeProgressPath(argsPath)
+	tmp := path + ".tmp"
+	if err := afero.WriteFile(fs, tmp, data, 0o600); err != nil {
+		return fmt.Errorf("error writing notice progress: %w", err)
+	}
+	if err := fs.Rename(tmp, path); err != nil {
+		return fmt.Errorf("error replacing notice progress: %w", err)
+	}
+	return nil
+}
+
 func hideNotice(fs afero.Fs, argsPath string) error {
+	if err := fs.Remove(noticeProgressPath(argsPath)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Debug().Err(err).Msg("error removing notice progress")
+	}
 	if err := fs.Remove(argsPath); err != nil {
 		return fmt.Errorf("error removing notice args: %w", err)
 	}

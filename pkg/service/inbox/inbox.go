@@ -70,6 +70,7 @@ const (
 	CategoryRestoreCompletedDetached         = "restore_completed_detached"
 	CategoryLibraryInventoryTooLarge         = "library_inventory_too_large"
 	CategoryScrapeSourceUnreadable           = "scrape_source_unreadable"
+	CategoryScrapeLookupFailed               = "scrape_lookup_failed"
 )
 
 // MessageOptions configures optional fields for inbox messages.

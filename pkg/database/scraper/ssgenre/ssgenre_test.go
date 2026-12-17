@@ -28,7 +28,7 @@ import (
 
 func TestSourceGenresAreCanonical(t *testing.T) {
 	t.Parallel()
-	for name, values := range sourceGenres {
+	for name, values := range sourceGenres() {
 		for _, v := range values {
 			assert.Truef(t, tags.IsCanonicalValue(tags.TagTypeGenre, v),
 				"%q maps to %q, which is not a canonical genre", name, v)
@@ -38,11 +38,11 @@ func TestSourceGenresAreCanonical(t *testing.T) {
 
 func TestSourceGenreKeysDoNotCollide(t *testing.T) {
 	t.Parallel()
-	seen := make(map[string]string, len(sourceGenres))
-	for name, values := range sourceGenres {
+	seen := make(map[string]string, len(sourceGenres()))
+	for name, values := range sourceGenres() {
 		key := lookupKey(name)
 		if other, ok := seen[key]; ok {
-			assert.Equalf(t, withParents(sourceGenres[other]), withParents(values),
+			assert.Equalf(t, withParents(sourceGenres()[other]), withParents(values),
 				"%q and %q share a key but map differently", name, other)
 		}
 		seen[key] = name
@@ -61,6 +61,7 @@ func TestLookup(t *testing.T) {
 		{name: "plain", raw: "Sports", want: []tags.TagValue{"sports"}},
 		{name: "case and punctuation", raw: "shoot em up", want: []tags.TagValue{"shmup"}},
 		{name: "subgenre adds parent", raw: "Platform", want: []tags.TagValue{"action:platformer", "action"}},
+		{name: "scene demo", raw: "Demo", want: []tags.TagValue{"notagame:demoscene", "notagame"}},
 		{
 			name: "pack hierarchy",
 			raw:  "Shoot'em Up / Vertical/Shoot'em Up",

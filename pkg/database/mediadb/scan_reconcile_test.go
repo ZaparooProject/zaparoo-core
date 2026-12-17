@@ -446,25 +446,10 @@ func TestSeedCanonicalTagDefinitions_VocabStampSkipsReseed(t *testing.T) {
 				require.EqualValues(t, 1, deleted)
 			},
 		},
-		{
-			name: "clearMediaTagsForTagDBIDs",
-			run: func(t *testing.T, mediaDB *mediadb.MediaDB, tagDBID int64) {
-				ctx := context.Background()
-				conn := mediaDB.UnsafeGetSQLDb()
-				_, cleanupErr := conn.ExecContext(ctx,
-					"INSERT INTO TagTypes (Type, IsExclusive) VALUES ('scraper-run.cleanup', 0)")
-				require.NoError(t, cleanupErr)
-				_, cleanupErr = conn.ExecContext(ctx, `
-					UPDATE Tags
-					SET TypeDBID = (SELECT DBID FROM TagTypes WHERE Type = 'scraper-run.cleanup')
-					WHERE DBID = ?
-				`, tagDBID)
-				require.NoError(t, cleanupErr)
-				attachCanonicalWorldTagToMedia(t, mediaDB, tagDBID, false)
-				require.NoError(t, mediaDB.ClearScrapeRunMarkers(ctx, "cleanup", "world"))
-			},
-		},
 	}
+	// Clearing scrape run markers is not among these: it only deletes run
+	// marker tags, which the vocabulary never holds, and keeps the stamp
+	// (TestClearScrapeRunMarkers_KeepsVocabularyStamp).
 	for _, cleanupPath := range cleanupPaths {
 		t.Run(cleanupPath.name, func(t *testing.T) {
 			cleanupDB, cleanup := helpers.NewInMemoryMediaDB(t)

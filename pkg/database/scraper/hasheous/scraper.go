@@ -56,7 +56,7 @@ const (
 	// franchises are looked up, since each may cost a request.
 	maxRefs = 10
 	// gameExpand are the game fields the proxy returns as objects.
-	gameExpand = "age_ratings,involved_companies,screenshots,artworks,franchises,cover"
+	gameExpand = "age_ratings,involved_companies,screenshots,artworks,franchises,cover,collections,release_dates"
 )
 
 // ErrNothingToDo means this build cannot look anything up here: it has no
@@ -153,6 +153,7 @@ func newScraper(d *deps) platforms.Scraper {
 			r := &run{
 				db:           db.MediaDB,
 				fs:           fs,
+				files:        filehash.NewLocator(fs, pl),
 				clock:        d.clock,
 				client:       newClient(d.hc, d.clock, base, key, d.gap),
 				unmapped:     &scraper.UnmappedValues{},
@@ -172,8 +173,11 @@ func newScraper(d *deps) platforms.Scraper {
 }
 
 type run struct {
-	db       database.MediaDBI
-	fs       afero.Fs
+	db database.MediaDBI
+	fs afero.Fs
+	// files finds the files rows name, in zips and served by source path
+	// too.
+	files    *filehash.Locator
 	clock    clockwork.Clock
 	client   *client
 	unmapped *scraper.UnmappedValues
@@ -208,7 +212,7 @@ func (r *run) wait(ctx context.Context) error {
 // systems are the requested (or all indexed) systems Hasheous covers.
 func (r *run) systems() ([]string, error) {
 	if r.opts.Scope != nil {
-		if _, ok := platformIDs[r.opts.Scope.SystemID]; ok {
+		if _, ok := platformIDs()[r.opts.Scope.SystemID]; ok {
 			return []string{r.opts.Scope.SystemID}, nil
 		}
 		return nil, nil
@@ -219,7 +223,7 @@ func (r *run) systems() ([]string, error) {
 	}
 	var ids []string
 	for _, id := range indexed {
-		if _, ok := platformIDs[id]; !ok {
+		if _, ok := platformIDs()[id]; !ok {
 			continue
 		}
 		if len(r.opts.Systems) > 0 && !slices.Contains(r.opts.Systems, id) {
@@ -298,6 +302,7 @@ type counts struct {
 func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 	defer close(ch)
 	defer r.unmapped.LogSummary(ScraperID)
+	defer r.files.Close()
 	bgpriority.Apply()
 	stop := func(err error, all counts, steps, step int) {
 		ch <- scraper.ScrapeUpdate{
@@ -413,7 +418,7 @@ rows:
 			}
 			if res.err != nil && stopErr == nil {
 				log.Debug().Err(res.err).Str("path", row.Path).Msg("hasheous: row not finished")
-				progress(&scraper.SourceError{Path: row.Path, Err: res.err})
+				progress(&scraper.RowError{Path: row.Path, Err: res.err})
 				continue
 			}
 			if stopErr != nil {
@@ -448,7 +453,7 @@ func (r *run) scrapeRow(
 	ctx context.Context, systemID string, row *database.MediaWithFullPath, props []database.MediaProperty,
 ) result {
 	var out result
-	info := filehash.Inspect(r.fs, row.Path, props, r.hashing)
+	info := filehash.Inspect(ctx, r.files, row.Path, props, r.hashing)
 	var reply *lookupReply
 	if !info.Dir && info.HasHashes() {
 		got, err := r.client.lookupHash(ctx, hashQuery{MD5: info.MD5, SHA1: info.SHA1, CRC: info.CRC})
@@ -473,6 +478,9 @@ func (r *run) scrapeRow(
 		return out
 	}
 	out.matched = true
+	if game != nil {
+		game.platform, _ = platformID(systemID)
+	}
 	write := r.buildMetadata(reply, game)
 	if game != nil && !r.igdbOff.Load() && !r.hashMissed(&info) {
 		// Only a write that read IGDB data and, where the file is hashed,
@@ -659,6 +667,7 @@ func (r *run) details(ctx context.Context, id int64) (*igdbDetails, error) {
 	if err := r.franchises(ctx, d); err != nil {
 		return nil, err
 	}
+	addExpanded(d)
 	var err error
 	if r.mediaWanted[config.ScraperMediaBoxart] {
 		if d.coverID, err = r.imageID(ctx, "Cover", &g.Cover); err != nil {
@@ -790,6 +799,24 @@ func (r *run) franchises(ctx context.Context, d *igdbDetails) error {
 		}
 	}
 	return nil
+}
+
+// addExpanded reads a game's collections, which name its series as
+// franchises do, and its release dates. Both come expanded in the game
+// reply; one that did not is skipped rather than asked for.
+func addExpanded(d *igdbDetails) {
+	for i := range d.game.Collections[:min(len(d.game.Collections), maxRefs)] {
+		var n igdbNamed
+		if d.game.Collections[i].decode(&n) && n.Name != "" && !slices.Contains(d.franchises, n.Name) {
+			d.franchises = append(d.franchises, n.Name)
+		}
+	}
+	for i := range d.game.ReleaseDates {
+		var rd igdbRelease
+		if d.game.ReleaseDates[i].decode(&rd) {
+			d.releases = append(d.releases, rd)
+		}
+	}
 }
 
 // imageID reads a cover, screenshot or artwork's image ID.

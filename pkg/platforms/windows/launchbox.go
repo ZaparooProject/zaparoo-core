@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -40,7 +41,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -243,198 +244,10 @@ func launchBoxMetadataSource(root, applicationPath string) *platforms.MediaSourc
 	return &platforms.MediaSource{Path: path, Root: filepath.Dir(path), Kind: platforms.MediaSourceFile}
 }
 
-// lbSysMap maps Zaparoo system IDs to LaunchBox platform names
-var lbSysMap = map[string]string{
-	systemdefs.System3DO:           "3DO Interactive Multiplayer",
-	systemdefs.SystemAcornAtom:     "Acorn Atom",
-	systemdefs.SystemAcornElectron: "Acorn Electron",
-	systemdefs.SystemArchimedes:    "Acorn Archimedes",
-	// "APF Imagination Machine",         // No Zaparoo system
-	// "Aamber Pegasus",                  // No Zaparoo system
-	systemdefs.SystemAliceMC10:     "Matra and Hachette Alice",
-	systemdefs.SystemAmiga:         "Commodore Amiga",
-	systemdefs.SystemAmigaCD32:     "Commodore Amiga CD32",
-	systemdefs.SystemAmstrad:       "Amstrad CPC",
-	systemdefs.SystemAmstradGX4000: "Amstrad GX4000",
-	systemdefs.SystemAndroid:       "Android",
-	systemdefs.SystemApogee:        "Apogee BK-01",
-	systemdefs.SystemAppleII:       "Apple II",
-	systemdefs.SystemAppleIIGS:     "Apple IIGS",
-	systemdefs.SystemIOS:           "Apple iOS",
-	systemdefs.SystemMacOS:         "Apple Mac OS",
-	systemdefs.SystemAquarius:      "Mattel Aquarius",
-	systemdefs.SystemArcade:        "Arcade",
-	systemdefs.SystemArduboy:       "Arduboy",
-	systemdefs.SystemAtari2600:     "Atari 2600",
-	systemdefs.SystemAtari5200:     "Atari 5200",
-	systemdefs.SystemAtari7800:     "Atari 7800",
-	systemdefs.SystemAtari800:      "Atari 800",
-	systemdefs.SystemJaguar:        "Atari Jaguar",
-	systemdefs.SystemJaguarCD:      "Atari Jaguar CD",
-	systemdefs.SystemAtariLynx:     "Atari Lynx",
-	systemdefs.SystemAtariST:       "Atari ST",
-	systemdefs.SystemAtariXEGS:     "Atari XEGS",
-	systemdefs.SystemAstrocade:     "Bally Astrocade",
-	// "Bandai Super Vision 8000",        // No Zaparoo system
-	systemdefs.SystemBBCMicro: "BBC Microcomputer System",
-	// "Camputers Lynx",                  // No Zaparoo system
-	systemdefs.SystemCasioPV1000:  "Casio PV-1000",
-	systemdefs.SystemCasioLoopy:   "Casio Loopy",
-	systemdefs.SystemColecoAdam:   "Coleco ADAM",
-	systemdefs.SystemColecoVision: "ColecoVision",
-	systemdefs.SystemC64:          "Commodore 64",
-	// "Commodore 128",                   // No Zaparoo system
-	systemdefs.SystemCommodoreCDTV: "Commodore CDTV",
-	// "Commodore MAX Machine",           // No Zaparoo system
-	systemdefs.SystemPET2001:        "Commodore PET",
-	systemdefs.SystemCommodorePlus4: "Commodore Plus 4",
-	systemdefs.SystemVIC20:          "Commodore VIC-20",
-	systemdefs.SystemDragon32:       "Dragon 32/64",
-	// "EACA EG2000 Colour Genie",        // No Zaparoo system
-	systemdefs.SystemElektorTVGamesComputer: "Elektor TV Games Computer",
-	systemdefs.SystemBK0011M:                "Elektronika BK",
-	systemdefs.SystemArcadia:                "Emerson Arcadia 2001",
-	// "Enterprise",                      // No Zaparoo system
-	systemdefs.SystemAdventureVision:     "Entex Adventure Vision",
-	systemdefs.SystemSuperCassetteVision: "Epoch Super Cassette Vision",
-	systemdefs.SystemGamePocket:          "Epoch Game Pocket Computer",
-	// "Exelvision EXL 100",              // No Zaparoo system
-	// "Exidy Sorcerer",                  // No Zaparoo system
-	systemdefs.SystemChannelF:  "Fairchild Channel F",
-	systemdefs.SystemFM7:       "Fujitsu FM-7",
-	systemdefs.SystemFMTowns:   "Fujitsu FM Towns Marty",
-	systemdefs.SystemSuperACan: "Funtech Super Acan",
-	// "Game Wave Family Entertainment System", // No Zaparoo system
-	systemdefs.SystemGP32: "GamePark GP32",
-	// "GameWave",                        // No Zaparoo system
-	systemdefs.SystemVectrex:    "GCE Vectrex",
-	systemdefs.SystemGameMaster: "Hartung Game Master",
-	// "Hector HRX",                      // No Zaparoo system
-	systemdefs.SystemVC4000:          "Interton VC 4000",
-	systemdefs.SystemJupiter:         "Jupiter Ace",
-	systemdefs.SystemLinux:           "Linux",
-	systemdefs.SystemOdyssey2:        "Magnavox Odyssey 2",
-	systemdefs.SystemMagnavoxOdyssey: "Magnavox Odyssey",
-	systemdefs.SystemHyperScan:       "Mattel HyperScan",
-	systemdefs.SystemIntellivision:   "Mattel Intellivision",
-	systemdefs.SystemMegaDuck:        "Mega Duck",
-	// "Memotech MTX512",                 // No Zaparoo system
-	systemdefs.SystemDOS:      "MS-DOS",
-	systemdefs.SystemMSX:      "Microsoft MSX",
-	systemdefs.SystemMSX2:     "Microsoft MSX2",
-	systemdefs.SystemMSX2Plus: "Microsoft MSX2+",
-	systemdefs.SystemXbox:     "Microsoft Xbox",
-	systemdefs.SystemXbox360:  "Microsoft Xbox 360",
-	systemdefs.SystemXboxOne:  "Microsoft Xbox One",
-	systemdefs.SystemSeriesXS: "Microsoft Xbox Series X/S",
-	// "MUGEN",                           // No Zaparoo system
-	systemdefs.SystemNamco22:        "Namco System 22",
-	systemdefs.SystemPC88:           "NEC PC-8801",
-	systemdefs.SystemPC98:           "NEC PC-9801",
-	systemdefs.SystemPCFX:           "NEC PC-FX",
-	systemdefs.SystemTurboGrafx16:   "NEC TurboGrafx-16",
-	systemdefs.SystemTurboGrafx16CD: "NEC TurboGrafx-CD",
-	systemdefs.System3DS:            "Nintendo 3DS",
-	systemdefs.SystemNintendo64:     "Nintendo 64",
-	// "Nintendo 64DD",                   // Part of Nintendo64 system
-	systemdefs.SystemNDS:          "Nintendo DS",
-	systemdefs.SystemNES:          "Nintendo Entertainment System",
-	systemdefs.SystemFDS:          "Nintendo Famicom Disk System",
-	systemdefs.SystemGameboy:      "Nintendo Game Boy",
-	systemdefs.SystemGBA:          "Nintendo Game Boy Advance",
-	systemdefs.SystemGameboyColor: "Nintendo Game Boy Color",
-	systemdefs.SystemGameNWatch:   "Nintendo Game & Watch",
-	systemdefs.SystemGameCube:     "Nintendo GameCube",
-	systemdefs.SystemPokemonMini:  "Nintendo Pokemon Mini",
-	// "Nintendo Satellaview",            // No Zaparoo system
-	systemdefs.SystemSwitch:          "Nintendo Switch",
-	systemdefs.SystemNintendoSwitch2: "Nintendo Switch 2",
-	systemdefs.SystemVirtualBoy:      "Nintendo Virtual Boy",
-	systemdefs.SystemWii:             "Nintendo Wii",
-	systemdefs.SystemWiiU:            "Nintendo Wii U",
-	systemdefs.SystemNGage:           "Nokia N-Gage",
-	systemdefs.SystemNuon:            "Nuon",
-	systemdefs.SystemOpenBOR:         "OpenBOR",
-	systemdefs.SystemOric:            "Oric Atmos",
-	systemdefs.SystemMultivision:     "Othello Multivision",
-	systemdefs.SystemOuya:            "Ouya",
-	systemdefs.SystemSuperGrafx:      "PC Engine SuperGrafx",
-	systemdefs.SystemCDI:             "Philips CD-i",
-	systemdefs.SystemVideopacPlus:    "Philips Videopac+",
-	// "Philips VG 5000",                 // No Zaparoo system
-	systemdefs.SystemPico8:   "PICO-8",
-	systemdefs.SystemPinball: "Pinball",
-	// "RCA Studio II",                   // No Zaparoo system
-	systemdefs.SystemSAMCoupe:     "SAM Coupé",
-	systemdefs.SystemAtomiswave:   "Sammy Atomiswave",
-	systemdefs.SystemScummVM:      "ScummVM",
-	systemdefs.SystemSega32X:      "Sega 32X",
-	systemdefs.SystemMegaCD:       "Sega CD",
-	systemdefs.SystemSegaCD32X:    "Sega CD 32X",
-	systemdefs.SystemDreamcast:    "Sega Dreamcast",
-	systemdefs.SystemVMU:          "Sega Dreamcast VMU",
-	systemdefs.SystemGameGear:     "Sega Game Gear",
-	systemdefs.SystemGenesis:      "Sega Genesis",
-	systemdefs.SystemHikaru:       "Sega Hikaru",
-	systemdefs.SystemMasterSystem: "Sega Master System",
-	systemdefs.SystemModel1:       "Sega Model 1",
-	systemdefs.SystemModel2:       "Sega Model 2",
-	systemdefs.SystemModel3:       "Sega Model 3",
-	systemdefs.SystemNAOMI:        "Sega Naomi",
-	systemdefs.SystemNAOMI2:       "Sega Naomi 2",
-	systemdefs.SystemSegaPico:     "Sega Pico",
-	systemdefs.SystemSaturn:       "Sega Saturn",
-	// "Sega SC-3000",                    // No Zaparoo system
-	systemdefs.SystemSG1000: "Sega SG-1000",
-	// "Sega ST-V",                       // No Zaparoo system
-	// "Sega System 16",                  // No Zaparoo system
-	// "Sega System 32",                  // No Zaparoo system
-	systemdefs.SystemTriforce: "Sega Triforce",
-	systemdefs.SystemX1:       "Sharp X1",
-	// "Sharp MZ-2500",                   // No Zaparoo system
-	systemdefs.SystemX68000:            "Sharp X68000",
-	systemdefs.SystemZX81:              "Sinclair ZX-81",
-	systemdefs.SystemZXSpectrum:        "Sinclair ZX Spectrum",
-	systemdefs.SystemNeoGeoAES:         "SNK Neo Geo AES",
-	systemdefs.SystemNeoGeoMVS:         "SNK Neo Geo MVS",
-	systemdefs.SystemNeoGeoCD:          "SNK Neo Geo CD",
-	systemdefs.SystemNeoGeoPocket:      "SNK Neo Geo Pocket",
-	systemdefs.SystemNeoGeoPocketColor: "SNK Neo Geo Pocket Color",
-	systemdefs.SystemSordM5:            "Sord M5",
-	systemdefs.SystemPSX:               "Sony Playstation",
-	systemdefs.SystemPS2:               "Sony Playstation 2",
-	systemdefs.SystemPS3:               "Sony Playstation 3",
-	systemdefs.SystemPS4:               "Sony Playstation 4",
-	systemdefs.SystemPS5:               "Sony Playstation 5",
-	systemdefs.SystemVita:              "Sony Playstation Vita",
-	systemdefs.SystemPocketStation:     "Sony PocketStation",
-	systemdefs.SystemPSP:               "Sony PSP",
-	// "Sony PSP Minis",                  // No Zaparoo system
-	systemdefs.SystemSpectravideo: "Spectravideo",
-	systemdefs.SystemSNES:         "Super Nintendo Entertainment System",
-	// "Taito Type X",                    // No Zaparoo system
-	systemdefs.SystemTRS80:         "Tandy TRS-80",
-	systemdefs.SystemTapwaveZodiac: "Tapwave Zodiac",
-	systemdefs.SystemTI994A:        "Texas Instruments TI 99/4A",
-	systemdefs.SystemGameCom:       "Tiger Game.com",
-	systemdefs.SystemTomyTutor:     "Tomy Tutor",
-	// "TRS-80 Color Computer",           // SystemCoCo2 exists but name doesn't match well
-	systemdefs.SystemUzebox:       "Uzebox",
-	systemdefs.SystemVector06C:    "Vector-06C",
-	systemdefs.SystemCreatiVision: "VTech CreatiVision",
-	systemdefs.SystemSocrates:     "VTech Socrates",
-	systemdefs.SystemVSmile:       "VTech V.Smile",
-	// "WASM-4",                          // No Zaparoo system
-	systemdefs.SystemSuperVision: "Watara Supervision",
-	// "Web Browser",                     // No Zaparoo system
-	systemdefs.SystemPC: "Windows",
-	// "Windows 3.X",                     // No Zaparoo system
-	systemdefs.SystemWonderSwan:      "WonderSwan",
-	systemdefs.SystemWonderSwanColor: "WonderSwan Color",
-	// "WoW Action Max",                  // No Zaparoo system
-	// "XaviXPORT",                       // No Zaparoo system
-	// "ZiNc",                            // No Zaparoo system
-}
+// lbSysMap maps Zaparoo system IDs to LaunchBox platform names.
+//
+//nolint:gochecknoglobals // Static mapping table.
+var lbSysMap = launchbox.SystemPlatforms()
 
 func findLaunchBoxDir(cfg *config.Instance) (string, error) {
 	home, err := os.UserHomeDir()
@@ -481,6 +294,7 @@ type pendingStopRequest struct {
 type LaunchBoxPipeServer struct {
 	ctx                 context.Context
 	listener            net.Listener
+	listen              func() (net.Listener, error)
 	conn                net.Conn
 	onGameStarted       func(id, title, platform, path string, pid int)
 	onGameExited        func(id, title string)
@@ -500,22 +314,26 @@ type LaunchBoxPipeServer struct {
 	pendingGamesReqMu syncutil.Mutex
 	pendingStopReqMu  syncutil.Mutex
 	handshakeMu       syncutil.RWMutex
+	closeListenerOnce sync.Once
 }
 
-// NewLaunchBoxPipeServer creates a new named pipe server
-func NewLaunchBoxPipeServer() *LaunchBoxPipeServer {
-	// TODO: should be reusing the service context here
-	ctx, cancel := context.WithCancel(context.Background())
+// NewLaunchBoxPipeServer creates a named pipe server that stops when parent
+// is cancelled or Stop is called.
+func NewLaunchBoxPipeServer(parent context.Context) *LaunchBoxPipeServer {
+	ctx, cancel := context.WithCancel(parent)
 	return &LaunchBoxPipeServer{
-		ctx:          ctx,
-		cancel:       cancel,
+		ctx:    ctx,
+		cancel: cancel,
+		listen: func() (net.Listener, error) {
+			return winio.ListenPipe(launchBoxPipeName, nil) //nolint:wrapcheck // wrapped by Start
+		},
 		writeTimeout: launchBoxWriteTimeout,
 	}
 }
 
 // Start begins listening for LaunchBox plugin connections
 func (s *LaunchBoxPipeServer) Start() error {
-	listener, err := winio.ListenPipe(launchBoxPipeName, nil)
+	listener, err := s.listen()
 	if err != nil {
 		return fmt.Errorf("failed to create named pipe: %w", err)
 	}
@@ -523,6 +341,12 @@ func (s *LaunchBoxPipeServer) Start() error {
 	s.listener = listener
 	log.Info().Msgf("LaunchBox named pipe server listening on %s", launchBoxPipeName)
 
+	// Cancelling the parent stops the server as Stop does: closing the
+	// listener releases acceptConnections from Accept.
+	go func() {
+		<-s.ctx.Done()
+		s.closeListener()
+	}()
 	go s.acceptConnections()
 
 	return nil
@@ -543,12 +367,20 @@ func (s *LaunchBoxPipeServer) Stop() {
 	s.connMu.Unlock()
 
 	if s.listener != nil {
-		if err := s.listener.Close(); err != nil {
-			log.Warn().Err(err).Msg("error closing LaunchBox pipe listener")
-		}
+		s.closeListener()
 	}
 
 	log.Debug().Msg("LaunchBox named pipe server stopped")
+}
+
+// closeListener closes the listener once, whether Stop or a cancelled
+// parent gets there first.
+func (s *LaunchBoxPipeServer) closeListener() {
+	s.closeListenerOnce.Do(func() {
+		if err := s.listener.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing LaunchBox pipe listener")
+		}
+	})
 }
 
 // SetGameStartedHandler sets the callback for game started events
@@ -745,6 +577,10 @@ func (s *LaunchBoxPipeServer) deliverStopResult(result launchBoxStopResultEvent)
 	}
 }
 
+// errLaunchBoxNotConnected is the device's state, not a bug: LaunchBox is
+// closed or its plugin has not connected yet.
+var errLaunchBoxNotConnected = fmt.Errorf("LaunchBox plugin not connected: %w", platforms.ErrLauncherUnavailable)
+
 // sendCommand writes a command to the plugin.
 //
 // Each write has a deadline. A plugin that stops reading, such as LaunchBox
@@ -760,7 +596,7 @@ func (s *LaunchBoxPipeServer) sendCommand(cmd pluginCommand) error {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
 	if s.writer == nil || s.conn == nil {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 	if err := s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
 		log.Debug().Err(err).Msg("failed to set LaunchBox pipe write deadline")
@@ -1041,7 +877,7 @@ func (s *LaunchBoxPipeServer) handleEvent(data string) {
 	}
 }
 
-func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
+func (p *Platform) initLaunchBoxPipe(ctx context.Context, cfg *config.Instance) {
 	// Check if LaunchBox is installed
 	lbDir, err := findLaunchBoxDir(cfg)
 	if err != nil {
@@ -1052,13 +888,10 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	log.Debug().Msgf("LaunchBox detected at: %s", lbDir)
 
 	// Build reverse lookup map (LaunchBox platform name -> Zaparoo system ID)
-	lbSysMapReverse := make(map[string]string, len(lbSysMap))
-	for sysID, lbName := range lbSysMap {
-		lbSysMapReverse[lbName] = sysID
-	}
+	lbSysMapReverse := launchBoxSystemReverseMap()
 
 	// Start LaunchBox named pipe server
-	pipe := NewLaunchBoxPipeServer()
+	pipe := NewLaunchBoxPipeServer(ctx)
 
 	// Set event handlers
 	pipe.SetGameStartedHandler(func(id, title, platform, appPath string, pid int) {
@@ -1068,45 +901,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 		// MediaProcess event once they have resolved it.
 		p.trackLaunchBoxProcess(id, pid)
 
-		// Try custom platform mapping first (from plugin's ScrapeAs data)
-		p.platformMappingsMu.RLock()
-		systemID, ok := p.customPlatformToSystem[platform]
-		p.platformMappingsMu.RUnlock()
-
-		if !ok {
-			// Fall back to hardcoded reverse map
-			systemID, ok = lbSysMapReverse[platform]
-			if !ok {
-				log.Debug().Msgf("unknown LaunchBox platform: %s, skipping ActiveMedia", platform)
-				return
-			}
-		}
-
-		// Get system name from metadata
-		systemName := platform // Fallback to LaunchBox platform name
-		systemMeta, err := assets.GetSystemMetadata(systemID)
-		if err != nil {
-			log.Debug().Err(err).Msgf("no system metadata for: %s", systemID)
-		} else {
-			systemName = systemMeta.Name
-		}
-
-		// Build virtual path for the game
-		virtualPath := virtualpath.CreateVirtualPath(shared.SchemeLaunchBox, id, title)
-
-		// Create and set ActiveMedia
-		activeMedia := models.NewActiveMedia(
-			systemID,
-			systemName,
-			virtualPath,
-			title,
-			"LaunchBox",
-		)
-
-		log.Info().Msgf("LaunchBox game started: SystemID='%s', SystemName='%s', Path='%s', Name='%s', LauncherID='%s'",
-			activeMedia.SystemID, activeMedia.SystemName, activeMedia.Path, activeMedia.Name, activeMedia.LauncherID)
-
-		p.setActiveMedia(activeMedia)
+		p.publishLaunchBoxGame(lbSysMapReverse, launchBoxStart{id: id, title: title, platform: platform})
 	})
 
 	pipe.SetGameExitedHandler(func(id, title string) {
@@ -1163,35 +958,7 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	})
 
 	pipe.SetPlatformsReceivedHandler(func(platforms []launchBoxPlatformInfo) {
-		p.platformMappingsMu.Lock()
-		defer p.platformMappingsMu.Unlock()
-
-		p.customPlatformToSystem = make(map[string]string)
-		p.systemToCustomPlatforms = make(map[string][]string)
-
-		for _, plat := range platforms {
-			// Use ScrapeAs to find the Zaparoo system ID via lbSysMap
-			canonicalName := plat.ScrapeAs
-			if canonicalName == "" {
-				canonicalName = plat.Name
-			}
-
-			// Look up in lbSysMap (which maps Zaparoo system ID -> LaunchBox canonical name)
-			for sysID, lbName := range lbSysMap {
-				if strings.EqualFold(lbName, canonicalName) {
-					p.customPlatformToSystem[plat.Name] = sysID
-					// Only set reverse mapping if it's a custom name
-					if !strings.EqualFold(plat.Name, lbName) {
-						p.systemToCustomPlatforms[sysID] = append(p.systemToCustomPlatforms[sysID], plat.Name)
-					}
-					log.Debug().Msgf("mapped LaunchBox platform %q (ScrapeAs: %q) -> %s",
-						plat.Name, plat.ScrapeAs, sysID)
-					break
-				}
-			}
-		}
-
-		log.Info().Msgf("built %d custom platform mappings from LaunchBox", len(p.customPlatformToSystem))
+		p.setLaunchBoxPlatforms(lbSysMapReverse, platforms)
 	})
 
 	if err := pipe.Start(); err != nil {
@@ -1205,6 +972,120 @@ func (p *Platform) initLaunchBoxPipe(cfg *config.Instance) {
 	p.launchBoxPipeLock.Unlock()
 
 	log.Info().Msg("LaunchBox named pipe server initialized")
+}
+
+// launchBoxStart is a game the plugin reported as started.
+type launchBoxStart struct {
+	id       string
+	title    string
+	platform string
+}
+
+// launchBoxSystemReverseMap maps LaunchBox's canonical platform names to
+// Zaparoo system IDs.
+func launchBoxSystemReverseMap() map[string]string {
+	reverse := make(map[string]string, len(lbSysMap))
+	for sysID, lbName := range lbSysMap {
+		reverse[lbName] = sysID
+	}
+	return reverse
+}
+
+// publishLaunchBoxGame sets active media for a started LaunchBox game. A
+// custom platform is only known once the plugin has sent its platform list,
+// and a plugin replays a running game as soon as it connects, before it
+// answers the request for that list. A start on a platform Core cannot map yet
+// is kept and published again when the list arrives.
+func (p *Platform) publishLaunchBoxGame(lbSysMapReverse map[string]string, start launchBoxStart) {
+	p.platformMappingsMu.Lock()
+	// Try custom platform mapping first (from plugin's ScrapeAs data)
+	systemID, ok := p.customPlatformToSystem[start.platform]
+	if !ok {
+		// Fall back to hardcoded reverse map
+		systemID, ok = lbSysMapReverse[start.platform]
+	}
+	if ok {
+		p.launchBoxUnmappedStart = nil
+	} else {
+		p.launchBoxUnmappedStart = &start
+	}
+	p.platformMappingsMu.Unlock()
+
+	if !ok {
+		log.Debug().Msgf("unknown LaunchBox platform: %s, skipping ActiveMedia", start.platform)
+		return
+	}
+
+	// Get system name from metadata
+	systemName := start.platform // Fallback to LaunchBox platform name
+	systemMeta, err := assets.GetSystemMetadata(systemID)
+	if err != nil {
+		log.Debug().Err(err).Msgf("no system metadata for: %s", systemID)
+	} else {
+		systemName = systemMeta.Name
+	}
+
+	// Build virtual path for the game
+	virtualPath := virtualpath.CreateVirtualPath(shared.SchemeLaunchBox, start.id, start.title)
+
+	// Create and set ActiveMedia
+	activeMedia := models.NewActiveMedia(
+		systemID,
+		systemName,
+		virtualPath,
+		start.title,
+		"LaunchBox",
+	)
+
+	log.Info().Msgf("LaunchBox game started: SystemID='%s', SystemName='%s', Path='%s', Name='%s', LauncherID='%s'",
+		activeMedia.SystemID, activeMedia.SystemName, activeMedia.Path, activeMedia.Name, activeMedia.LauncherID)
+
+	p.setActiveMedia(activeMedia)
+}
+
+// setLaunchBoxPlatforms rebuilds the custom platform mappings from the
+// plugin's platform list, then publishes a start that arrived before the list
+// if that game is still the one running.
+func (p *Platform) setLaunchBoxPlatforms(lbSysMapReverse map[string]string, list []launchBoxPlatformInfo) {
+	p.platformMappingsMu.Lock()
+	p.customPlatformToSystem = make(map[string]string)
+	p.systemToCustomPlatforms = make(map[string][]string)
+
+	for _, plat := range list {
+		// Use ScrapeAs to find the Zaparoo system ID via lbSysMap
+		canonicalName := plat.ScrapeAs
+		if canonicalName == "" {
+			canonicalName = plat.Name
+		}
+
+		// Look up in lbSysMap (which maps Zaparoo system ID -> LaunchBox canonical name)
+		for sysID, lbName := range lbSysMap {
+			if strings.EqualFold(lbName, canonicalName) {
+				p.customPlatformToSystem[plat.Name] = sysID
+				// Only set reverse mapping if it's a custom name
+				if !strings.EqualFold(plat.Name, lbName) {
+					p.systemToCustomPlatforms[sysID] = append(p.systemToCustomPlatforms[sysID], plat.Name)
+				}
+				log.Debug().Msgf("mapped LaunchBox platform %q (ScrapeAs: %q) -> %s",
+					plat.Name, plat.ScrapeAs, sysID)
+				break
+			}
+		}
+	}
+
+	log.Info().Msgf("built %d custom platform mappings from LaunchBox", len(p.customPlatformToSystem))
+	held := p.launchBoxUnmappedStart
+	p.launchBoxUnmappedStart = nil
+	p.platformMappingsMu.Unlock()
+
+	if held == nil {
+		return
+	}
+	if p.launchBoxActiveGameID() != held.id {
+		log.Debug().Str("id", held.id).Msg("dropping held LaunchBox start for a game that is no longer running")
+		return
+	}
+	p.publishLaunchBoxGame(lbSysMapReverse, *held)
 }
 
 // trackLaunchBoxProcess adopts the process the plugin reported for a launch.
@@ -1305,7 +1186,7 @@ func (p *Platform) stopLaunchBoxGame(_ *config.Instance) error {
 	p.launchBoxPipeLock.Unlock()
 
 	if pipe == nil || !pipe.IsConnected() {
-		return errors.New("LaunchBox plugin not connected")
+		return errLaunchBoxNotConnected
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), launchBoxStopTimeout)
@@ -1454,7 +1335,7 @@ func (p *Platform) NewLaunchBoxLauncher() platforms.Launcher {
 			p.launchBoxPipeLock.Unlock()
 
 			if pipe == nil || !pipe.IsConnected() {
-				return nil, errors.New("LaunchBox plugin not connected")
+				return nil, errLaunchBoxNotConnected
 			}
 
 			if err := pipe.LaunchGame(id); err != nil {

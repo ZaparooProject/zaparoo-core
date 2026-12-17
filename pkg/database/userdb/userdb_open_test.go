@@ -22,6 +22,7 @@ package userdb
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,4 +141,37 @@ func TestOpenMigratedDatabaseClosesMigrationFailureWithoutPublishing(t *testing.
 	require.Error(t, err)
 	assert.Same(t, previous, db.sql.Load())
 	require.NoError(t, os.Remove(dbPath), "failed migration connection must release the database file")
+}
+
+// Older builds skipped goose when a sidecar file said the database was
+// current. A leftover one must neither stop a pending migration nor stay.
+func TestMigrateUpIgnoresAndRemovesLegacySchemaSidecar(t *testing.T) {
+	t.Parallel()
+
+	db, cleanup := setupTempUserDB(t)
+	t.Cleanup(cleanup)
+	conn := db.sql.Load()
+	ctx := t.Context()
+
+	var latest int64
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1").Scan(&latest))
+	require.NoError(t, database.MigrateDownTo(conn, migrationFiles, "migrations", latest-1))
+
+	sidecar := legacySchemaVersionSidecarPath(db.GetDBPath())
+	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o750))
+	info, err := os.Stat(db.GetDBPath())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(sidecar, fmt.Appendf(nil,
+		`{"schemaVersion":%d,"dbMtimeUnixNs":%d,"dbSizeBytes":%d}`,
+		latest, info.ModTime().UnixNano(), info.Size()), 0o600))
+
+	require.NoError(t, sqlMigrateUp(conn, db.GetDBPath()))
+
+	var applied int
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT count(*) FROM goose_db_version WHERE version_id = ? AND is_applied = 1", latest).Scan(&applied))
+	assert.Equal(t, 1, applied, "the pending migration must run despite the sidecar")
+	_, err = os.Stat(sidecar)
+	assert.ErrorIs(t, err, os.ErrNotExist, "the legacy sidecar must be removed")
 }

@@ -70,6 +70,25 @@ func (p *Platform) startGameTracker(
 	}, nil
 }
 
+// kodiIdleProbeInterval is how often the tracker looks for a Kodi started
+// outside Zaparoo while nothing is running. Kodi started through Zaparoo is
+// tracked from launch; this only bounds how late an externally started one
+// is noticed.
+const kodiIdleProbeInterval = 10 * time.Second
+
+// kodiIdleProbeDue reports whether an idle poll should probe Kodi, and if so
+// records that it did.
+func (p *Platform) kodiIdleProbeDue() bool {
+	p.trackerMu.Lock()
+	defer p.trackerMu.Unlock()
+	now := p.clock.Now()
+	if !p.lastKodiProbe.IsZero() && now.Sub(p.lastKodiProbe) < kodiIdleProbeInterval {
+		return false
+	}
+	p.lastKodiProbe = now
+	return true
+}
+
 // kodiTracking reports whether a launch-scoped Kodi watcher owns the end of
 // the current Kodi media. Tests replace it.
 var kodiTracking = kodi.Tracking
@@ -285,6 +304,12 @@ func (p *Platform) checkAndUpdateRunningGame(
 
 	// Handle no game running
 	if !isRunning {
+		// Nothing known to be running and nothing changed: Kodi is probed
+		// only every kodiIdleProbeInterval rather than on every poll.
+		if lastKnown == nil && !p.kodiIdleProbeDue() {
+			return
+		}
+
 		// Before clearing, check if Kodi might be running (ES API doesn't report Kodi)
 		// This detects externally launched Kodi (not launched via Zaparoo)
 		kodiMedia := p.checkKodiPlaybackStatus()

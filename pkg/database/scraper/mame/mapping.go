@@ -30,15 +30,19 @@ import (
 )
 
 // joystickWays maps a MAME joystick's ways to the input value naming that
-// throw. Ways with no value here write a plain joystick.
+// throw. Ways with no value here, such as "strange2" (two directions that are
+// not opposite), write a plain joystick. MAME writes "1" when a game reads a
+// single direction, as guitar, drum and gear-lever games do; that is no
+// joystick, so it writes nothing.
 var joystickWays = map[string]tags.TagValue{ //nolint:gochecknoglobals // Static mapping table.
+	"16":        tags.TagInputJoystick16,
 	"8":         tags.TagInputJoystick8,
+	"5 (half8)": tags.TagInputJoystick5,
 	"4":         tags.TagInputJoystick4,
+	"3 (half4)": tags.TagInputJoystick3,
 	"2":         tags.TagInputJoystick2H,
 	"vertical2": tags.TagInputJoystick2V,
-	"3 (half4)": tags.TagInputJoystick3,
-	// TODO: "16", "5 (half8)", "1" and "strange2" have no input value of
-	// their own and write a plain joystick.
+	"1":         "",
 }
 
 // controlValues maps MAME's other control types to input values.
@@ -51,18 +55,16 @@ var controlValues = map[string]tags.TagValue{ //nolint:gochecknoglobals // Stati
 	"pedal":      tags.TagInputPedals1,
 	"positional": tags.TagInputPositional,
 	"mahjong":    tags.TagInputKeyboardMahjong,
+	"hanafuda":   tags.TagInputKeyboardHanafuda,
+	"gambling":   tags.TagInputKeyboardGambling,
+	"mouse":      tags.TagInputMouse,
 }
 
 // ignoredControls are MAME control types that deliberately write nothing.
 // only_buttons says the machine has no stick, which the button count already
 // covers.
-//
-// TODO: hanafuda and gambling panels and the mouse have no input value.
 var ignoredControls = map[string]struct{}{ //nolint:gochecknoglobals // Static lookup set.
 	"only_buttons": {},
-	"hanafuda":     {},
-	"gambling":     {},
-	"mouse":        {},
 }
 
 // statusValues maps MAME's driver status to its mamestatus value.
@@ -96,7 +98,9 @@ func titleValues(d *arcadenames.Details) (values, unknown []typedValue) {
 				add(tags.TagTypeInput, tags.TagInputJoystickDouble)
 			}
 			if value, ok := joystickWays[ways]; ok {
-				add(tags.TagTypeInput, value)
+				if value != "" {
+					add(tags.TagTypeInput, value)
+				}
 			} else if kind == "joy" {
 				add(tags.TagTypeInput, tags.TagInputJoystick)
 			}
@@ -114,8 +118,8 @@ func titleValues(d *arcadenames.Details) (values, unknown []typedValue) {
 		add(tags.TagTypeInput, tags.TagValue("buttons:"+strconv.Itoa(d.Buttons)))
 	}
 	// MAME rotates a screen clockwise by 90 degrees and anticlockwise by 270.
-	// TODO: a 180-degree screen is upside down rather than vertical and has
-	// no value.
+	// A 180-degree screen is a horizontal monitor mounted upside down, which
+	// emulators turn back, so it writes nothing.
 	switch d.Rotate {
 	case 90:
 		add(tags.TagTypeSearch, tags.TagSearchTateCW)

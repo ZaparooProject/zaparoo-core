@@ -118,6 +118,63 @@ func (db *MediaDB) GetCachedSlugResolution(
 	return resolution, true
 }
 
+// GetCachedSlugResolutionMedia reads a cached slug resolution and the media
+// it names in one query, leaving out the media's tags. A launch needs only
+// the media's path and system, and a cache hit is the common tap, so it is
+// spared the tag query GetMediaByDBID makes. Missing media is not a hit.
+func (db *MediaDB) GetCachedSlugResolutionMedia(
+	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+) (database.SlugResolution, database.SearchResultWithCursor, bool) {
+	sqlDB := db.sql.Load()
+	if sqlDB == nil {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+
+	cacheKey, err := generateSlugCacheKey(systemID, slug, tagFilters)
+	if err != nil {
+		log.Warn().Err(err).Msg("failed to generate slug cache key for lookup")
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+
+	var resolution database.SlugResolution
+	var media database.SearchResultWithCursor
+	err = sqlDB.QueryRowContext(ctx, `
+		SELECT
+			SlugResolutionCache.MediaDBID,
+			SlugResolutionCache.Strategy,
+			SlugResolutionCache.Confidence,
+			Systems.SystemID,
+			MediaTitles.Name,
+			Media.Path
+		FROM SlugResolutionCache
+		INNER JOIN Media ON Media.DBID = SlugResolutionCache.MediaDBID
+		INNER JOIN MediaTitles ON Media.MediaTitleDBID = MediaTitles.DBID
+		INNER JOIN Systems ON MediaTitles.SystemDBID = Systems.DBID
+		WHERE SlugResolutionCache.CacheKey = ? AND Media.IsMissing = 0
+	`, cacheKey).Scan(
+		&resolution.MediaDBID, &resolution.Strategy, &resolution.Confidence,
+		&media.SystemID, &media.Name, &media.Path,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	if err != nil {
+		log.Warn().Err(err).Str("cacheKey", cacheKey).Msg("failed to get cached slug resolution media")
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	media.MediaID = resolution.MediaDBID
+
+	log.Debug().
+		Str("system_id", systemID).
+		Str("slug", slug).
+		Int64("media_dbid", resolution.MediaDBID).
+		Str("strategy", resolution.Strategy).
+		Float64("confidence", resolution.Confidence).
+		Msg("slug resolution cache hit")
+
+	return resolution, media, true
+}
+
 // ErrUnscoredSlugResolution is returned when a resolution is offered to the
 // cache without a usable confidence score.
 var ErrUnscoredSlugResolution = errors.New("slug resolution has no usable confidence score")

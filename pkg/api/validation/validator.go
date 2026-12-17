@@ -127,9 +127,31 @@ func ValidateAndUnmarshalCtx[T any](ctx context.Context, params json.RawMessage,
 		return ErrMissingParams
 	}
 	if err := json.Unmarshal(params, dest); err != nil {
-		return ErrInvalidParams
+		return decodeError{err: err}
 	}
 	return DefaultValidator.ValidateCtx(ctx, dest, vctx)
+}
+
+// decodeError is params that are not valid JSON for the request. It matches
+// ErrInvalidParams, and its text says what was wrong without repeating
+// "invalid params", which every caller already prefixes.
+type decodeError struct {
+	err error
+}
+
+func (e decodeError) Error() string {
+	if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](e.err); ok && typeErr.Field != "" {
+		return fmt.Sprintf("%s must be %s", typeErr.Field, typeErr.Type.Kind())
+	}
+	return "params must be a JSON object matching the method"
+}
+
+func (decodeError) Is(target error) bool {
+	return target == ErrInvalidParams
+}
+
+func (e decodeError) Unwrap() error {
+	return e.err
 }
 
 // validateLetter checks alphabetic letter format (A-Z, 0-9, #).
