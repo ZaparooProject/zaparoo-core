@@ -205,17 +205,39 @@ func Scan(
 
 	local := indexedNames(results)
 	added := 0
+	var skipped [skipLocal + 1]int
 	for i := range roms {
-		entry, ok := scanEntry(&roms[i], exts, local)
-		if !ok {
+		entry, skip := scanEntry(&roms[i], exts, local)
+		if skip != scanKept {
+			skipped[skip]++
 			continue
 		}
 		results = append(results, entry)
 		added++
 	}
-	log.Debug().Str("system", systemID).Int("roms", added).Msg("romm scan complete")
+	log.Debug().Str("system", systemID).Int("roms", added).
+		Int("unavailable", skipped[skipUnavailable]).
+		Int("unusableName", skipped[skipUnusableName]).
+		Int("unsupported", skipped[skipUnsupported]).
+		Int("onDevice", skipped[skipLocal]).
+		Msg("romm scan complete")
 	return results, nil
 }
+
+// scanSkip is why a server ROM is left out of a system's index.
+type scanSkip int
+
+const (
+	scanKept scanSkip = iota
+	// skipUnavailable: the server has no files to serve for it.
+	skipUnavailable
+	// skipUnusableName: its file name cannot be stored safely.
+	skipUnusableName
+	// skipUnsupported: no launcher for the system opens its files.
+	skipUnsupported
+	// skipLocal: the device already has a file of it.
+	skipLocal
+)
 
 // sourceError marks a failure to reach or use the server as the source being
 // unavailable, which indexing logs and moves past rather than reporting as a
@@ -250,21 +272,30 @@ func indexedNames(results []platforms.ScanResult) map[string]struct{} {
 	return names
 }
 
-func scanEntry(rom *Rom, exts []string, local map[string]struct{}) (platforms.ScanResult, bool) {
+func scanEntry(rom *Rom, exts []string, local map[string]struct{}) (platforms.ScanResult, scanSkip) {
 	if !rom.Downloadable() {
-		return platforms.ScanResult{}, false
+		return platforms.ScanResult{}, skipUnavailable
 	}
-	layout, err := LayoutFor(rom)
+	layout, err := LayoutForSystem(rom, exts)
 	if err != nil {
 		log.Debug().Err(err).Msg("skipping romm rom")
-		return platforms.ScanResult{}, false
+		return platforms.ScanResult{}, skipUnusableName
 	}
-	if !slices.ContainsFunc(extensions(rom, layout), func(e string) bool { return slices.Contains(exts, e) }) {
-		return platforms.ScanResult{}, false
+	names := LocalNames(rom, layout)
+	if layout.Unpacked == "" {
+		if !slices.ContainsFunc(extensions(rom, layout), func(e string) bool { return slices.Contains(exts, e) }) {
+			return platforms.ScanResult{}, skipUnsupported
+		}
+	} else {
+		// The zip is not opened before download, so its game is taken to be
+		// named after it, as a downloaded copy unpacks to.
+		for _, ext := range exts {
+			names = append(names, strings.ToLower(layout.Name+ext))
+		}
 	}
-	for _, name := range LocalNames(rom, layout) {
+	for _, name := range names {
 		if _, ok := local[name]; ok {
-			return platforms.ScanResult{}, false
+			return platforms.ScanResult{}, skipLocal
 		}
 	}
 	title := Title(layout)
@@ -272,7 +303,7 @@ func scanEntry(rom *Rom, exts []string, local map[string]struct{}) (platforms.Sc
 		Path:  RomPath(rom.ID, title),
 		Name:  title,
 		NoExt: true,
-	}, true
+	}, scanKept
 }
 
 // Install downloads the ROM a romm:// path names into its system's game
@@ -307,7 +338,8 @@ func Install(
 	if !ok {
 		return "", "", fmt.Errorf("romm platform %q has no matching system", rom.PlatformSlug)
 	}
-	layout, err := LayoutFor(rom)
+	launchExts := LaunchExtensions(cfg, pl, systemID)
+	layout, err := LayoutForSystem(rom, launchExts)
 	if err != nil {
 		return "", "", err
 	}
@@ -316,11 +348,11 @@ func Install(
 		display = Title(layout)
 	}
 	localPath, err = installer.InstallRemoteMedia(ctx, cfg, pl, ui, &installer.RemoteMedia{
-		URL:         c.ContentURL(id, layout.Name),
+		URL:         c.ContentURL(id, layout.DownloadName()),
 		SystemID:    systemID,
 		FileName:    layout.Name,
 		DisplayName: display,
-		LaunchExts:  LaunchExtensions(cfg, pl, systemID),
+		LaunchExts:  launchExts,
 		Size:        rom.FSSizeBytes,
 		Archive:     layout.Archive,
 		Hash:        PublishedHash(rom, layout),

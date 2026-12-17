@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,8 +65,22 @@ type Layout struct {
 	// Name is the file a single-file ROM is saved as, or the folder a
 	// multi-file ROM is unpacked into.
 	Name string
-	// Archive marks a multi-file ROM, which RomM serves as one zip.
+	// Unpacked is the server's file name for a single-file ROM stored as a
+	// zip the system cannot open, which is unpacked on download instead.
+	// What the zip holds is not known until then.
+	Unpacked string
+	// Archive marks a ROM downloaded as a zip and unpacked into the folder
+	// Name: a multi-file ROM, which RomM serves as one zip, or an Unpacked
+	// one.
 	Archive bool
+}
+
+// DownloadName is the file name the ROM is requested from the server under.
+func (l Layout) DownloadName() string {
+	if l.Unpacked != "" {
+		return l.Unpacked
+	}
+	return l.Name
 }
 
 // LayoutFor works out where a ROM goes on the device. A single-file ROM keeps
@@ -91,6 +106,23 @@ func LayoutFor(rom *Rom) (Layout, error) {
 		return Layout{}, fmt.Errorf("romm rom %d has an unusable file name %q", rom.ID, l.Name)
 	}
 	return l, nil
+}
+
+// LayoutForSystem is LayoutFor on a device whose launchers for the ROM's
+// system open launchExts. A single-file ROM stored as a zip, which the
+// launchers cannot open, is unpacked into a folder on download, the way a
+// multi-file ROM is.
+func LayoutForSystem(rom *Rom, launchExts []string) (Layout, error) {
+	l, err := LayoutFor(rom)
+	if err != nil || l.Archive || !strings.EqualFold(path.Ext(l.Name), ".zip") ||
+		slices.Contains(launchExts, ".zip") {
+		return l, err
+	}
+	stem := strings.TrimSpace(strings.TrimSuffix(l.Name, path.Ext(l.Name)))
+	if !safeName(stem) {
+		return Layout{}, fmt.Errorf("romm rom %d has an unusable file name %q", rom.ID, l.Name)
+	}
+	return Layout{Name: stem, Unpacked: l.Name, Archive: true}, nil
 }
 
 // compressedExts are the file types RomM hashes by what they hold rather

@@ -291,3 +291,100 @@ func TestInstallRefusesUnavailableRom(t *testing.T) {
 	_, _, err = Install(context.Background(), &config.Instance{}, pl, nil, "romm://1/x")
 	require.ErrorIs(t, err, ErrNotConfigured)
 }
+
+// zippedFixture serves single-file ROMs stored as zips: PSX here cannot open
+// a zip, NES can.
+func zippedFixture(t *testing.T) *fakeServer {
+	t.Helper()
+	return newFakeServer(t,
+		[]Platform{
+			{ID: 1, Slug: "nes", FSSlug: "nes", Name: "NES"},
+			{ID: 3, Slug: "psx", FSSlug: "psx", Name: "PlayStation"},
+		},
+		[]Rom{
+			singleFileRom(1, 1, "nes", "Zip Game (USA).zip"),
+			singleFileRom(2, 3, "psx", "Zipped Game (USA).zip"),
+			singleFileRom(3, 3, "psx", "Local Zip (USA).zip"),
+			singleFileRom(4, 3, "psx", "Packed Game (USA).7z"),
+		})
+}
+
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write([]byte(body))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestScanListsZippedRomsTheSystemCannotOpen(t *testing.T) {
+	t.Parallel()
+
+	f := zippedFixture(t)
+	pl := mockPlatform(t, t.TempDir(), nil)
+	local := []platforms.ScanResult{
+		{Path: filepath.Join("PSX", "Local Zip (USA)", "Local Zip (USA).cue"), Name: "Local Zip (USA)"},
+	}
+
+	psx, err := Scan(context.Background(), f.config(), pl, systemdefs.SystemPSX, local)
+	require.NoError(t, err)
+	paths := make([]string, 0, len(psx))
+	for _, r := range psx {
+		paths = append(paths, r.Path)
+	}
+	assert.Equal(t, []string{local[0].Path, RomPath(2, "Zipped Game (USA)")}, paths,
+		"a zip is unpacked on download; one already unpacked on the device and a 7z are left out")
+
+	nes, err := Scan(context.Background(), f.config(), pl, systemdefs.SystemNES, nil)
+	require.NoError(t, err)
+	require.Len(t, nes, 1)
+	assert.Equal(t, RomPath(1, "Zip Game (USA)"), nes[0].Path)
+}
+
+func TestInstallUnpacksZippedRom(t *testing.T) {
+	t.Parallel()
+
+	f := zippedFixture(t)
+	f.content["2/Zipped Game (USA).zip"] = zipOf(t, map[string]string{
+		"Zipped Game (USA).cue": "cue",
+		"Zipped Game (USA).bin": "bin",
+	})
+	f.content["1/Zip Game (USA).zip"] = zipOf(t, map[string]string{"Zip Game (USA).nes": "rom"})
+	dataDir := t.TempDir()
+	pl := mockPlatform(t, dataDir, nil)
+
+	got, system, err := Install(context.Background(), f.config(), pl, nil, "romm://2/Zipped Game (USA)")
+	require.NoError(t, err)
+	assert.Equal(t, systemdefs.SystemPSX, system)
+	assert.Equal(t, filepath.Join(dataDir, config.MediaDir, systemdefs.SystemPSX, "Zipped Game (USA)",
+		"Zipped Game (USA).cue"), got)
+
+	again, _, err := Install(context.Background(), f.config(), pl, nil, "romm://2/Zipped Game (USA)")
+	require.NoError(t, err)
+	assert.Equal(t, got, again, "an unpacked game is found again without a download")
+
+	// NES opens zips, so the file is kept as it is.
+	got, _, err = Install(context.Background(), f.config(), pl, nil, "romm://1/Zip Game (USA)")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dataDir, config.MediaDir, systemdefs.SystemNES, "Zip Game (USA).zip"), got)
+}
+
+func TestInstallZippedRomWithNothingToLaunch(t *testing.T) {
+	t.Parallel()
+
+	f := zippedFixture(t)
+	f.content["2/Zipped Game (USA).zip"] = zipOf(t, map[string]string{"readme.txt": "hi"})
+	dataDir := t.TempDir()
+	pl := mockPlatform(t, dataDir, nil)
+
+	_, _, err := Install(context.Background(), f.config(), pl, nil, "romm://2/Zipped Game (USA)")
+	require.Error(t, err)
+	_, statErr := os.Stat(filepath.Join(dataDir, config.MediaDir, systemdefs.SystemPSX, "Zipped Game (USA)"))
+	require.ErrorIs(t, statErr, os.ErrNotExist, "nothing is left behind")
+}

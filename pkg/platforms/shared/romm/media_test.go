@@ -118,6 +118,45 @@ func TestPublishedHash(t *testing.T) {
 	}
 }
 
+func TestLayoutForSystem(t *testing.T) {
+	t.Parallel()
+
+	zipped := &Rom{ID: 1, FSName: "Game (USA).zip", Files: []RomFile{{FileName: "Game (USA).zip"}}}
+	l, err := LayoutForSystem(zipped, []string{".gba"})
+	require.NoError(t, err)
+	assert.Equal(t, Layout{Name: "Game (USA)", Unpacked: "Game (USA).zip", Archive: true}, l)
+	assert.Equal(t, "Game (USA).zip", l.DownloadName())
+	assert.Equal(t, "Game (USA)", Title(l))
+	assert.Equal(t, installer.FileHash{}, PublishedHash(zipped, l))
+
+	upper := &Rom{ID: 2, Files: []RomFile{{FileName: "Game.ZIP"}}}
+	l, err = LayoutForSystem(upper, []string{".gba"})
+	require.NoError(t, err)
+	assert.Equal(t, Layout{Name: "Game", Unpacked: "Game.ZIP", Archive: true}, l)
+
+	l, err = LayoutForSystem(zipped, []string{".gba", ".zip"})
+	require.NoError(t, err)
+	assert.Equal(t, Layout{Name: "Game (USA).zip"}, l, "a system that opens zips keeps the file")
+	assert.Equal(t, "Game (USA).zip", l.DownloadName())
+
+	for _, rom := range []*Rom{
+		{ID: 3, Files: []RomFile{{FileName: "Game.7z"}}},
+		{ID: 4, Files: []RomFile{{FileName: "Game.gba"}}},
+		{ID: 5, FSNameNoExt: "Discs", HasMultipleFiles: true, Files: []RomFile{
+			{FileName: "a.zip"}, {FileName: "b.zip"},
+		}},
+	} {
+		want, wantErr := LayoutFor(rom)
+		require.NoError(t, wantErr)
+		l, err = LayoutForSystem(rom, []string{".gba"})
+		require.NoError(t, err)
+		assert.Equal(t, want, l, "rom %d is laid out as before", rom.ID)
+	}
+
+	_, err = LayoutForSystem(&Rom{ID: 6, Files: []RomFile{{FileName: ".zip"}}}, []string{".gba"})
+	require.Error(t, err, "a zip with no name has nothing to unpack into")
+}
+
 func TestRomFileDecodesNullHashes(t *testing.T) {
 	t.Parallel()
 
