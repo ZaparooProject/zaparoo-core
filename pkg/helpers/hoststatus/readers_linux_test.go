@@ -634,6 +634,133 @@ func TestLinuxControllers_BlueZBatteryKeepsSysfsChargeState(t *testing.T) {
 	assert.Equal(t, power.ChargeCharging, controllers[0].Battery.ChargeState)
 }
 
+// switchProAlias is a Switch Pro Controller over Bluetooth, as an 8BitDo pad
+// in Switch mode presents itself.
+const switchProAlias = "input:b0005v057Ep2009e8011-e0,1,3,15,k130,131,133,134,136,137,138,139,13A,13B,13C,13D,13E," +
+	"ra0,1,3,4,10,11,mlsf50,51,58,59,5A,60,w"
+
+// switchProControllers builds a reader over a Switch Pro Controller whose
+// hid-nintendo power supply has the given files. hid-nintendo names the supply
+// after the HID device, not the pad's address, so it is matched by device path.
+func switchProControllers(
+	t *testing.T, supplyFiles map[string]string, batteries func() map[string]int,
+) *LinuxControllers {
+	t.Helper()
+	inputRoot := sys("class", "input")
+	powerRoot := sys("class", "power_supply")
+	padDevice := filepath.Join(sys("devices"), "soc", "usb1", "1-1", "1-1:1.0", "bluetooth", "hci0",
+		"hci0:256", "0005:057E:2009.0003")
+	supplyName := "nintendo_switch_controller_battery_0005:057E:2009.0003"
+	files := map[string]string{
+		filepath.Join(inputRoot, "input7", "modalias"): switchProAlias + "\n",
+		filepath.Join(inputRoot, "input7", "name"):     "Nintendo Switch Pro Controller\n",
+		filepath.Join(inputRoot, "input7", "uniq"):     "E4:17:D8:12:34:56\n",
+		filepath.Join(powerRoot, supplyName, "scope"):  "Device\n",
+	}
+	for name, content := range supplyFiles {
+		files[filepath.Join(powerRoot, supplyName, name)] = content
+	}
+	fs := afero.NewMemMapFs()
+	writeFiles(t, fs, files)
+	realPaths := map[string]string{
+		filepath.Join(inputRoot, "input7"):   filepath.Join(padDevice, "input", "input7"),
+		filepath.Join(powerRoot, supplyName): filepath.Join(padDevice, "power_supply", supplyName),
+	}
+	return &LinuxControllers{
+		Fs: fs,
+		Resolve: func(path string) (string, error) {
+			if target, ok := realPaths[path]; ok {
+				return target, nil
+			}
+			return "", errors.New("not a link")
+		},
+		InputRoot: inputRoot,
+		PowerRoot: powerRoot,
+		Batteries: batteries,
+	}
+}
+
+// Issue #2031: 8BitDo pads in Switch mode on MiSTer showed no battery, because
+// hid-nintendo reports only capacity_level.
+func TestLinuxControllers_BatteryCapacityLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		level string
+		want  string
+	}{
+		{level: "Critical", want: BatteryLevelEmpty},
+		{level: "Low", want: BatteryLevelLow},
+		{level: "Normal", want: BatteryLevelMedium},
+		{level: "High", want: BatteryLevelFull},
+		{level: "Full", want: BatteryLevelFull},
+	}
+	for _, tt := range tests {
+		t.Run(tt.level, func(t *testing.T) {
+			t.Parallel()
+			reader := switchProControllers(t, map[string]string{
+				"capacity_level": tt.level + "\n",
+				"status":         "Charging\n",
+			}, func() map[string]int {
+				t.Error("BlueZ is not read when the kernel reports a level")
+				return nil
+			})
+
+			controllers, err := reader.Read()
+			require.NoError(t, err)
+			require.Len(t, controllers, 1)
+			assert.Equal(t, &ControllerBattery{
+				Level: tt.want, ChargeState: power.ChargeCharging,
+			}, controllers[0].Battery)
+		})
+	}
+}
+
+func TestLinuxControllers_UnknownCapacityLevelFallsBackToBlueZ(t *testing.T) {
+	t.Parallel()
+
+	reader := switchProControllers(t, map[string]string{
+		"capacity_level": "Unknown\n",
+		"status":         "Discharging\n",
+	}, func() map[string]int { return map[string]int{"e4:17:d8:12:34:56": 55} })
+
+	controllers, err := reader.Read()
+	require.NoError(t, err)
+	require.Len(t, controllers, 1)
+	percent := 55
+	assert.Equal(t, &ControllerBattery{
+		Percent: &percent, Level: BatteryLevelMedium, ChargeState: power.ChargeDischarging,
+	}, controllers[0].Battery)
+}
+
+func TestLinuxControllers_UnknownCapacityLevelIsNoBattery(t *testing.T) {
+	t.Parallel()
+
+	reader := switchProControllers(t, map[string]string{"capacity_level": "Unknown\n"}, nil)
+
+	controllers, err := reader.Read()
+	require.NoError(t, err)
+	require.Len(t, controllers, 1)
+	assert.Nil(t, controllers[0].Battery)
+}
+
+func TestLinuxControllers_CapacityBeatsCapacityLevel(t *testing.T) {
+	t.Parallel()
+
+	reader := switchProControllers(t, map[string]string{
+		"capacity":       "30\n",
+		"capacity_level": "Full\n",
+	}, nil)
+
+	controllers, err := reader.Read()
+	require.NoError(t, err)
+	require.Len(t, controllers, 1)
+	require.NotNil(t, controllers[0].Battery)
+	require.NotNil(t, controllers[0].Battery.Percent)
+	assert.Equal(t, 30, *controllers[0].Battery.Percent)
+	assert.Equal(t, BatteryLevelLow, controllers[0].Battery.Level)
+}
+
 func TestLinuxControllers_NoInputClass(t *testing.T) {
 	t.Parallel()
 
