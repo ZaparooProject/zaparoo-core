@@ -212,13 +212,6 @@ type Peer struct {
 type Characteristic struct {
 	UUID  string
 	Flags []string
-	// Handle, when not zero, asks the stack to place the characteristic's
-	// value at this ATT handle and its declaration just before it. A
-	// service with a fixed Handle needs one on every characteristic too:
-	// BlueZ adds them in the order it reads them, not the order listed. A
-	// notify characteristic's descriptor goes in the first free handle of
-	// the service when it is added, so leave that handle free for it.
-	Handle uint16
 }
 
 // Service describes one local GATT service.
