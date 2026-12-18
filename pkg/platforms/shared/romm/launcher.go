@@ -252,10 +252,18 @@ func sourceError(err error) error {
 	return err
 }
 
-// indexedNames are the lowercase base names of the files already indexed for
-// the system.
-func indexedNames(results []platforms.ScanResult) map[string]struct{} {
-	names := make(map[string]struct{}, len(results))
+// localFiles are the files already indexed for the system, by lowercase base
+// name and by the lowercase name of the folder each sits in.
+type localFiles struct {
+	names map[string]struct{}
+	dirs  map[string]struct{}
+}
+
+func indexedNames(results []platforms.ScanResult) localFiles {
+	local := localFiles{
+		names: make(map[string]struct{}, len(results)),
+		dirs:  make(map[string]struct{}),
+	}
 	for i := range results {
 		p := results[i].Path
 		if strings.Contains(p, "://") {
@@ -263,16 +271,23 @@ func indexedNames(results []platforms.ScanResult) map[string]struct{} {
 		}
 		// Both separators: the index holds paths in the host's form.
 		if j := strings.LastIndexAny(p, `/\`); j >= 0 {
+			dir := p[:j]
+			if k := strings.LastIndexAny(dir, `/\`); k >= 0 {
+				dir = dir[k+1:]
+			}
+			if dir != "" {
+				local.dirs[strings.ToLower(dir)] = struct{}{}
+			}
 			p = p[j+1:]
 		}
 		if p != "" {
-			names[strings.ToLower(p)] = struct{}{}
+			local.names[strings.ToLower(p)] = struct{}{}
 		}
 	}
-	return names
+	return local
 }
 
-func scanEntry(rom *Rom, exts []string, local map[string]struct{}) (platforms.ScanResult, scanSkip) {
+func scanEntry(rom *Rom, exts []string, local localFiles) (platforms.ScanResult, scanSkip) {
 	if !rom.Downloadable() {
 		return platforms.ScanResult{}, skipUnavailable
 	}
@@ -287,14 +302,18 @@ func scanEntry(rom *Rom, exts []string, local map[string]struct{}) (platforms.Sc
 			return platforms.ScanResult{}, skipUnsupported
 		}
 	} else {
-		// The zip is not opened before download, so its game is taken to be
-		// named after it, as a downloaded copy unpacks to.
+		// A downloaded copy unpacks into a folder named after the zip, and
+		// what it holds is not known before then. A local copy saved as a
+		// file is taken to be named after the zip too.
+		if _, ok := local.dirs[strings.ToLower(layout.Name)]; ok {
+			return platforms.ScanResult{}, skipLocal
+		}
 		for _, ext := range exts {
 			names = append(names, strings.ToLower(layout.Name+ext))
 		}
 	}
 	for _, name := range names {
-		if _, ok := local[name]; ok {
+		if _, ok := local.names[name]; ok {
 			return platforms.ScanResult{}, skipLocal
 		}
 	}

@@ -347,6 +347,28 @@ func TestScanListsZippedRomsTheSystemCannotOpen(t *testing.T) {
 	assert.Equal(t, RomPath(1, "Zip Game (USA)"), nes[0].Path)
 }
 
+// A zip unpacks to a folder named after it, but what it holds keeps the
+// zip's member names, which need not match. The folder is what marks the game
+// as on the device; a local copy saved as one file is matched by name.
+func TestScanFindsUnpackedZipsByFolder(t *testing.T) {
+	t.Parallel()
+
+	f := zippedFixture(t)
+	pl := mockPlatform(t, t.TempDir(), nil)
+	local := []platforms.ScanResult{
+		{Path: filepath.Join("PSX", "Zipped Game (USA)", "Zipped Game (USA) (Disc 1).cue"), Name: "Zipped Game"},
+		{Path: filepath.Join("PSX", "Local Zip (USA).cue"), Name: "Local Zip (USA)"},
+	}
+
+	psx, err := Scan(context.Background(), f.config(), pl, systemdefs.SystemPSX, local)
+	require.NoError(t, err)
+	paths := make([]string, 0, len(psx))
+	for _, r := range psx {
+		paths = append(paths, r.Path)
+	}
+	assert.Equal(t, []string{local[0].Path, local[1].Path}, paths)
+}
+
 func TestInstallUnpacksZippedRom(t *testing.T) {
 	t.Parallel()
 
