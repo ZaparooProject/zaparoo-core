@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -250,4 +251,30 @@ func TestSettingsColumns_NoScrollArrowsWhenEverythingFits_Integration(t *testing
 	up, down := contentArrows(runner, 21)
 	assert.Empty(t, up)
 	assert.Empty(t, down)
+}
+
+// The arrows are drawn in the theme's text color on its background, so they
+// show in every theme: the high contrast theme's contrast background is the
+// same black as its background.
+func TestDrawScrollArrowsUseThemeTextColors(t *testing.T) {
+	t.Parallel()
+
+	screen := tcell.NewSimulationScreen("UTF-8")
+	require.NoError(t, screen.Init())
+	t.Cleanup(screen.Fini)
+	screen.SetSize(4, 4)
+
+	drawScrollArrows(screen, 1, 0, 4, true, true)
+
+	theme := CurrentTheme()
+	for _, cell := range []struct {
+		text string
+		y    int
+	}{{text: string(tcell.RuneUArrow), y: 0}, {text: string(tcell.RuneDArrow), y: 3}} {
+		text, style, _ := screen.Get(1, cell.y)
+		assert.Equal(t, cell.text, text)
+		fg, bg, _ := style.Decompose()
+		assert.Equal(t, theme.PrimaryTextColor, fg)
+		assert.Equal(t, theme.PrimitiveBackgroundColor, bg)
+	}
 }

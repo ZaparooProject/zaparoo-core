@@ -249,7 +249,8 @@ func drawScrollArrows(screen tcell.Screen, x, y, height int, above, below bool) 
 	if height <= 0 {
 		return
 	}
-	style := tcell.StyleDefault.Foreground(CurrentTheme().ContrastBackgroundColor)
+	theme := CurrentTheme()
+	style := tcell.StyleDefault.Foreground(theme.PrimaryTextColor).Background(theme.PrimitiveBackgroundColor)
 	if above {
 		screen.SetContent(x, y, tcell.RuneUArrow, nil, style)
 	}
