@@ -123,6 +123,32 @@ func TestFlashpointRejectsUnsafeID(t *testing.T) {
 	}
 }
 
+// The launcher is chosen before the running game is stopped, so a path whose
+// ID Flashpoint must not be asked to run is refused while choosing it.
+func TestFlashpointTestRejectsUnsafeIDBeforeSelection(t *testing.T) {
+	t.Parallel()
+	p, cfg, _ := shellOpenTestPlatform(t)
+	test := launcherByID(t, p, cfg, "Flashpoint").Test
+	require.NotNil(t, test)
+
+	for _, path := range []string{
+		"flashpoint://6f0c3a4e-8f1b-4c4f-9d47-2b1f5e7a9c10/Game",
+		"flashpoint://789",
+		"flashpoint://run/789",
+	} {
+		assert.True(t, test(cfg, path), path)
+	}
+	for _, path := range []string{
+		"flashpoint://abc&calc",
+		"flashpoint://abc%26calc",
+		"flashpoint://run/abc%7Ccalc",
+		"flashpoint://abc%5Ex",
+		"flashpoint://",
+	} {
+		assert.False(t, test(cfg, path), path)
+	}
+}
+
 func TestValidFlashpointID(t *testing.T) {
 	t.Parallel()
 	valid := []string{"6f0c3a4e-8f1b-4c4f-9d47-2b1f5e7a9c10", "789", "abc"}

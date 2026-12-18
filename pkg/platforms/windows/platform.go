@@ -56,7 +56,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -885,22 +884,15 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 			ID:           "Flashpoint",
 			SystemID:     systemdefs.SystemPC,
 			Schemes:      []string{shared.SchemeFlashpoint},
-			Test:         shared.SchemeIDTest(shared.SchemeFlashpoint),
+			Test:         flashpointTest,
 			WaitForReady: p.waitForFlashpointGame,
 			ReadyTimeout: flashpointReadyTimeoutFor,
 			Kill:         killFlashpointGame,
 			Launch: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
-				// Handle native Flashpoint URL format: flashpoint://run/123
-				// Normalize to standard virtual path format: flashpoint://123
-				if strings.HasPrefix(path, "flashpoint://run/") {
-					path = strings.Replace(path, "flashpoint://run/", "flashpoint://", 1)
-				}
-
-				id, err := virtualpath.ExtractSchemeID(path, shared.SchemeFlashpoint)
+				id, err := flashpointID(path)
 				if err != nil {
-					return nil, fmt.Errorf("failed to extract Flashpoint game ID from path: %w", err)
+					return nil, err
 				}
-
 				if err := p.launchFlashpointGame(id); err != nil {
 					return nil, err
 				}

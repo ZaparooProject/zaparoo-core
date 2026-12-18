@@ -32,7 +32,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
@@ -105,6 +107,31 @@ const (
 	// Flashpoint is given before the link is handed over.
 	flashpointStartSettle = time.Second
 )
+
+// flashpointID reads the game ID from a path in Core's flashpoint://<id> form
+// or Flashpoint's own flashpoint://run/<id>, and checks it is one Flashpoint
+// can be asked to run.
+func flashpointID(path string) (string, error) {
+	if strings.HasPrefix(path, "flashpoint://run/") {
+		path = strings.Replace(path, "flashpoint://run/", "flashpoint://", 1)
+	}
+	id, err := virtualpath.ExtractSchemeID(path, shared.SchemeFlashpoint)
+	if err != nil {
+		return "", fmt.Errorf("failed to extract Flashpoint game ID from path: %w", err)
+	}
+	if !validFlashpointID(id) {
+		return "", fmt.Errorf("%w: %q", errFlashpointBadID, id)
+	}
+	return id, nil
+}
+
+// flashpointTest selects the Flashpoint launcher only for a path its launch
+// accepts. A launcher is chosen before the running game is stopped, so a bad
+// ID must be refused here, not only once the launch runs.
+func flashpointTest(_ *config.Instance, path string) bool {
+	_, err := flashpointID(path)
+	return err == nil
+}
 
 // launchFlashpointGame starts game id. Flashpoint only acts on a
 // flashpoint:// link handed to an instance that is already running: started
