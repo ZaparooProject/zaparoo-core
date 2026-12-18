@@ -39,10 +39,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
@@ -54,7 +56,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -353,6 +357,8 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 			return nil, nil //nolint:nilnil // Command launches don't return a process handle
 		},
 	})
+	launchers = append(launchers, jellyfin.Launchers()...)
+	launchers = append(launchers, plex.Launchers()...)
 
 	return helpers.CombineLaunchers(cfg, p, launchers)
 }
@@ -367,6 +373,8 @@ func (*Platform) ManagedByPackageManager() bool {
 
 func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
@@ -389,6 +397,8 @@ func (*Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		steamGridDB.ID:       steamGridDB,
 		vpsScraper.ID:        vpsScraper,
 		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 }
 

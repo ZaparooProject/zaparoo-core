@@ -17,10 +17,12 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
@@ -39,6 +41,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mistermain"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/externaldrive"
@@ -404,6 +408,8 @@ func (*Platform) LookupMapping(_ *tokens.Token) (string, bool) {
 
 func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	ls := mister.CreateLaunchers(p)
+	ls = append(ls, jellyfin.Launchers()...)
+	ls = append(ls, plex.Launchers()...)
 	return helpers.CombineLaunchers(cfg, p, ls)
 }
 
@@ -417,6 +423,8 @@ func (*Platform) ManagedByPackageManager() bool {
 
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	// MiSTeX reuses MiSTer's launchers but not its granular arcade
@@ -443,6 +451,8 @@ func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 		steamGridDB.ID:       steamGridDB,
 		vpsScraper.ID:        vpsScraper,
 		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 }
 

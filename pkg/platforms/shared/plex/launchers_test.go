@@ -166,6 +166,27 @@ func TestStopReportsLaunchExit(t *testing.T) {
 	assert.Equal(t, int32(1), exits.Load())
 }
 
+// TestStopReportsExitAcrossLauncherValues guards that a stop clears media
+// launched through another value of the same launcher. Core resolves the
+// launch and media.control's stop from separate launcher lookups.
+func TestStopReportsExitAcrossLauncherValues(t *testing.T) {
+	// Not parallel: uses the global auth config and the last launch.
+	rig := newLauncherRig(t, "Living Room")
+	rig.srv.addSection("1", "movie", "Movies", movie("200", "Alien", 1979))
+	cfg := testConfig(t)
+	var exits atomic.Int32
+	launcher := rig.deps.newLauncher(shared.LauncherPlexMovie, systemdefs.SystemMovie, kindMovie)
+	_, err := launcher.Launch(cfg, shared.SchemePlexMovie+"://200/Alien", &platforms.LaunchOptions{
+		MediaExited: func() { exits.Add(1) },
+	})
+	require.NoError(t, err)
+
+	other := rig.deps.newLauncher(shared.LauncherPlexMovie, systemdefs.SystemMovie, kindMovie)
+	require.NoError(t, other.Controls[platforms.ControlStop].Func(context.Background(), cfg, platforms.ControlParams{}))
+	assert.Len(t, rig.player.calls("/player/playback/stop"), 1)
+	assert.Equal(t, int32(1), exits.Load())
+}
+
 func TestLaunchShowStartsOnSelectedEpisode(t *testing.T) {
 	// Not parallel: uses the global auth config and the last launch.
 	rig := newLauncherRig(t, "")

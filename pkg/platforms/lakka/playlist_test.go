@@ -9,6 +9,7 @@ package lakka
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -320,7 +322,10 @@ func TestOnlyOneLauncherPerSystemScansPlaylists(t *testing.T) {
 	p, _, _ := testPlatform(t, closedAddr(t))
 	seen := make(map[string]string)
 	for _, l := range p.Launchers(testConfig(t)) {
-		if l.Scanner == nil {
+		// Media server launchers scan their server, not RetroArch playlists.
+		if l.Scanner == nil ||
+			slices.Contains(l.Groups, shared.LauncherGroupJellyfin) ||
+			slices.Contains(l.Groups, shared.LauncherGroupPlex) {
 			continue
 		}
 		prev, dup := seen[l.SystemID]

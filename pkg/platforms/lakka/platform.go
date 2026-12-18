@@ -41,7 +41,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
@@ -228,6 +230,8 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 		p.adaptLauncher(&builtIn[i], controls, playlistSystem)
 	}
 	builtIn = append(builtIn, p.playlistLaunchers(playlistSystems)...)
+	builtIn = append(builtIn, jellyfin.Launchers()...)
+	builtIn = append(builtIn, plex.Launchers()...)
 	custom := helpers.ParseCustomLaunchers(p, cfg.CustomLaunchers())
 	return helpers.CombineParsedLaunchers(custom, builtIn)
 }

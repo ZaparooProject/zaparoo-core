@@ -26,8 +26,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/launchers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/jonboulle/clockwork"
@@ -245,6 +247,8 @@ func (p *Platform) LaunchMedia(
 func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	builtIn := p.esLaunchers()
 	builtIn = append(builtIn, launchers.NewGenericLauncher())
+	builtIn = append(builtIn, jellyfin.Launchers()...)
+	builtIn = append(builtIn, plex.Launchers()...)
 	return helpers.CombineLaunchers(cfg, p, builtIn)
 }
 

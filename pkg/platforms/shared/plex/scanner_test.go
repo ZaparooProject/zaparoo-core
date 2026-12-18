@@ -22,12 +22,14 @@ package plex
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -102,6 +104,37 @@ func TestScanKindUnreachable(t *testing.T) {
 	useTokens(t, "http://other.invalid", "", "")
 	_, err := scanKind(context.Background(), srv.client(""), kindMovie, nil)
 	require.Error(t, err, "a refused token fails the scan")
+}
+
+// A device with no server_url set and no Plex server of its own skips the
+// scan. A server that was set, or one that answers badly, still fails it.
+func TestScanLauncherSkipsWhenNoServerIsSetUp(t *testing.T) {
+	// Not parallel: uses the global auth config.
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	refused := "http://" + ln.Addr().String()
+	require.NoError(t, ln.Close())
+	client := NewClient(refused, ClientsBaseURL, "client-id", "", nil)
+	prior := []platforms.ScanResult{{Name: "Kept", Path: "kept"}}
+
+	got, err := scanLauncher(context.Background(), nil, shared.LauncherPlexMovie,
+		[]string{shared.LauncherGroupPlex}, client, kindMovie, prior)
+	require.NoError(t, err)
+	assert.Equal(t, prior, got)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{Launchers: config.Launchers{
+		Default: []config.LaunchersDefault{{Launcher: shared.LauncherPlexMovie, ServerURL: refused}},
+	}})
+	require.NoError(t, err)
+	_, err = scanLauncher(context.Background(), cfg, shared.LauncherPlexMovie,
+		[]string{shared.LauncherGroupPlex}, client, kindMovie, prior)
+	require.Error(t, err, "a server that was set must still fail the scan")
+
+	srv := newFakeServer(t)
+	useTokens(t, "http://other.invalid", "", "")
+	_, err = scanLauncher(context.Background(), nil, shared.LauncherPlexMovie,
+		[]string{shared.LauncherGroupPlex}, srv.client(""), kindMovie, prior)
+	require.Error(t, err, "a server that answers must still fail the scan")
 }
 
 func TestCollectOrdersEpisodesAndTracks(t *testing.T) {

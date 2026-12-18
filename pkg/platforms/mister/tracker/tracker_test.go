@@ -19,6 +19,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog"
@@ -1540,6 +1541,74 @@ func TestLoadCoreH264KeepsMoonlightMedia(t *testing.T) {
 			} else {
 				assert.Nil(t, current)
 			}
+		})
+	}
+}
+
+// Jellyfin and Plex play on a remote player, so a local core that quits to
+// the menu, gives way to a bare core, or leaves ACTIVEGAME empty never ends
+// their media. A local game's media still clears.
+func TestLocalCoreExitKeepsRemoteMedia(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name     string
+		core     string
+		launcher string
+		wantKept bool
+	}{
+		{name: "jellyfin to menu", core: misterconfig.MenuCore, launcher: shared.LauncherJellyfinMovie, wantKept: true},
+		{name: "plex to menu", core: misterconfig.MenuCore, launcher: shared.LauncherPlexSong, wantKept: true},
+		{name: "jellyfin to bare core", core: "SNES", launcher: shared.LauncherJellyfinTVEpisode, wantKept: true},
+		{name: "plex to bare core", core: "SNES", launcher: shared.LauncherPlexMovie, wantKept: true},
+		{name: "local game to menu", core: misterconfig.MenuCore, launcher: "Genesis"},
+		{name: "local game to bare core", core: "SNES", launcher: "Genesis"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			coreFile := filepath.Join(t.TempDir(), "CORENAME")
+			require.NoError(t, os.WriteFile(coreFile, []byte(tt.core), 0o600))
+			current := models.NewActiveMedia(
+				systemdefs.SystemMovie, "Movie", "remote://item", "Item", tt.launcher,
+			)
+			tr := &Tracker{
+				pl:             mocks.NewMockPlatform(),
+				coreNameFile:   coreFile,
+				ActiveCore:     "Genesis",
+				ActiveGameID:   "Genesis/a.md",
+				readActiveGame: func() (string, error) { return "", nil },
+				activeMedia:    func() *models.ActiveMedia { return current },
+				setActiveMedia: func(m *models.ActiveMedia) { current = m },
+				setActiveGame:  func(string) error { return nil },
+			}
+
+			tr.LoadCore()
+
+			assert.Equal(t, tt.core, tr.ActiveCore)
+			assert.Empty(t, tr.ActiveGameID, "the local game is retired either way")
+			if tt.wantKept {
+				assert.NotNil(t, current)
+			} else {
+				assert.Nil(t, current)
+			}
+		})
+	}
+
+	for _, launcher := range []string{shared.LauncherJellyfinMovie, shared.LauncherPlexMovie} {
+		t.Run("empty active game/"+launcher, func(t *testing.T) {
+			t.Parallel()
+			current := models.NewActiveMedia(systemdefs.SystemMovie, "Movie", "remote://item", "Item", launcher)
+			tr := &Tracker{
+				ActiveGameID:   "Genesis/a.md",
+				readActiveGame: func() (string, error) { return "", nil },
+				activeMedia:    func() *models.ActiveMedia { return current },
+				setActiveMedia: func(m *models.ActiveMedia) { current = m },
+			}
+
+			tr.loadGame()
+
+			assert.NotNil(t, current)
+			assert.Empty(t, tr.ActiveGameID)
 		})
 	}
 }

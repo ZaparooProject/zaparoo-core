@@ -22,11 +22,15 @@ package plex
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/rs/zerolog/log"
 )
 
 // displayName is the name an item is indexed and matched under, in the same
@@ -59,6 +63,40 @@ func displayName(kind *mediaKind, md *Metadata) string {
 // compilations, which are skipped as Kodi skips them.
 func isCompilationArtist(name string) bool {
 	return name == "Various Artists" || name == "Various"
+}
+
+// scanLauncher is scanKind for a launcher's scanner. With no server_url set
+// the client looks for a server on this device, and when nothing listens
+// there Plex is not set up at all: the scan is skipped like an unconfigured
+// Jellyfin scan, rather than failing every index on a device that never had
+// a Plex server.
+func scanLauncher(
+	ctx context.Context,
+	cfg *config.Instance,
+	launcherID string,
+	groups []string,
+	client PlexClient,
+	kind *mediaKind,
+	results []platforms.ScanResult,
+) ([]platforms.ScanResult, error) {
+	scanned, err := scanKind(ctx, client, kind, results)
+	if err != nil && !serverConfigured(cfg, launcherID, groups) && nothingListening(err) {
+		log.Debug().Err(err).Str("launcher", launcherID).
+			Msg("skipping plex scan: no server set and none on this device")
+		return results, nil
+	}
+	return scanned, err
+}
+
+// serverConfigured reports whether a server_url applies to the launcher.
+func serverConfigured(cfg *config.Instance, launcherID string, groups []string) bool {
+	return cfg != nil && strings.TrimSpace(cfg.LookupLauncherDefaults(launcherID, groups).ServerURL) != ""
+}
+
+// nothingListening reports whether a request failed to connect at all.
+func nothingListening(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // scanKind indexes every item of one kind across the server's matching

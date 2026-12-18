@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxemu"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 	testinghelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/stretchr/testify/assert"
@@ -83,7 +85,8 @@ execute = "echo [[media_path]]"
 	platform.emulationOptionsOverride = &options
 	launchers := platform.Launchers(cfg)
 
-	require.Len(t, launchers, len(retroarch.CoreLaunches(retroarch.ProfileApplianceARM))+1)
+	mediaServers := len(jellyfin.Launchers()) + len(plex.Launchers())
+	require.Len(t, launchers, len(retroarch.CoreLaunches(retroarch.ProfileApplianceARM))+1+mediaServers)
 	assert.Equal(t, "CustomPSX", launchers[0].ID)
 	assert.Equal(t, "RetroArchOpera", launchers[1].ID)
 }
