@@ -27,6 +27,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mistermain"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker/activegame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog/log"
 )
@@ -473,7 +474,7 @@ func (tr *Tracker) readCoreName() bool {
 
 	if coreName == misterconfig.MenuCore {
 		log.Debug().Msg("in menu, stopping game")
-		tr.stopGame()
+		tr.retireLocalGame()
 		return true
 	}
 
@@ -540,7 +541,7 @@ func (tr *Tracker) readCoreName() bool {
 	// the previous game's media and history after launch.system or stop.
 	if active := tr.activeMedia(); active != nil && !processMediaOwnsCore(active, coreName) &&
 		!tr.coreOwnsMedia(coreName, active.SystemID, active.Path) {
-		tr.stopGame()
+		tr.retireLocalGame()
 	}
 	// ACTIVEGAME may arrive before CORENAME during a manual launch. Retry a
 	// non-empty value now that the core is authoritative, but never let an
@@ -668,6 +669,21 @@ func (tr *Tracker) stopGame() {
 	tr.setActiveMedia(nil)
 }
 
+// retireLocalGame ends the game of a core that stopped. Media a media server
+// plays on a remote player was never the core's, so it stays active.
+func (tr *Tracker) retireLocalGame() {
+	if tr.activeMedia != nil && playsRemotely(tr.activeMedia()) {
+		tr.resetGameState()
+		return
+	}
+	tr.stopGame()
+}
+
+// playsRemotely reports whether media plays on a remote player.
+func playsRemotely(media *models.ActiveMedia) bool {
+	return media != nil && shared.IsMediaServerLauncher(media.LauncherID)
+}
+
 func (tr *Tracker) resetGameState() {
 	tr.ActiveGameID = ""
 	tr.ActiveGamePath = ""
@@ -710,11 +726,13 @@ func processMediaOwnsCore(media *models.ActiveMedia, coreName string) bool {
 }
 
 // notDescribedByActiveGame reports whether media is something ACTIVEGAME never
-// names: a console launcher's process, or native audio, which Core plays in its
-// own process. An empty ACTIVEGAME says nothing about either; their own end and
-// Core's stop are what clear them.
+// names: a console launcher's process, native audio, which Core plays in its
+// own process, or media playing on a remote player. An empty ACTIVEGAME says
+// nothing about any of them; their own end and Core's stop are what clear
+// them.
 func notDescribedByActiveGame(media *models.ActiveMedia) bool {
-	return isProcessTrackedMedia(media) || (media != nil && media.LauncherID == platforms.NativeAudioLauncherID)
+	return isProcessTrackedMedia(media) || playsRemotely(media) ||
+		(media != nil && media.LauncherID == platforms.NativeAudioLauncherID)
 }
 
 // Load the current running game and set it as active.

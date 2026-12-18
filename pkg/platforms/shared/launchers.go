@@ -51,6 +51,21 @@ const (
 	LauncherPlexArtist    = "PlexArtist"
 )
 
+// IsMediaServerLauncher reports whether id is a Jellyfin or Plex launcher.
+// Their media plays on a remote player, so a local game ending does not end
+// it.
+func IsMediaServerLauncher(id string) bool {
+	switch id {
+	case LauncherJellyfinMovie, LauncherJellyfinTVEpisode, LauncherJellyfinTVShow,
+		LauncherJellyfinSong, LauncherJellyfinAlbum, LauncherJellyfinArtist,
+		LauncherPlexMovie, LauncherPlexTVEpisode, LauncherPlexTVShow,
+		LauncherPlexSong, LauncherPlexAlbum, LauncherPlexArtist:
+		return true
+	default:
+		return false
+	}
+}
+
 // Launcher groups used as stable configuration references.
 const (
 	LauncherGroupNative            = "Native"

@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/jonboulle/clockwork"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -123,6 +124,27 @@ func TestTrackerKeepsMatchingActiveMedia(t *testing.T) {
 	startFrontendGame(t, fs, "Game", "Nintendo Game Boy Advance", "GBA", "Game.gba")
 	p.pollOverlay()
 	assert.Len(t, media.history, 1)
+}
+
+// Jellyfin and Plex play on a remote player, so local content exiting leaves
+// their media active.
+func TestTrackerKeepsRemoteMediaWhenContentExits(t *testing.T) {
+	t.Parallel()
+	for _, launcher := range []string{shared.LauncherJellyfinMovie, shared.LauncherPlexSong} {
+		t.Run(launcher, func(t *testing.T) {
+			t.Parallel()
+			fs := newTestFs(t)
+			p, _, media := newTestPlatform(t, fs)
+			startFrontendGame(t, fs, "Game", "Nintendo Game Boy Advance", "GBA", "Game.gba")
+			p.pollOverlay()
+			remote := models.NewActiveMedia(systemdefs.SystemMovie, "Movie", "remote://item", "Item", launcher)
+			media.set(remote)
+
+			require.NoError(t, fs.Remove(overlayFile))
+			p.pollOverlay()
+			assert.Same(t, remote, media.get())
+		})
+	}
 }
 
 func TestTrackerRunsOnClock(t *testing.T) {
