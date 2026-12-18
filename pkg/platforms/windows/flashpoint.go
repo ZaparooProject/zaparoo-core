@@ -27,15 +27,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -55,6 +57,7 @@ const (
 var (
 	errFlashpointNotFound  = errors.New("flashpoint is not registered as the flashpoint:// handler")
 	errFlashpointBadLayout = errors.New("flashpoint handler is not inside a Launcher folder")
+	errFlashpointBadID     = errors.New("invalid Flashpoint game ID")
 )
 
 // flashpointReadyTimeoutFor extends the readiness timeout for Flashpoint games.
@@ -105,12 +108,40 @@ const (
 	flashpointStartSettle = time.Second
 )
 
+// flashpointID reads the game ID from a path in Core's flashpoint://<id> form
+// or Flashpoint's own flashpoint://run/<id>, and checks it is one Flashpoint
+// can be asked to run.
+func flashpointID(path string) (string, error) {
+	if strings.HasPrefix(path, "flashpoint://run/") {
+		path = strings.Replace(path, "flashpoint://run/", "flashpoint://", 1)
+	}
+	id, err := virtualpath.ExtractSchemeID(path, shared.SchemeFlashpoint)
+	if err != nil {
+		return "", fmt.Errorf("failed to extract Flashpoint game ID from path: %w", err)
+	}
+	if !validFlashpointID(id) {
+		return "", fmt.Errorf("%w: %q", errFlashpointBadID, id)
+	}
+	return id, nil
+}
+
+// flashpointTest selects the Flashpoint launcher only for a path its launch
+// accepts. A launcher is chosen before the running game is stopped, so a bad
+// ID must be refused here, not only once the launch runs.
+func flashpointTest(_ *config.Instance, path string) bool {
+	_, err := flashpointID(path)
+	return err == nil
+}
+
 // launchFlashpointGame starts game id. Flashpoint only acts on a
 // flashpoint:// link handed to an instance that is already running: started
 // cold with the link it ignores it, and started from another working
 // directory it cannot load its data at all. So a cold Flashpoint is started
 // from its Launcher folder first, and the link handed over once it is up.
 func (p *Platform) launchFlashpointGame(id string) error {
+	if !validFlashpointID(id) {
+		return fmt.Errorf("%w: %q", errFlashpointBadID, id)
+	}
 	link := "flashpoint://run/" + id
 	dir, dirErr := findFlashpointDir()
 	launcherDir := ""
@@ -123,15 +154,26 @@ func (p *Platform) launchFlashpointGame(id string) error {
 		log.Debug().Err(dirErr).Msg("Flashpoint install not found; handing the link to Windows")
 	}
 
-	//nolint:gosec // Safe: launches Flashpoint with game ID from internal database
-	cmd := exec.CommandContext(context.Background(), helpers.ComSpec(), "/c", "start", link)
-	cmd.Dir = launcherDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Start(); err != nil {
+	if err := p.openWithShell(link, launcherDir, windows.SW_SHOWNORMAL); err != nil {
 		return fmt.Errorf("failed to start flashpoint: %w", err)
 	}
-	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// validFlashpointID reports whether id looks like a Flashpoint game ID: a UUID,
+// or any other run of letters, digits and dashes. Anything else could change
+// what the flashpoint:// link asks Flashpoint to do.
+func validFlashpointID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		isAlnum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlnum && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureFlashpointRunning starts the Flashpoint installed in dir when it is not
