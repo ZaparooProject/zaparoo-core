@@ -51,11 +51,14 @@ const (
 // resources.
 type fakePlexLink struct {
 	unreachable map[string]bool
-	token       string
-	resources   []plex.Resource
-	checks      int
-	mu          syncutil.Mutex
-	expired     bool
+	// answers names the server that answers at an address, overriding the
+	// connections plex.tv lists.
+	answers   map[string]string
+	token     string
+	resources []plex.Resource
+	checks    int
+	mu        syncutil.Mutex
+	expired   bool
 }
 
 // identity answers as the server that lists serverURL, unless the test
@@ -65,6 +68,9 @@ func (f *fakePlexLink) identity(_ context.Context, serverURL, _ string) (string,
 	defer f.mu.Unlock()
 	if f.unreachable[serverURL] {
 		return "", errors.New("connection refused")
+	}
+	if id, ok := f.answers[serverURL]; ok {
+		return id, nil
 	}
 	for i := range f.resources {
 		for _, c := range f.resources[i].Connections {
@@ -249,7 +255,7 @@ func TestSettingsAuthLinkPlex_URLSelectsServer(t *testing.T) {
 			}),
 		plexServer("Office", "office-token", true,
 			plex.Connection{URI: "http://10.0.0.9:32400", Address: "10.0.0.9", Port: 32400, Local: true}),
-	}}
+	}, answers: map[string]string{"http://192.168.1.5:32400": "Home-id"}}
 	clock := useFakePlexLink(t, fake)
 	fake.approve("account-token")
 	cfg, notificationCh := startPlexLink(t, "http://192.168.1.5:32400")
@@ -261,6 +267,27 @@ func TestSettingsAuthLinkPlex_URLSelectsServer(t *testing.T) {
 	require.NotNil(t, entry, "the server matched by address keeps the URL the user gave")
 	assert.Equal(t, "home-token", entry.Bearer)
 	assert.Equal(t, "http://192.168.1.5:32400", plexLauncherServerURL(cfg))
+}
+
+// plex.tv lists where a server once was. When another machine answers at
+// the address given now, the token is not saved for it.
+func TestSettingsAuthLinkPlex_URLAnsweredByAnotherServer(t *testing.T) {
+	// Not parallel: swaps the plex.tv client and uses package-level link state.
+	resetAuthLinkState(t)
+	fake := &fakePlexLink{resources: []plex.Resource{
+		plexServer("Home", "home-token", true,
+			plex.Connection{URI: "http://192.168.1.5:32400", Address: "192.168.1.5", Port: 32400, Local: true}),
+	}, answers: map[string]string{"http://192.168.1.5:32400": "Stranger-id"}}
+	clock := useFakePlexLink(t, fake)
+	fake.approve("account-token")
+	cfg, notificationCh := startPlexLink(t, "http://192.168.1.5:32400")
+	pollPlexOnce(t, clock, plexLinkPollInterval)
+
+	done := readAuthLinkNotification(t, notificationCh)
+	require.Equal(t, models.AuthLinkStatusFailed, done.Status)
+	assert.Contains(t, done.Error, `"Home" does not answer at http://192.168.1.5:32400`)
+	assert.Empty(t, plexLauncherServerURL(cfg))
+	assert.Nil(t, config.LookupAuth(config.GetAuthCfg(), "http://192.168.1.5:32400/identity"))
 }
 
 func TestSettingsAuthLinkPlex_SeveralServersNeedURL(t *testing.T) {

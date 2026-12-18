@@ -245,13 +245,16 @@ func completePlexLink(
 	if msg != "" {
 		return msg
 	}
-	connURL := serverURL
+	// The server is checked where it will be used, even at an address the
+	// caller gave: plex.tv only says the server once listed it, and another
+	// machine may answer there now. The token must not go to that one.
+	connURL := reachablePlexConnection(ctx, server, candidates, plex.ClientIdentifier(cfg))
 	if connURL == "" {
-		connURL = reachablePlexConnection(ctx, server, candidates, plex.ClientIdentifier(cfg))
-		if connURL == "" {
-			return fmt.Sprintf("linking failed, %q did not answer at any address plex.tv lists; pass its url",
-				server.Name)
+		if serverURL != "" {
+			return fmt.Sprintf("linking failed, %q does not answer at %s", server.Name, serverURL)
 		}
+		return fmt.Sprintf("linking failed, %q did not answer at any address plex.tv lists; pass its url",
+			server.Name)
 	}
 	serverToken := server.AccessToken
 	if serverToken == "" {
