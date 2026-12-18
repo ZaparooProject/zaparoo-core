@@ -251,11 +251,15 @@ func sendPlaystate(ctx context.Context, c Client, command string) error {
 	return nil
 }
 
+// launchExits lets a stop report the exit of a launch made through another
+// value of the same launcher.
+var launchExits shared.LaunchExits
+
 // newLauncher builds the launcher for one kind of library item.
 func newLauncher(kind *mediaKind, collection bool) platforms.Launcher {
 	groups := []string{shared.LauncherGroupJellyfin}
 	newClient := launcherClient(kind.launcherID, groups)
-	exit := &shared.LaunchExit{}
+	exit := launchExits.For(kind.launcherID)
 	record := &launchRecord{}
 	l := platforms.Launcher{
 		Controls:            playstateControls(newClient, exit),

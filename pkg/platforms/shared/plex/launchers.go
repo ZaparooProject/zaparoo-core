@@ -213,9 +213,13 @@ func (d *deps) controls(
 	}
 }
 
+// launchExits lets a stop report the exit of a launch made through another
+// value of the same launcher.
+var launchExits shared.LaunchExits
+
 func (d *deps) newLauncher(id, systemID string, kind *mediaKind) platforms.Launcher {
 	groups := []string{shared.LauncherGroupPlex}
-	exit := &shared.LaunchExit{}
+	exit := launchExits.For(id)
 	launcher := platforms.Launcher{
 		Controls:            d.controls(id, groups, kind, exit),
 		WaitForReady:        d.waitForReady(),

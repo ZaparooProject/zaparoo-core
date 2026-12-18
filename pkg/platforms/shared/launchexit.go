@@ -70,3 +70,28 @@ func (e *LaunchExit) Capture() func() {
 		}
 	}
 }
+
+// LaunchExits keeps one LaunchExit per launcher ID. Core builds new launcher
+// values on every lookup, so the value whose stop control runs is usually
+// not the one whose Launch recorded the callback. Launchers that report
+// exits through a stop control take their LaunchExit from here so every
+// value with the same ID shares it.
+type LaunchExits struct {
+	byID map[string]*LaunchExit
+	mu   syncutil.Mutex
+}
+
+// For returns the LaunchExit shared by launchers with the given ID.
+func (l *LaunchExits) For(id string) *LaunchExit {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byID == nil {
+		l.byID = make(map[string]*LaunchExit)
+	}
+	e, ok := l.byID[id]
+	if !ok {
+		e = &LaunchExit{}
+		l.byID[id] = e
+	}
+	return e
+}
