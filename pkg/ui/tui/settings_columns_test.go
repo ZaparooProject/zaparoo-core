@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -184,4 +185,96 @@ func TestSettingsColumns_StackWhenNarrow_Integration(t *testing.T) {
 	runner.SimulateArrowUp()
 	runner.SimulateEnter()
 	fixture.waitPressed(t, runner, "Left three")
+}
+
+// contentArrows reports which scroll arrows are drawn in the rows of the
+// frame's content area. The frame's bottom border holds key hints with the
+// same arrows, so only rows 1 to rows are read.
+func contentArrows(runner *TestAppRunner, rows int) (up, down []int) {
+	lines := strings.Split(runner.GetScreenText(), "\n")
+	for row := 1; row <= rows && row < len(lines); row++ {
+		if strings.ContainsRune(lines[row], '↑') {
+			up = append(up, row)
+		}
+		if strings.ContainsRune(lines[row], '↓') {
+			down = append(down, row)
+		}
+	}
+	return up, down
+}
+
+func TestSettingsColumns_ScrollArrowsSideBySide_Integration(t *testing.T) {
+	t.Parallel()
+
+	// A 7-row terminal leaves 3 content rows: the left column's 4 rows do
+	// not fit, the right column's 3 do.
+	runner := NewTestAppRunner(t, 80, 7)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 3)
+	assert.Empty(t, up)
+	assert.Equal(t, []int{3}, down, "the cut-off left column points down")
+
+	runner.SimulateArrowDown()
+	runner.SimulateArrowDown()
+	require.True(t, runner.WaitForText("left three help", uiSettleTimeout))
+	up, down = contentArrows(runner, 3)
+	assert.Equal(t, []int{1}, up, "scrolled to the end, the left column points up")
+	assert.Empty(t, down)
+}
+
+func TestSettingsColumns_ScrollArrowsStacked_Integration(t *testing.T) {
+	t.Parallel()
+
+	// 5 content rows: the left column's 4 rows fit and leave one row for the
+	// right column's 3.
+	runner := NewTestAppRunner(t, 50, 9)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 5)
+	assert.Empty(t, up)
+	assert.Equal(t, []int{5}, down, "the cut-off right column points down")
+}
+
+func TestSettingsColumns_NoScrollArrowsWhenEverythingFits_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 80, 25)
+	defer runner.Stop()
+	newColumnsFixture(runner)
+	require.True(t, runner.WaitForText("left one help", uiSettleTimeout))
+
+	up, down := contentArrows(runner, 21)
+	assert.Empty(t, up)
+	assert.Empty(t, down)
+}
+
+// The arrows are drawn in the theme's text color on its background, so they
+// show in every theme: the high contrast theme's contrast background is the
+// same black as its background.
+func TestDrawScrollArrowsUseThemeTextColors(t *testing.T) {
+	t.Parallel()
+
+	screen := tcell.NewSimulationScreen("UTF-8")
+	require.NoError(t, screen.Init())
+	t.Cleanup(screen.Fini)
+	screen.SetSize(4, 4)
+
+	drawScrollArrows(screen, 1, 0, 4, true, true)
+
+	theme := CurrentTheme()
+	for _, cell := range []struct {
+		text string
+		y    int
+	}{{text: string(tcell.RuneUArrow), y: 0}, {text: string(tcell.RuneDArrow), y: 3}} {
+		text, style, _ := screen.Get(1, cell.y)
+		assert.Equal(t, cell.text, text)
+		fg, bg, _ := style.Decompose()
+		assert.Equal(t, theme.PrimaryTextColor, fg)
+		assert.Equal(t, theme.PrimitiveBackgroundColor, bg)
+	}
 }
