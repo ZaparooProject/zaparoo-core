@@ -414,6 +414,7 @@
   "OK": "확인",
   "Off": "꺼짐",
   "On": "켜짐",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "휴대폰이나 컴퓨터에서 다음을 열고:\n  [%s::b]%s[-::-]\n\n이 코드가 표시된 요청을 승인하세요:\n  [%s::b]%s[-::-]\n\n[%s]승인 대기 중...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "휴대폰이나 컴퓨터에서 다음을 열고:\n  [%s::b]%s[-::-]\n\n다음 코드를 입력하세요:\n  [%s::b]%s[-::-]\n\n[%s]승인 대기 중...[-::-]",
   "On-screen keyboard": "화면 키보드",
   "Online": "온라인",

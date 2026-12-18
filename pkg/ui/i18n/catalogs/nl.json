@@ -427,6 +427,7 @@
   "OK": "OK",
   "Off": "Uit",
   "On": "Aan",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "Open op je telefoon of computer:\n  [%s::b]%s[-::-]\n\nen keur het verzoek met deze code goed:\n  [%s::b]%s[-::-]\n\n[%s]Wachten op goedkeuring...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "Open op je telefoon of computer:\n  [%s::b]%s[-::-]\n\nen voer deze code in:\n  [%s::b]%s[-::-]\n\n[%s]Wachten op goedkeuring...[-::-]",
   "On-screen keyboard": "Schermtoetsenbord",
   "Online": "Online",

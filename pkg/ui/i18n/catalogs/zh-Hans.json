@@ -414,6 +414,7 @@
   "OK": "确定",
   "Off": "关",
   "On": "开",
+  "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "在你的手机或电脑上打开:\n  [%s::b]%s[-::-]\n\n并批准显示此代码的请求:\n  [%s::b]%s[-::-]\n\n[%s]等待批准...[-::-]",
   "On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]": "在你的手机或电脑上打开:\n  [%s::b]%s[-::-]\n\n并输入此代码:\n  [%s::b]%s[-::-]\n\n[%s]等待批准...[-::-]",
   "On-screen keyboard": "屏幕键盘",
   "Online": "Online",

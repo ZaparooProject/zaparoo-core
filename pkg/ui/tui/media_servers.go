@@ -68,6 +68,7 @@ var mediaServers = []mediaServer{
 			return i18n.T("The address you open RomM at, like http://192.168.1.10:8080")
 		},
 		urlNeeded: true,
+		message:   rommLinkMessage,
 	},
 }
 
@@ -183,6 +184,21 @@ func jellyfinLinkMessage(serverURL string, link *models.AuthLinkStatusResponse) 
 	return i18n.Tf(
 		"Sign in to Jellyfin at [%s::b]%s[-::-], open\n  [%s::b]Settings > Quick Connect[-::-]\n\nand enter this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]", //nolint:revive // a msgid must be a single literal
 		accent, serverURL, accent, accent, link.UserCode, dim,
+	)
+}
+
+// rommLinkMessage gives RomM's pairing page with the code already in it:
+// opened without one, the page has nowhere to enter it.
+func rommLinkMessage(_ string, link *models.AuthLinkStatusResponse) string {
+	if link.VerificationURLComplete == "" {
+		return authLinkMessage(link.VerificationURL, link.UserCode)
+	}
+	t := CurrentTheme()
+	accent := colorToHex(t.LabelColor)
+	dim := colorToHex(t.SecondaryTextColor)
+	return i18n.Tf(
+		"On your phone or computer, open:\n  [%s::b]%s[-::-]\n\nand approve the request showing this code:\n  [%s::b]%s[-::-]\n\n[%s]Waiting for approval...[-::-]", //nolint:revive // a msgid must be a single literal
+		accent, link.VerificationURLComplete, accent, link.UserCode, dim,
 	)
 }
 
