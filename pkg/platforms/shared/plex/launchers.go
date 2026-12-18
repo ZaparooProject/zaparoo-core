@@ -238,7 +238,7 @@ func (d *deps) newLauncher(id, systemID string, kind *mediaKind) platforms.Launc
 		Scanner: func(
 			ctx context.Context, cfg *config.Instance, _ string, results []platforms.ScanResult,
 		) ([]platforms.ScanResult, error) {
-			return scanKind(ctx, d.newClient(cfg, id, groups), kind, results)
+			return scanLauncher(ctx, cfg, id, groups, d.newClient(cfg, id, groups), kind, results)
 		},
 	}
 	if kind.collection {
