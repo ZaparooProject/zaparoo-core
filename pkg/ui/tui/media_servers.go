@@ -26,14 +26,18 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
+	"github.com/rs/zerolog/log"
 )
 
 // mediaServer is one server Core can link to and index.
 type mediaServer struct {
-	message   func(serverURL string, link *models.AuthLinkStatusResponse) string
-	urlHelp   func() string
-	provider  string
-	name      string
+	message  func(serverURL string, link *models.AuthLinkStatusResponse) string
+	urlHelp  func() string
+	provider string
+	name     string
+	// launcher is the [[launchers.default]] entry linking saves the
+	// server address to.
+	launcher  string
 	urlNeeded bool
 }
 
@@ -41,6 +45,7 @@ var mediaServers = []mediaServer{
 	{
 		provider: models.AuthLinkProviderPlex,
 		name:     "Plex",
+		launcher: "Plex",
 		urlHelp: func() string {
 			return i18n.T("Leave blank to use the only server on your Plex account.")
 		},
@@ -48,6 +53,7 @@ var mediaServers = []mediaServer{
 	{
 		provider: models.AuthLinkProviderJellyfin,
 		name:     "Jellyfin",
+		launcher: "Jellyfin",
 		urlHelp: func() string {
 			return i18n.T("The Jellyfin server address, like http://192.168.1.10:8096, without /web")
 		},
@@ -57,6 +63,7 @@ var mediaServers = []mediaServer{
 	{
 		provider: models.AuthLinkProviderRomM,
 		name:     "RomM",
+		launcher: "RomM",
 		urlHelp: func() string {
 			return i18n.T("The address you open RomM at, like http://192.168.1.10:8080")
 		},
@@ -84,9 +91,10 @@ func buildMediaServersMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 		app.SetFocus(menu.List)
 	}
 
+	saved := savedServerURLs(svc)
 	for i := range mediaServers {
 		server := &mediaServers[i]
-		serverURL := ""
+		serverURL := saved[strings.ToLower(server.launcher)]
 		urlHelp := server.urlHelp()
 		menu.AddHeader(server.name).
 			AddTextEdit(i18n.T("Server address"), urlHelp, &serverURL, &SettingsTextEditOptions{
@@ -117,6 +125,27 @@ func buildMediaServersMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 	menu.TriggerInitialHelp()
 	frame.SetupContentToButtonNavigation()
 	pages.AddAndSwitchToPage(PageSettingsMediaServers, frame, true)
+}
+
+// savedServerURLs are the server addresses in [[launchers.default]], by
+// lowercase launcher ID. A failed read leaves every address blank to type in.
+func savedServerURLs(svc SettingsService) map[string]string {
+	ctx, cancel := tuiContext()
+	defer cancel()
+	settings, err := svc.GetSettings(ctx)
+	if err != nil || settings == nil || settings.AdminSettings == nil {
+		if err != nil {
+			log.Warn().Err(err).Msg("error loading media server addresses")
+		}
+		return nil
+	}
+	urls := make(map[string]string)
+	for i := range settings.LauncherDefaults {
+		if entry := &settings.LauncherDefaults[i]; entry.ServerURL != "" {
+			urls[strings.ToLower(entry.Launcher)] = entry.ServerURL
+		}
+	}
+	return urls
 }
 
 func emptyServerDisplay(server *mediaServer) string {

@@ -20,10 +20,13 @@
 package tui
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -32,9 +35,17 @@ import (
 
 func openMediaServersMenu(t *testing.T) (*TestAppRunner, *MockSettingsService) {
 	t.Helper()
+	return openMediaServersMenuWith(t, &models.SettingsResponse{AdminSettings: &models.AdminSettings{}})
+}
+
+func openMediaServersMenuWith(
+	t *testing.T, settings *models.SettingsResponse,
+) (*TestAppRunner, *MockSettingsService) {
+	t.Helper()
 	runner := NewTestAppRunner(t, 100, 30)
 	t.Cleanup(runner.Stop)
 	mockSvc := NewMockSettingsService()
+	mockSvc.On("GetSettings", mock.Anything).Return(settings, nil)
 	pages := tview.NewPages()
 	runner.Start(pages)
 	runner.QueueUpdateDraw(func() {
@@ -113,6 +124,69 @@ func TestMediaServersMenu_LinkJellyfinShowsQuickConnect_Integration(t *testing.T
 
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForSignal(cancelled, uiSettleTimeout))
+}
+
+func TestMediaServersMenu_ShowsSavedAddresses_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner, mockSvc := openMediaServersMenuWith(t, &models.SettingsResponse{
+		AdminSettings: &models.AdminSettings{LauncherDefaults: []models.LauncherDefault{
+			{Launcher: "romm", ServerURL: "http://192.168.9.113"},
+			{Launcher: shared.LauncherGroupJellyfin, ServerURL: "http://jf.lan:8096"},
+			{Launcher: "SNES", InstallDir: "/games"},
+		}},
+	})
+	assert.True(t, runner.ContainsText("192.168.9.113"))
+	assert.True(t, runner.ContainsText("jf.lan:8096"))
+	assert.False(t, runner.ContainsText("Not set"), "RomM's entry is matched case-insensitively")
+	assert.True(t, runner.ContainsText("Automatic"), "Plex has no saved address")
+
+	mockSvc.On("StartAuthLink", mock.Anything, models.AuthLinkProviderRomM, "http://192.168.9.113").
+		Return(&models.AuthLinkStatusResponse{
+			Status:   models.AuthLinkStatusPending,
+			UserCode: "CWVD5QTH",
+			Provider: models.AuthLinkProviderRomM,
+		}, nil)
+	mockSvc.On("GetAuthLinkStatus", mock.Anything).Return(&models.AuthLinkStatusResponse{
+		Status: models.AuthLinkStatusPending,
+	}, nil)
+	mockSvc.On("CancelAuthLink", mock.Anything).Return(nil)
+
+	// Plex address, Link Plex, Jellyfin address, Link Jellyfin, RomM address, Link RomM.
+	for range 5 {
+		runner.SimulateArrowDown()
+	}
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("CWVD5QTH", uiSettleTimeout), "linking uses the saved address")
+}
+
+func TestMediaServersMenu_AddressesFailToLoad_Integration(t *testing.T) {
+	t.Parallel()
+
+	runner := NewTestAppRunner(t, 100, 30)
+	t.Cleanup(runner.Stop)
+	mockSvc := NewMockSettingsService()
+	mockSvc.On("GetSettings", mock.Anything).Return(nil, errors.New("api down"))
+	pages := tview.NewPages()
+	runner.Start(pages)
+	runner.QueueUpdateDraw(func() {
+		buildMediaServersMenu(mockSvc, pages, runner.App(), func() {})
+	})
+	require.True(t, runner.WaitForText("Link RomM", uiSettleTimeout))
+}
+
+func TestMediaServers_LauncherIDs(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]string{
+		models.AuthLinkProviderPlex:     shared.LauncherGroupPlex,
+		models.AuthLinkProviderJellyfin: shared.LauncherGroupJellyfin,
+		models.AuthLinkProviderRomM:     romm.LauncherID,
+	}
+	require.Len(t, mediaServers, len(want))
+	for i := range mediaServers {
+		assert.Equal(t, want[mediaServers[i].provider], mediaServers[i].launcher, mediaServers[i].name)
+	}
 }
 
 func TestValidateServerURL(t *testing.T) {
