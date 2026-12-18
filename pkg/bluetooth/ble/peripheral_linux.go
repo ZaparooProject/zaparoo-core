@@ -22,10 +22,12 @@
 package ble
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -203,8 +205,78 @@ type objectManager struct {
 	objects managedObjects
 }
 
-func (om *objectManager) GetManagedObjects() (managedObjects, *dbus.Error) {
-	return om.objects, nil
+func (om *objectManager) GetManagedObjects() (appObjects, *dbus.Error) {
+	return appObjects(om.objects), nil
+}
+
+// appObjects is an application's GetManagedObjects reply. bluetoothd gives
+// characteristics their attribute handles in the order the reply lists
+// them, and godbus writes a map in random order, so a phone that cached the
+// handles on one Core start read the wrong attributes after the next.
+// orderAppObjects puts the reply in declaration order on its way out.
+type appObjects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+
+// appObject is one entry of an ordered appObjects reply. A list of these
+// encodes to the same bytes as the dict, with the entries in list order.
+type appObject struct { //nolint:govet // field order is the wire order: path, then interfaces
+	Path       dbus.ObjectPath
+	Interfaces map[string]map[string]dbus.Variant
+}
+
+// orderAppObjects is the outgoing interceptor that sends an appObjects reply
+// in declaration order. The reply's signature header was already set from
+// the map, so bluetoothd still reads a dict.
+func orderAppObjects(msg *dbus.Message) {
+	if msg.Type != dbus.TypeMethodReply || len(msg.Body) != 1 {
+		return
+	}
+	objs, ok := msg.Body[0].(appObjects)
+	if !ok {
+		return
+	}
+	paths := make([]dbus.ObjectPath, 0, len(objs))
+	for path := range objs {
+		paths = append(paths, path)
+	}
+	slices.SortFunc(paths, compareObjectPaths)
+	ordered := make([]appObject, 0, len(paths))
+	for _, path := range paths {
+		ordered = append(ordered, appObject{Path: path, Interfaces: objs[path]})
+	}
+	msg.Body[0] = ordered
+}
+
+// compareObjectPaths orders paths the way exportApplication numbers them: a
+// parent before its children, and numbered siblings by number, so char10
+// comes after char9.
+func compareObjectPaths(a, b dbus.ObjectPath) int {
+	as := strings.Split(string(a), "/")
+	bs := strings.Split(string(b), "/")
+	for i := range min(len(as), len(bs)) {
+		aName, aNum := splitPathIndex(as[i])
+		bName, bNum := splitPathIndex(bs[i])
+		if c := strings.Compare(aName, bName); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(aNum, bNum); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
+}
+
+// splitPathIndex splits a path element into its name and trailing number,
+// which is -1 when there is none.
+func splitPathIndex(elem string) (name string, index int) {
+	digits := len(elem)
+	for digits > 0 && elem[digits-1] >= '0' && elem[digits-1] <= '9' {
+		digits--
+	}
+	n, err := strconv.Atoi(elem[digits:])
+	if err != nil {
+		return elem, -1
+	}
+	return elem[:digits], n
 }
 
 // gattChar implements org.bluez.GattCharacteristic1 for one local
