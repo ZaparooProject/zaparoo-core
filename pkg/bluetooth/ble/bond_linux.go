@@ -280,24 +280,45 @@ func (p *peripheral) dropIfStalledOncePaired(
 	defer stopPaired()
 	timer := time.NewTimer(p.bondPairTimeout)
 	defer timer.Stop()
-	select {
-	case <-used:
-		return
-	case <-p.a.gone:
-		p.stopAwaitingUse(device, used)
-		return
-	case <-timer.C:
-		p.stopAwaitingUse(device, used)
-		log.Debug().Str("peer", addressFromPath(device)).Msg("bluetooth pairing accepted but never finished")
-		return
-	case _, ok := <-paired:
-		if !ok {
+	for {
+		select {
+		case <-used:
+			return
+		case <-p.a.gone:
 			p.stopAwaitingUse(device, used)
 			return
+		case <-timer.C:
+			p.stopAwaitingUse(device, used)
+			log.Debug().Str("peer", addressFromPath(device)).Msg("bluetooth pairing accepted but never finished")
+			return
+		case _, ok := <-paired:
+			if !ok {
+				p.stopAwaitingUse(device, used)
+				return
+			}
+			if !p.devicePaired(device) {
+				continue
+			}
 		}
+		break
 	}
 	stopPaired()
 	p.dropIfStalled(device, used, p.bondStallTimeout)
+}
+
+// devicePaired asks bluetoothd whether the device is paired. Any program on
+// the bus can send a signal that looks like bluetoothd's, but a call to
+// bluetoothd's name reaches only bluetoothd.
+func (p *peripheral) devicePaired(device dbus.ObjectPath) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), bondDisconnectTimeout)
+	defer cancel()
+	v, err := p.a.getProperty(ctx, p.a.conn.Object(bluezService, device), deviceIface, "Paired")
+	if err != nil {
+		log.Debug().Err(err).Str("peer", addressFromPath(device)).Msg("bluetooth pairing state could not be read")
+		return false
+	}
+	paired, ok := v.Value().(bool)
+	return ok && paired
 }
 
 // dropIfStalled disconnects a device that just bonded unless it uses Core's

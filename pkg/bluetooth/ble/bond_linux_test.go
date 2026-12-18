@@ -139,6 +139,30 @@ func TestIntegration_BondWindowWaitsForPairingToFinish(t *testing.T) {
 		"a device that paired and never used Core's service must be disconnected")
 }
 
+// Any program on the bus can send a signal that looks like bluetoothd's. One
+// that claims the device paired while bluetoothd says otherwise does not
+// start the stall wait.
+func TestIntegration_BondWindowIgnoresForgedPairedSignal(t *testing.T) {
+	addr := startSessionBus(t)
+	fake := newFakeBluez(t, addr)
+	p := servingPeripheral(t, fake, addr)
+	p.bondStallTimeout = 50 * time.Millisecond
+	agent := openBondWindow(t, fake, p)
+	forger, err := dbus.Connect(addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = forger.Close() })
+
+	require.NoError(t, authorize(fake, agent, fakeDevicePath))
+	require.NoError(t, forger.Emit(fakeDevicePath, signalPropertiesChanged, deviceIface,
+		map[string]dbus.Variant{"Paired": dbus.MakeVariant(true)}, []string{}))
+	assert.False(t, sawCall(fake, "Disconnect", time.Second),
+		"a forged signal must not start the stall wait")
+
+	fake.deviceProp.SetMust(deviceIface, "Paired", true)
+	assert.True(t, sawCall(fake, "Disconnect", integrationWait),
+		"bluetoothd's own signal still does")
+}
+
 // A pairing that never finishes made no bond to stall on.
 func TestIntegration_BondWindowLeavesUnfinishedPairing(t *testing.T) {
 	addr := startSessionBus(t)
