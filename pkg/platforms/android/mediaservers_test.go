@@ -20,14 +20,18 @@
 package android
 
 import (
+	"os"
 	"slices"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMediaServerLaunchersAndScrapers(t *testing.T) {
@@ -45,4 +49,31 @@ func TestMediaServerLaunchersAndScrapers(t *testing.T) {
 	scrapers := p.Scrapers(nil)
 	assert.Contains(t, scrapers, jellyfinlib.ScraperID)
 	assert.Contains(t, scrapers, plexlib.ScraperID)
+}
+
+// A media server launcher reaches its own launch, not the host, and a
+// caller's launch function never runs in its place.
+func TestLaunchMediaDispatchesMediaServerLaunchers(t *testing.T) {
+	t.Parallel()
+	host := &fakeHost{}
+	p := startedPlatform(t.Context(), t, host)
+	customRan := false
+	custom := func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+		customRan = true
+		return nil, nil //nolint:nilnil // a fire-and-forget launch has no process
+	}
+
+	jf := jellyfin.NewJellyfinMovieLauncher()
+	err := p.LaunchMedia(&config.Instance{}, jf.Schemes[0]+"://item",
+		&platforms.Launcher{ID: jf.ID, SystemID: jf.SystemID, Launch: custom}, nil, nil)
+	require.ErrorIs(t, err, jellyfin.ErrNotConfigured, "Jellyfin's launch runs and finds no server")
+
+	px := plex.NewPlexMovieLauncher()
+	err = p.LaunchMedia(&config.Instance{}, px.Schemes[0]+"://not a key",
+		&platforms.Launcher{ID: px.ID, SystemID: px.SystemID, Launch: custom}, nil, nil)
+	require.Error(t, err, "Plex's launch runs and rejects the path")
+	require.NotErrorIs(t, err, platforms.ErrNotSupported)
+
+	assert.False(t, customRan)
+	assert.Empty(t, host.dispatched)
 }
