@@ -200,18 +200,7 @@ func (pi *PlatformIntegration) onGameStart(appID, reaperPID int, gamePath string
 		return
 	}
 
-	gameName, found := steam.LookupAppNameInSteamDir(pi.steamRoot, appID)
-	if !found {
-		gameName, found = steam.FindAppNameByAppID(appID)
-	}
-	// A named app is reported under the path the library scan indexes it
-	// by. An app with no manifest is not in the index under any path.
-	mediaPath := fmt.Sprintf("steam://%d", appID)
-	if found {
-		mediaPath = steam.MediaPath(appID, gameName)
-	} else {
-		gameName = steam.FormatGameName(appID, "")
-	}
+	gameName, mediaPath := pi.lookupGame(appID)
 
 	log.Info().
 		Int("appID", appID).
@@ -245,6 +234,29 @@ func (pi *PlatformIntegration) onGameStart(appID, reaperPID int, gamePath string
 			log.Warn().Err(err).Int("appID", appID).Msg("failed to stop a Steam game a stop was meant for")
 		}
 	}
+}
+
+// lookupGame uses the same paths as the library scanner, so external starts
+// can resolve indexed metadata for both official apps and non-Steam shortcuts.
+func (pi *PlatformIntegration) lookupGame(appID int) (name, path string) {
+	if name, found := steam.LookupAppNameInSteamDir(pi.steamRoot, appID); found {
+		return name, steam.MediaPath(appID, name)
+	}
+	if pi.steamRoot != "" {
+		shortcuts, err := steam.ScanSteamShortcuts(pi.steamRoot)
+		if err != nil {
+			log.Debug().Err(err).Msg("failed to look up Steam shortcuts")
+		}
+		for _, shortcut := range shortcuts {
+			if id, ok := steam.ExtractAppIDFromPath(shortcut.Path); ok && id == appID {
+				return shortcut.Name, shortcut.Path
+			}
+		}
+	}
+	if name, found := steam.FindAppNameByAppID(appID); found {
+		return name, steam.MediaPath(appID, name)
+	}
+	return steam.FormatGameName(appID, ""), fmt.Sprintf("steam://%d", appID)
 }
 
 func (pi *PlatformIntegration) publishActiveMediaIfActive(

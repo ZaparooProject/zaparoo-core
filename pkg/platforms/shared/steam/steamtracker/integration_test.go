@@ -8,7 +8,10 @@ package steamtracker
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -17,9 +20,73 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/fixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPlatformIntegrationPreservesShortcutActiveMedia(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	appID := uint32(3873367041)
+	launched := &models.ActiveMedia{
+		Path:    "steam://16635984766532845568/Shortcut%20Title",
+		Name:    "Shortcut Title",
+		MediaID: 42,
+	}
+	active := launched
+	integration := &PlatformIntegration{
+		steamRoot:      t.TempDir(),
+		activeMedia:    func() *models.ActiveMedia { return active },
+		setActiveMedia: func(media *models.ActiveMedia) { active = media },
+		activeGames:    make(map[int]int),
+	}
+
+	integration.onGameStart(int(appID), 100, "/games/shortcut")
+	require.NotNil(t, active)
+	assert.Equal(t, launched.Name, active.Name)
+	assert.Same(t, launched, active)
+
+	integration.onGameStop(int(appID), 100)
+	assert.Nil(t, active)
+	assert.Empty(t, integration.activeGames)
+}
+
+func TestPlatformIntegrationPublishesIndexedShortcutPath(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	appID := uint32(3315164281)
+	steamRoot := t.TempDir()
+	configDir := filepath.Join(steamRoot, "userdata", "123", "config")
+	require.NoError(t, os.MkdirAll(configDir, 0o700))
+	shortcuts := fixtures.BuildShortcutsVDF([]fixtures.TestShortcut{
+		{AppID: appID, AppName: "Shortcut: A Game", Exe: "/games/shortcut"},
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "shortcuts.vdf"), shortcuts, 0o600))
+	indexed, err := steam.ScanSteamShortcuts(steamRoot)
+	require.NoError(t, err)
+	require.Len(t, indexed, 1)
+
+	var active *models.ActiveMedia
+	integration := &PlatformIntegration{
+		steamRoot:      steamRoot,
+		activeMedia:    func() *models.ActiveMedia { return active },
+		setActiveMedia: func(media *models.ActiveMedia) { active = media },
+		activeGames:    make(map[int]int),
+	}
+
+	integration.onGameStart(int(appID), 100, "/games/shortcut")
+	require.NotNil(t, active)
+	assert.Equal(t, indexed[0].Name, active.Name)
+	assert.Equal(t, indexed[0].Path, active.Path)
+}
 
 func TestPlatformIntegrationOnGameStopPreservesOtherActiveMedia(t *testing.T) {
 	t.Parallel()

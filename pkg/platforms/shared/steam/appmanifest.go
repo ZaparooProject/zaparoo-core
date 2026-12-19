@@ -21,6 +21,7 @@ package steam
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,6 +32,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
+
+const shortcutGameIDFlag = 0x02000000
 
 // AppInfo contains metadata for a Steam app from its manifest.
 type AppInfo struct {
@@ -278,31 +281,27 @@ func MediaPath(appID int, name string) string {
 	return virtualpath.CreateVirtualPath("steam", strconv.Itoa(appID), name)
 }
 
-// ExtractAppIDFromPath extracts an AppID from a Steam virtual path.
+// ExtractAppIDFromPath extracts the 32-bit AppID from a Steam virtual path,
+// decoding a non-Steam shortcut's 64-bit Game ID when present.
 // Path format: "steam://[id]/[name]" or "steam://rungameid/[id]"
 func ExtractAppIDFromPath(path string) (int, bool) {
-	// Remove "steam://" prefix
 	path = strings.TrimPrefix(path, "steam://")
-
-	// Handle "rungameid/123" format
-	if strings.HasPrefix(path, "rungameid/") {
-		idStr := strings.TrimPrefix(path, "rungameid/")
-		appID, err := strconv.Atoi(idStr)
-		if err != nil {
-			return 0, false
-		}
-		return appID, true
+	id, isRunURL := strings.CutPrefix(path, "rungameid/")
+	if !isRunURL {
+		id, _, _ = strings.Cut(path, "/")
 	}
-
-	// Handle "[id]/[name]" format
-	parts := strings.SplitN(path, "/", 2)
-	if len(parts) == 0 {
-		return 0, false
-	}
-
-	appID, err := strconv.Atoi(parts[0])
+	appID, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
 		return 0, false
 	}
-	return appID, true
+	if appID > math.MaxUint32 {
+		if appID&math.MaxUint32 != shortcutGameIDFlag {
+			return 0, false
+		}
+		appID >>= 32
+	}
+	if appID > math.MaxInt {
+		return 0, false
+	}
+	return int(appID), true
 }
