@@ -44,6 +44,7 @@ type PlatformIntegration struct {
 	base           *linuxbase.Base
 	activeMedia    func() *models.ActiveMedia
 	setActiveMedia func(*models.ActiveMedia)
+	scanShortcuts  func(string) ([]platforms.ScanResult, error)
 	activeGames    map[int]int
 	ignoredPaths   map[string]struct{}
 	ignoredTree    func(reaperPID int) bool
@@ -68,6 +69,7 @@ func NewPlatformIntegration(
 		base:           base,
 		activeMedia:    activeMedia,
 		setActiveMedia: setActiveMedia,
+		scanShortcuts:  steam.ScanSteamShortcuts,
 		steamRoot:      steamRoot,
 		activeGames:    make(map[int]int),
 		ignoredPaths:   make(map[string]struct{}),
@@ -243,7 +245,7 @@ func (pi *PlatformIntegration) lookupGame(appID int) (name, path string) {
 		return name, steam.MediaPath(appID, name)
 	}
 	if pi.steamRoot != "" {
-		shortcuts, err := steam.ScanSteamShortcuts(pi.steamRoot)
+		shortcuts, err := pi.scanShortcuts(pi.steamRoot)
 		if err != nil {
 			log.Debug().Err(err).Msg("failed to look up Steam shortcuts")
 		}
