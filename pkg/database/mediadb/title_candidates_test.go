@@ -956,3 +956,29 @@ func TestTitleCandidatesTypoDefeatingAnAbbreviation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "a query numbered differently from every candidate must not resolve to one")
 }
+
+func TestCandidateBoundsEmptyQueryMatchOnlyEmptySlug(t *testing.T) {
+	t.Parallel()
+	assert.InDelta(t, 1, candidateSimilarity("", ""), 0)
+	assert.InDelta(t, 0, candidateSimilarity("", "mario"), 0)
+
+	bound := newCandidateCharacterBound("", 0)
+	same, possible := bound.check("", 0.85)
+	assert.True(t, same)
+	assert.True(t, possible)
+	same, possible = bound.check("mario", 0.85)
+	assert.False(t, same)
+	assert.False(t, possible)
+
+	blockFor := func(slug string) candidateBlock {
+		//nolint:gosec // Test slugs are a few bytes long.
+		cache := &SlugSearchCache{slugData: append([]byte(slug), 0), slugOffsets: []uint32{0, uint32(len(slug) + 1)}}
+		block, ok := buildCandidateBlock(cache, 0, 1)
+		require.True(t, ok)
+		return block
+	}
+	emptyBlock := blockFor("")
+	assert.True(t, bound.blockPossible(&emptyBlock, 0.85))
+	marioBlock := blockFor("mario")
+	assert.False(t, bound.blockPossible(&marioBlock, 0.85))
+}
