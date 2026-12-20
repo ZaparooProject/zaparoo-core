@@ -60,8 +60,9 @@ type LimitsProvider interface {
 	// ProfileBank returns whether limits are enforced for any profile,
 	// active or not, and how its time bank is set up; "" is the shared
 	// profile. Play is taken off a bank when it ends, by which time the
-	// profile that played may no longer be active.
-	ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings)
+	// profile that played may no longer be active. An error means the
+	// profile could not be read, which is not the same as limits being off.
+	ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings, err error)
 }
 
 // globalProvider is the default LimitsProvider: global config values, no
@@ -85,6 +86,6 @@ func (g globalProvider) Bank() BankSettings {
 	}
 }
 
-func (g globalProvider) ProfileBank(string) (limitsEnabled bool, bank BankSettings) {
-	return g.cfg.PlaytimeLimitsEnabled(), g.Bank()
+func (g globalProvider) ProfileBank(string) (limitsEnabled bool, bank BankSettings, err error) {
+	return g.cfg.PlaytimeLimitsEnabled(), g.Bank(), nil
 }

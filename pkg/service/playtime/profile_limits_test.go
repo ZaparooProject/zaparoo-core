@@ -53,8 +53,11 @@ type stubExtra struct {
 	// profileBanks holds the bank of profiles other than the active one,
 	// for ProfileBank.
 	profileBanks map[string]BankSettings
-	bank         BankSettings
-	launches     int
+	// lookupErr is what ProfileBank returns for a profile other than the
+	// active one.
+	lookupErr error
+	bank      BankSettings
+	launches  int
 }
 
 func (s stubProvider) PlaytimeLimitsEnabled() bool       { return s.enabled }
@@ -77,16 +80,19 @@ func (s stubProvider) Bank() BankSettings {
 	return s.extra.bank
 }
 
-func (s stubProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings) {
+func (s stubProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings, err error) {
 	if profileID == s.profileID {
-		return s.enabled, s.Bank()
+		return s.enabled, s.Bank(), nil
 	}
 	if s.extra != nil {
+		if s.extra.lookupErr != nil {
+			return false, BankSettings{}, s.extra.lookupErr
+		}
 		if other, ok := s.extra.profileBanks[profileID]; ok {
-			return s.enabled, other
+			return s.enabled, other, nil
 		}
 	}
-	return s.enabled, BankSettings{}
+	return s.enabled, BankSettings{}, nil
 }
 
 func TestCalculateDailyUsage_ProfileScoped(t *testing.T) {
@@ -389,7 +395,7 @@ func (s *swappableProvider) Bank() BankSettings                { return s.get().
 func (s *swappableProvider) WarningIntervals() []time.Duration { return s.get().warnings }
 func (s *swappableProvider) ActiveProfileID() string           { return s.get().profileID }
 
-func (s *swappableProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings) {
+func (s *swappableProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings, err error) {
 	return s.get().ProfileBank(profileID)
 }
 

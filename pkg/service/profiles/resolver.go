@@ -20,13 +20,14 @@
 package profiles
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
-	"github.com/rs/zerolog/log"
 )
 
 // LimitsResolver layers the active profile's playtime limit overrides over
@@ -96,7 +97,7 @@ func (r *LimitsResolver) Bank() playtime.BankSettings {
 }
 
 // SetProfileLookup sets how profiles other than the active one are read,
-// for ProfileBank. Without it, they read as having limits off.
+// for ProfileBank. Without it, they cannot be read.
 func (r *LimitsResolver) SetProfileLookup(lookup func(profileID string) (*database.Profile, error)) {
 	r.lookup = lookup
 }
@@ -104,28 +105,38 @@ func (r *LimitsResolver) SetProfileLookup(lookup func(profileID string) (*databa
 // ProfileBank returns whether limits are enforced for any profile and how
 // its time bank is set up. The active profile is read from its snapshot;
 // another profile is read from the database. A profile that cannot be read
-// reads as having limits off, so its play is never taken off a bank on a
-// guess.
-func (r *LimitsResolver) ProfileBank(profileID string) (limitsEnabled bool, bank playtime.BankSettings) {
+// returns an error, so the caller can leave its play to be taken off later
+// rather than letting it through for free.
+func (r *LimitsResolver) ProfileBank(
+	profileID string,
+) (limitsEnabled bool, bank playtime.BankSettings, err error) {
 	if profileID == "" {
-		return r.cfg.PlaytimeLimitsEnabled(), r.resolveBank(nil, nil, nil)
+		return r.cfg.PlaytimeLimitsEnabled(), r.resolveBank(nil, nil, nil), nil
 	}
+	// One snapshot answers both questions, so a switch in between cannot
+	// pair this profile's identity with the next profile's settings.
 	if p := r.st.ActiveProfile(); p != nil && p.ProfileID == profileID {
-		return r.PlaytimeLimitsEnabled(), r.Bank()
+		return r.limitsEnabled(p.LimitsEnabled), r.resolveBank(p.BankEnabled, p.BankDeposit, p.BankMax), nil
 	}
 	if r.lookup == nil {
-		return false, playtime.BankSettings{}
+		return false, playtime.BankSettings{}, errors.New("no profile lookup")
 	}
 	p, err := r.lookup(profileID)
-	if err != nil || p == nil {
-		log.Warn().Err(err).Str("profile_id", profileID).Msg("playtime: failed to read profile limits")
-		return false, playtime.BankSettings{}
+	if err != nil {
+		return false, playtime.BankSettings{}, fmt.Errorf("read profile limits: %w", err)
 	}
-	limitsEnabled = r.cfg.PlaytimeLimitsEnabled()
-	if p.LimitsEnabled != nil {
-		limitsEnabled = *p.LimitsEnabled
+	if p == nil {
+		return false, playtime.BankSettings{}, fmt.Errorf("read profile limits: %s not found", profileID)
 	}
-	return limitsEnabled, r.resolveBank(p.BankEnabled, p.BankDeposit, p.BankMax)
+	return r.limitsEnabled(p.LimitsEnabled), r.resolveBank(p.BankEnabled, p.BankDeposit, p.BankMax), nil
+}
+
+// limitsEnabled resolves an enabled override against the global setting.
+func (r *LimitsResolver) limitsEnabled(override *bool) bool {
+	if override != nil {
+		return *override
+	}
+	return r.cfg.PlaytimeLimitsEnabled()
 }
 
 func (r *LimitsResolver) resolveBank(enabled *bool, deposit, maxBalance *string) playtime.BankSettings {

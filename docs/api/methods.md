@@ -5759,7 +5759,7 @@ None.
 
 **Launches** count every game Core starts today, playlist items included. Starting the same game again straight after itself, such as after a crash, does not count again. Games Core did not start, failed launches and background music do not count. A launch is refused once today's launches are used up.
 
-**Time bank:** a balance of play time per profile that carries over from day to day. Play comes off it when each game ends, measured on the system's uptime clock, so changing the date neither refills nor drains it. An optional daily deposit is added once per day, including days Core was not running, up to the bank's maximum; with no maximum, at most seven missed days are made up at once. A launch is refused when the bank holds less than a minute, and a running game is stopped when it runs out. The shared profile's bank covers all play on the device, as its daily limit does.
+**Time bank:** a balance of play time per profile that carries over from day to day. Play comes off it as each game is played, measured on the system's uptime clock, so changing the date cannot drain it; `bankBalance` already has the game being played taken off. An optional daily deposit is added once per day, including days Core was not running, up to the bank's maximum; with no maximum, at most seven missed days are made up at once. A clock set forward while Core is running earns no deposits. A clock changed while Core was stopped cannot be told from days passing, so the maximum, or the seven-day limit, is what bounds it. A launch is refused when the bank holds less than a minute, and a running game is stopped when it runs out. The shared profile's bank covers all play on the device, as its daily limit does.
 
 #### Examples
 
@@ -5841,11 +5841,11 @@ The recipient is never named by the caller: a grant always applies to the profil
 
 - `duration` adds the time to every time limit that is set: the current session's allowance (only while a session is `active` or in `cooldown`), today's daily limit, and the time bank. It may also carry `launches`. A grant whose time has no limit to raise is rejected, so a successful grant always lets the time be played.
 - `launches` adds launches to today's launch limit, and no time.
-- `today` lifts the session limit, the launch limit and the time bank for the recipient profile until the next local midnight; play under it does not come off the bank. The daily limit still applies: it stays the hard ceiling. It is accepted in any state, and rejected when the system clock is unreliable or when none of those limits is set.
+- `today` lifts the session limit, the launch limit and the time bank for the recipient profile until the next local midnight. Play under it does not come off the bank; a game still running at midnight is charged only for its play after midnight. The daily limit still applies: it stays the hard ceiling. It is accepted in any state, and rejected when the system clock is unreliable or when none of those limits is set.
 
-A single duration grant must be between 1 minute and 24 hours. The time accumulated across one session is capped at 24 hours, as is the time granted on top of one day's daily limit. A grant may add 1 to 100 launches, and at most 100 can be granted for one day. A grant that would exceed a cap, or take the time bank past its maximum, is rejected rather than reduced, so a caller is never told less was added than it asked for.
+Every part of a grant has to apply: a `duration` grant carrying `launches` is rejected unless a time limit is set and a launch limit is set. A single duration grant must be between 1 minute and 24 hours. The time accumulated across one session is capped at 24 hours, as is the time granted on top of one day's daily limit. A grant may add 1 to 100 launches, and at most 100 can be granted for one day. A grant that would exceed a cap, or take what is left in the time bank past its maximum, is rejected rather than reduced, so a caller is never told less was added than it asked for.
 
-The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client. A card can grant launches with `?launches=N`, alone or with a time amount, and can pay for the grant with a credit with `?credits`. A paid card is checked first: a grant that would be refused does not take the credit.
+The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client. A card can grant launches with `?launches=N`, alone or with a time amount, and can pay for the grant with a credit with `?credits`. A paid card is checked first: a grant that would be refused, or a `today` card when today is already waived, does not take the credit. Each paid tap is a grant of its own, however soon it follows the last.
 
 #### Parameters
 
@@ -5866,7 +5866,7 @@ The same grant can also be made by scanning a physical card holding `**playtime.
 | expires          | string  | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.               |
 | sessionExtension | string  | No       | The session's accumulated extension after this grant.                              |
 | dailyExtension   | string  | No       | Time granted on top of today's daily limit after this grant.                       |
-| bankBalance      | string  | No       | The time bank's balance after this grant, when its time went into the bank.         |
+| bankBalance      | string  | No       | What is left in the time bank after this grant, when its time went into the bank.   |
 | launches         | number  | No       | Launches this grant added.                                                         |
 | profileId        | string  | No       | Recipient profile. Omitted for the shared profile.                                 |
 
@@ -5925,7 +5925,7 @@ A successful grant emits [`playtime.extended`](./notifications.md#playtimeextend
 
 **Access:** `playtime.extend` capability (localhost, or an authenticated admin client).
 
-Set a profile's time bank balance, to start a bank off or to correct it. Play already finished is taken off first, so the new balance is what is left from now on. Unlike [`playtime.extend`](#playtimeextend), the profile is named, and the balance can be lowered as well as raised. The balance is kept when the bank is off, and applies when it is turned on.
+Set a profile's time bank balance, to start a bank off or to correct it. Play already finished is taken off first, and so is a game being played, so the new balance is what is left from now on. Unlike [`playtime.extend`](#playtimeextend), the profile is named, and the balance can be lowered as well as raised. The balance is kept when the bank is off, and applies when it is turned on.
 
 #### Parameters
 
@@ -5976,7 +5976,7 @@ Set a profile's time bank balance, to start a bank off or to correct it. Play al
 
 Get current playtime limit configuration.
 
-Returns all configured playtime limits including daily limits, session limits, the launch limit, the time bank, session reset timeout, warning intervals, and retention settings. These are the global settings, which the shared profile uses; a profile can override each of them.
+Returns all configured playtime limits including daily limits, session limits, the launch limit, the time bank, session reset timeout, warning intervals, and retention settings. These are the global settings, which the shared profile uses. A profile can override whether limits are enabled, the daily, session and launch limits, and the time bank settings; warnings, the session reset timeout and retention are device-wide.
 
 #### Parameters
 

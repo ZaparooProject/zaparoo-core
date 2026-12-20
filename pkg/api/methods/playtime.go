@@ -215,7 +215,8 @@ func grantClientError(err error) error {
 		errors.Is(err, playtime.ErrGrantBankFull):
 		return models.ClientErrf(models.ErrorCategoryTooLarge, "%w", err)
 	case errors.Is(err, playtime.ErrGrantNoSession),
-		errors.Is(err, playtime.ErrGrantNothingToExtend):
+		errors.Is(err, playtime.ErrGrantNothingToExtend),
+		errors.Is(err, playtime.ErrGrantAlreadyApplied):
 		return models.ClientErrf(models.ErrorCategoryConflict, "%w", err)
 	case errors.Is(err, playtime.ErrGrantLimitsDisabled):
 		return models.ClientErrf(models.ErrorCategoryDisabled, "%w", err)

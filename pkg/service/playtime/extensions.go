@@ -98,6 +98,10 @@ var (
 	// ErrGrantBankFull is returned when a duration grant would take the time
 	// bank past its cap.
 	ErrGrantBankFull = errors.New("playtime extension would take the time bank past its cap")
+	// ErrGrantAlreadyApplied is returned to a card that pays for a grant
+	// already in force, such as today when today is already waived, so it
+	// does not pay for nothing.
+	ErrGrantAlreadyApplied = errors.New("playtime extension is already in force")
 	// ErrGrantLimitsDisabled is returned when limits are not being enforced,
 	// so there is nothing to extend.
 	ErrGrantLimitsDisabled = errors.New("playtime limits are not enabled")
@@ -126,6 +130,9 @@ type GrantRequest struct {
 	// Launches adds to today's launch allowance. A duration grant may carry
 	// them; a launches grant is nothing else.
 	Launches int
+	// Paid reports that a card pays for the grant, so a grant that would
+	// change nothing is refused rather than replayed.
+	Paid bool
 }
 
 // GrantResult describes an applied grant. It is also what a deduplicated
@@ -227,12 +234,11 @@ type appliedGrant struct {
 // grantPlan is the state a grant leaves behind, worked out before anything
 // is stored.
 type grantPlan struct {
-	session   *sessionExtension
-	waivers   map[string]dayWaiver
-	dayExts   map[string]dayExtension
-	bank      *database.PlaytimeBank
-	priorBank *database.PlaytimeBank
-	result    GrantResult
+	session *sessionExtension
+	waivers map[string]dayWaiver
+	dayExts map[string]dayExtension
+	bank    *database.PlaytimeBank
+	result  GrantResult
 	// replay is set when the grant repeats one already in force and
 	// changes nothing.
 	replay bool
@@ -298,8 +304,14 @@ func (tm *LimitsManager) CheckGrant(req *GrantRequest) error {
 	if _, ok := tm.lookupGrantLocked(req.IdempotencyKey, now); ok {
 		return nil
 	}
-	_, err := tm.planGrantLocked(req, now)
-	return err
+	plan, err := tm.planGrantLocked(req, now)
+	if err != nil {
+		return err
+	}
+	if plan.replay && req.Paid {
+		return ErrGrantAlreadyApplied
+	}
+	return nil
 }
 
 // Grant applies an extension to the effective session. It resolves the
@@ -364,20 +376,26 @@ func (tm *LimitsManager) applyGrant(req *GrantRequest, now time.Time) (GrantResu
 		return plan.result, nil
 	}
 
-	if plan.bank != nil {
-		if err := tm.db.UserDB.SavePlaytimeBank(plan.bank); err != nil {
+	if plan.bank == nil {
+		if err := tm.persistExtensionsLocked(plan.session, plan.waivers, plan.dayExts); err != nil {
+			return GrantResult{}, err
+		}
+	} else {
+		// The bank and the rest of the grant are stored together, so a
+		// crash between them cannot keep half a grant.
+		encoded, ok, err := encodeExtensions(plan.session, plan.waivers, plan.dayExts)
+		if err != nil {
+			return GrantResult{}, err
+		}
+		var value *string
+		if ok {
+			value = &encoded
+		}
+		if err := tm.db.UserDB.SavePlaytimeGrant(
+			plan.bank, database.DeviceStateKeyPlaytimeExtensions, value,
+		); err != nil {
 			return GrantResult{}, fmt.Errorf("%w: %w", ErrGrantUnavailable, err)
 		}
-	}
-	if err := tm.persistExtensionsLocked(plan.session, plan.waivers, plan.dayExts); err != nil {
-		// The bank deposit was stored first; put it back so a refused grant
-		// leaves nothing behind.
-		if plan.priorBank != nil {
-			if undoErr := tm.db.UserDB.SavePlaytimeBank(plan.priorBank); undoErr != nil {
-				log.Error().Err(undoErr).Msg("playtime: failed to undo time bank deposit of a refused grant")
-			}
-		}
-		return GrantResult{}, err
 	}
 
 	tm.sessionExtension = plan.session
@@ -442,17 +460,30 @@ func (tm *LimitsManager) planGrantLocked(req *GrantRequest, now time.Time) (gran
 			authorizerProfileID: req.AuthorizerProfileID,
 		}
 		plan.result.ExpiresAt = expires
+		if bank.Enabled {
+			// Play from now until midnight is free. The window is kept on the
+			// bank, so a game still running when the waiver ends is charged
+			// only for its play after midnight.
+			current, _, err := tm.loadBankLocked(recipient, bank, now)
+			if err != nil {
+				return grantPlan{}, fmt.Errorf("%w: %w", ErrGrantUnavailable, err)
+			}
+			current.FreeFrom = now.Unix()
+			current.FreeUntil = expires.Unix()
+			current.UpdatedAt = now.Unix()
+			plan.bank = &current
+		}
 		return plan, nil
 	}
 
-	applied := false
+	// Every part of a grant has to apply: a card that pays for time and a
+	// launch must not pay for the launch alone.
 	if req.Mode == GrantModeDuration {
 		timeApplied, err := tm.planDurationLocked(&plan, req, now, recipient, sessionBase, dailyBase, bank)
 		if err != nil {
 			return grantPlan{}, err
 		}
-		applied = timeApplied
-		if !applied && req.Launches == 0 {
+		if !timeApplied {
 			// The session limit is the only time limit, and a session has to
 			// exist for it to be raised.
 			if sessionBase > 0 && dailyBase == 0 && !bank.Enabled && tm.state == StateReset {
@@ -463,24 +494,23 @@ func (tm *LimitsManager) planGrantLocked(req *GrantRequest, now time.Time) (gran
 	}
 
 	if req.Launches > 0 {
-		if launchBase > 0 && clockReliable {
-			ext := plan.dayExts[recipient]
-			total := ext.launches + req.Launches
-			if total > MaxDayLaunchExtension {
-				return grantPlan{}, fmt.Errorf(
-					"%w: %d launches granted today, %d requested, %d cap",
-					ErrGrantCapExceeded, ext.launches, req.Launches, MaxDayLaunchExtension,
-				)
-			}
-			ext.launches = total
-			tm.stampDayExtension(&ext, req, now)
-			plan.dayExts[recipient] = ext
-			plan.result.Launches = req.Launches
-			plan.result.LaunchExtension = total
-			plan.result.DailyExtension = ext.duration
-		} else if !applied {
+		if launchBase == 0 || !clockReliable {
 			return grantPlan{}, ErrGrantNothingToExtend
 		}
+		ext := plan.dayExts[recipient]
+		total := ext.launches + req.Launches
+		if total > MaxDayLaunchExtension {
+			return grantPlan{}, fmt.Errorf(
+				"%w: %d launches granted today, %d requested, %d cap",
+				ErrGrantCapExceeded, ext.launches, req.Launches, MaxDayLaunchExtension,
+			)
+		}
+		ext.launches = total
+		tm.stampDayExtension(&ext, req, now)
+		plan.dayExts[recipient] = ext
+		plan.result.Launches = req.Launches
+		plan.result.LaunchExtension = total
+		plan.result.DailyExtension = ext.duration
 	}
 
 	return plan, nil
@@ -542,24 +572,25 @@ func (tm *LimitsManager) planDurationLocked(
 	}
 
 	if bank.Enabled {
-		current, err := tm.loadBankLocked(recipient, bank, now)
+		current, running, err := tm.loadBankLocked(recipient, bank, now)
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrGrantUnavailable, err)
 		}
-		balance := current.BalanceSec + int64(req.Duration/time.Second)
-		if capSec := int64(bank.Max / time.Second); capSec > 0 && balance > capSec {
+		// The cap applies to what is left, with the game in progress
+		// taken off, the same balance status and enforcement show.
+		remaining := current.BalanceSec - secondsOf(running) + secondsOf(req.Duration)
+		if capSec := ceilSeconds(bank.Max); capSec > 0 && remaining > capSec {
 			return false, fmt.Errorf(
 				"%w: %s in the bank, %s requested, %s cap",
-				ErrGrantBankFull, time.Duration(current.BalanceSec)*time.Second, req.Duration, bank.Max,
+				ErrGrantBankFull, time.Duration(current.BalanceSec-secondsOf(running))*time.Second,
+				req.Duration, bank.Max,
 			)
 		}
-		prior := current
 		next := current
-		next.BalanceSec = balance
+		next.BalanceSec += secondsOf(req.Duration)
 		next.UpdatedAt = now.Unix()
-		plan.priorBank = &prior
 		plan.bank = &next
-		plan.result.BankBalance = time.Duration(balance) * time.Second
+		plan.result.BankBalance = time.Duration(remaining) * time.Second
 		plan.result.Bank = true
 		applied = true
 	}
@@ -687,7 +718,8 @@ func (tm *LimitsManager) recordGrantLocked(req *GrantRequest, result *GrantResul
 }
 
 // clearSessionExtensionLocked drops the current session's duration grant and
-// its idempotency ledger. Day waivers outlive the session and are kept.
+// the replay records of grants that ended with it. Day grants outlive the
+// session and are kept.
 // Persistence failures are logged, not returned: the in-memory clear is the
 // safe direction, and a stale stored grant is discarded at restore time when
 // its recipient no longer matches.
@@ -696,10 +728,28 @@ func (tm *LimitsManager) clearSessionExtensionLocked() {
 		return
 	}
 	tm.sessionExtension = nil
-	tm.grantLedger = nil
+	// A grant that also raised today's limits or the time bank is still in
+	// force after the session, so a retry of it must still replay rather
+	// than grant again.
+	kept := tm.grantLedger[:0]
+	for i := range tm.grantLedger {
+		if tm.grantLedger[i].result.outlivesSession() {
+			kept = append(kept, tm.grantLedger[i])
+		}
+	}
+	tm.grantLedger = kept
+	if len(tm.grantLedger) == 0 {
+		tm.grantLedger = nil
+	}
 	if err := tm.persistExtensionsLocked(nil, tm.dayWaivers, tm.dayExtensions); err != nil {
 		log.Warn().Err(err).Msg("playtime: failed to clear stored session extension")
 	}
+}
+
+// outlivesSession reports whether any part of a grant lasts past the
+// session it was made in.
+func (r *GrantResult) outlivesSession() bool {
+	return r.Mode == GrantModeToday || r.Launches > 0 || r.Bank || r.DailyExtension > 0
 }
 
 // pruneExpiredWaivers drops lapsed day waivers and day extensions and
@@ -778,11 +828,31 @@ func (tm *LimitsManager) persistExtensionsLocked(
 		return ErrGrantUnavailable
 	}
 
-	if session == nil && len(waivers) == 0 && len(dayExts) == 0 {
+	encoded, ok, err := encodeExtensions(session, waivers, dayExts)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		if err := tm.db.UserDB.DeleteDeviceState(database.DeviceStateKeyPlaytimeExtensions); err != nil {
 			return fmt.Errorf("failed to delete playtime extension state: %w", err)
 		}
 		return nil
+	}
+	if err := tm.db.UserDB.SetDeviceState(database.DeviceStateKeyPlaytimeExtensions, encoded); err != nil {
+		return fmt.Errorf("failed to store playtime extension state: %w", err)
+	}
+	return nil
+}
+
+// encodeExtensions renders the stored snapshot. ok is false when there is
+// nothing left to remember and the key should be deleted.
+func encodeExtensions(
+	session *sessionExtension,
+	waivers map[string]dayWaiver,
+	dayExts map[string]dayExtension,
+) (encoded string, ok bool, err error) {
+	if session == nil && len(waivers) == 0 && len(dayExts) == 0 {
+		return "", false, nil
 	}
 
 	state := persistedExtensions{Version: extensionsStateVersion}
@@ -811,16 +881,11 @@ func (tm *LimitsManager) persistExtensionsLocked(
 		})
 	}
 
-	encoded, err := json.Marshal(state)
+	data, err := json.Marshal(state)
 	if err != nil {
-		return fmt.Errorf("failed to encode playtime extension state: %w", err)
+		return "", false, fmt.Errorf("failed to encode playtime extension state: %w", err)
 	}
-	if err := tm.db.UserDB.SetDeviceState(
-		database.DeviceStateKeyPlaytimeExtensions, string(encoded),
-	); err != nil {
-		return fmt.Errorf("failed to store playtime extension state: %w", err)
-	}
-	return nil
+	return string(data), true, nil
 }
 
 // RestoreExtensions reloads granted extensions after a restart. It must run

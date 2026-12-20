@@ -84,17 +84,20 @@ func TestCountMediaLaunchesForDay(t *testing.T) {
 	addPlay(t, db, dayStart.Add(5*time.Hour), "snes/c.sfc", 60, &kid, "foreground_events")
 	// Another profile's game.
 	addPlay(t, db, dayStart.Add(6*time.Hour), "snes/d.sfc", 60, &other, "")
+	// The kid's a.sfc again, after the other profile's game: a new launch,
+	// not a restart.
+	addPlay(t, db, dayStart.Add(7*time.Hour), "snes/a.sfc", 60, &kid, "")
 
 	count, err := db.CountMediaLaunchesForDay(dayStart, &kid)
 	require.NoError(t, err)
-	assert.Equal(t, 3, count, "a restart of the same game counts once")
+	assert.Equal(t, 4, count, "a restart of the same game counts once")
 
 	count, err = db.CountMediaLaunchesForDay(dayStart, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 4, count, "the shared profile counts every profile's games")
+	assert.Equal(t, 5, count, "the shared profile counts every profile's games")
 }
 
-func TestSumMediaPlayTimeAfter(t *testing.T) {
+func TestSumBankPlayAfter(t *testing.T) {
 	t.Parallel()
 	db, cleanup := setupTempUserDB(t)
 	defer cleanup()
@@ -108,26 +111,72 @@ func TestSumMediaPlayTimeAfter(t *testing.T) {
 	running := addPlay(t, db, start.Add(2*time.Minute), "snes/c.sfc", 0, &kid, "")
 	addPlay(t, db, start.Add(3*time.Minute), "snes/d.sfc", 30, &kid, "")
 
-	playSec, last, err := db.SumMediaPlayTimeAfter(0, &kid)
+	play, err := db.SumBankPlayAfter(0, &kid, 0, 0)
 	require.NoError(t, err)
-	assert.Equal(t, int64(60), playSec, "the sum stops at the game still being played")
-	assert.Equal(t, first, last)
+	assert.Equal(t, database.BankPlay{PlaySec: 60, LastDBID: first, Open: true}, play,
+		"the sum stops at the game still being played")
 
-	playSec, last, err = db.SumMediaPlayTimeAfter(0, nil)
+	play, err = db.SumBankPlayAfter(0, nil, 0, 0)
 	require.NoError(t, err)
-	assert.Equal(t, int64(180), playSec, "the device scope covers every profile")
-	assert.Equal(t, second, last)
+	assert.Equal(t, database.BankPlay{PlaySec: 180, LastDBID: second, Open: true}, play,
+		"the device scope covers every profile")
 
 	require.NoError(t, db.CloseMediaHistory(running, start.Add(3*time.Minute), 45))
-	playSec, last, err = db.SumMediaPlayTimeAfter(first, &kid)
+	play, err = db.SumBankPlayAfter(first, &kid, 0, 0)
 	require.NoError(t, err)
-	assert.Equal(t, int64(75), playSec, "once finished, the game and those after it are covered")
-	assert.Greater(t, last, running)
+	assert.Equal(t, int64(75), play.PlaySec, "once finished, the game and those after it are covered")
+	assert.Greater(t, play.LastDBID, running)
+	assert.False(t, play.Open)
 
-	playSec, after, err := db.SumMediaPlayTimeAfter(last, &kid)
+	after, err := db.SumBankPlayAfter(play.LastDBID, &kid, 0, 0)
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), playSec)
-	assert.Equal(t, last, after, "nothing new leaves the checkpoint where it was")
+	assert.Equal(t, database.BankPlay{LastDBID: play.LastDBID}, after,
+		"nothing new leaves the checkpoint where it was")
+}
+
+// Play inside the free window does not come off a bank: a game that started
+// under a waiver and ran past its end is charged only for the time after.
+func TestSumBankPlayAfter_FreeWindow(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	midnight := time.Now().Truncate(time.Hour).Add(-2 * time.Hour)
+	// 30 minutes before midnight to 5 minutes after.
+	addPlay(t, db, midnight.Add(-30*time.Minute), "snes/a.sfc", 35*60, nil, "")
+	// Entirely after the window.
+	addPlay(t, db, midnight.Add(time.Hour), "snes/b.sfc", 600, nil, "")
+
+	play, err := db.SumBankPlayAfter(0, nil, midnight.Add(-2*time.Hour).Unix(), midnight.Unix())
+	require.NoError(t, err)
+	assert.Equal(t, int64(5*60+600), play.PlaySec)
+}
+
+func TestCleanupMediaHistory_LowersBankCheckpoints(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	old := addPlay(t, db, time.Now().AddDate(0, 0, -30), "snes/a.sfc", 60, nil, "")
+	require.NoError(t, db.SavePlaytimeBank(&database.PlaytimeBank{
+		BalanceSec: 3600, CheckpointDBID: old, UpdatedAt: 1,
+	}))
+
+	deleted, err := db.CleanupMediaHistory(7, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deleted)
+
+	bank, _, err := db.GetPlaytimeBank("")
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), bank.CheckpointDBID, "no row it covered is left")
+
+	// The emptied table hands out the deleted row's ID again. The bank has
+	// to see that game.
+	reused := addPlay(t, db, time.Now().Add(-time.Hour), "snes/b.sfc", 120, nil, "")
+	assert.LessOrEqual(t, reused, old)
+	play, err := db.SumBankPlayAfter(bank.CheckpointDBID, nil, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(120), play.PlaySec)
 }
 
 func TestLastFinishedMediaHistoryDBID(t *testing.T) {
@@ -175,7 +224,8 @@ func TestPlaytimeBank_SaveGetListAndProfileDelete(t *testing.T) {
 
 	shared := database.PlaytimeBank{ProfileID: "", BalanceSec: 600, CheckpointDBID: 3, UpdatedAt: 10}
 	kid := database.PlaytimeBank{
-		ProfileID: "kid", BalanceSec: 1800, CheckpointDBID: 7, LastDepositDay: "2026-12-20", UpdatedAt: 10,
+		ProfileID: "kid", BalanceSec: 1800, CheckpointDBID: 7, LastDepositDay: "2026-12-20",
+		FreeFrom: 100, FreeUntil: 200, UpdatedAt: 10,
 	}
 	require.NoError(t, db.SavePlaytimeBank(&shared))
 	require.NoError(t, db.SavePlaytimeBank(&kid))
@@ -196,6 +246,36 @@ func TestPlaytimeBank_SaveGetListAndProfileDelete(t *testing.T) {
 	_, found, err = db.GetPlaytimeBank("kid")
 	require.NoError(t, err)
 	assert.False(t, found, "a deleted profile's bank goes with it")
+
+	// A save that lost a race with the deletion does not bring it back.
+	require.NoError(t, db.SavePlaytimeBank(&kid))
+	_, found, err = db.GetPlaytimeBank("kid")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestSavePlaytimeGrant(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	state := `{"version":1}`
+	bank := database.PlaytimeBank{BalanceSec: 900, UpdatedAt: 1}
+	require.NoError(t, db.SavePlaytimeGrant(&bank, "playtime_extensions", &state))
+
+	got, found, err := db.GetPlaytimeBank("")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, int64(900), got.BalanceSec)
+	value, found, err := db.GetDeviceState("playtime_extensions")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, state, value)
+
+	require.NoError(t, db.SavePlaytimeGrant(&bank, "playtime_extensions", nil))
+	_, found, err = db.GetDeviceState("playtime_extensions")
+	require.NoError(t, err)
+	assert.False(t, found, "a nil value deletes the key")
 }
 
 func TestProfile_BankAndLaunchOverridesRoundTrip(t *testing.T) {

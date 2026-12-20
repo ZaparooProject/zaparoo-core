@@ -833,19 +833,18 @@ func (m *MockUserDBI) CountMediaLaunchesForDay(dayStart time.Time, profileID *st
 	return count, nil
 }
 
-func (m *MockUserDBI) SumMediaPlayTimeAfter(afterDBID int64, profileID *string) (playSec, lastDBID int64, err error) {
-	args := m.Called(afterDBID, profileID)
-	if v, ok := args.Get(0).(int64); ok {
-		playSec = v
+func (m *MockUserDBI) SumBankPlayAfter(
+	afterDBID int64, profileID *string, freeFrom, freeUntil int64,
+) (database.BankPlay, error) {
+	args := m.Called(afterDBID, profileID, freeFrom, freeUntil)
+	play, ok := args.Get(0).(database.BankPlay)
+	if !ok {
+		play = database.BankPlay{LastDBID: afterDBID}
 	}
-	lastDBID = afterDBID
-	if v, ok := args.Get(1).(int64); ok {
-		lastDBID = v
+	if err := args.Error(1); err != nil {
+		return play, fmt.Errorf("mock UserDBI sum bank play after failed: %w", err)
 	}
-	if err := args.Error(2); err != nil {
-		return playSec, lastDBID, fmt.Errorf("mock UserDBI sum media play time after failed: %w", err)
-	}
-	return playSec, lastDBID, nil
+	return play, nil
 }
 
 func (m *MockUserDBI) LastFinishedMediaHistoryDBID() (int64, error) {
@@ -883,6 +882,14 @@ func (m *MockUserDBI) ListPlaytimeBanks() ([]database.PlaytimeBank, error) {
 		return banks, fmt.Errorf("mock UserDBI list playtime banks failed: %w", err)
 	}
 	return banks, nil
+}
+
+func (m *MockUserDBI) SavePlaytimeGrant(bank *database.PlaytimeBank, key string, value *string) error {
+	args := m.Called(bank, key, value)
+	if err := args.Error(0); err != nil {
+		return fmt.Errorf("mock UserDBI save playtime grant failed: %w", err)
+	}
+	return nil
 }
 
 func (m *MockUserDBI) SavePlaytimeBank(bank *database.PlaytimeBank) error {

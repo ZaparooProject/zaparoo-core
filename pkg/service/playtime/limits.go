@@ -126,6 +126,9 @@ type LimitsManager struct {
 	// dayExtensions holds the time and launches granted to each recipient
 	// profile for the rest of today.
 	dayExtensions map[string]dayExtension
+	// depositMarks pairs a wall-clock reading with uptime per time bank, so
+	// a clock set forward while Core runs earns no deposits.
+	depositMarks map[string]depositMark
 	// grantLedger deduplicates repeated grants (API retries, reader bounce).
 	grantLedger           []appliedGrant
 	state                 SessionState
@@ -957,7 +960,7 @@ func (tm *LimitsManager) buildRuleContext(
 		launchesToday = count
 	}
 
-	bankRemaining, bankActive, err := tm.bankRemaining(now, currentGameDuration)
+	bankRemaining, bankActive, err := tm.bankRemaining(now)
 	if err != nil {
 		return RuleContext{}, fmt.Errorf("failed to read time bank: %w", err)
 	}
@@ -1143,7 +1146,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 			}
 		}
 
-		tm.fillStatusExtras(status, now, 0)
+		tm.fillStatusExtras(status, now)
 		return status
 	}
 
@@ -1197,7 +1200,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 			}
 		}
 
-		tm.fillStatusExtras(status, now, 0)
+		tm.fillStatusExtras(status, now)
 		return status
 	}
 
@@ -1267,7 +1270,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 		SessionExtension:      sessionExtension,
 		SessionExtendedUntil:  waiverExpiry,
 	}
-	tm.fillStatusExtras(status, now, tm.currentGameElapsed())
+	tm.fillStatusExtras(status, now)
 	return status
 }
 

@@ -21,6 +21,7 @@ package playtime
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -73,6 +74,28 @@ func bankProvider(bank BankSettings) stubProvider {
 	return stubProvider{enabled: true, extra: &stubExtra{bank: bank}}
 }
 
+// startPlay adds a game still being played to the history, as the tracker
+// does when media starts, and returns its row.
+func startPlay(t *testing.T, db *userdb.UserDB, start time.Time, path, profileID string) int64 {
+	t.Helper()
+	entry := &database.MediaHistoryEntry{
+		StartTime:  start,
+		SystemID:   "SNES",
+		SystemName: "Super Nintendo",
+		MediaPath:  path,
+		MediaName:  path,
+		LauncherID: "test",
+		CreatedAt:  start,
+		UpdatedAt:  start,
+	}
+	if profileID != "" {
+		entry.ProfileID = &profileID
+	}
+	dbid, err := db.AddMediaHistory(entry)
+	require.NoError(t, err)
+	return dbid
+}
+
 // recordPlay adds a finished game to the history.
 func recordPlay(
 	t *testing.T, db *userdb.UserDB, start time.Time, path string, played time.Duration, profileID string,
@@ -98,7 +121,7 @@ func recordPlay(
 
 func bankBalance(t *testing.T, tm *LimitsManager) time.Duration {
 	t.Helper()
-	remaining, _, err := tm.bankRemaining(tm.clock.Now(), 0)
+	remaining, _, err := tm.bankRemaining(tm.clock.Now())
 	require.NoError(t, err)
 	return remaining
 }
@@ -205,27 +228,191 @@ func TestBank_DepositSkippedWithUnreliableClock(t *testing.T) {
 	assert.Equal(t, time.Duration(0), bankBalance(t, tm), "days cannot be counted without a clock")
 }
 
-func TestBank_PlayIsFreeUnderWaiverOrWithLimitsOff(t *testing.T) {
+func TestBank_PlayUnderWaiverIsFree(t *testing.T) {
+	t.Parallel()
+	tm, db, clock := newRealDBManager(t, bankNow, bankProvider(BankSettings{Enabled: true}))
+	_, err := tm.SetBankBalance("", time.Hour)
+	require.NoError(t, err)
+
+	// Before the waiver is granted, play still costs.
+	recordPlay(t, db, bankNow.Add(-20*time.Minute), "snes/a.sfc", 10*time.Minute, "")
+	_, err = tm.Grant(&GrantRequest{Mode: GrantModeToday, AuthorizerProfileID: "parent"})
+	require.NoError(t, err)
+	tm.FoldBanks()
+	assert.Equal(t, 50*time.Minute, bankBalance(t, tm))
+
+	clock.Advance(time.Hour)
+	recordPlay(t, db, bankNow.Add(10*time.Minute), "snes/b.sfc", 30*time.Minute, "")
+	tm.FoldBanks()
+	assert.Equal(t, 50*time.Minute, bankBalance(t, tm), "play under a day waiver is free")
+}
+
+// A game still running when the waiver ends at midnight is charged only for
+// its play after midnight, both while it runs and when it finishes.
+func TestBank_GameRunningPastWaiverChargesOnlyAfter(t *testing.T) {
+	t.Parallel()
+	evening := time.Date(2026, 6, 12, 23, 30, 0, 0, time.UTC)
+	tm, db, clock := newRealDBManager(t, evening, bankProvider(BankSettings{Enabled: true}))
+	_, err := tm.SetBankBalance("", time.Hour)
+	require.NoError(t, err)
+	_, err = tm.Grant(&GrantRequest{Mode: GrantModeToday, AuthorizerProfileID: "parent"})
+	require.NoError(t, err)
+
+	gameStart := evening.Add(10 * time.Minute)
+	row := startPlay(t, db, gameStart, "snes/a.sfc", "")
+	activateSession(tm, gameStart)
+
+	clock.Advance(35 * time.Minute) // 00:05, five minutes past the waiver
+	assert.Equal(t, 55*time.Minute, bankBalance(t, tm))
+
+	clock.Advance(5 * time.Minute) // 00:10
+	require.NoError(t, db.CloseMediaHistory(row, clock.Now(), 30*60))
+	tm.FoldBanks()
+	tm.mu.Lock()
+	tm.state = StateCooldown
+	tm.sessionStart = time.Time{}
+	tm.mu.Unlock()
+	assert.Equal(t, 50*time.Minute, bankBalance(t, tm))
+}
+
+func TestBank_PlayWithLimitsOffIsFree(t *testing.T) {
 	t.Parallel()
 	provider := &swappableProvider{cur: bankProvider(BankSettings{Enabled: true})}
 	tm, db, _ := newRealDBManager(t, bankNow, provider)
 	_, err := tm.SetBankBalance("", time.Hour)
 	require.NoError(t, err)
 
-	_, err = tm.Grant(&GrantRequest{Mode: GrantModeToday, AuthorizerProfileID: "parent"})
-	require.NoError(t, err)
-	recordPlay(t, db, bankNow.Add(-20*time.Minute), "snes/a.sfc", 10*time.Minute, "")
-	tm.FoldBanks()
-	assert.Equal(t, time.Hour, bankBalance(t, tm), "play under a day waiver is free")
-
-	tm.mu.Lock()
-	tm.dayWaivers = nil
-	tm.mu.Unlock()
 	provider.set(stubProvider{enabled: false, extra: &stubExtra{bank: BankSettings{Enabled: true}}})
 	recordPlay(t, db, bankNow.Add(-5*time.Minute), "snes/b.sfc", 3*time.Minute, "")
 	tm.FoldBanks()
 	provider.set(bankProvider(BankSettings{Enabled: true}))
 	assert.Equal(t, time.Hour, bankBalance(t, tm), "play with limits off is free")
+}
+
+// The game being played comes off the bank once: while it runs, and not again
+// in the moment after its row is closed but before the session ends.
+func TestBank_GameInProgressCountsOnce(t *testing.T) {
+	t.Parallel()
+	tm, db, clock := newRealDBManager(t, bankNow, bankProvider(BankSettings{Enabled: true}))
+	_, err := tm.SetBankBalance("", 30*time.Minute)
+	require.NoError(t, err)
+
+	row := startPlay(t, db, bankNow, "snes/a.sfc", "")
+	activateSession(tm, bankNow)
+	clock.Advance(10 * time.Minute)
+	assert.Equal(t, 20*time.Minute, bankBalance(t, tm))
+
+	require.NoError(t, db.CloseMediaHistory(row, clock.Now(), 10*60))
+	tm.FoldBanks()
+	assert.Equal(t, 20*time.Minute, bankBalance(t, tm), "a finished game is not also counted as running")
+}
+
+// Setting a balance during a game sets what is left from then on; the play
+// before it does not come off the new balance.
+func TestSetBankBalance_DuringGame(t *testing.T) {
+	t.Parallel()
+	tm, db, clock := newRealDBManager(t, bankNow, bankProvider(BankSettings{Enabled: true}))
+	_, err := tm.SetBankBalance("", time.Hour)
+	require.NoError(t, err)
+
+	row := startPlay(t, db, bankNow, "snes/a.sfc", "")
+	activateSession(tm, bankNow)
+	clock.Advance(20 * time.Minute)
+
+	set, err := tm.SetBankBalance("", 10*time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 10*time.Minute, set)
+	assert.Equal(t, 10*time.Minute, bankBalance(t, tm))
+
+	clock.Advance(5 * time.Minute)
+	require.NoError(t, db.CloseMediaHistory(row, clock.Now(), 25*60))
+	tm.FoldBanks()
+	assert.Equal(t, 5*time.Minute, bankBalance(t, tm))
+}
+
+// The cap check and the midnight deposit both see what is left with the game
+// in progress taken off.
+func TestBank_CapCountsGameInProgress(t *testing.T) {
+	t.Parallel()
+	bank := BankSettings{Enabled: true, Max: 30 * time.Minute}
+	tm, db, clock := newRealDBManager(t, bankNow, bankProvider(bank))
+	_, err := tm.SetBankBalance("", 30*time.Minute)
+	require.NoError(t, err)
+
+	startPlay(t, db, bankNow, "snes/a.sfc", "")
+	activateSession(tm, bankNow)
+	clock.Advance(10 * time.Minute)
+
+	result, err := tm.Grant(durationGrant(10 * time.Minute))
+	require.NoError(t, err, "20 minutes are left, so 10 more fit under the cap")
+	assert.Equal(t, 30*time.Minute, result.BankBalance)
+	require.ErrorIs(t, tm.CheckGrant(durationGrant(time.Minute)), ErrGrantBankFull)
+}
+
+func TestBank_DepositCapCountsGameInProgress(t *testing.T) {
+	t.Parallel()
+	bank := BankSettings{Enabled: true, Deposit: 30 * time.Minute, Max: 5 * time.Hour}
+	tm, db, clock := newRealDBManager(t, bankNow, bankProvider(bank))
+	require.NoError(t, db.SavePlaytimeBank(&database.PlaytimeBank{
+		BalanceSec: 5 * 3600, LastDepositDay: "2026-06-11", UpdatedAt: 1,
+	}))
+	tm.mu.Lock()
+	tm.dayGuard.uptime = newFakeUptime(time.Hour).get
+	tm.mu.Unlock()
+
+	startPlay(t, db, bankNow.Add(-time.Hour), "snes/a.sfc", "")
+	activateSession(tm, bankNow.Add(-time.Hour))
+	clock.Advance(0)
+	assert.Equal(t, 4*time.Hour+30*time.Minute, bankBalance(t, tm),
+		"the deposit fills toward the cap from what is left, not from before the game")
+}
+
+// A clock set forward while Core runs earns no deposits; days uptime says
+// have passed do.
+func TestBank_DepositIgnoresClockSetForward(t *testing.T) {
+	t.Parallel()
+	bank := BankSettings{Enabled: true, Deposit: 30 * time.Minute}
+	tm, _, clock := newRealDBManager(t, bankNow, bankProvider(bank))
+	up := newFakeUptime(time.Hour)
+	tm.mu.Lock()
+	tm.dayGuard.uptime = up.get
+	tm.mu.Unlock()
+
+	assert.Equal(t, 30*time.Minute, bankBalance(t, tm))
+
+	clock.Advance(24 * time.Hour)
+	up.advance(time.Minute)
+	assert.Equal(t, 30*time.Minute, bankBalance(t, tm), "a day on the clock but not in uptime")
+
+	up.advance(24 * time.Hour)
+	assert.Equal(t, time.Hour, bankBalance(t, tm), "a day in uptime too")
+}
+
+// A bank whose profile cannot be read keeps its checkpoint, so the play is
+// charged once the profile can be read again rather than going free.
+func TestFoldBanks_ProfileLookupFailureLeavesPlayForLater(t *testing.T) {
+	t.Parallel()
+	bank := BankSettings{Enabled: true}
+	extra := &stubExtra{bank: bank, profileBanks: map[string]BankSettings{"kid": bank}}
+	tm, db, _ := newRealDBManager(t, bankNow, stubProvider{enabled: true, extra: extra})
+	require.NoError(t, db.CreateProfile(&database.Profile{
+		ProfileID: "kid", Name: "Kid", Role: "admin", SwitchID: "switch-kid", CreatedAt: 1, UpdatedAt: 1,
+	}))
+	_, err := tm.SetBankBalance("kid", time.Hour)
+	require.NoError(t, err)
+
+	recordPlay(t, db, bankNow.Add(-20*time.Minute), "snes/a.sfc", 10*time.Minute, "kid")
+	extra.lookupErr = errors.New("database busy")
+	tm.FoldBanks()
+	stored, _, err := db.GetPlaytimeBank("kid")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3600), stored.BalanceSec)
+
+	extra.lookupErr = nil
+	tm.FoldBanks()
+	stored, _, err = db.GetPlaytimeBank("kid")
+	require.NoError(t, err)
+	assert.Equal(t, int64(50*60), stored.BalanceSec)
 }
 
 func TestBank_ProfileAndSharedScopes(t *testing.T) {
@@ -237,6 +424,9 @@ func TestBank_ProfileAndSharedScopes(t *testing.T) {
 		extra:     &stubExtra{bank: bank, profileBanks: map[string]BankSettings{"": bank}},
 	}
 	tm, db, _ := newRealDBManager(t, bankNow, provider)
+	require.NoError(t, db.CreateProfile(&database.Profile{
+		ProfileID: "kid", Name: "Kid", Role: "admin", SwitchID: "switch-kid", CreatedAt: 1, UpdatedAt: 1,
+	}))
 	_, err := tm.SetBankBalance("kid", time.Hour)
 	require.NoError(t, err)
 	_, err = tm.SetBankBalance("", time.Hour)
@@ -295,7 +485,7 @@ func TestCheckBeforeLaunch_TimeBank(t *testing.T) {
 func TestCheckLimits_EmptyBankStopsGame(t *testing.T) {
 	t.Parallel()
 	provider := bankProvider(BankSettings{Enabled: true})
-	tm, _, _ := newRealDBManager(t, bankNow, provider)
+	tm, db, _ := newRealDBManager(t, bankNow, provider)
 	_, err := tm.SetBankBalance("", 5*time.Minute)
 	require.NoError(t, err)
 
@@ -307,6 +497,7 @@ func TestCheckLimits_EmptyBankStopsGame(t *testing.T) {
 	notifs := make(chan models.Notification, 8)
 	tm.notificationsSend = notifs
 
+	startPlay(t, db, bankNow.Add(-6*time.Minute), "snes/a.sfc", "")
 	activateSession(tm, bankNow.Add(-6*time.Minute))
 	tm.checkLimits()
 
@@ -535,4 +726,54 @@ func TestHandleNotifications_IgnoresBackgroundSlot(t *testing.T) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	assert.Equal(t, StateActive, tm.state)
+}
+
+// A card that pays for today when today is already waived would pay for
+// nothing, so the check refuses it. An unpaid repeat still replays.
+func TestCheckGrant_PaidRepeatOfToday(t *testing.T) {
+	t.Parallel()
+	tm, _, _ := newRealDBManager(t, bankNow, stubProvider{enabled: true, session: time.Hour})
+	_, err := tm.Grant(&GrantRequest{Mode: GrantModeToday, AuthorizerProfileID: "parent"})
+	require.NoError(t, err)
+
+	require.NoError(t, tm.CheckGrant(&GrantRequest{Mode: GrantModeToday}))
+	require.ErrorIs(t, tm.CheckGrant(&GrantRequest{Mode: GrantModeToday, Paid: true}), ErrGrantAlreadyApplied)
+}
+
+// Every part of a grant has to apply: time with no time limit to raise is
+// refused even when the launches it carries could be granted.
+func TestGrant_DurationWithLaunchesNeedsATimeLimit(t *testing.T) {
+	t.Parallel()
+	tm, _, _ := newRealDBManager(t, bankNow, stubProvider{enabled: true, extra: &stubExtra{launches: 3}})
+	req := durationGrant(15 * time.Minute)
+	req.Launches = 1
+	_, err := tm.Grant(req)
+	require.ErrorIs(t, err, ErrGrantNothingToExtend)
+	assert.Equal(t, 3, tm.effectiveLaunchLimit(), "nothing was granted")
+}
+
+// A retried request whose grant outlived its session replays instead of
+// granting again.
+func TestGrant_ReplayOutlivesSessionForDayGrants(t *testing.T) {
+	t.Parallel()
+	tm, _, _ := newRealDBManager(t, bankNow, stubProvider{enabled: true, extra: &stubExtra{launches: 2}})
+	req := &GrantRequest{Mode: GrantModeLaunches, Launches: 1, IdempotencyKey: "request-1"}
+	_, err := tm.Grant(req)
+	require.NoError(t, err)
+
+	tm.mu.Lock()
+	tm.clearSessionExtensionLocked()
+	tm.mu.Unlock()
+
+	result, err := tm.Grant(req)
+	require.NoError(t, err)
+	assert.True(t, result.Replayed)
+	assert.Equal(t, 3, tm.effectiveLaunchLimit())
+}
+
+func TestGrant_SubSecondBankMaxIsACap(t *testing.T) {
+	t.Parallel()
+	tm, _, _ := newRealDBManager(t, bankNow, bankProvider(BankSettings{Enabled: true, Max: 500 * time.Millisecond}))
+	_, err := tm.Grant(durationGrant(time.Minute))
+	require.ErrorIs(t, err, ErrGrantBankFull)
 }

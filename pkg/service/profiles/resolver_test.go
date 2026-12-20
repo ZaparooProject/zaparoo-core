@@ -172,29 +172,36 @@ func TestLimitsResolver_ProfileBank(t *testing.T) {
 	cfg.SetPlaytimeBankEnabled(true)
 	require.NoError(t, cfg.SetBankDeposit("1h"))
 
-	enabled, bank := resolver.ProfileBank("")
+	enabled, bank, err := resolver.ProfileBank("")
+	require.NoError(t, err)
 	assert.True(t, enabled)
 	assert.Equal(t, playtime.BankSettings{Enabled: true, Deposit: time.Hour}, bank,
 		"the shared profile is global config")
 
-	st.SetActiveProfile(&models.ActiveProfile{ProfileID: "kid-a", BankMax: strPtr("2h")})
-	_, bank = resolver.ProfileBank("kid-a")
-	assert.Equal(t, 2*time.Hour, bank.Max, "the active profile is read from its snapshot")
+	st.SetActiveProfile(&models.ActiveProfile{
+		ProfileID: "kid-a", LimitsEnabled: boolPtr(false), BankMax: strPtr("2h"),
+	})
+	enabled, bank, err = resolver.ProfileBank("kid-a")
+	require.NoError(t, err)
+	assert.False(t, enabled, "the active profile is read from its snapshot")
+	assert.Equal(t, 2*time.Hour, bank.Max)
 
-	enabled, _ = resolver.ProfileBank("kid-b")
-	assert.False(t, enabled, "a profile that cannot be read is never charged on a guess")
+	_, _, err = resolver.ProfileBank("kid-b")
+	require.Error(t, err, "a profile that cannot be read is an error, not limits off")
 
 	resolver.SetProfileLookup(func(profileID string) (*database.Profile, error) {
 		require.Equal(t, "kid-b", profileID)
 		return &database.Profile{ProfileID: "kid-b", LimitsEnabled: boolPtr(false), BankEnabled: boolPtr(false)}, nil
 	})
-	enabled, bank = resolver.ProfileBank("kid-b")
+	enabled, bank, err = resolver.ProfileBank("kid-b")
+	require.NoError(t, err)
 	assert.False(t, enabled, "another profile's own override applies")
 	assert.False(t, bank.Enabled)
 
+	lookupErr := errors.New("gone")
 	resolver.SetProfileLookup(func(string) (*database.Profile, error) {
-		return nil, errors.New("gone")
+		return nil, lookupErr
 	})
-	enabled, _ = resolver.ProfileBank("kid-b")
-	assert.False(t, enabled)
+	_, _, err = resolver.ProfileBank("kid-b")
+	require.ErrorIs(t, err, lookupErr)
 }

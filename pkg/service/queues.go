@@ -889,6 +889,7 @@ func playtimeGrantFromCard(
 		AuthorizerProfileID: profile.ProfileID,
 		Duration:            req.Duration,
 		Launches:            req.Launches,
+		Paid:                req.Paid,
 	}
 	// A tap is one grant. Reader bounce and a token briefly re-seating both
 	// re-fire within a second or two, so a short window collapses them,

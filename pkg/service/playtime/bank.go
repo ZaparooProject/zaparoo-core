@@ -22,15 +22,19 @@ package playtime
 // The time bank is a balance of play time per profile that carries over from
 // day to day. Play comes off it when a MediaHistory row finishes, using the
 // row's play time, which is measured on the monotonic clock: a wall clock
-// moved back or forward can neither refill nor drain it. Each bank keeps a
-// checkpoint, the last row already taken off, so play is taken off exactly
-// once however late the bank looks, and pruning old history loses nothing.
+// moved back or forward cannot drain it. Each bank keeps a checkpoint, the
+// last row already taken off, so play is taken off exactly once however late
+// the bank looks.
+//
+// A game still being played has not come off yet. Everything that reads the
+// balance takes that play in progress off first, so the game counts once
+// whether it is still running or has just finished.
 //
 // Whether a finished game costs anything is decided when it is taken off:
-// play while limits or the bank are off, or under a day waiver, is free.
-// The shared profile's bank covers every row on the device, as the shared
-// profile's daily limit does, so clearing a profile does not reach a fresh
-// balance.
+// play while limits or the bank are off is free, and so is play inside the
+// bank's free window, the latest day waiver. The shared profile's bank covers
+// every row on the device, as the shared profile's daily limit does, so
+// clearing a profile does not reach a fresh balance.
 
 import (
 	"errors"
@@ -52,8 +56,7 @@ var ErrBankBalanceRange = errors.New("time bank balance must not be negative")
 
 // bankView is the governing profile's time bank as play sees it.
 type bankView struct {
-	// remaining is the balance with the current game taken off when the
-	// bank governs it.
+	// remaining is the balance with the play in progress taken off.
 	remaining time.Duration
 	max       time.Duration
 	// enabled reports whether the bank is on for the profile.
@@ -63,6 +66,13 @@ type bankView struct {
 	active bool
 }
 
+// depositMark is a wall-clock reading paired with system uptime, so a clock
+// moved forward while Core runs can be told from days actually passing.
+type depositMark struct {
+	wall   time.Time
+	uptime time.Duration
+}
+
 // bankScope returns the MediaHistory rows a profile's bank covers: its own,
 // or every row on the device for the shared profile.
 func bankScope(profileID string) *string {
@@ -70,6 +80,21 @@ func bankScope(profileID string) *string {
 		return nil
 	}
 	return &profileID
+}
+
+// secondsOf converts a duration to the whole seconds a bank stores,
+// rounding down.
+func secondsOf(d time.Duration) int64 {
+	return int64(d / time.Second)
+}
+
+// ceilSeconds converts a cap to whole seconds, rounding up so a positive cap
+// under a second is not read as no cap.
+func ceilSeconds(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Second - 1) / time.Second)
 }
 
 // bankInForce reports whether the time bank governs play right now.
@@ -87,21 +112,22 @@ func (tm *LimitsManager) bankInForceLocked(now time.Time) bool {
 	return tm.dayWaiverExpiryLocked(tm.effectiveProfileIDLocked(), now).IsZero()
 }
 
-// bankDrainsLocked reports whether finished play attributed to profileID
-// comes off its bank. It reads the profile's own settings rather than the
-// launch-time pin: the game has ended, and the profile may no longer be the
-// one playing. Caller must hold tm.mu.
-func (tm *LimitsManager) bankDrainsLocked(profileID string, now time.Time) bool {
-	limitsEnabled, settings := tm.limits.ProfileBank(profileID)
-	if !limitsEnabled || !settings.Enabled {
-		return false
+// bankDrainsLocked reports whether play attributed to profileID comes off
+// its bank: limits and the bank are both on for it. It reads the profile's
+// own settings rather than the launch-time pin, because the game may have
+// ended and the profile may no longer be the one playing. Day waivers are
+// handled by the bank's free window instead. Caller must hold tm.mu.
+func (tm *LimitsManager) bankDrainsLocked(profileID string) (bool, error) {
+	limitsEnabled, settings, err := tm.limits.ProfileBank(profileID)
+	if err != nil {
+		return false, fmt.Errorf("failed to read limits of profile for time bank: %w", err)
 	}
-	return tm.dayWaiverExpiryLocked(profileID, now).IsZero()
+	return limitsEnabled && settings.Enabled, nil
 }
 
 // bankState returns the governing profile's time bank, bringing it up to
-// date first. currentGame is the running game's play so far.
-func (tm *LimitsManager) bankState(now time.Time, currentGame time.Duration) (bankView, error) {
+// date first.
+func (tm *LimitsManager) bankState(now time.Time) (bankView, error) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
@@ -114,21 +140,18 @@ func (tm *LimitsManager) bankState(now time.Time, currentGame time.Duration) (ba
 		active:  tm.bankInForceLocked(now),
 		max:     settings.Max,
 	}
-	bank, err := tm.loadBankLocked(tm.effectiveProfileIDLocked(), settings, now)
+	bank, running, err := tm.loadBankLocked(tm.effectiveProfileIDLocked(), settings, now)
 	if err != nil {
 		return bankView{}, err
 	}
-	view.remaining = time.Duration(bank.BalanceSec) * time.Second
-	if view.active {
-		view.remaining -= currentGame
-	}
+	view.remaining = time.Duration(bank.BalanceSec)*time.Second - running
 	return view, nil
 }
 
 // bankRemaining returns what is left in the governing profile's time bank
-// with the current game taken off, and whether the bank governs play.
-func (tm *LimitsManager) bankRemaining(now time.Time, currentGame time.Duration) (time.Duration, bool, error) {
-	view, err := tm.bankState(now, currentGame)
+// with the play in progress taken off, and whether the bank governs play.
+func (tm *LimitsManager) bankRemaining(now time.Time) (time.Duration, bool, error) {
+	view, err := tm.bankState(now)
 	if err != nil {
 		return 0, false, err
 	}
@@ -137,19 +160,21 @@ func (tm *LimitsManager) bankRemaining(now time.Time, currentGame time.Duration)
 
 // loadBankLocked reads a profile's time bank, creating it on first use, takes
 // off any finished play not yet taken off and makes any daily deposit due,
-// and stores the result when anything changed. Caller must hold tm.mu.
+// and stores the result when anything changed. It also returns the play in
+// progress: what the game being played will cost once it finishes. Caller
+// must hold tm.mu.
 func (tm *LimitsManager) loadBankLocked(
 	profileID string,
 	settings BankSettings,
 	now time.Time,
-) (database.PlaytimeBank, error) {
+) (bank database.PlaytimeBank, running time.Duration, err error) {
 	if tm.db == nil || tm.db.UserDB == nil {
-		return database.PlaytimeBank{}, ErrGrantUnavailable
+		return database.PlaytimeBank{}, 0, ErrGrantUnavailable
 	}
 
 	bank, found, err := tm.db.UserDB.GetPlaytimeBank(profileID)
 	if err != nil {
-		return database.PlaytimeBank{}, fmt.Errorf("failed to read time bank: %w", err)
+		return database.PlaytimeBank{}, 0, fmt.Errorf("failed to read time bank: %w", err)
 	}
 	changed := false
 	if !found {
@@ -157,67 +182,128 @@ func (tm *LimitsManager) loadBankLocked(
 		// bank on must not charge for the past.
 		checkpoint, lastErr := tm.db.UserDB.LastFinishedMediaHistoryDBID()
 		if lastErr != nil {
-			return database.PlaytimeBank{}, fmt.Errorf("failed to start time bank: %w", lastErr)
+			return database.PlaytimeBank{}, 0, fmt.Errorf("failed to start time bank: %w", lastErr)
 		}
 		bank = database.PlaytimeBank{ProfileID: profileID, CheckpointDBID: checkpoint}
 		changed = true
 	}
+	if tm.syncFreeWindowLocked(&bank, now) {
+		changed = true
+	}
 
-	folded, err := tm.foldBankLocked(&bank, now)
+	drains, err := tm.bankDrainsLocked(profileID)
 	if err != nil {
-		return database.PlaytimeBank{}, err
+		return database.PlaytimeBank{}, 0, err
+	}
+	open, folded, err := tm.foldBankLocked(&bank, drains)
+	if err != nil {
+		return database.PlaytimeBank{}, 0, err
 	}
 	if folded {
 		changed = true
 	}
-	if settings.Enabled && tm.applyDepositLocked(&bank, settings, now) {
+	if open && drains {
+		running = tm.runningPlayLocked(&bank, now)
+	}
+	if settings.Enabled && tm.applyDepositLocked(&bank, settings, now, running) {
 		changed = true
 	}
 
 	if changed {
 		bank.UpdatedAt = now.Unix()
 		if err := tm.db.UserDB.SavePlaytimeBank(&bank); err != nil {
-			return database.PlaytimeBank{}, fmt.Errorf("failed to store time bank: %w", err)
+			return database.PlaytimeBank{}, 0, fmt.Errorf("failed to store time bank: %w", err)
 		}
 	}
-	return bank, nil
+	return bank, running, nil
+}
+
+// syncFreeWindowLocked makes the bank's free window cover a day waiver in
+// force for its profile, such as one granted while the bank was off. It
+// reports whether the bank changed. Caller must hold tm.mu.
+func (tm *LimitsManager) syncFreeWindowLocked(bank *database.PlaytimeBank, now time.Time) bool {
+	expires := tm.dayWaiverExpiryLocked(bank.ProfileID, now)
+	if expires.IsZero() || bank.FreeUntil >= expires.Unix() {
+		return false
+	}
+	if bank.FreeUntil < now.Unix() {
+		bank.FreeFrom = now.Unix()
+	}
+	bank.FreeUntil = expires.Unix()
+	return true
 }
 
 // foldBankLocked takes finished play recorded since the bank's checkpoint
-// off its balance and moves the checkpoint past it. It reports whether the
-// bank changed. Caller must hold tm.mu.
-func (tm *LimitsManager) foldBankLocked(bank *database.PlaytimeBank, now time.Time) (bool, error) {
-	playSec, lastDBID, err := tm.db.UserDB.SumMediaPlayTimeAfter(bank.CheckpointDBID, bankScope(bank.ProfileID))
+// off its balance, when it drains, and moves the checkpoint past it. It
+// reports whether a game in the bank's scope is still being played, and
+// whether the bank changed. Caller must hold tm.mu.
+func (tm *LimitsManager) foldBankLocked(
+	bank *database.PlaytimeBank,
+	drains bool,
+) (open, changed bool, err error) {
+	play, err := tm.db.UserDB.SumBankPlayAfter(
+		bank.CheckpointDBID, bankScope(bank.ProfileID), bank.FreeFrom, bank.FreeUntil,
+	)
 	if err != nil {
-		return false, fmt.Errorf("failed to read play for time bank: %w", err)
+		return false, false, fmt.Errorf("failed to read play for time bank: %w", err)
 	}
-	if lastDBID <= bank.CheckpointDBID {
-		return false, nil
+	if play.LastDBID <= bank.CheckpointDBID {
+		return play.Open, false, nil
 	}
-	if playSec > 0 && tm.bankDrainsLocked(bank.ProfileID, now) {
+	if play.PlaySec > 0 && drains {
 		// The balance never goes below zero. A game can run a little past
 		// an empty bank before the next check stops it, and that overrun is
 		// not carried as a debt into the next deposit.
-		bank.BalanceSec = max(bank.BalanceSec-playSec, 0)
+		bank.BalanceSec = max(bank.BalanceSec-play.PlaySec, 0)
 	}
-	bank.CheckpointDBID = lastDBID
-	return true, nil
+	bank.CheckpointDBID = play.LastDBID
+	return play.Open, true, nil
+}
+
+// runningPlayLocked returns what the game being played will cost the bank
+// once it finishes: its play so far, less any of it inside the free window.
+// The game only counts against the bank of the profile it is played under,
+// or the shared bank. Caller must hold tm.mu.
+func (tm *LimitsManager) runningPlayLocked(bank *database.PlaytimeBank, now time.Time) time.Duration {
+	if tm.state != StateActive || tm.sessionStart.IsZero() {
+		return 0
+	}
+	if bank.ProfileID != "" && bank.ProfileID != tm.effectiveProfileIDLocked() {
+		return 0
+	}
+	elapsed := gameElapsed(now, tm.sessionStart, tm.sessionStartMono)
+	if bank.FreeUntil > 0 {
+		from := tm.sessionStart
+		if freeFrom := time.Unix(bank.FreeFrom, 0); freeFrom.After(from) {
+			from = freeFrom
+		}
+		to := now
+		if freeUntil := time.Unix(bank.FreeUntil, 0); freeUntil.Before(to) {
+			to = freeUntil
+		}
+		if free := to.Sub(from); free > 0 {
+			elapsed -= free
+		}
+	}
+	return max(elapsed, 0)
 }
 
 // applyDepositLocked makes the daily deposits due since the last one,
-// including days Core was not running, up to the bank's cap. With no cap,
-// at most maxDepositCatchUpDays are made up at once. It reports whether the
-// bank changed. Caller must hold tm.mu.
+// including days Core was not running, up to the bank's cap. The cap applies
+// to what is left with the play in progress taken off. With no cap, at most
+// maxDepositCatchUpDays are made up at once. It reports whether the bank
+// changed. Caller must hold tm.mu.
 func (tm *LimitsManager) applyDepositLocked(
 	bank *database.PlaytimeBank,
 	settings BankSettings,
 	now time.Time,
+	running time.Duration,
 ) bool {
 	// Days cannot be counted without a clock to count them by.
 	if !helpers.IsClockReliable(now) {
 		return false
 	}
-	today := tm.dayGuard.dayStart(now)
+	today := tm.dayGuard.dayStart(tm.depositClockLocked(bank.ProfileID, now))
 	todayKey := today.Format(time.DateOnly)
 	if bank.LastDepositDay == todayKey {
 		return false
@@ -241,11 +327,14 @@ func (tm *LimitsManager) applyDepositLocked(
 	}
 
 	if settings.Deposit > 0 {
-		balance := bank.BalanceSec + int64(settings.Deposit/time.Second)*int64(days)
-		if capSec := int64(settings.Max / time.Second); capSec > 0 && balance > capSec {
-			// A balance already over the cap, such as after the cap was
-			// lowered, is kept rather than cut down.
-			balance = max(bank.BalanceSec, capSec)
+		balance := bank.BalanceSec + secondsOf(settings.Deposit)*int64(days)
+		if capSec := ceilSeconds(settings.Max); capSec > 0 {
+			runningSec := secondsOf(running)
+			if balance-runningSec > capSec {
+				// A balance already over the cap, such as after the cap was
+				// lowered, is kept rather than cut down.
+				balance = max(bank.BalanceSec, capSec+runningSec)
+			}
 		}
 		bank.BalanceSec = balance
 		log.Info().
@@ -256,6 +345,42 @@ func (tm *LimitsManager) applyDepositLocked(
 	}
 	bank.LastDepositDay = todayKey
 	return true
+}
+
+// depositClockLocked returns the time to count deposit days by. While Core
+// runs, a wall clock that moves further than system uptime says time has
+// passed was set forward, and does not earn deposits: the time uptime
+// accounts for is used instead. A change early in boot, or from a clock that
+// was not set, is network time arriving and is believed. A clock changed
+// while Core was stopped cannot be told apart, so the bank's cap is what
+// bounds it. Caller must hold tm.mu.
+func (tm *LimitsManager) depositClockLocked(profileID string, now time.Time) time.Time {
+	if tm.dayGuard == nil || tm.dayGuard.uptime == nil {
+		return now
+	}
+	up, err := tm.dayGuard.uptime()
+	if err != nil {
+		return now
+	}
+	// Round(0) drops the monotonic reading so Sub compares wall clocks.
+	now = now.Round(0)
+	if tm.depositMarks == nil {
+		tm.depositMarks = make(map[string]depositMark)
+	}
+	mark, ok := tm.depositMarks[profileID]
+	if ok && up >= mark.uptime && up >= bootGracePeriod && helpers.IsClockReliable(mark.wall) {
+		expected := mark.wall.Add(up - mark.uptime)
+		if now.Sub(expected) > clockJumpTolerance {
+			log.Debug().
+				Time("wall", now).
+				Time("expected", expected).
+				Msg("playtime: clock moved forward, deposits count by uptime")
+			// The mark stays, so later reads keep discounting the change.
+			return expected
+		}
+	}
+	tm.depositMarks[profileID] = depositMark{wall: now, uptime: up}
+	return now
 }
 
 // calendarDaysBetween counts the local calendar days from a to b. Noon
@@ -272,12 +397,12 @@ func calendarDaysBetween(a, b time.Time) int {
 // FoldBanks takes every finished game not yet taken off a time bank off it.
 // Called whenever a MediaHistory row finishes and once at startup for rows
 // closed after a crash. Banks are folded whether or not anyone is playing,
-// so the decision about whether a game cost anything is made as it ends.
+// so the decision about whether a game cost anything is made as it ends. A
+// bank whose profile cannot be read is left for a later fold.
 func (tm *LimitsManager) FoldBanks() {
 	if tm.db == nil || tm.db.UserDB == nil {
 		return
 	}
-	now := tm.clock.Now()
 
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
@@ -287,14 +412,21 @@ func (tm *LimitsManager) FoldBanks() {
 		log.Warn().Err(err).Msg("playtime: failed to list time banks")
 		return
 	}
+	now := tm.clock.Now()
 	for i := range banks {
 		bank := banks[i]
-		changed, foldErr := tm.foldBankLocked(&bank, now)
+		synced := tm.syncFreeWindowLocked(&bank, now)
+		drains, drainErr := tm.bankDrainsLocked(bank.ProfileID)
+		if drainErr != nil {
+			log.Warn().Err(drainErr).Str("profile_id", bank.ProfileID).Msg("playtime: failed to update time bank")
+			continue
+		}
+		_, changed, foldErr := tm.foldBankLocked(&bank, drains)
 		if foldErr != nil {
 			log.Warn().Err(foldErr).Str("profile_id", bank.ProfileID).Msg("playtime: failed to update time bank")
 			continue
 		}
-		if !changed {
+		if !changed && !synced {
 			continue
 		}
 		bank.UpdatedAt = now.Unix()
@@ -305,7 +437,8 @@ func (tm *LimitsManager) FoldBanks() {
 }
 
 // SetBankBalance sets a profile's time bank balance, "" being the shared
-// profile, and returns it. Play already finished is taken off first, so the
+// profile, and returns it. Play already finished is taken off first, and a
+// game being played keeps its earlier play out of the new balance, so the
 // new balance is what is left from now on.
 func (tm *LimitsManager) SetBankBalance(profileID string, balance time.Duration) (time.Duration, error) {
 	if balance < 0 {
@@ -314,13 +447,19 @@ func (tm *LimitsManager) SetBankBalance(profileID string, balance time.Duration)
 	now := tm.clock.Now()
 
 	tm.mu.Lock()
-	_, settings := tm.limits.ProfileBank(profileID)
-	bank, err := tm.loadBankLocked(profileID, settings, now)
+	_, settings, err := tm.limits.ProfileBank(profileID)
+	if err != nil {
+		tm.mu.Unlock()
+		return 0, fmt.Errorf("failed to read limits of profile for time bank: %w", err)
+	}
+	bank, running, err := tm.loadBankLocked(profileID, settings, now)
 	if err != nil {
 		tm.mu.Unlock()
 		return 0, err
 	}
-	bank.BalanceSec = int64(balance / time.Second)
+	// The game in progress has yet to come off; what it played so far was
+	// spent before this balance was set, so it is added back now.
+	bank.BalanceSec = secondsOf(balance) + secondsOf(running)
 	bank.UpdatedAt = now.Unix()
 	if err := tm.db.UserDB.SavePlaytimeBank(&bank); err != nil {
 		tm.mu.Unlock()
@@ -332,7 +471,7 @@ func (tm *LimitsManager) SetBankBalance(profileID string, balance time.Duration)
 
 	log.Info().Str("profile_id", profileID).Dur("balance", balance).Msg("playtime: time bank balance set")
 	tm.checkLimits()
-	return time.Duration(bank.BalanceSec) * time.Second, nil
+	return time.Duration(secondsOf(balance)) * time.Second, nil
 }
 
 // countLaunchesToday counts the games the governing profile started since
@@ -369,7 +508,7 @@ func (tm *LimitsManager) checkLaunchesBeforeLaunch(now time.Time, limit int) (st
 // checkBankBeforeLaunch refuses a launch when the time bank cannot cover a
 // viable session.
 func (tm *LimitsManager) checkBankBeforeLaunch(now time.Time) (string, error) {
-	remaining, active, err := tm.bankRemaining(now, tm.currentGameElapsed())
+	remaining, active, err := tm.bankRemaining(now)
 	if err != nil {
 		return "", fmt.Errorf("failed to check time bank: %w", err)
 	}
@@ -389,18 +528,6 @@ func (tm *LimitsManager) checkBankBeforeLaunch(now time.Time) (string, error) {
 		)
 	}
 	return "", nil
-}
-
-// currentGameElapsed returns how long the running game has been played, or
-// 0 when none is running.
-func (tm *LimitsManager) currentGameElapsed() time.Duration {
-	now := tm.clock.Now()
-	tm.mu.Lock()
-	defer tm.mu.Unlock()
-	if tm.state != StateActive || tm.sessionStart.IsZero() {
-		return 0
-	}
-	return gameElapsed(now, tm.sessionStart, tm.sessionStartMono)
 }
 
 // gameElapsed measures a running game on the wall clock, unless the wall
@@ -425,7 +552,7 @@ func gameElapsed(now, start, startMono time.Time) time.Duration {
 // fillStatusExtras adds the day's grants, the launch limit and the time
 // bank to a status. Lookup failures leave the fields out rather than fail
 // the status.
-func (tm *LimitsManager) fillStatusExtras(status *StatusInfo, now time.Time, currentGame time.Duration) {
+func (tm *LimitsManager) fillStatusExtras(status *StatusInfo, now time.Time) {
 	tm.mu.Lock()
 	recipient := tm.effectiveProfileIDLocked()
 	ext := tm.dayExtensionLocked(recipient, now)
@@ -450,7 +577,7 @@ func (tm *LimitsManager) fillStatusExtras(status *StatusInfo, now time.Time, cur
 		}
 	}
 
-	view, err := tm.bankState(now, currentGame)
+	view, err := tm.bankState(now)
 	if err != nil {
 		log.Warn().Err(err).Msg("playtime: failed to read time bank for status")
 		return

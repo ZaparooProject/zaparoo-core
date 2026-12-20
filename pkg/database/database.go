@@ -385,7 +385,23 @@ type PlaytimeBank struct {
 	BalanceSec     int64
 	// CheckpointDBID is the last MediaHistory row taken off the balance.
 	CheckpointDBID int64
-	UpdatedAt      int64
+	// FreeFrom and FreeUntil are the latest day waiver, as unix seconds, or
+	// 0 for none. Play inside it does not come off the balance.
+	FreeFrom  int64
+	FreeUntil int64
+	UpdatedAt int64
+}
+
+// BankPlay is the play a time bank has yet to take off.
+type BankPlay struct {
+	// PlaySec is the play of finished rows after the checkpoint, less what
+	// fell inside the free window.
+	PlaySec int64
+	// LastDBID is the last row covered, or the checkpoint when none was.
+	LastDBID int64
+	// Open reports that a row in scope is still being played. The sum stops
+	// before it.
+	Open bool
 }
 
 // DeviceStateKeyActiveProfile is the DeviceState key holding the
@@ -1690,17 +1706,23 @@ type UserDBI interface {
 	// of media Core launched, with a game restarted straight after itself
 	// counted once. A nil profileID counts every row on the device.
 	CountMediaLaunchesForDay(dayStart time.Time, profileID *string) (int, error)
-	// SumMediaPlayTimeAfter sums the play time of finished rows after
-	// afterDBID, stopping at the first row still being played, and returns
-	// the last row it covered (afterDBID when none). A nil profileID covers
-	// every row on the device.
-	SumMediaPlayTimeAfter(afterDBID int64, profileID *string) (playSec, lastDBID int64, err error)
+	// SumBankPlayAfter sums the play of finished rows after afterDBID,
+	// stopping at the first row still being played, less any play inside
+	// the free window [freeFrom, freeUntil) (unix seconds, 0 for none). A
+	// nil profileID covers every row on the device.
+	SumBankPlayAfter(afterDBID int64, profileID *string, freeFrom, freeUntil int64) (BankPlay, error)
 	// LastFinishedMediaHistoryDBID returns the newest finished MediaHistory
 	// row, or 0 when there is none.
 	LastFinishedMediaHistoryDBID() (int64, error)
 	GetPlaytimeBank(profileID string) (PlaytimeBank, bool, error)
 	ListPlaytimeBanks() ([]PlaytimeBank, error)
+	// SavePlaytimeBank stores a time bank. A profile's bank is not stored
+	// once the profile is gone; the shared profile's always is.
 	SavePlaytimeBank(bank *PlaytimeBank) error
+	// SavePlaytimeGrant stores a time bank and a DeviceState value in one
+	// transaction, so a grant that touches both is never half stored. A nil
+	// value deletes the key.
+	SavePlaytimeGrant(bank *PlaytimeBank, key string, value *string) error
 	AddMapping(m *Mapping) error
 	GetMapping(id int64) (Mapping, error)
 	DeleteMapping(id int64) error

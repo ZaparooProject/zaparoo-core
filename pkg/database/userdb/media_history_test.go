@@ -944,10 +944,13 @@ func TestSqlCleanupMediaHistory_Success(t *testing.T) {
 	retentionDays := 365
 	rowsDeleted := int64(10)
 
-	mock.ExpectPrepare(`DELETE FROM MediaHistory WHERE StartTime`).
-		ExpectExec().
+	mock.ExpectBegin()
+	mock.ExpectExec(`DELETE FROM MediaHistory WHERE StartTime`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, rowsDeleted))
+	mock.ExpectExec(`UPDATE PlaytimeBanks SET CheckpointDBID`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 	mock.ExpectBegin()
 	mock.ExpectExec(`DELETE FROM ExternalSessionSegments`).
 		WithArgs(sqlmock.AnyArg()).
@@ -975,10 +978,13 @@ func TestSqlCleanupMediaHistory_RequiresSyncedRows(t *testing.T) {
 	retentionDays := 365
 	rowsDeleted := int64(4)
 
-	mock.ExpectPrepare(`DELETE FROM MediaHistory WHERE StartTime.*SyncedAt IS NOT NULL`).
-		ExpectExec().
+	mock.ExpectBegin()
+	mock.ExpectExec(`DELETE FROM MediaHistory WHERE StartTime.*SyncedAt IS NOT NULL`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, rowsDeleted))
+	mock.ExpectExec(`UPDATE PlaytimeBanks SET CheckpointDBID`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 	mock.ExpectBegin()
 	mock.ExpectExec(`DELETE FROM ExternalSessionSegments`).
 		WithArgs(sqlmock.AnyArg()).
@@ -1005,10 +1011,12 @@ func TestSqlCleanupMediaHistory_NoRowsToDelete(t *testing.T) {
 
 	retentionDays := 365
 
-	mock.ExpectPrepare(`DELETE FROM MediaHistory WHERE StartTime`).
-		ExpectExec().
+	// Nothing deleted leaves the time bank checkpoints alone.
+	mock.ExpectBegin()
+	mock.ExpectExec(`DELETE FROM MediaHistory WHERE StartTime`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 	mock.ExpectBegin()
 	mock.ExpectExec(`DELETE FROM ExternalSessionSegments`).
 		WithArgs(sqlmock.AnyArg()).
@@ -1035,10 +1043,11 @@ func TestSqlCleanupMediaHistory_DeleteError(t *testing.T) {
 
 	retentionDays := 365
 
-	mock.ExpectPrepare(`DELETE FROM MediaHistory WHERE StartTime`).
-		ExpectExec().
+	mock.ExpectBegin()
+	mock.ExpectExec(`DELETE FROM MediaHistory WHERE StartTime`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnError(sqlmock.ErrCancelled)
+	mock.ExpectRollback()
 
 	rowsAffected, err := sqlCleanupMediaHistory(context.Background(), db, retentionDays, false)
 	require.Error(t, err)

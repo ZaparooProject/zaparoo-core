@@ -761,7 +761,7 @@ A repeated request that granted no additional time emits no notification.
 | expires          | string | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.           |
 | sessionExtension | string | No       | The session's accumulated extension after this grant.                          |
 | dailyExtension   | string | No       | Time granted on top of today's daily limit after this grant.                   |
-| bankBalance      | string | No       | The time bank's balance after this grant, when its time went into the bank.     |
+| bankBalance      | string | No       | What is left in the time bank after this grant, when its time went into the bank. |
 | launches         | number | No       | Launches this grant added for today.                                           |
 | profileId        | string | No       | Recipient profile. Omitted for the shared profile.                             |
 | grantedBy        | string | No       | Profile that authorized the grant. Omitted when authorized by an admin client rather than a profile credential. |
