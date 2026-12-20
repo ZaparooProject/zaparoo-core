@@ -94,11 +94,32 @@ func (r *playtimeRig) wait(method string, matches ...string) {
 	require.NoError(r.t, err)
 }
 
-// launch taps a game, waits for it to start, then stops it.
+// played waits until play history's newest row is path. A launch is
+// counted from play history, which is written after media.started, so a
+// launch check that follows has to wait for it.
+func (r *playtimeRig) played(path string) {
+	r.t.Helper()
+	for {
+		var history models.MediaHistoryResponse
+		err := r.in.API.CallInto(r.ctx, models.MethodMediaHistory, map[string]any{"limit": 1}, &history)
+		if err == nil && len(history.Entries) > 0 && history.Entries[0].MediaPath == path {
+			return
+		}
+		select {
+		case <-r.ctx.Done():
+			r.t.Fatalf("play history never showed %s (last error: %v)", path, err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// launch taps a game, waits for it to start and reach play history, then
+// stops it.
 func (r *playtimeRig) launch(uid, path string) {
 	r.t.Helper()
 	r.tap(uid, path)
 	r.wait(models.NotificationStarted)
+	r.played(path)
 	r.remove()
 	r.call(models.MethodStop, nil)
 	require.NoError(r.t, r.in.WaitLaunchIdle(r.ctx))
@@ -219,6 +240,7 @@ func TestPlaytime_LaunchLimitCoversPlaylists(t *testing.T) {
 	r.call(models.MethodPlaytimeLimitsUpdate, map[string]any{"enabled": true, "launches": 1})
 	r.tap("04bb", "**playlist.play:"+filepath.Join(r.in.Layout.ROMs, "snes"))
 	r.wait(models.NotificationStarted, "mediaName=Alpha")
+	r.played(filepath.Join(r.in.Layout.ROMs, "snes", "Alpha.sfc"))
 	r.remove()
 	require.NoError(t, r.in.WaitLaunchIdle(r.ctx))
 
