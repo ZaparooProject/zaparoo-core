@@ -38,6 +38,9 @@ import (
 
 // stubProvider is a fixed-value LimitsProvider for tests.
 type stubProvider struct {
+	// extra holds the launch limit and time bank, kept behind a pointer so
+	// the stub stays small enough to pass by value.
+	extra     *stubExtra
 	profileID string
 	warnings  []time.Duration
 	daily     time.Duration
@@ -45,11 +48,46 @@ type stubProvider struct {
 	enabled   bool
 }
 
+// stubExtra is the rest of a stubProvider.
+type stubExtra struct {
+	// profileBanks holds the bank of profiles other than the active one,
+	// for ProfileBank.
+	profileBanks map[string]BankSettings
+	bank         BankSettings
+	launches     int
+}
+
 func (s stubProvider) PlaytimeLimitsEnabled() bool       { return s.enabled }
 func (s stubProvider) DailyLimit() time.Duration         { return s.daily }
 func (s stubProvider) SessionLimit() time.Duration       { return s.session }
 func (s stubProvider) WarningIntervals() []time.Duration { return s.warnings }
 func (s stubProvider) ActiveProfileID() string           { return s.profileID }
+
+func (s stubProvider) LaunchLimit() int {
+	if s.extra == nil {
+		return 0
+	}
+	return s.extra.launches
+}
+
+func (s stubProvider) Bank() BankSettings {
+	if s.extra == nil {
+		return BankSettings{}
+	}
+	return s.extra.bank
+}
+
+func (s stubProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings) {
+	if profileID == s.profileID {
+		return s.enabled, s.Bank()
+	}
+	if s.extra != nil {
+		if other, ok := s.extra.profileBanks[profileID]; ok {
+			return s.enabled, other
+		}
+	}
+	return s.enabled, BankSettings{}
+}
 
 func TestCalculateDailyUsage_ProfileScoped(t *testing.T) {
 	t.Parallel()
@@ -331,7 +369,7 @@ type swappableProvider struct {
 	mu  syncutil.Mutex
 }
 
-func (s *swappableProvider) set(p stubProvider) {
+func (s *swappableProvider) set(p stubProvider) { //nolint:gocritic // the stub is copied in on purpose
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cur = p
@@ -346,8 +384,14 @@ func (s *swappableProvider) get() stubProvider {
 func (s *swappableProvider) PlaytimeLimitsEnabled() bool       { return s.get().enabled }
 func (s *swappableProvider) DailyLimit() time.Duration         { return s.get().daily }
 func (s *swappableProvider) SessionLimit() time.Duration       { return s.get().session }
+func (s *swappableProvider) LaunchLimit() int                  { return s.get().LaunchLimit() }
+func (s *swappableProvider) Bank() BankSettings                { return s.get().Bank() }
 func (s *swappableProvider) WarningIntervals() []time.Duration { return s.get().warnings }
 func (s *swappableProvider) ActiveProfileID() string           { return s.get().profileID }
+
+func (s *swappableProvider) ProfileBank(profileID string) (limitsEnabled bool, bank BankSettings) {
+	return s.get().ProfileBank(profileID)
+}
 
 // captureBroker records the method filter passed to Subscribe.
 type captureBroker struct {

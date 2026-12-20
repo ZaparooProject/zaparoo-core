@@ -611,6 +611,9 @@ func executeTokenZapScript(
 				WriteCardMemory:   writeMemory,
 				PrepareArcadeCard: prepareCard,
 				BeforeCommand:     beforeCommand,
+				CheckPlaytimeGrant: func(req *platforms.PlaytimeExtensionRequest) error {
+					return checkPlaytimeExtension(svc, req, &originToken)
+				},
 			},
 			&cmdEnv,
 		)
@@ -851,49 +854,53 @@ func tokenForLog(t *tokens.Token) tokens.Token {
 // second tap minutes later into a no-op.
 const cardGrantIdempotencyWindow = 10 * time.Second
 
-// applyPlaytimeExtension grants extra playtime from a scanned card. The
-// switch ID on the card is a bearer credential, exactly like a profile
-// card: resolving it is the authorization. The difference is that a grant
-// weakens somebody's limits, so it additionally requires the credential to
-// belong to an administrator profile — a member card grants nothing.
+// playtimeGrantFromCard turns a scanned card's extension request into a
+// grant. The switch ID on the card is a bearer credential, exactly like a
+// profile card: resolving it is the authorization. The difference is that a
+// grant weakens somebody's limits, so it additionally requires the
+// credential to belong to an administrator profile — a member card grants
+// nothing.
 //
 // The recipient is never named on the card. It is whichever profile is
 // governing playtime when the card is scanned, so a card cannot be aimed at
 // a different person's session.
-func applyPlaytimeExtension(
+func playtimeGrantFromCard(
 	svc *ServiceContext,
 	req *platforms.PlaytimeExtensionRequest,
 	token *tokens.Token,
-) error {
+) (*playtime.GrantRequest, error) {
 	if svc.Profiles == nil {
-		return errors.New("profiles service not available")
+		return nil, errors.New("profiles service not available")
 	}
 	if svc.LimitsManager == nil {
-		return errors.New("playtime limits not available")
+		return nil, errors.New("playtime limits not available")
 	}
 
 	profile, err := svc.Profiles.VerifyBySwitchID(req.AuthorizerSwitchID)
 	if err != nil {
-		return fmt.Errorf("unknown profile switch ID: %w", err)
+		return nil, fmt.Errorf("unknown profile switch ID: %w", err)
 	}
 	if profile.Role != profiles.ProfileRoleAdmin {
-		return fmt.Errorf("profile %s is not an administrator", profile.ProfileID)
+		return nil, fmt.Errorf("profile %s is not an administrator", profile.ProfileID)
 	}
 
 	grant := &playtime.GrantRequest{
 		Source:              "reader",
 		AuthorizerProfileID: profile.ProfileID,
 		Duration:            req.Duration,
+		Launches:            req.Launches,
 	}
 	// A tap is one grant. Reader bounce and a token briefly re-seating both
 	// re-fire within a second or two, so a short window collapses them,
 	// while a deliberate second tap later still grants again (up to the
-	// cumulative session cap). The key is built from the card's identity and
-	// what it asked for, never from the credential it carries. Without a UID
+	// cumulative caps). The key is built from the card's identity and what
+	// it asked for, never from the credential it carries. Without a UID
 	// there is nothing to tell two cards apart, so dedup is skipped rather
-	// than risk collapsing distinct cards into one grant.
-	if token != nil && token.UID != "" {
-		grant.IdempotencyKey = fmt.Sprintf("%s|%s|%s", token.UID, req.Mode, req.Duration)
+	// than risk collapsing distinct cards into one grant. A card that pays
+	// with a credit is never collapsed: each tap that pays is a grant, and
+	// card memory already keeps a bounce from running the card twice.
+	if token != nil && token.UID != "" && !req.Paid {
+		grant.IdempotencyKey = fmt.Sprintf("%s|%s|%s|%d", token.UID, req.Mode, req.Duration, req.Launches)
 		grant.IdempotencyWindow = cardGrantIdempotencyWindow
 	}
 	switch req.Mode {
@@ -901,8 +908,40 @@ func applyPlaytimeExtension(
 		grant.Mode = playtime.GrantModeDuration
 	case models.PlaytimeExtendModeToday:
 		grant.Mode = playtime.GrantModeToday
+	case models.PlaytimeExtendModeLaunches:
+		grant.Mode = playtime.GrantModeLaunches
 	default:
-		return fmt.Errorf("%w: %q", playtime.ErrGrantModeInvalid, req.Mode)
+		return nil, fmt.Errorf("%w: %q", playtime.ErrGrantModeInvalid, req.Mode)
+	}
+	return grant, nil
+}
+
+// checkPlaytimeExtension reports whether a scanned card's extension would
+// be granted right now, without granting it.
+func checkPlaytimeExtension(
+	svc *ServiceContext,
+	req *platforms.PlaytimeExtensionRequest,
+	token *tokens.Token,
+) error {
+	grant, err := playtimeGrantFromCard(svc, req, token)
+	if err != nil {
+		return err
+	}
+	if err := svc.LimitsManager.CheckGrant(grant); err != nil {
+		return fmt.Errorf("failed to extend playtime: %w", err)
+	}
+	return nil
+}
+
+// applyPlaytimeExtension grants extra playtime from a scanned card.
+func applyPlaytimeExtension(
+	svc *ServiceContext,
+	req *platforms.PlaytimeExtensionRequest,
+	token *tokens.Token,
+) error {
+	grant, err := playtimeGrantFromCard(svc, req, token)
+	if err != nil {
+		return err
 	}
 
 	result, err := svc.LimitsManager.Grant(grant)
@@ -914,21 +953,7 @@ func applyPlaytimeExtension(
 		return nil
 	}
 
-	payload := &models.PlaytimeExtendedParams{
-		Mode:      string(result.Mode),
-		ProfileID: result.RecipientProfileID,
-		GrantedBy: result.AuthorizerProfileID,
-	}
-	if result.Duration > 0 {
-		payload.Duration = result.Duration.String()
-	}
-	if result.SessionExtension > 0 {
-		payload.SessionExtension = result.SessionExtension.String()
-	}
-	if !result.ExpiresAt.IsZero() {
-		payload.Expires = result.ExpiresAt.Format(time.RFC3339)
-	}
-	notifications.PlaytimeExtended(svc.State.Notifications, payload)
+	notifications.PlaytimeExtended(svc.State.Notifications, result.ExtendedParams())
 
 	return nil
 }
@@ -1055,6 +1080,30 @@ func runPlaylistLaunch(svc *ServiceContext, pls *playlists.Playlist, player audi
 	}
 }
 
+// admitPlaylistItem applies the launch policies to a playlist item that
+// plays in the primary slot. A playlist item is not a scanned token, so it
+// never passes the check a scan gets: without this, a playlist could start
+// game after game past a playtime limit or a profile requirement. A refused
+// item fails like any other, which pauses the playlist.
+func admitPlaylistItem(svc *ServiceContext, pls *playlists.Playlist, player audio.Player) error {
+	if pls.Slot == mediaslot.Background {
+		return nil
+	}
+	reason, err := launchAdmission(svc, false)
+	if err == nil {
+		return nil
+	}
+	if reason != "" {
+		log.Warn().Err(err).Msg("playtime: playlist item blocked by limit")
+		notifications.PlaytimeLimitReached(svc.State.Notifications, models.PlaytimeLimitReachedParams{
+			Reason: reason,
+		})
+		path, enabled := svc.Config.LimitSoundPath(helpers.DataDir(svc.Platform))
+		helpers.PlayConfiguredSound(player, path, enabled, assets.LimitSound, "limit")
+	}
+	return fmt.Errorf("playlist item not admitted: %w", err)
+}
+
 // launchPlaylistMedia launches the item and returns the move to queue past it
 // when it failed in the background slot, where music should carry on rather
 // than stop for one missing file; nil otherwise.
@@ -1099,7 +1148,10 @@ func launchPlaylistMedia(
 	var publishesLater atomic.Bool
 	plsc.LaunchResolved = publishesLater.Store
 	svc.AutoAdvance.ItemLaunching(pls)
-	err := runTokenZapScript(svc, t, plsc, nil, false)
+	err := admitPlaylistItem(svc, pls, player)
+	if err == nil {
+		err = runTokenZapScript(svc, t, plsc, nil, false)
+	}
 	svc.AutoAdvance.ItemLaunched(pls, err, publishesLater.Load())
 	// ErrRunZapScriptDisabled already logged its own Warn inside
 	// runTokenZapScriptWithContext; treat it as the prior silent-no-op
@@ -1108,8 +1160,11 @@ func launchPlaylistMedia(
 	disabled := errors.Is(err, state.ErrRunZapScriptDisabled)
 	if err != nil && !disabled {
 		logRunFailure(err, "error launching token")
-		path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
-		helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
+		// A limit refusal already played the limit sound.
+		if !errors.Is(err, playtime.ErrLimitReached) {
+			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
+			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
+		}
 		// The playlist was stored as playing before this item was tried.
 		// Nothing is playing, so leave it paused: clients read the truth,
 		// playing it again retries this item, and next still moves on.

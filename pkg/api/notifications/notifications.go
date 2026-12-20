@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/rs/zerolog/log"
 )
 
@@ -39,6 +40,33 @@ var criticalNotifications = map[string]bool{
 	models.NotificationReadersTokens:       true,
 	models.NotificationStarted:             true,
 	models.NotificationStopped:             true,
+}
+
+// IsPrimarySlot reports whether a media.started or media.stopped
+// notification is about the primary slot, where games and videos play,
+// rather than background audio. A notification without a slot, or one that
+// cannot be read, counts as primary, which was the only slot before slots
+// existed.
+func IsPrimarySlot(notif models.Notification) bool {
+	if len(notif.Params) == 0 {
+		return true
+	}
+
+	var payload struct {
+		Slot string `json:"slot"`
+	}
+	if err := json.Unmarshal(notif.Params, &payload); err != nil {
+		log.Warn().Err(err).Str("method", notif.Method).Msg("media notification has invalid payload")
+		return true
+	}
+
+	slot, err := mediaslot.Normalize(payload.Slot)
+	if err != nil {
+		log.Warn().Err(err).Str("method", notif.Method).Str("slot", payload.Slot).
+			Msg("media notification has invalid slot")
+		return true
+	}
+	return slot == mediaslot.Primary
 }
 
 func newNotification(method string, payload any) (models.Notification, bool) {

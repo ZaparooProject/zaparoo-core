@@ -23,7 +23,10 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
+	"github.com/rs/zerolog/log"
 )
 
 // LimitsResolver layers the active profile's playtime limit overrides over
@@ -36,8 +39,9 @@ import (
 // Warning intervals are device UX, not per-person policy, and always come
 // from global config.
 type LimitsResolver struct {
-	cfg *config.Instance
-	st  *state.State
+	cfg    *config.Instance
+	st     *state.State
+	lookup func(profileID string) (*database.Profile, error)
 }
 
 // NewLimitsResolver creates a resolver over the global config and the
@@ -71,6 +75,75 @@ func (r *LimitsResolver) SessionLimit() time.Duration {
 		return parseLimit(*p.SessionLimit)
 	}
 	return r.cfg.SessionLimit()
+}
+
+// LaunchLimit returns the active profile's daily launch limit override, or
+// the global config value. Returns 0 for "no limit".
+func (r *LimitsResolver) LaunchLimit() int {
+	if p := r.st.ActiveProfile(); p != nil && p.LaunchLimit != nil {
+		return max(*p.LaunchLimit, 0)
+	}
+	return r.cfg.LaunchLimit()
+}
+
+// Bank returns the active profile's time bank settings, each field
+// overridden separately like the other limits.
+func (r *LimitsResolver) Bank() playtime.BankSettings {
+	if p := r.st.ActiveProfile(); p != nil {
+		return r.resolveBank(p.BankEnabled, p.BankDeposit, p.BankMax)
+	}
+	return r.resolveBank(nil, nil, nil)
+}
+
+// SetProfileLookup sets how profiles other than the active one are read,
+// for ProfileBank. Without it, they read as having limits off.
+func (r *LimitsResolver) SetProfileLookup(lookup func(profileID string) (*database.Profile, error)) {
+	r.lookup = lookup
+}
+
+// ProfileBank returns whether limits are enforced for any profile and how
+// its time bank is set up. The active profile is read from its snapshot;
+// another profile is read from the database. A profile that cannot be read
+// reads as having limits off, so its play is never taken off a bank on a
+// guess.
+func (r *LimitsResolver) ProfileBank(profileID string) (limitsEnabled bool, bank playtime.BankSettings) {
+	if profileID == "" {
+		return r.cfg.PlaytimeLimitsEnabled(), r.resolveBank(nil, nil, nil)
+	}
+	if p := r.st.ActiveProfile(); p != nil && p.ProfileID == profileID {
+		return r.PlaytimeLimitsEnabled(), r.Bank()
+	}
+	if r.lookup == nil {
+		return false, playtime.BankSettings{}
+	}
+	p, err := r.lookup(profileID)
+	if err != nil || p == nil {
+		log.Warn().Err(err).Str("profile_id", profileID).Msg("playtime: failed to read profile limits")
+		return false, playtime.BankSettings{}
+	}
+	limitsEnabled = r.cfg.PlaytimeLimitsEnabled()
+	if p.LimitsEnabled != nil {
+		limitsEnabled = *p.LimitsEnabled
+	}
+	return limitsEnabled, r.resolveBank(p.BankEnabled, p.BankDeposit, p.BankMax)
+}
+
+func (r *LimitsResolver) resolveBank(enabled *bool, deposit, maxBalance *string) playtime.BankSettings {
+	bank := playtime.BankSettings{
+		Enabled: r.cfg.PlaytimeBankEnabled(),
+		Deposit: r.cfg.BankDeposit(),
+		Max:     r.cfg.BankMax(),
+	}
+	if enabled != nil {
+		bank.Enabled = *enabled
+	}
+	if deposit != nil {
+		bank.Deposit = parseLimit(*deposit)
+	}
+	if maxBalance != nil {
+		bank.Max = parseLimit(*maxBalance)
+	}
+	return bank
 }
 
 // WarningIntervals always returns the global config warning intervals.

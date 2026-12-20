@@ -46,10 +46,21 @@ type RuleContext struct {
 	// DailyUsageToday is the total time used today (including current session)
 	DailyUsageToday time.Duration
 
+	// BankRemaining is what is left in the time bank, with the current game
+	// already taken off. Only meaningful when BankActive is set.
+	BankRemaining time.Duration
+
+	// LaunchesToday is how many games have been started today, including
+	// the current one.
+	LaunchesToday int
+
 	// ClockReliable indicates whether the system clock is trustworthy.
 	// False when clock appears to be unset (e.g., year < 2024) or has jumped suspiciously.
 	// Daily limits are only enforced when ClockReliable is true.
 	ClockReliable bool
+
+	// BankActive reports whether the time bank governs this play.
+	BankActive bool
 }
 
 // SessionLimitRule enforces a maximum time per gaming session.
@@ -96,4 +107,37 @@ func (r *DailyLimitRule) Evaluate(ctx RuleContext) (allowed bool, remaining time
 	}
 
 	return true, remaining, ""
+}
+
+// LaunchLimitRule enforces how many games can be started each day. A game
+// is normally refused before it starts; this catches one started some other
+// way, such as from the platform's own menu.
+type LaunchLimitRule struct {
+	Limit int
+}
+
+// Evaluate checks if more games were started today than the limit allows.
+// A launch has no time left to report, so remaining is always 0.
+func (r *LaunchLimitRule) Evaluate(ctx RuleContext) (allowed bool, remaining time.Duration, reason string) {
+	if r.Limit == 0 || !ctx.ClockReliable {
+		return true, 0, ""
+	}
+	if ctx.LaunchesToday > r.Limit {
+		return false, 0, models.PlaytimeLimitReasonLaunches
+	}
+	return true, 0, ""
+}
+
+// BankRule enforces the time bank: play stops when the bank is empty.
+type BankRule struct{}
+
+// Evaluate checks if the time bank has run out.
+func (*BankRule) Evaluate(ctx RuleContext) (allowed bool, remaining time.Duration, reason string) {
+	if !ctx.BankActive {
+		return true, 0, ""
+	}
+	if ctx.BankRemaining <= 0 {
+		return false, 0, models.PlaytimeLimitReasonBank
+	}
+	return true, ctx.BankRemaining, ""
 }

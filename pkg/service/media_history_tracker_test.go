@@ -21,6 +21,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playheartbeat"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -1272,4 +1274,45 @@ func TestHistoryMediaName_ParsesWithSystemMediaType(t *testing.T) {
 		Path:     filepath.Join(string(filepath.Separator), "media", "Movie Title-GROUP.mkv"),
 	}
 	assert.Equal(t, "Movie Title", historyMediaName(video))
+}
+
+// Background audio starting or stopping while a game runs must not touch the
+// game's row: it used to close the row early and open a second one for the
+// same game, which also counted the game as a second launch.
+func TestMediaHistoryTracker_Listen_IgnoresBackgroundSlot(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockUserDB := &testhelpers.MockUserDBI{}
+	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
+	fakeClock := clockwork.NewFakeClock()
+	finished := 0
+	tracker := &mediaHistoryTracker{
+		st:              st,
+		db:              &database.Database{UserDB: mockUserDB},
+		clock:           fakeClock,
+		historyFinished: func() { finished++ },
+	}
+	st.SetActiveMedia(&models.ActiveMedia{
+		Started: fakeClock.Now(), SystemID: "nes", SystemName: "Nintendo Entertainment System",
+		Path: filepath.Join("games", "mario.nes"), Name: "Super Mario Bros.", LauncherID: "retroarch",
+	})
+	mockUserDB.On("AddMediaHistory", mock.Anything).Return(int64(42), nil).Once()
+	mockUserDB.On("CloseMediaHistory", int64(42), mock.Anything, mock.Anything).Return(nil).Once()
+
+	background, err := json.Marshal(map[string]string{"slot": mediaslot.Background})
+	require.NoError(t, err)
+	primary, err := json.Marshal(map[string]string{"slot": mediaslot.Primary})
+	require.NoError(t, err)
+
+	notifChan := make(chan models.Notification, 5)
+	notifChan <- models.Notification{Method: models.NotificationStarted, Params: primary}
+	notifChan <- models.Notification{Method: models.NotificationStarted, Params: background}
+	notifChan <- models.Notification{Method: models.NotificationStopped, Params: background}
+	notifChan <- models.Notification{Method: models.NotificationStopped, Params: primary}
+	close(notifChan)
+	tracker.listen(notifChan)
+
+	mockUserDB.AssertExpectations(t)
+	assert.Equal(t, 1, finished, "the game's row closes once, when the game stops")
 }

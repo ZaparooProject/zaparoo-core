@@ -86,11 +86,19 @@ const (
 const (
 	PlaytimeLimitReasonSession = "session"
 	PlaytimeLimitReasonDaily   = "daily"
+	// PlaytimeLimitReasonLaunches is the daily launch limit.
+	PlaytimeLimitReasonLaunches = "launches"
+	// PlaytimeLimitReasonBank is an empty time bank.
+	PlaytimeLimitReasonBank = "bank"
 
-	// PlaytimeExtendModeDuration adds time to the current session.
+	// PlaytimeExtendModeDuration adds time to every time limit that is set:
+	// the current session, today's daily limit and the time bank.
 	PlaytimeExtendModeDuration = "duration"
-	// PlaytimeExtendModeToday waives the session limit until midnight.
+	// PlaytimeExtendModeToday lifts the session limit, the launch limit and
+	// the time bank until midnight. The daily limit still applies.
 	PlaytimeExtendModeToday = "today"
+	// PlaytimeExtendModeLaunches adds launches for today and no time.
+	PlaytimeExtendModeLaunches = "launches"
 )
 
 type UIEventKind string
@@ -201,6 +209,7 @@ const (
 	MethodPlaytimeLimitsUpdate        = "settings.playtime.limits.update"
 	MethodPlaytime                    = "playtime"
 	MethodPlaytimeExtend              = "playtime.extend"
+	MethodPlaytimeBankSet             = "playtime.bank.set"
 	MethodClients                     = "clients"
 	MethodClientsCurrent              = "clients.current"
 	MethodClientsDelete               = "clients.delete"

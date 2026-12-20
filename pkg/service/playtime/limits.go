@@ -86,8 +86,10 @@ func (s SessionState) String() string {
 // profile cannot be used to escape its limits.
 type pinnedLimits struct {
 	profileID string
+	bank      BankSettings
 	daily     time.Duration
 	session   time.Duration
+	launches  int
 	enabled   bool
 }
 
@@ -117,9 +119,13 @@ type LimitsManager struct {
 	// sessionExtension is the duration granted to the current session, or
 	// nil when none is in force. Cleared whenever the session resets.
 	sessionExtension *sessionExtension
-	// dayWaivers suspends the session limit per recipient profile until
-	// midnight. Unlike sessionExtension it outlives the session.
+	// dayWaivers lifts the session limit, the launch limit and the time bank
+	// per recipient profile until midnight. Unlike sessionExtension it
+	// outlives the session.
 	dayWaivers map[string]dayWaiver
+	// dayExtensions holds the time and launches granted to each recipient
+	// profile for the rest of today.
+	dayExtensions map[string]dayExtension
 	// grantLedger deduplicates repeated grants (API retries, reader bounce).
 	grantLedger           []appliedGrant
 	state                 SessionState
@@ -325,6 +331,8 @@ func (tm *LimitsManager) snapshotLimits() *pinnedLimits {
 		enabled:   tm.limits.PlaytimeLimitsEnabled(),
 		daily:     tm.limits.DailyLimit(),
 		session:   tm.limits.SessionLimit(),
+		launches:  tm.limits.LaunchLimit(),
+		bank:      tm.limits.Bank(),
 	}
 }
 
@@ -361,14 +369,58 @@ func (tm *LimitsManager) effectiveEnabledLocked() bool {
 }
 
 // effectiveDailyLimit returns the daily limit for the current session,
-// honoring launch-time pinning. Must be called without tm.mu held.
+// honoring launch-time pinning, plus any time granted for today. Must be
+// called without tm.mu held.
 func (tm *LimitsManager) effectiveDailyLimit() time.Duration {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
+	return tm.effectiveDailyLimitLocked(tm.clock.Now())
+}
+
+// effectiveDailyLimitLocked is effectiveDailyLimit for callers holding
+// tm.mu. Granted time only raises a daily limit that is set: zero still
+// means no daily limit.
+func (tm *LimitsManager) effectiveDailyLimitLocked(now time.Time) time.Duration {
+	base := tm.limits.DailyLimit()
 	if p := tm.pinnedLocked(); p != nil {
-		return p.daily
+		base = p.daily
 	}
-	return tm.limits.DailyLimit()
+	if base == 0 {
+		return 0
+	}
+	return base + tm.dayExtensionLocked(tm.effectiveProfileIDLocked(), now).duration
+}
+
+// effectiveLaunchLimit returns how many games can be started today,
+// counting launches granted for today. Zero means no limit, which is also
+// how an active day waiver is expressed. Must be called without tm.mu held.
+func (tm *LimitsManager) effectiveLaunchLimit() int {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.effectiveLaunchLimitLocked(tm.clock.Now())
+}
+
+// effectiveLaunchLimitLocked is effectiveLaunchLimit for callers holding
+// tm.mu.
+func (tm *LimitsManager) effectiveLaunchLimitLocked(now time.Time) int {
+	base := tm.limits.LaunchLimit()
+	if p := tm.pinnedLocked(); p != nil {
+		base = p.launches
+	}
+	recipient := tm.effectiveProfileIDLocked()
+	if base == 0 || !tm.dayWaiverExpiryLocked(recipient, now).IsZero() {
+		return 0
+	}
+	return base + tm.dayExtensionLocked(recipient, now).launches
+}
+
+// effectiveBankLocked returns how the governing profile's time bank is set
+// up, honoring launch-time pinning. Caller must hold tm.mu.
+func (tm *LimitsManager) effectiveBankLocked() BankSettings {
+	if p := tm.pinnedLocked(); p != nil {
+		return p.bank
+	}
+	return tm.limits.Bank()
 }
 
 // effectiveSessionLimit returns the session limit governing the current
@@ -521,12 +573,18 @@ func (tm *LimitsManager) handleNotifications(notifChan <-chan models.Notificatio
 				return
 			}
 
-			// Handle media lifecycle events
+			// Handle media lifecycle events. Background audio has its own
+			// slot and is not play: a track that stops mid-game would
+			// otherwise end the game's session and its limit checks.
 			switch notif.Method {
 			case models.NotificationStarted:
-				tm.OnMediaStarted()
+				if notifications.IsPrimarySlot(notif) {
+					tm.OnMediaStarted()
+				}
 			case models.NotificationStopped:
-				tm.OnMediaStopped()
+				if notifications.IsPrimarySlot(notif) {
+					tm.OnMediaStopped()
+				}
 			case models.NotificationProfilesActive:
 				tm.onProfileChanged()
 			}
@@ -830,31 +888,10 @@ func (tm *LimitsManager) buildRuleContext(
 	sessionStartMono := tm.sessionStartMono
 	tm.mu.Unlock()
 
-	// Current game duration via wall clock.
-	wallElapsed := now.Sub(sessionStart)
-
-	// Detect in-session clock rollback by comparing wall-clock elapsed vs
-	// monotonic elapsed since session start. If the wall clock moved backward by
-	// more than 5 minutes relative to monotonic, use the monotonic-derived
-	// duration instead so the session limit still reflects real time played.
-	var currentGameDuration time.Duration
-	if !sessionStartMono.IsZero() {
-		monoElapsed := time.Since(sessionStartMono)
-		if wallElapsed < 0 || monoElapsed > wallElapsed+5*time.Minute {
-			log.Warn().
-				Dur("wall_elapsed", wallElapsed).
-				Dur("mono_elapsed", monoElapsed).
-				Msg("playtime: clock rollback detected, using monotonic for session duration")
-			currentGameDuration = monoElapsed
-		} else {
-			currentGameDuration = wallElapsed
-		}
-	} else {
-		currentGameDuration = wallElapsed
-		if currentGameDuration < 0 {
-			currentGameDuration = 0
-		}
-	}
+	// Current game duration via wall clock, or the monotonic clock if the
+	// wall clock moved back mid-game, so the session limit still reflects
+	// real time played.
+	currentGameDuration := gameElapsed(now, sessionStart, sessionStartMono)
 
 	// Total session duration = previous games + current game
 	sessionDuration := cumulativeTime + currentGameDuration
@@ -911,11 +948,28 @@ func (tm *LimitsManager) buildRuleContext(
 		}
 	}
 
+	var launchesToday int
+	if bothClocksReliable && tm.effectiveLaunchLimit() > 0 {
+		count, err := tm.countLaunchesToday(todayStart)
+		if err != nil {
+			return RuleContext{}, fmt.Errorf("failed to count launches today: %w", err)
+		}
+		launchesToday = count
+	}
+
+	bankRemaining, bankActive, err := tm.bankRemaining(now, currentGameDuration)
+	if err != nil {
+		return RuleContext{}, fmt.Errorf("failed to read time bank: %w", err)
+	}
+
 	return RuleContext{
 		CurrentTime:     now,
 		SessionDuration: sessionDuration,
 		DailyUsageToday: dailyUsage,
 		ClockReliable:   bothClocksReliable,
+		LaunchesToday:   launchesToday,
+		BankRemaining:   bankRemaining,
+		BankActive:      bankActive,
 	}, nil
 }
 
@@ -947,7 +1001,7 @@ func (tm *LimitsManager) calculateDailyUsage(
 
 // createRules builds the list of active rules based on configuration.
 func (tm *LimitsManager) createRules() []Rule {
-	rules := make([]Rule, 0, 2)
+	rules := make([]Rule, 0, 4)
 
 	if limit := tm.effectiveSessionLimit(); limit > 0 {
 		rules = append(rules, &SessionLimitRule{Limit: limit})
@@ -955,6 +1009,14 @@ func (tm *LimitsManager) createRules() []Rule {
 
 	if limit := tm.effectiveDailyLimit(); limit > 0 {
 		rules = append(rules, &DailyLimitRule{Limit: limit})
+	}
+
+	if limit := tm.effectiveLaunchLimit(); limit > 0 {
+		rules = append(rules, &LaunchLimitRule{Limit: limit})
+	}
+
+	if tm.bankInForce() {
+		rules = append(rules, &BankRule{})
 	}
 
 	return rules
@@ -1007,9 +1069,15 @@ type StatusInfo struct {
 	SessionStarted time.Time
 	// SessionExtendedUntil is when an active day waiver lapses, or the zero
 	// time when the session limit is being enforced normally.
-	SessionExtendedUntil  time.Time
-	DailyUsageToday       *time.Duration
-	DailyRemaining        *time.Duration
+	SessionExtendedUntil time.Time
+	DailyUsageToday      *time.Duration
+	DailyRemaining       *time.Duration
+	// BankBalance is what is left in the time bank, or nil when the time
+	// bank is off.
+	BankBalance *time.Duration
+	// LaunchesToday is how many games were started today, or nil when no
+	// launch limit applies.
+	LaunchesToday         *int
 	State                 string
 	SessionDuration       time.Duration
 	SessionCumulativeTime time.Duration
@@ -1018,7 +1086,17 @@ type StatusInfo struct {
 	// SessionExtension is the duration granted to the current session on top
 	// of the configured session limit. Zero when nothing was granted.
 	SessionExtension time.Duration
-	SessionActive    bool
+	// DailyExtension is the time granted on top of the daily limit for the
+	// rest of today.
+	DailyExtension time.Duration
+	// BankMax is the most the time bank can hold; 0 for no cap.
+	BankMax time.Duration
+	// LaunchLimit is how many games can be started today, launches granted
+	// for today included; 0 for no limit.
+	LaunchLimit int
+	// LaunchExtension is the launches granted for today.
+	LaunchExtension int
+	SessionActive   bool
 }
 
 // GetStatus returns the current playtime session and limit status.
@@ -1052,7 +1130,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 		// Calculate daily usage/remaining even during reset - this data is valid
 		// regardless of session state (the user has used time today and has
 		// time remaining in their daily allowance)
-		dailyLimit := tm.limits.DailyLimit()
+		dailyLimit := tm.effectiveDailyLimit()
 		if dailyLimit > 0 && helpers.IsClockReliable(now) {
 			usage, err := tm.calculateDailyUsage(tm.dayGuard.dayStart(now), 0)
 			if err == nil {
@@ -1065,6 +1143,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 			}
 		}
 
+		tm.fillStatusExtras(status, now, 0)
 		return status
 	}
 
@@ -1118,6 +1197,7 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 			}
 		}
 
+		tm.fillStatusExtras(status, now, 0)
 		return status
 	}
 
@@ -1162,17 +1242,19 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 
 	// Re-acquire lock to verify session didn't stop while we were unlocked
 	tm.mu.Lock()
-	defer tm.mu.Unlock()
+	stopped := tm.sessionStart.IsZero() || !tm.sessionStart.Equal(sessionStart)
+	stateNow := tm.state
+	tm.mu.Unlock()
 
-	if tm.sessionStart.IsZero() || !tm.sessionStart.Equal(sessionStart) {
+	if stopped {
 		// Session stopped while we were calculating - return cooldown/reset state
 		return &StatusInfo{
-			State:         tm.state.String(),
+			State:         stateNow.String(),
 			SessionActive: false,
 		}
 	}
 
-	return &StatusInfo{
+	status := &StatusInfo{
 		State:                 StateActive.String(),
 		SessionActive:         true,
 		SessionStarted:        sessionStart,
@@ -1185,13 +1267,16 @@ func (tm *LimitsManager) GetStatus() *StatusInfo {
 		SessionExtension:      sessionExtension,
 		SessionExtendedUntil:  waiverExpiry,
 	}
+	tm.fillStatusExtras(status, now, tm.currentGameElapsed())
+	return status
 }
 
-// CheckBeforeLaunch checks if launching new media would exceed daily or session limits.
-// Returns a reason string (models.PlaytimeLimitReasonDaily or models.PlaytimeLimitReasonSession)
+// CheckBeforeLaunch checks if launching new media would break a limit.
+// Returns a reason string (one of the models.PlaytimeLimitReason values)
 // and a non-nil error when the launch should be blocked:
-// - Daily or session limit is already exceeded
+// - Daily or session limit is already exceeded, or the time bank is empty
 // - Remaining time < MinimumViableSession (prevents launching a game that will be immediately killed)
+// - Today's launches are used up
 // On success, reason is "" and error is nil.
 //
 // Limit rejections wrap ErrLimitReached so callers can tell a limit apart
@@ -1214,9 +1299,11 @@ func (tm *LimitsManager) CheckBeforeLaunch() (string, error) {
 	// is the whole point of extending a session. Outside a running game the
 	// launch-time pin is nil, so this otherwise matches the live value.
 	sessionLimit := tm.effectiveSessionLimit()
+	launchLimit := tm.effectiveLaunchLimit()
+	bankOn := tm.bankInForce()
 
 	// If no limits configured, allow launch
-	if dailyLimit == 0 && sessionLimit == 0 {
+	if dailyLimit == 0 && sessionLimit == 0 && launchLimit == 0 && !bankOn {
 		return "", nil
 	}
 
@@ -1294,6 +1381,18 @@ func (tm *LimitsManager) CheckBeforeLaunch() (string, error) {
 				MinimumViableSession,
 				ErrLimitReached,
 			)
+		}
+	}
+
+	if launchLimit > 0 {
+		if reason, err := tm.checkLaunchesBeforeLaunch(now, launchLimit); err != nil || reason != "" {
+			return reason, err
+		}
+	}
+
+	if bankOn {
+		if reason, err := tm.checkBankBeforeLaunch(now); err != nil || reason != "" {
+			return reason, err
 		}
 	}
 

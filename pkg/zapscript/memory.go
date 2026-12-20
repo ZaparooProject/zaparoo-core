@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/boolutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/rs/zerolog/log"
@@ -75,6 +76,43 @@ func takeCredit(cmd *zapscript.Command, untrusted bool, opts *RunCommandOptions)
 	}
 	if err := opts.WriteCardMemory(); err != nil {
 		return fmt.Errorf("take credit: %w", err)
+	}
+	return nil
+}
+
+// checkBeforePaying runs the checks a paid command would fail after taking
+// its credit, so the card keeps the credit when the command would be
+// refused. A launch is checked before the run starts, so only commands whose
+// effect is decided later need checking here.
+//
+//nolint:gocritic // the command is read, not changed
+func checkBeforePaying(
+	pl platforms.Platform,
+	cfg *config.Instance,
+	cmd *zapscript.Command,
+	source string,
+	totalCmds int,
+	opts *RunCommandOptions,
+) error {
+	if cmd.Name != zapscript.ZapScriptCmdPlaytimeExtend {
+		return nil
+	}
+	env := platforms.CmdEnv{
+		Cmd:           *cmd,
+		Cfg:           cfg,
+		Launchers:     &platforms.LauncherSnapshot{},
+		Source:        source,
+		TotalCommands: totalCmds,
+	}
+	req, err := parsePlaytimeExtend(pl, &env)
+	if err != nil {
+		return err
+	}
+	if opts.CheckPlaytimeGrant == nil {
+		return nil
+	}
+	if err := opts.CheckPlaytimeGrant(req); err != nil {
+		return fmt.Errorf("playtime extension refused: %w", err)
 	}
 	return nil
 }

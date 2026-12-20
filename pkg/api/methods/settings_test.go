@@ -158,6 +158,39 @@ func TestHandlePlaytimeLimitsUpdate_ReEnableWithActiveMedia(t *testing.T) {
 
 // TestHandlePlaytimeLimitsUpdate_ReEnableWithNoActiveMedia tests that re-enabling
 // playtime limits when no game is running leaves the session in "reset" state.
+func TestHandlePlaytimeLimitsUpdate_BankAndLaunches(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	paramsJSON := json.RawMessage(`{"launches":3,"bank":true,"bankDeposit":"30m","bankMax":"5h"}`)
+	env := requests.RequestEnv{
+		Context: context.Background(),
+		Config:  cfg,
+		Params:  paramsJSON,
+		IsLocal: true,
+	}
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.NoError(t, err)
+
+	result, err := HandlePlaytimeLimits(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.PlaytimeLimitsResponse)
+	require.True(t, ok)
+	assert.True(t, resp.Bank)
+	require.NotNil(t, resp.BankDeposit)
+	assert.Equal(t, "30m0s", *resp.BankDeposit)
+	require.NotNil(t, resp.BankMax)
+	assert.Equal(t, "5h0m0s", *resp.BankMax)
+	require.NotNil(t, resp.Launches)
+	assert.Equal(t, 3, *resp.Launches)
+
+	env.Params = json.RawMessage(`{"bankDeposit":"-30m"}`)
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.Error(t, err, "a negative deposit is refused")
+}
+
 func TestHandlePlaytimeLimitsUpdate_ReEnableWithNoActiveMedia(t *testing.T) {
 	t.Parallel()
 

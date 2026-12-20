@@ -5744,11 +5744,22 @@ None.
 | dailyUsageToday       | string  | No       | Total playtime accumulated today. Available in all states when data is available.                     |
 | dailyRemaining        | string  | No       | Time remaining before daily limit reached. Available in all states if daily limit is configured.      |
 | sessionExtension      | string  | No       | Extra time granted to the current session on top of the configured session limit. Omitted when nothing was granted. |
-| sessionExtendedUntil  | string  | No       | RFC 3339 timestamp when a session-limit waiver lapses. While set, the session limit is not enforced and `sessionRemaining` is omitted; the daily limit still applies. |
+| sessionExtendedUntil  | string  | No       | RFC 3339 timestamp when a `today` waiver lapses. While set, the session limit, the launch limit and the time bank are not enforced and `sessionRemaining` is omitted; the daily limit still applies. |
+| dailyExtension        | string  | No       | Time granted on top of the daily limit for the rest of today, already included in `dailyRemaining`. Omitted when nothing was granted. |
+| bankBalance           | string  | No       | What is left in the time bank. Omitted when the time bank is off.                                    |
+| bankMax               | string  | No       | The most the time bank can hold. Omitted when it has no cap or is off.                               |
+| launchLimit           | number  | No       | How many games can be started today, launches granted for today included. Omitted when there is no launch limit or a `today` waiver lifts it. |
+| launchesToday         | number  | No       | How many games were started today. Omitted when no launch limit is set or the clock is unreliable.   |
+| launchesRemaining     | number  | No       | How many more games can be started today. Omitted with `launchLimit`.                                |
+| launchExtension       | number  | No       | Launches granted for today. Omitted when none were granted.                                          |
 
 **Note:** All duration fields use Go's duration format (e.g., `"1h30m45s"`, `"45m"`, `"2h"`).
 
-`sessionRemaining` already accounts for any granted extension, so a client showing time left needs no extra arithmetic. `sessionExtension` is reported separately so a client can show that time was granted rather than silently displaying a larger allowance. See [`playtime.extend`](#playtimeextend).
+`sessionRemaining`, `dailyRemaining`, `bankBalance` and `launchesRemaining` already account for any granted extension, so a client showing what is left needs no extra arithmetic. `sessionExtension`, `dailyExtension` and `launchExtension` are reported separately so a client can show that time or launches were granted rather than silently displaying a larger allowance. See [`playtime.extend`](#playtimeextend).
+
+**Launches** count every game Core starts today, playlist items included. Starting the same game again straight after itself, such as after a crash, does not count again. Games Core did not start, failed launches and background music do not count. A launch is refused once today's launches are used up.
+
+**Time bank:** a balance of play time per profile that carries over from day to day. Play comes off it when each game ends, measured on the system's uptime clock, so changing the date neither refills nor drains it. An optional daily deposit is added once per day, including days Core was not running, up to the bank's maximum; with no maximum, at most seven missed days are made up at once. A launch is refused when the bank holds less than a minute, and a running game is stopped when it runs out. The shared profile's bank covers all play on the device, as its daily limit does.
 
 #### Examples
 
@@ -5822,38 +5833,41 @@ None.
 
 **Access:** `playtime.extend` capability (localhost, or an authenticated admin client).
 
-Grant extra time to the playtime session currently being limited, without stopping what is playing and without changing any configured limit.
+Grant extra time or launches to whoever playtime is being enforced against, without stopping what is playing and without changing any configured limit.
 
-The recipient is never named by the caller: a grant always applies to the profile playtime is being enforced against at that moment, so it cannot be aimed at someone else's session. A `duration` grant is held against the current session only and is cleared when that session resets — when a different profile becomes active, when the cooldown window expires, or when limits are disabled. A `today` waiver survives all three because it is day-scoped: it lapses at the next local midnight and nowhere else.
-
-**The daily limit is never affected.** It remains the hard ceiling in both modes; raising it is a settings change, not a grant.
+The recipient is never named by the caller: a grant always applies to the profile playtime is being enforced against at that moment, so it cannot be aimed at someone else. Time granted to the session is cleared when that session resets — when a different profile becomes active, when the cooldown window expires, or when limits are disabled. Time and launches granted for today, and a `today` waiver, last until the next local midnight. Time added to the time bank stays there.
 
 **Modes:**
 
-- `duration` adds time to the current session's allowance. It requires a session to extend, so it is accepted during `active` and `cooldown` states but rejected during `reset`. Cooldown is the common case: the limit stopped the game and the player is about to relaunch.
-- `today` waives the session limit for the recipient profile until the next local midnight. It is day-scoped rather than session-scoped, so it is accepted in any state, and it is rejected when the system clock is unreliable.
+- `duration` adds the time to every time limit that is set: the current session's allowance (only while a session is `active` or in `cooldown`), today's daily limit, and the time bank. It may also carry `launches`. A grant whose time has no limit to raise is rejected, so a successful grant always lets the time be played.
+- `launches` adds launches to today's launch limit, and no time.
+- `today` lifts the session limit, the launch limit and the time bank for the recipient profile until the next local midnight; play under it does not come off the bank. The daily limit still applies: it stays the hard ceiling. It is accepted in any state, and rejected when the system clock is unreliable or when none of those limits is set.
 
-A single duration grant must be between 1 minute and 24 hours, and the total accumulated across one session is capped at 24 hours. A grant that would exceed the cap is rejected rather than reduced, so a caller is never told less time was added than it asked for.
+A single duration grant must be between 1 minute and 24 hours. The time accumulated across one session is capped at 24 hours, as is the time granted on top of one day's daily limit. A grant may add 1 to 100 launches, and at most 100 can be granted for one day. A grant that would exceed a cap, or take the time bank past its maximum, is rejected rather than reduced, so a caller is never told less was added than it asked for.
 
-The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client.
+The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client. A card can grant launches with `?launches=N`, alone or with a time amount, and can pay for the grant with a credit with `?credits`. A paid card is checked first: a grant that would be refused does not take the credit.
 
 #### Parameters
 
 | Key       | Type   | Required | Description                                                                                                      |
 | :-------- | :----- | :------- | :---------------------------------------------------------------------------------------------------------------- |
-| mode      | string | Yes      | `"duration"` or `"today"`.                                                                                       |
-| duration  | string | No       | Time to add, in Go duration format (e.g. `"15m"`, `"1h30m"`). Required for `"duration"` mode, ignored for `"today"`. |
-| requestId | string | No       | Idempotency key. Repeating a request ID reports the original grant instead of adding more time.                  |
+| mode      | string | Yes      | `"duration"`, `"launches"` or `"today"`.                                                                         |
+| duration  | string | No       | Time to add, in Go duration format (e.g. `"15m"`, `"1h30m"`). Required for `"duration"` mode, ignored otherwise.  |
+| launches  | number | No       | Launches to add for today, 1 to 100. Required for `"launches"` mode, optional for `"duration"`, not allowed for `"today"`. |
+| requestId | string | No       | Idempotency key. Repeating a request ID reports the original grant instead of adding more.                       |
 
 #### Result
 
 | Key              | Type    | Required | Description                                                                        |
 | :--------------- | :------ | :------- | :----------------------------------------------------------------------------------- |
 | mode             | string  | Yes      | The mode that was applied.                                                         |
-| replayed         | boolean | Yes      | True when a repeated `requestId` matched an earlier grant and no time was added.    |
-| duration         | string  | No       | Time this grant added. Omitted for `"today"`.                                       |
-| expires          | string  | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted for `"duration"`.         |
+| replayed         | boolean | Yes      | True when a repeated `requestId` matched an earlier grant and nothing was added.    |
+| duration         | string  | No       | Time this grant added. Omitted for `"today"` and `"launches"`.                      |
+| expires          | string  | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.               |
 | sessionExtension | string  | No       | The session's accumulated extension after this grant.                              |
+| dailyExtension   | string  | No       | Time granted on top of today's daily limit after this grant.                       |
+| bankBalance      | string  | No       | The time bank's balance after this grant, when its time went into the bank.         |
+| launches         | number  | No       | Launches this grant added.                                                         |
 | profileId        | string  | No       | Recipient profile. Omitted for the shared profile.                                 |
 
 A successful grant emits [`playtime.extended`](./notifications.md#playtimeextended). A replayed request granted nothing, so it emits no notification.
@@ -5885,13 +5899,14 @@ A successful grant emits [`playtime.extended`](./notifications.md#playtimeextend
     "mode": "duration",
     "duration": "15m0s",
     "sessionExtension": "15m0s",
+    "dailyExtension": "15m0s",
     "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
     "replayed": false
   }
 }
 ```
 
-##### Response (waiving the session limit for the rest of the day)
+##### Response (lifting the session limit, launch limit and time bank for the rest of the day)
 
 ```json
 {
@@ -5906,13 +5921,62 @@ A successful grant emits [`playtime.extended`](./notifications.md#playtimeextend
 }
 ```
 
+### playtime.bank.set
+
+**Access:** `playtime.extend` capability (localhost, or an authenticated admin client).
+
+Set a profile's time bank balance, to start a bank off or to correct it. Play already finished is taken off first, so the new balance is what is left from now on. Unlike [`playtime.extend`](#playtimeextend), the profile is named, and the balance can be lowered as well as raised. The balance is kept when the bank is off, and applies when it is turned on.
+
+#### Parameters
+
+| Key       | Type   | Required | Description                                                                    |
+| :-------- | :----- | :------- | :------------------------------------------------------------------------------ |
+| balance   | string | Yes      | The new balance, in Go duration format (e.g. `"2h"`). Must not be negative.    |
+| profileId | string | No       | The profile whose bank is set. Omitted or empty sets the shared profile's bank. |
+
+#### Result
+
+| Key       | Type   | Required | Description                                      |
+| :-------- | :----- | :------- | :------------------------------------------------ |
+| balance   | string | Yes      | The balance now in the bank.                     |
+| profileId | string | No       | The profile. Omitted for the shared profile.     |
+
+#### Example
+
+##### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-7a5e-11ef-9c7b-020304050607",
+  "method": "playtime.bank.set",
+  "params": {
+    "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
+    "balance": "2h"
+  }
+}
+```
+
+##### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-7a5e-11ef-9c7b-020304050607",
+  "result": {
+    "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
+    "balance": "2h0m0s"
+  }
+}
+```
+
 ### settings.playtime.limits
 
 **Access:** All clients.
 
 Get current playtime limit configuration.
 
-Returns all configured playtime limits including daily limits, session limits, session reset timeout, warning intervals, and retention settings.
+Returns all configured playtime limits including daily limits, session limits, the launch limit, the time bank, session reset timeout, warning intervals, and retention settings. These are the global settings, which the shared profile uses; a profile can override each of them.
 
 #### Parameters
 
@@ -5928,6 +5992,10 @@ None.
 | sessionReset | string   | No       | Idle timeout before session auto-resets in Go duration format (e.g., `"20m"`). `"0s"` means session never resets.     |
 | warnings     | string[] | Yes      | List of time intervals when warnings are sent before limits reached (e.g., `["5m", "2m", "1m"]`). Empty array if none. |
 | retention    | number   | No       | Number of days to retain playtime history. Omitted if not configured.                                                  |
+| launches     | number   | No       | How many games can be started each day. Omitted if not configured.                                                     |
+| bank         | boolean  | Yes      | Whether the time bank is on.                                                                                           |
+| bankDeposit  | string   | No       | Time added to the time bank each day. Omitted if not configured.                                                       |
+| bankMax      | string   | No       | The most the time bank can hold. Omitted if there is no cap.                                                           |
 
 #### Example
 
@@ -5953,7 +6021,8 @@ None.
     "session": "1h",
     "sessionReset": "20m",
     "warnings": ["5m", "2m", "1m"],
-    "retention": 30
+    "retention": 30,
+    "bank": false
   }
 }
 ```
@@ -5978,6 +6047,10 @@ An object containing any of the following optional keys:
 | sessionReset | string   | No       | Idle timeout before session auto-resets in Go duration format (e.g., `"20m"`). Use `"0"` or `"0s"` for sessions that never reset. |
 | warnings     | string[] | No       | List of time intervals for warnings in Go duration format (e.g., `["10m", "5m", "1m"]`). Empty array disables warnings.           |
 | retention    | number   | No       | Number of days to retain playtime history. Use `0` for no retention limit.                                                        |
+| launches     | number   | No       | How many games can be started each day, 0 to 1000. Use `0` to disable the launch limit.                                            |
+| bank         | boolean  | No       | Turn the time bank on or off.                                                                                                      |
+| bankDeposit  | string   | No       | Time added to the time bank each day in Go duration format (e.g., `"30m"`). Use `""` for no deposit.                               |
+| bankMax      | string   | No       | The most the time bank can hold in Go duration format (e.g., `"5h"`). Use `""` for no cap.                                         |
 
 **Important:** Duration strings must use Go duration format: combinations of hours (`h`), minutes (`m`), and seconds (`s`). Examples: `"1h"`, `"30m"`, `"1h30m"`, `"2h15m30s"`.
 
@@ -6320,6 +6393,10 @@ A swap requested while media is running is deferred until it stops, so the runni
 | limitsEnabled | boolean | No       | Playtime limits enabled override. Omitted = inherit the global setting.                                  |
 | dailyLimit    | string  | No       | Daily playtime limit override as a duration string (e.g. `2h30m`). Omitted = inherit; `0` = unlimited.   |
 | sessionLimit  | string  | No       | Session playtime limit override as a duration string. Omitted = inherit; `0` = unlimited.                |
+| launchLimit   | number  | No       | Daily launch limit override. Omitted = inherit; `0` = unlimited.                                         |
+| bankEnabled   | boolean | No       | Time bank override. Omitted = inherit the global setting.                                                |
+| bankDeposit   | string  | No       | Daily time bank deposit override as a duration string. Omitted = inherit; `0` = none.                    |
+| bankMax       | string  | No       | Time bank maximum override as a duration string. Omitted = inherit; `0` = no cap.                        |
 | lastUsedAt    | number  | No       | Unix timestamp of most recent successful profile activation. Omitted if never activated.                |
 | createdAt     | number  | Yes      | Unix timestamp of profile creation.                                                                      |
 | lastUpdatedAt | number  | Yes      | Unix timestamp of last modification.                                                                     |
@@ -6356,6 +6433,10 @@ Create a new profile. Local UIs may use `profiles.verify` as a nuisance gate. Th
 | limitsEnabled | boolean | No       | Playtime limits enabled override.                                |
 | dailyLimit    | string  | No       | Daily limit duration override.                                   |
 | sessionLimit  | string  | No       | Session limit duration override.                                 |
+| launchLimit   | number  | No       | Daily launch limit override, 0 to 1000.                          |
+| bankEnabled   | boolean | No       | Time bank override.                                              |
+| bankDeposit   | string  | No       | Daily time bank deposit duration override.                       |
+| bankMax       | string  | No       | Time bank maximum duration override.                             |
 
 #### Result
 
@@ -6377,8 +6458,12 @@ Update a profile. Local UIs may gate this action with `profiles.verify`. Migrate
 | pin                | string  | No       | Set or replace the PIN; admin profiles must retain one.                |
 | clearPin           | boolean | No       | Remove the PIN.                                                        |
 | limitsEnabled      | boolean | No       | Playtime limits enabled override.                                      |
-| dailyLimit         | string  | No       | Daily limit duration override.                                         |
-| sessionLimit       | string  | No       | Session limit duration override.                                       |
+| dailyLimit         | string  | No       | Daily limit duration override. `""` clears it back to inheriting.      |
+| sessionLimit       | string  | No       | Session limit duration override. `""` clears it back to inheriting.    |
+| launchLimit        | number  | No       | Daily launch limit override, 0 to 1000.                                |
+| bankEnabled        | boolean | No       | Time bank override.                                                    |
+| bankDeposit        | string  | No       | Daily time bank deposit duration override. `""` clears it back to inheriting. |
+| bankMax            | string  | No       | Time bank maximum duration override. `""` clears it back to inheriting. |
 | clearLimits        | boolean | No       | Reset all limit overrides back to inheriting the global config, before any limit fields in the same request are applied. |
 | regenerateSwitchId | boolean | No       | Issue a new switch ID (lost-card replacement). Old cards stop working. |
 

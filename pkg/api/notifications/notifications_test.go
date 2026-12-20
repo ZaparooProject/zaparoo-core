@@ -524,3 +524,30 @@ func TestMediaPlayback_Payload(t *testing.T) {
 	assert.Contains(t, envelope, "method")
 	assert.Contains(t, envelope, "params")
 }
+
+func TestIsPrimarySlot(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		params string
+		want   bool
+	}{
+		{name: "no params", params: "", want: true},
+		{name: "no slot", params: `{"systemId":"SNES"}`, want: true},
+		{name: "primary", params: `{"slot":"primary"}`, want: true},
+		{name: "background", params: `{"slot":"background"}`, want: false},
+		{name: "background alias", params: `{"slot":"bg"}`, want: false},
+		{name: "unreadable", params: `{"slot":`, want: true},
+		{name: "unknown slot", params: `{"slot":"side"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			notif := models.Notification{Method: models.NotificationStarted}
+			if tc.params != "" {
+				notif.Params = json.RawMessage(tc.params)
+			}
+			assert.Equal(t, tc.want, IsPrimarySlot(notif))
+		})
+	}
+}

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -188,7 +189,7 @@ func forwardMediaStopped(ctx context.Context, notifChan <-chan models.Notificati
 			if !ok {
 				return
 			}
-			if !notificationIsPrimarySlot(notif) {
+			if !notifications.IsPrimarySlot(notif) {
 				continue
 			}
 			select {

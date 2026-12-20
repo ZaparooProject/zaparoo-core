@@ -39,7 +39,7 @@ settings settings.update settings.zapscript.hold settings.reload settings.logs.d
 settings.backup settings.backup.list settings.backup.inspect settings.backup.delete
 settings.backup.restore settings.backup.status settings.backup.remote.run
 settings.backup.remote.inspect settings.backup.remote.list settings.backup.remote.restore
-settings.playtime.limits settings.playtime.limits.update playtime playtime.extend
+settings.playtime.limits settings.playtime.limits.update playtime playtime.extend playtime.bank.set
 clients clients.current clients.delete clients.pair.start clients.pair.cancel
 profiles profiles.new profiles.update profiles.delete profiles.active profiles.switch profiles.verify
 profiles.verify.cancel

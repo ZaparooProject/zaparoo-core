@@ -682,13 +682,13 @@ as `busy` and leaves the playlist where it is.
 
 ### playtime.limit.reached
 
-Sent when a playtime limit (session or daily) has been reached and enforced by the system. The currently playing game will be stopped when this notification is sent.
+Sent when a playtime limit has been reached and enforced by the system: a running game is stopped, or a launch is refused before it starts. A client must expect reasons it does not know yet.
 
 #### Parameters
 
-| Key    | Type   | Required | Description                                                       |
-| :----- | :----- | :------- | :---------------------------------------------------------------- |
-| reason | string | Yes      | The type of limit that was reached: `"session"` or `"daily"`.     |
+| Key    | Type   | Required | Description                                                                                       |
+| :----- | :----- | :------- | :------------------------------------------------------------------------------------------------ |
+| reason | string | Yes      | The limit that was reached: `"session"`, `"daily"`, `"launches"` (today's launches are used up) or `"bank"` (the time bank is empty). |
 
 #### Examples
 
@@ -720,7 +720,7 @@ Sent when a playtime limit (session or daily) has been reached and enforced by t
 
 Sent at configured time intervals to warn that a playtime limit is approaching. These notifications are sent based on the `warnings` configuration (e.g., at 5 minutes, 2 minutes, and 1 minute before limit).
 
-The warning applies to whichever limit will be reached first (session or daily).
+The warning applies to whichever time limit will be reached first (session, daily or the time bank).
 
 #### Parameters
 
@@ -746,7 +746,7 @@ The warning applies to whichever limit will be reached first (session or daily).
 
 ### playtime.extended
 
-Sent when extra playtime was granted to the session currently being limited, either through the [`playtime.extend`](./methods.md#playtimeextend) method or by scanning a physical extension card. Warning thresholds are re-armed by a grant, so they fire again against the newly granted time.
+Sent when extra playtime or launches were granted to whoever playtime is limiting, either through the [`playtime.extend`](./methods.md#playtimeextend) method or by scanning a physical extension card. Warning thresholds are re-armed by a grant, so they fire again against the newly granted time.
 
 Profiles are identified by ID only. The switch ID authorizing a card grant is a bearer credential and is never published.
 
@@ -756,10 +756,13 @@ A repeated request that granted no additional time emits no notification.
 
 | Key              | Type   | Required | Description                                                                    |
 | :--------------- | :----- | :------- | :------------------------------------------------------------------------------- |
-| mode             | string | Yes      | `"duration"` when time was added, `"today"` when the session limit was waived.  |
-| duration         | string | No       | Time this grant added (Go duration format). Omitted for `"today"`.              |
-| expires          | string | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted for `"duration"`.     |
+| mode             | string | Yes      | `"duration"` when time was added, `"launches"` when only launches were added, `"today"` when the session limit, launch limit and time bank were lifted for the day. |
+| duration         | string | No       | Time this grant added (Go duration format). Omitted for `"today"` and `"launches"`. |
+| expires          | string | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.           |
 | sessionExtension | string | No       | The session's accumulated extension after this grant.                          |
+| dailyExtension   | string | No       | Time granted on top of today's daily limit after this grant.                   |
+| bankBalance      | string | No       | The time bank's balance after this grant, when its time went into the bank.     |
+| launches         | number | No       | Launches this grant added for today.                                           |
 | profileId        | string | No       | Recipient profile. Omitted for the shared profile.                             |
 | grantedBy        | string | No       | Profile that authorized the grant. Omitted when authorized by an admin client rather than a profile credential. |
 
@@ -773,6 +776,7 @@ A repeated request that granted no additional time emits no notification.
     "mode": "duration",
     "duration": "15m0s",
     "sessionExtension": "15m0s",
+    "dailyExtension": "15m0s",
     "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
     "grantedBy": "0194e2a1-9f8e-7c65-b432-1a0f9e8d7c6b"
   }
@@ -826,7 +830,7 @@ Sent when the device's active profile changes, including deactivation.
 | :------ | :----- | :------- | :------------------------------------------------------------------ |
 | profile | object \| null | Yes | The new active profile, or null when the device deactivated.       |
 
-The profile object contains `profileId`, `name`, `hasPin` and any playtime limit overrides (`limitsEnabled`, `dailyLimit`, `sessionLimit`).
+The profile object contains `profileId`, `name`, `hasPin` and any playtime limit overrides (`limitsEnabled`, `dailyLimit`, `sessionLimit`, `launchLimit`, `bankEnabled`, `bankDeposit`, `bankMax`).
 
 #### Example
 

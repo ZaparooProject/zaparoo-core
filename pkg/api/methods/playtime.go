@@ -117,7 +117,88 @@ func HandlePlaytime(env requests.RequestEnv) (any, error) {
 		resp.DailyRemaining = &remainingStr
 	}
 
+	addPlaytimeGrantsAndCounters(&resp, status)
+
 	return resp, nil
+}
+
+// HandlePlaytimeBankSet sets a time bank's balance. It can give time as
+// well as take it away, so it needs the same capability as granting time.
+//
+//nolint:gocritic // single-use parameter in API handler
+func HandlePlaytimeBankSet(env requests.RequestEnv) (any, error) {
+	var params models.SetPlaytimeBankParams
+	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
+	}
+
+	if err := requireCapability(&env, permissions.CapPlaytimeExtend); err != nil {
+		return nil, err
+	}
+
+	if env.LimitsManager == nil {
+		return nil, errors.New("playtime limits are not available")
+	}
+
+	balance, err := time.ParseDuration(params.Balance)
+	if err != nil {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid balance: %w", err)
+	}
+
+	if params.ProfileID != "" {
+		if env.Profiles == nil {
+			return nil, errProfilesUnavailable
+		}
+		if _, getErr := env.Profiles.Get(params.ProfileID); getErr != nil {
+			return nil, profileError(getErr)
+		}
+	}
+
+	log.Info().Str("profile_id", params.ProfileID).Dur("balance", balance).
+		Msg("received playtime bank set request")
+
+	set, err := env.LimitsManager.SetBankBalance(params.ProfileID, balance)
+	if err != nil {
+		return nil, grantClientError(err)
+	}
+
+	return models.PlaytimeBankResponse{
+		ProfileID: params.ProfileID,
+		Balance:   set.String(),
+	}, nil
+}
+
+// addPlaytimeGrantsAndCounters reports today's grants, the launch limit and
+// the time bank.
+func addPlaytimeGrantsAndCounters(resp *models.PlaytimeStatusResponse, status *playtime.StatusInfo) {
+	if status.DailyExtension > 0 {
+		extension := status.DailyExtension.String()
+		resp.DailyExtension = &extension
+	}
+	if status.BankBalance != nil {
+		balance := status.BankBalance.String()
+		resp.BankBalance = &balance
+		if status.BankMax > 0 {
+			bankMax := status.BankMax.String()
+			resp.BankMax = &bankMax
+		}
+	}
+	if status.LaunchLimit > 0 {
+		limit := status.LaunchLimit
+		resp.LaunchLimit = &limit
+		if status.LaunchesToday != nil {
+			remaining := max(limit-*status.LaunchesToday, 0)
+			resp.LaunchesRemaining = &remaining
+		}
+	}
+	if status.LaunchesToday != nil {
+		launches := *status.LaunchesToday
+		resp.LaunchesToday = &launches
+	}
+	if status.LaunchExtension > 0 {
+		extension := status.LaunchExtension
+		resp.LaunchExtension = &extension
+	}
 }
 
 // grantClientError maps a rejected grant onto a client-fault error. Storage
@@ -126,11 +207,15 @@ func HandlePlaytime(env requests.RequestEnv) (any, error) {
 func grantClientError(err error) error {
 	switch {
 	case errors.Is(err, playtime.ErrGrantModeInvalid),
-		errors.Is(err, playtime.ErrGrantDurationRange):
+		errors.Is(err, playtime.ErrGrantDurationRange),
+		errors.Is(err, playtime.ErrGrantLaunchesRange),
+		errors.Is(err, playtime.ErrBankBalanceRange):
 		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%w", err)
-	case errors.Is(err, playtime.ErrGrantCapExceeded):
+	case errors.Is(err, playtime.ErrGrantCapExceeded),
+		errors.Is(err, playtime.ErrGrantBankFull):
 		return models.ClientErrf(models.ErrorCategoryTooLarge, "%w", err)
-	case errors.Is(err, playtime.ErrGrantNoSession):
+	case errors.Is(err, playtime.ErrGrantNoSession),
+		errors.Is(err, playtime.ErrGrantNothingToExtend):
 		return models.ClientErrf(models.ErrorCategoryConflict, "%w", err)
 	case errors.Is(err, playtime.ErrGrantLimitsDisabled):
 		return models.ClientErrf(models.ErrorCategoryDisabled, "%w", err)
@@ -141,10 +226,11 @@ func grantClientError(err error) error {
 	}
 }
 
-// HandlePlaytimeExtend grants extra time to the session currently being
-// limited, without stopping what is playing and without changing any
-// configured limit. The daily limit is left alone in every mode: it is the
-// hard ceiling, and raising it is a settings change, not a grant.
+// HandlePlaytimeExtend grants extra time or launches to whoever playtime is
+// being enforced against, without stopping what is playing and without
+// changing any configured limit. A duration adds to every time limit that is
+// set for the rest of today, and goes into the time bank; "today" lifts
+// everything but the daily limit until midnight.
 //
 //nolint:gocritic // single-use parameter in API handler
 func HandlePlaytimeExtend(env requests.RequestEnv) (any, error) {
@@ -185,9 +271,19 @@ func HandlePlaytimeExtend(env requests.RequestEnv) (any, error) {
 		req.Duration = parsed
 	case models.PlaytimeExtendModeToday:
 		req.Mode = playtime.GrantModeToday
+	case models.PlaytimeExtendModeLaunches:
+		if params.Launches == nil {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"launches is required for mode %q", params.Mode)
+		}
+		req.Mode = playtime.GrantModeLaunches
 	default:
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 			"%w: %q", playtime.ErrGrantModeInvalid, params.Mode)
+	}
+
+	if params.Launches != nil {
+		req.Launches = *params.Launches
 	}
 
 	result, err := env.LimitsManager.Grant(req)
@@ -196,32 +292,23 @@ func HandlePlaytimeExtend(env requests.RequestEnv) (any, error) {
 		return nil, grantClientError(err)
 	}
 
+	extended := result.ExtendedParams()
 	resp := models.ExtendPlaytimeResponse{
-		Mode:      string(result.Mode),
-		ProfileID: result.RecipientProfileID,
-		Replayed:  result.Replayed,
-	}
-	if result.Duration > 0 {
-		resp.Duration = result.Duration.String()
-	}
-	if result.SessionExtension > 0 {
-		resp.SessionExtension = result.SessionExtension.String()
-	}
-	if !result.ExpiresAt.IsZero() {
-		resp.Expires = result.ExpiresAt.Format(time.RFC3339)
+		Mode:             extended.Mode,
+		Duration:         extended.Duration,
+		Expires:          extended.Expires,
+		SessionExtension: extended.SessionExtension,
+		DailyExtension:   extended.DailyExtension,
+		BankBalance:      extended.BankBalance,
+		ProfileID:        extended.ProfileID,
+		Launches:         extended.Launches,
+		Replayed:         result.Replayed,
 	}
 
 	// A replay granted nothing new, so it must not look like a fresh grant
 	// to notification subscribers.
 	if !result.Replayed && env.State != nil {
-		notifications.PlaytimeExtended(env.State.Notifications, &models.PlaytimeExtendedParams{
-			Mode:             resp.Mode,
-			Duration:         resp.Duration,
-			Expires:          resp.Expires,
-			SessionExtension: resp.SessionExtension,
-			ProfileID:        resp.ProfileID,
-			GrantedBy:        result.AuthorizerProfileID,
-		})
+		notifications.PlaytimeExtended(env.State.Notifications, extended)
 	}
 
 	return resp, nil

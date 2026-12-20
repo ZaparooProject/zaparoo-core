@@ -23,7 +23,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -181,28 +180,6 @@ func activeMediaPausesMediaWork(media *models.ActiveMedia) bool {
 	return slot == mediaslot.Primary
 }
 
-func notificationIsPrimarySlot(notif models.Notification) bool {
-	if len(notif.Params) == 0 {
-		return true
-	}
-
-	var payload struct {
-		Slot string `json:"slot"`
-	}
-	if err := json.Unmarshal(notif.Params, &payload); err != nil {
-		log.Warn().Err(err).Str("method", notif.Method).Msg("media pause notification has invalid payload")
-		return true
-	}
-
-	slot, err := mediaslot.Normalize(payload.Slot)
-	if err != nil {
-		log.Warn().Err(err).Str("method", notif.Method).Str("slot", payload.Slot).
-			Msg("media pause notification has invalid slot")
-		return true
-	}
-	return slot == mediaslot.Primary
-}
-
 func primaryActiveFunc(primaryActive []func() bool) func() bool {
 	if len(primaryActive) == 0 || primaryActive[0] == nil {
 		return nil
@@ -214,14 +191,14 @@ func shouldPauseForMediaStarted(notif models.Notification, primaryActive ...func
 	if isPrimaryActive := primaryActiveFunc(primaryActive); isPrimaryActive != nil {
 		return isPrimaryActive()
 	}
-	return notificationIsPrimarySlot(notif)
+	return notifications.IsPrimarySlot(notif)
 }
 
 func shouldResumeForMediaStopped(notif models.Notification, primaryActive ...func() bool) bool {
 	if isPrimaryActive := primaryActiveFunc(primaryActive); isPrimaryActive != nil {
 		return !isPrimaryActive()
 	}
-	return notificationIsPrimarySlot(notif)
+	return notifications.IsPrimarySlot(notif)
 }
 
 func handleMediaPauseNotifications(

@@ -335,6 +335,23 @@ type UpdatePlaytimeLimitsParams struct {
 	SessionReset *string   `json:"sessionReset" validate:"omitempty,duration"`
 	Warnings     *[]string `json:"warnings" validate:"omitempty,dive,duration"`
 	Retention    *int      `json:"retention" validate:"omitempty,gte=0"`
+	// Launches is how many games can be started each day; 0 for no limit.
+	Launches *int `json:"launches" validate:"omitempty,gte=0,lte=1000"`
+	// Bank turns the time bank on or off.
+	Bank *bool `json:"bank"`
+	// BankDeposit is added to the time bank each day; "" for none.
+	BankDeposit *string `json:"bankDeposit" validate:"omitempty,duration"`
+	// BankMax is the most the time bank can hold; "" for no cap.
+	BankMax *string `json:"bankMax" validate:"omitempty,duration"`
+}
+
+// SetPlaytimeBankParams sets a time bank's balance.
+type SetPlaytimeBankParams struct {
+	// ProfileID is the profile whose bank is set; omitted or "" is the
+	// shared profile.
+	ProfileID string `json:"profileId" validate:"omitempty,max=128"`
+	// Balance is the new balance, in Go duration format.
+	Balance string `json:"balance" validate:"required,duration"`
 }
 
 // ExtendPlaytimeParams asks for extra time on the session currently being
@@ -343,13 +360,16 @@ type UpdatePlaytimeLimitsParams struct {
 // aimed at somebody else's session.
 type ExtendPlaytimeParams struct {
 	// Duration is the time to add, in Go duration format. Required for
-	// mode "duration" and ignored for "today".
+	// mode "duration" and ignored otherwise.
 	Duration *string `json:"duration" validate:"omitempty,duration"`
+	// Launches adds launches for today. Required for mode "launches",
+	// optional for "duration" and not allowed for "today".
+	Launches *int `json:"launches" validate:"omitempty,min=1,max=100"`
 	// RequestID makes a grant idempotent across retries. Repeating a
 	// request ID reports the original grant instead of adding more time.
 	RequestID string `json:"requestId" validate:"omitempty,max=128"`
-	// Mode is "duration" or "today".
-	Mode string `json:"mode" validate:"required,oneof=duration today"`
+	// Mode is "duration", "today" or "launches".
+	Mode string `json:"mode" validate:"required,oneof=duration today launches"`
 }
 
 type NewClientParams struct {
@@ -374,21 +394,30 @@ type NewProfileParams struct {
 	LimitsEnabled *bool   `json:"limitsEnabled"`
 	DailyLimit    *string `json:"dailyLimit" validate:"omitempty,duration"`
 	SessionLimit  *string `json:"sessionLimit" validate:"omitempty,duration"`
+	BankEnabled   *bool   `json:"bankEnabled"`
+	BankDeposit   *string `json:"bankDeposit" validate:"omitempty,duration"`
+	BankMax       *string `json:"bankMax" validate:"omitempty,duration"`
+	LaunchLimit   *int    `json:"launchLimit" validate:"omitempty,min=0,max=1000"`
 	Name          string  `json:"name" validate:"required,min=1,max=255"`
 	Role          string  `json:"role" validate:"omitempty,oneof=admin member"`
 }
 
-// UpdateProfileParams updates a profile. Omitted fields are unchanged.
-// ClearPIN removes the PIN; ClearLimits resets all limit overrides back to
-// inheriting global config before any limit fields in the same request are
-// applied (clear-then-set); RegenerateSwitchID issues a new switch ID
-// (lost-card replacement).
+// UpdateProfileParams updates a profile. Omitted fields are unchanged; an
+// empty duration string clears that override back to inheriting global
+// config. ClearPIN removes the PIN; ClearLimits resets all limit overrides
+// back to inheriting global config before any limit fields in the same
+// request are applied (clear-then-set); RegenerateSwitchID issues a new
+// switch ID (lost-card replacement).
 type UpdateProfileParams struct {
 	Name               *string `json:"name" validate:"omitempty,min=1,max=255"`
 	PIN                *string `json:"pin" validate:"omitempty,numeric,min=4,max=8"`
 	LimitsEnabled      *bool   `json:"limitsEnabled"`
 	DailyLimit         *string `json:"dailyLimit" validate:"omitempty,duration"`
 	SessionLimit       *string `json:"sessionLimit" validate:"omitempty,duration"`
+	BankEnabled        *bool   `json:"bankEnabled"`
+	BankDeposit        *string `json:"bankDeposit" validate:"omitempty,duration"`
+	BankMax            *string `json:"bankMax" validate:"omitempty,duration"`
+	LaunchLimit        *int    `json:"launchLimit" validate:"omitempty,min=0,max=1000"`
 	Role               *string `json:"role" validate:"omitempty,oneof=admin member"`
 	ProfileID          string  `json:"profileId" validate:"required,min=1"`
 	ClearPIN           bool    `json:"clearPin"`

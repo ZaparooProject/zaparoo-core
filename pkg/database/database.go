@@ -359,6 +359,10 @@ type Profile struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	LastUsedAt    *int64  `json:"lastUsedAt,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
@@ -368,6 +372,20 @@ type Profile struct {
 	DBID          int64   `json:"-"`
 	CreatedAt     int64   `json:"createdAt"`
 	UpdatedAt     int64   `json:"updatedAt"`
+}
+
+// PlaytimeBank is one profile's time bank. ProfileID "" is the shared
+// profile. The balance is what was left when the play recorded up to
+// CheckpointDBID was taken off; play recorded after it is still to come off.
+type PlaytimeBank struct {
+	ProfileID string
+	// LastDepositDay is the local date (YYYY-MM-DD) of the last daily
+	// deposit, or "" before the first.
+	LastDepositDay string
+	BalanceSec     int64
+	// CheckpointDBID is the last MediaHistory row taken off the balance.
+	CheckpointDBID int64
+	UpdatedAt      int64
 }
 
 // DeviceStateKeyActiveProfile is the DeviceState key holding the
@@ -1668,6 +1686,21 @@ type UserDBI interface {
 	HealTimestamps(bootUUID string, trueBootTime time.Time) (int64, error)
 	SumMediaPlayTimeForDay(dayStart time.Time) (int64, error)
 	SumMediaPlayTimeForDayByProfile(dayStart time.Time, profileID string) (int64, error)
+	// CountMediaLaunchesForDay counts the games started since dayStart: rows
+	// of media Core launched, with a game restarted straight after itself
+	// counted once. A nil profileID counts every row on the device.
+	CountMediaLaunchesForDay(dayStart time.Time, profileID *string) (int, error)
+	// SumMediaPlayTimeAfter sums the play time of finished rows after
+	// afterDBID, stopping at the first row still being played, and returns
+	// the last row it covered (afterDBID when none). A nil profileID covers
+	// every row on the device.
+	SumMediaPlayTimeAfter(afterDBID int64, profileID *string) (playSec, lastDBID int64, err error)
+	// LastFinishedMediaHistoryDBID returns the newest finished MediaHistory
+	// row, or 0 when there is none.
+	LastFinishedMediaHistoryDBID() (int64, error)
+	GetPlaytimeBank(profileID string) (PlaytimeBank, bool, error)
+	ListPlaytimeBanks() ([]PlaytimeBank, error)
+	SavePlaytimeBank(bank *PlaytimeBank) error
 	AddMapping(m *Mapping) error
 	GetMapping(id int64) (Mapping, error)
 	DeleteMapping(id int64) error
