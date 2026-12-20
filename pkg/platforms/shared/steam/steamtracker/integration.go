@@ -23,7 +23,6 @@ along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 package steamtracker
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -35,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase/procscanner"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/afero"
 )
 
 // PlatformIntegration provides common game tracking integration for Steam-based platforms.
@@ -44,7 +44,7 @@ type PlatformIntegration struct {
 	base           *linuxbase.Base
 	activeMedia    func() *models.ActiveMedia
 	setActiveMedia func(*models.ActiveMedia)
-	scanShortcuts  func(string) ([]platforms.ScanResult, error)
+	shortcuts      *steam.ShortcutLookup
 	activeGames    map[int]int
 	ignoredPaths   map[string]struct{}
 	ignoredTree    func(reaperPID int) bool
@@ -69,7 +69,7 @@ func NewPlatformIntegration(
 		base:           base,
 		activeMedia:    activeMedia,
 		setActiveMedia: setActiveMedia,
-		scanShortcuts:  steam.ScanSteamShortcuts,
+		shortcuts:      steam.NewShortcutLookup(afero.NewOsFs()),
 		steamRoot:      steamRoot,
 		activeGames:    make(map[int]int),
 		ignoredPaths:   make(map[string]struct{}),
@@ -186,23 +186,14 @@ func (pi *PlatformIntegration) onGameStart(appID, reaperPID int, gamePath string
 		return
 	}
 
-	alreadyTracked := false
 	current := pi.activeMedia()
-	if current != nil {
-		if existingAppID, ok := steam.ExtractAppIDFromPath(current.Path); ok {
-			if existingAppID == appID {
-				log.Debug().Int("appID", appID).Msg("game already tracked via Zaparoo launch")
-				alreadyTracked = true
-			}
-		}
-	}
-
-	if alreadyTracked {
+	if mediaIsApp(current, appID) {
+		log.Debug().Int("appID", appID).Msg("game already tracked via Zaparoo launch")
 		pi.trackReaperProcess(appID, reaperPID)
 		return
 	}
 
-	gameName, mediaPath := pi.lookupGame(appID)
+	gameName, mediaPath := lookupGame(pi.steamRoot, pi.shortcuts, appID)
 
 	log.Info().
 		Int("appID", appID).
@@ -223,9 +214,14 @@ func (pi *PlatformIntegration) onGameStart(appID, reaperPID int, gamePath string
 		gameName,
 		"Steam",
 	)
-	if !pi.publishActiveMediaIfActive(appID, reaperPID, activeMedia) {
+	if !pi.publishActiveMediaIfActive(appID, reaperPID, current, activeMedia) {
 		log.Debug().Int("appID", appID).Int("reaperPID", reaperPID).
 			Msg("discarding stale Steam game start")
+		// A Zaparoo launch of this same game may have taken over during the
+		// lookup; its process still needs tracking for stop.
+		if mediaIsApp(pi.activeMedia(), appID) {
+			pi.trackReaperProcess(appID, reaperPID)
+		}
 		return
 	}
 
@@ -238,36 +234,19 @@ func (pi *PlatformIntegration) onGameStart(appID, reaperPID int, gamePath string
 	}
 }
 
-// lookupGame uses the same paths as the library scanner, so external starts
-// can resolve indexed metadata for both official apps and non-Steam shortcuts.
-func (pi *PlatformIntegration) lookupGame(appID int) (name, path string) {
-	if name, found := steam.LookupAppNameInSteamDir(pi.steamRoot, appID); found {
-		return name, steam.MediaPath(appID, name)
-	}
-	if pi.steamRoot != "" {
-		shortcuts, err := pi.scanShortcuts(pi.steamRoot)
-		if err != nil {
-			log.Debug().Err(err).Msg("failed to look up Steam shortcuts")
-		}
-		for _, shortcut := range shortcuts {
-			if id, ok := steam.ExtractAppIDFromPath(shortcut.Path); ok && id == appID {
-				return shortcut.Name, shortcut.Path
-			}
-		}
-	}
-	if name, found := steam.FindAppNameByAppID(appID); found {
-		return name, steam.MediaPath(appID, name)
-	}
-	return steam.FormatGameName(appID, ""), fmt.Sprintf("steam://%d", appID)
-}
-
+// publishActiveMediaIfActive publishes only while this reaper is still the
+// app's current run and no other media started since seen was read. The name
+// lookup runs between the two, and a newer launch must not be overwritten.
 func (pi *PlatformIntegration) publishActiveMediaIfActive(
 	appID, reaperPID int,
-	activeMedia *models.ActiveMedia,
+	seen, activeMedia *models.ActiveMedia,
 ) bool {
 	pi.mu.Lock()
 	defer pi.mu.Unlock()
 	if pi.activeGames[appID] != reaperPID {
+		return false
+	}
+	if mediaChangedSince(seen, pi.activeMedia()) {
 		return false
 	}
 	pi.setActiveMedia(activeMedia)

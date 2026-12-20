@@ -270,6 +270,14 @@ func NormalizeShortcutExecutable(value string) string {
 	return filepath.Clean(strings.Trim(value, `"`))
 }
 
+// ShortcutMediaPath returns the media path a non-Steam shortcut is indexed
+// under. Steam launches shortcuts by their 64-bit Big Picture ID,
+// (AppID << 32) | 0x02000000, built from the 32-bit shortcut App ID.
+func ShortcutMediaPath(appID uint32, name string) string {
+	bpid := (uint64(appID) << 32) | shortcutGameIDFlag
+	return virtualpath.CreateVirtualPath("steam", strconv.FormatUint(bpid, 10), name)
+}
+
 // ScanSteamShortcuts scans Steam shortcuts (non-Steam games) from the shortcuts.vdf file.
 // steamDir should point to the Steam root directory.
 func ScanSteamShortcuts(steamDir string) ([]platforms.ScanResult, error) {
@@ -383,13 +391,8 @@ func scanSteamShortcutsFiltered(
 				continue
 			}
 
-			// Non-Steam games require a "Big Picture ID" (BPID) for launching.
-			// BPID = (AppID << 32) | 0x02000000
-			// This converts the 32-bit shortcut AppID to the 64-bit ID Steam uses for shortcuts.
-			bpid := (uint64(shortcut.AppID) << 32) | shortcutGameIDFlag
-
 			results = append(results, platforms.ScanResult{
-				Path: virtualpath.CreateVirtualPath("steam", strconv.FormatUint(bpid, 10), shortcut.AppName),
+				Path: ShortcutMediaPath(shortcut.AppID, shortcut.AppName),
 				Name: shortcut.AppName, Source: steamShortcutMetadataSource(fs, &shortcut), NoExt: true,
 			})
 		}

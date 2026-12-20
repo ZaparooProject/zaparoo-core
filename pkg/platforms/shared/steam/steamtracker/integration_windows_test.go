@@ -130,12 +130,26 @@ func TestWindowsIntegration_PublishRequiresCurrentOwnership(t *testing.T) {
 	pi.claimLaunch(440, 2)
 
 	stale := steamMedia(440)
-	assert.False(t, pi.publishActiveMediaIfActive(440, 1, stale))
+	assert.False(t, pi.publishActiveMediaIfActive(440, 1, nil, stale))
 	assert.Nil(t, fp.activeMedia(), "a replaced run must not publish")
 
 	fresh := steamMedia(440)
-	assert.True(t, pi.publishActiveMediaIfActive(440, 2, fresh))
+	assert.True(t, pi.publishActiveMediaIfActive(440, 2, nil, fresh))
 	assert.Same(t, fresh, fp.activeMedia())
+}
+
+// A Zaparoo launch that published while the name lookup ran owns the media;
+// the external start must not overwrite it.
+func TestWindowsIntegration_PublishKeepsMediaStartedDuringLookup(t *testing.T) {
+	t.Parallel()
+	pi, fp := newFakeWindowsIntegration(t)
+
+	pi.claimLaunch(440, 1)
+	newer := steamMedia(570)
+	fp.setActiveMedia(newer)
+
+	assert.False(t, pi.publishActiveMediaIfActive(440, 1, nil, steamMedia(440)))
+	assert.Same(t, newer, fp.activeMedia())
 }
 
 // The exit of an earlier run of the same game arrives after the relaunch has
@@ -146,10 +160,10 @@ func TestWindowsIntegration_SameGameRelaunchKeepsNewMedia(t *testing.T) {
 	pi, fp := newFakeWindowsIntegration(t)
 
 	pi.claimLaunch(440, 1)
-	require.True(t, pi.publishActiveMediaIfActive(440, 1, steamMedia(440)))
+	require.True(t, pi.publishActiveMediaIfActive(440, 1, nil, steamMedia(440)))
 	pi.claimLaunch(440, 2)
 	second := steamMedia(440)
-	require.True(t, pi.publishActiveMediaIfActive(440, 2, second))
+	require.True(t, pi.publishActiveMediaIfActive(440, 2, fp.activeMedia(), second))
 
 	pi.onGameStop(440, 1)
 	assert.Same(t, second, fp.activeMedia(), "the earlier run's exit must not clear the relaunch's media")
@@ -166,7 +180,7 @@ func TestWindowsIntegration_StopForOtherGameIsIgnored(t *testing.T) {
 
 	pi.claimLaunch(440, 1)
 	current := steamMedia(440)
-	require.True(t, pi.publishActiveMediaIfActive(440, 1, current))
+	require.True(t, pi.publishActiveMediaIfActive(440, 1, nil, current))
 
 	pi.onGameStop(570, 7)
 
