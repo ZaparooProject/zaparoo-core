@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -1005,6 +1006,24 @@ func launcherRefExists(cache *helpers.LauncherCache, ref string) bool {
 	return false
 }
 
+// validateBankDurations rejects a negative bank deposit or maximum. The
+// params validator accepts any Go duration, negative ones included.
+func validateBankDurations(params *models.UpdatePlaytimeLimitsParams) error {
+	for field, value := range map[string]*string{"bankDeposit": params.BankDeposit, "bankMax": params.BankMax} {
+		if value == nil || *value == "" {
+			continue
+		}
+		d, err := time.ParseDuration(*value)
+		if err != nil {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid %s: %w", field, err)
+		}
+		if d < 0 {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid %s: must not be negative", field)
+		}
+	}
+	return nil
+}
+
 // applyPlaytimeBankAndLaunches applies the launch limit and time bank
 // fields of a playtime limits update.
 func applyPlaytimeBankAndLaunches(cfg *config.Instance, params *models.UpdatePlaytimeLimitsParams) error {
@@ -1046,6 +1065,11 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		if err := requireCapability(&env, permissions.CapSettingsWrite); err != nil {
 			return nil, err
 		}
+	}
+	// Checked before anything changes, so a rejected request leaves the
+	// running limits and the other fields of the request untouched.
+	if err := validateBankDurations(&params); err != nil {
+		return nil, err
 	}
 
 	releaseConfig := env.Config.AcquireUpdateLock()

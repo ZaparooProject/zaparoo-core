@@ -186,9 +186,18 @@ func TestHandlePlaytimeLimitsUpdate_BankAndLaunches(t *testing.T) {
 	require.NotNil(t, resp.Launches)
 	assert.Equal(t, 3, *resp.Launches)
 
-	env.Params = json.RawMessage(`{"bankDeposit":"-30m"}`)
+	// A rejected field leaves every other field of the request unapplied.
+	env.Params = json.RawMessage(`{"enabled":true,"bank":false,"launches":9,"bankDeposit":"-30m"}`)
 	_, err = HandlePlaytimeLimitsUpdate(env)
 	require.Error(t, err, "a negative deposit is refused")
+	assert.True(t, cfg.PlaytimeBankEnabled())
+	assert.Equal(t, 3, cfg.LaunchLimit())
+	assert.False(t, cfg.PlaytimeLimitsEnabled())
+
+	env.Params = json.RawMessage(`{"bankMax":"-1h"}`)
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.Error(t, err, "a negative maximum is refused")
+	assert.Equal(t, 5*time.Hour, cfg.BankMax())
 }
 
 func TestHandlePlaytimeLimitsUpdate_ReEnableWithNoActiveMedia(t *testing.T) {
