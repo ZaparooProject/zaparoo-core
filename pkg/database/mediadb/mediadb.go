@@ -1152,8 +1152,8 @@ func (db *MediaDB) closeWriterConn(conn *sql.Conn) error {
 	defer cancel()
 	resetErr := applyConnPragmas(cleanupCtx, conn, defaultConnCacheSize, defaultConnTempStore)
 	if errors.Is(resetErr, sql.ErrConnDone) {
-		// database/sql already discarded the connection, which it does to a
-		// transaction's connection when db.ctx is cancelled. Nothing is left to
+		// database/sql already discarded the connection, as it does when the
+		// rollback after a db.ctx cancellation fails. Nothing is left to
 		// restore or to leak.
 		return nil
 	}
@@ -1194,7 +1194,7 @@ func (db *MediaDB) releaseWriterConn() error {
 	// the whole pool when indexing ends.
 	if db.indexingCacheBoost.Load() {
 		// ErrConnDone means database/sql already discarded the connection,
-		// as it does when db.ctx is cancelled under an open transaction.
+		// as it does when the rollback after a db.ctx cancellation fails.
 		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
 			return fmt.Errorf("failed to release boosted writer connection: %w", err)
 		}
