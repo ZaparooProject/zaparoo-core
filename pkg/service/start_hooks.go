@@ -64,8 +64,9 @@ func runStandaloneHook(svc *ServiceContext, hookName, script string, env *gozaps
 	log.Info().Msgf("running %s: %s", hookName, script)
 
 	plsc := playlists.PlaylistController{
-		Active: svc.State.GetActivePlaylist(),
-		Queue:  svc.PlaylistQueue,
+		Active:     svc.State.GetActivePlaylist(),
+		Background: svc.State.GetBackgroundPlaylist(),
+		Queue:      svc.PlaylistQueue,
 	}
 	t := tokens.Token{
 		ScanTime: time.Now(),

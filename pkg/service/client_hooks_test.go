@@ -26,6 +26,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -158,4 +159,28 @@ func TestClientHooksWorkerStopsWithTheService(t *testing.T) {
 	}()
 	st.StopService()
 	<-done
+}
+
+// A client hook drives the background playlist the way any other run does,
+// such as pausing the music when the Frontend goes away.
+func TestClientHooksSeeTheBackgroundPlaylist(t *testing.T) {
+	t.Parallel()
+
+	hooks, _, st := newClientHooksTest(t, `[service]
+on_client_disconnect = "**playlist.pause?slot=background"
+`)
+	music := playlists.NewPlaylist("music", "Music", []playlists.PlaylistItem{{ZapScript: "**echo:track"}})
+	music.Slot = mediaslot.Background
+	music.Playing = true
+	st.SetBackgroundPlaylist(music)
+
+	hooks.ClientDisconnected(testFrontendClient)
+	hooks.drain()
+
+	queue := hooks.svc.PlaylistQueue
+	require.Len(t, queue, 1, "the pause reaches the playlist queue")
+	paused := <-queue
+	assert.Equal(t, "music", paused.ID)
+	assert.Equal(t, mediaslot.Background, paused.Slot)
+	assert.False(t, paused.Playing)
 }
