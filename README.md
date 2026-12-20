@@ -228,6 +228,15 @@ See the [Contributors](https://zaparoo.org/docs/community/contributors/) page fo
                 </a>
             </td>
             <td align="center">
+                <a href="https://github.com/ayaOwO">
+                    <img src="https://avatars.githubusercontent.com/u/55321484?v=4" width="100;" alt="ayaOwO"/>
+                    <br />
+                    <sub><b>Aya Kraise</b></sub>
+                </a>
+            </td>
+		</tr>
+		<tr>
+            <td align="center">
                 <a href="https://github.com/AndreaBogazzi">
                     <img src="https://avatars.githubusercontent.com/u/44466913?v=4" width="100;" alt="AndreaBogazzi"/>
                     <br />
