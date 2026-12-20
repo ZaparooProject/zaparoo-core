@@ -55,7 +55,7 @@ Commands, from `pkg/testing/harness/script.go`:
 - **Tokens:** `tap [-reader] [-uid] [-data] [-for MS] TEXT...` and `remove`.
 - **Writing cards:** `write-complete [-reader] [UID]` and `write-fail MODE`.
 - **Arcade cards:** `arcade-card NAME FAMILY SIZE BYTE` sets `$NAME` to a `card` memory value; `card-file [-check] PATH SIZE BYTE` writes or checks an emulator card file under `$ROOT/emulator/cards`; `card-text NAME FAMILY SIZE BYTE` waits for the card's save to be written to the reader; `card-gone PATH` waits for Core to remove a placed card.
-- **Core API:** `api [-bg] METHOD [JSON]` and `api-wait`.
+- **Core API:** `api [-bg] METHOD [JSON]` and `api-wait`. `api` uses HTTP; `ws-client open NAME USER-AGENT` and `ws-client close NAME` hold a named WebSocket client, which runs the client hooks.
 - **Waiting and checking:**
   - `notification [-timeout] METHOD [k=v...]` waits for an API notification.
   - `event [-peek] [-timeout] KIND [k=v...]` waits for a sim journal event; `-peek` doesn't move the cursor.

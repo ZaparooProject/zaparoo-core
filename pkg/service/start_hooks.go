@@ -50,6 +50,17 @@ type serviceStartupState struct {
 var detectSystemBootID = defaultDetectSystemBootID
 
 func runServiceHook(svc *ServiceContext, hookName, script string, firstBootStart bool) error {
+	env := zapscript.GetExprEnv(svc.Platform, svc.Config, svc.State, nil, nil)
+	env.Hook = gozapscript.ExprEnvHook{
+		Name:           hookName,
+		FirstBootStart: firstBootStart,
+	}
+	return runStandaloneHook(svc, hookName, script, &env)
+}
+
+// runStandaloneHook runs a hook that answers an event of its own rather than
+// wrapping another run, so its commands behave as any other run's.
+func runStandaloneHook(svc *ServiceContext, hookName, script string, env *gozapscript.ArgExprEnv) error {
 	log.Info().Msgf("running %s: %s", hookName, script)
 
 	plsc := playlists.PlaylistController{
@@ -61,12 +72,7 @@ func runServiceHook(svc *ServiceContext, hookName, script string, firstBootStart
 		Text:     script,
 		Source:   tokens.SourceHook,
 	}
-	env := zapscript.GetExprEnv(svc.Platform, svc.Config, svc.State, nil, nil)
-	env.Hook = gozapscript.ExprEnvHook{
-		Name:           hookName,
-		FirstBootStart: firstBootStart,
-	}
-	return runTokenZapScript(svc, t, plsc, &env, false)
+	return runTokenZapScript(svc, t, plsc, env, false)
 }
 
 // logHookError logs a hook-launch failure at the level its cause deserves:

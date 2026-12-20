@@ -2442,8 +2442,11 @@ type ListenerOptions struct {
 	// Bluetooth, when set, also serves the API over Bluetooth Low Energy
 	// whenever it has an adapter ready.
 	Bluetooth BluetoothHost
-	OnNetwork func(port int)
-	Network   bool
+	// ClientEvents, when set, hears when an API client session starts and
+	// ends, for the client hooks.
+	ClientEvents ClientEvents
+	OnNetwork    func(port int)
+	Network      bool
 }
 
 // StartWithListener serves the existing API on a host-supplied listener. Ownership
@@ -2715,12 +2718,13 @@ func StartWithListener(
 				platform, cfg, st, inTokenQueue, confirmQueue, db, limitsManager, profilesSvc,
 				player, playbackManager, indexPauser, scrapePauser, backupPauser,
 			),
-			methodMap:   methodMap,
-			encGateway:  encGateway,
-			lastSeen:    lastSeenTracker,
-			tracker:     tracker,
-			pairing:     pairingMgr,
-			notifBroker: notifBroker,
+			methodMap:    methodMap,
+			encGateway:   encGateway,
+			lastSeen:     lastSeenTracker,
+			tracker:      tracker,
+			pairing:      pairingMgr,
+			notifBroker:  notifBroker,
+			clientEvents: opts.ClientEvents,
 		})
 		bleServing = bt.isServing
 		bt.unregister = opts.Bluetooth.OnPeripheral(bt.serve)
@@ -2755,6 +2759,7 @@ func StartWithListener(
 	levels := newLevelsHub(playbackManager)
 	session.HandleConnect(func(s *melody.Session) {
 		levels.attach(s)
+		attachClientPresence(s, opts.ClientEvents)
 		startWebSocketAuthDeadline(s, webSocketAuthenticationTimeout)
 		startWebSocketSettleGrace(s, webSocketSettleGrace)
 		notificationClientConnected(st)
@@ -2764,6 +2769,7 @@ func StartWithListener(
 		stopWebSocketSettleGrace(s)
 		closeWSDispatcher(s)
 		levels.remove(s)
+		getClientPresence(s).disconnect()
 		notificationClientDisconnected(st)
 	})
 	session.HandleError(func(s *melody.Session, herr error) {

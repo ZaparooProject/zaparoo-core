@@ -1009,8 +1009,10 @@ func startServiceWithOptions(
 	log.Info().Msg("starting API service")
 	apiReady := make(chan error, 1)
 	apiDone := make(chan error, 1)
+	clientHookRunner := newClientHooks(svc)
+	backgroundWG.Go(func() { clientHookRunner.run(st.GetContext()) })
 	go func() {
-		listenerOptions := api.ListenerOptions{Bluetooth: bleManager}
+		listenerOptions := api.ListenerOptions{Bluetooth: bleManager, ClientEvents: clientHookRunner}
 		if opts != nil {
 			listenerOptions.Listener = opts.Listener
 			listenerOptions.APIKeys = opts.APIKeys

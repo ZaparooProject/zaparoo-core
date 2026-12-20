@@ -4369,6 +4369,8 @@ Each key is also a [settings.update](#settingsupdate) parameter unless it is mar
 | internetCheck              | boolean                                       | Whether Core probes public endpoints to learn if the device can reach the internet (`[service] internet_check`). Defaults to true. |
 | serviceOnBoot              | string                                        | ZapScript run when Core starts (`on_boot`). A [hook](#hooks); a change runs from the next start. |
 | serviceOnReady             | string                                        | ZapScript run when Core is ready (`on_ready`). A [hook](#hooks); a change runs from the next start. |
+| serviceOnClientConnect     | string                                        | ZapScript run when an API client connects (`on_client_connect`). A [hook](#hooks) with the client in `client`; a change applies to the next connection. |
+| serviceOnClientDisconnect  | string                                        | ZapScript run when an API client disconnects (`on_client_disconnect`). A [hook](#hooks) with the client in `client`. |
 | publishersMqtt             | [MQTTPublisher](#mqtt-publisher-object)[]     | MQTT publishers (`[[service.publishers.mqtt]]`). A change applies at once. |
 | publishersPixelcade        | [PixelcadePublisher](#pixelcade-publisher-object)[] | Pixelcade publishers (`[[service.publishers.pixelcade]]`). A change applies at once. |
 | deviceId                   | string                                        | Read-only. This device's ID (`[service] device_id`). |

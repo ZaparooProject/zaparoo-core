@@ -1,6 +1,6 @@
 {
   "GoVersion": "go1.27.5",
-  "GoZapScriptVersion": "v0.28.1",
+  "GoZapScriptVersion": "v0.30.0",
   "ExprSourceSHA256": "dc6a0920f3f9bababa98fdbbf867168982c5602d917b1b8d7cc252d2f3ca2a87",
   "BuiltinNames": [
     "abs",
@@ -88,6 +88,14 @@
     "zapscript.ArgExprEnv.ActiveMedia.SystemName:string",
     "zapscript.ArgExprEnv.ActiveMedia:expr:\"active_media\" json:\"active_media\"",
     "zapscript.ArgExprEnv.ActiveMedia:zapscript.ExprEnvActiveMedia",
+    "zapscript.ArgExprEnv.Client.Local:bool",
+    "zapscript.ArgExprEnv.Client.Local:expr:\"local\" json:\"local\"",
+    "zapscript.ArgExprEnv.Client.Name:expr:\"name\" json:\"name\"",
+    "zapscript.ArgExprEnv.Client.Name:string",
+    "zapscript.ArgExprEnv.Client.Version:expr:\"version\" json:\"version\"",
+    "zapscript.ArgExprEnv.Client.Version:string",
+    "zapscript.ArgExprEnv.Client:expr:\"client\" json:\"client,omitempty\"",
+    "zapscript.ArgExprEnv.Client:zapscript.ExprEnvClient",
     "zapscript.ArgExprEnv.Device.Arch:expr:\"arch\" json:\"arch\"",
     "zapscript.ArgExprEnv.Device.Arch:string",
     "zapscript.ArgExprEnv.Device.Hostname:expr:\"hostname\" json:\"hostname\"",

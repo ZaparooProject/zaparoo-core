@@ -538,6 +538,7 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `sim-restart [-wait]` | Start the service again on the same root, readers and fakes. `-wait` first waits for the service to stop asking for a restart, as it does after a restore. Both cursors start over. |
 | `backup` | Create a local backup and set `$BACKUP` to its name. |
 | `api-until [-timeout D] PATTERN METHOD [JSON...]` | Repeat an API call until its result matches the regular expression, then print it like `api`. For state a background pass settles, such as Library sync. |
+| `ws-client open NAME USER-AGENT`, `ws-client close NAME` | Open a WebSocket API client that names itself with the User-Agent, such as `Zaparoo-Frontend/2.3.0`, or close it. `open` returns once the client has made one request, so its `on_client_connect` hook is already queued. `api` calls use HTTP and run no client hooks. |
 | `online link` | Link the device to the fake account (needs `sim-start -fakes online`). Library sync is off afterwards, as after any link. |
 | `online state`, `online decks` | Print the account's personal state rows or decks as JSON. |
 | `online state-put JSON`, `online deck-put JSON` | Store a state row or deck the way another device's write would. A deck with `"deleted": true` is deleted. |

@@ -166,6 +166,8 @@ type AdminSettings struct {
 	BLEName                    string                      `json:"bleName"`
 	ServiceOnBoot              string                      `json:"serviceOnBoot"`
 	ServiceOnReady             string                      `json:"serviceOnReady"`
+	ServiceOnClientConnect     string                      `json:"serviceOnClientConnect"`
+	ServiceOnClientDisconnect  string                      `json:"serviceOnClientDisconnect"`
 	DeviceID                   string                      `json:"deviceId"`
 	APIListen                  string                      `json:"apiListen"`
 	ReadersDrivers             []ReaderDriver              `json:"readersDrivers"`
@@ -213,6 +215,8 @@ type AdminSettingsParams struct {
 	InternetCheck              *bool                   `json:"internetCheck,omitempty"`
 	ServiceOnBoot              *string                 `json:"serviceOnBoot,omitempty" validate:"omitempty,max=4096"`
 	ServiceOnReady             *string                 `json:"serviceOnReady,omitempty" validate:"omitempty,max=4096"`
+	ServiceOnClientConnect     *string                 `json:"serviceOnClientConnect,omitempty" validate:"omitempty,max=4096"`
+	ServiceOnClientDisconnect  *string                 `json:"serviceOnClientDisconnect,omitempty" validate:"omitempty,max=4096"`
 	PublishersMQTT             *[]PublisherUpdate      `json:"publishersMqtt,omitempty" validate:"omitempty,max=64,dive"`
 	PublishersPixelcade        *[]PublisherUpdate      `json:"publishersPixelcade,omitempty" validate:"omitempty,max=64,dive"`
 	InputGamepadEnabled        NullableBool            `json:"inputGamepadEnabled,omitzero"`
