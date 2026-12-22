@@ -55,7 +55,7 @@ func NewShortcutLookup(fs afero.Fs) *ShortcutLookup {
 // Lookup returns the name and indexed media path of the shortcut with appID
 // in any Steam user's shortcuts.vdf under steamDir.
 func (l *ShortcutLookup) Lookup(steamDir string, appID int) (name, path string, found bool) {
-	if steamDir == "" || appID < 0 || appID > math.MaxUint32 {
+	if steamDir == "" || appID < 0 || int64(appID) > math.MaxUint32 {
 		return "", "", false
 	}
 	shortcutID := uint32(appID)
