@@ -35,11 +35,21 @@ type Playtime struct {
 
 // PlaytimeLimits configures time limits and warnings for gameplay sessions.
 type PlaytimeLimits struct {
-	Enabled      *bool    `toml:"enabled,omitempty"`
-	Daily        string   `toml:"daily,omitempty"`
-	Session      string   `toml:"session,omitempty"`
-	SessionReset *string  `toml:"session_reset,omitempty"`
-	Warnings     []string `toml:"warnings,omitempty,multiline"`
+	Enabled      *bool   `toml:"enabled,omitempty"`
+	SessionReset *string `toml:"session_reset,omitempty"`
+	// Bank turns on the time bank: a balance of play time that carries over
+	// from day to day, spent by playing and filled by extensions and the
+	// daily deposit.
+	Bank    *bool  `toml:"bank,omitempty"`
+	Daily   string `toml:"daily,omitempty"`
+	Session string `toml:"session,omitempty"`
+	// BankDeposit is added to the time bank once each day.
+	BankDeposit string `toml:"bank_deposit,omitempty"`
+	// BankMax is the most the time bank can hold.
+	BankMax  string   `toml:"bank_max,omitempty"`
+	Warnings []string `toml:"warnings,omitempty,multiline"`
+	// Launches is how many games can be started each day. Zero is no limit.
+	Launches int `toml:"launches,omitempty"`
 }
 
 // PlaytimeRetention returns the number of days to retain play time history.
@@ -234,4 +244,110 @@ func (c *Instance) SetSessionResetTimeout(duration *string) error {
 	defer c.mu.Unlock()
 	c.vals.Playtime.Limits.SessionReset = duration
 	return nil
+}
+
+// PlaytimeBankEnabled reports whether the time bank is on.
+func (c *Instance) PlaytimeBankEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Playtime.Limits.Bank != nil && *c.vals.Playtime.Limits.Bank
+}
+
+// SetPlaytimeBankEnabled turns the time bank on or off.
+func (c *Instance) SetPlaytimeBankEnabled(enabled bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Playtime.Limits.Bank = &enabled
+}
+
+// BankDeposit returns the time added to the time bank each day, or 0 for
+// none.
+func (c *Instance) BankDeposit() time.Duration {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return parsePlaytimeDuration(c.vals.Playtime.Limits.BankDeposit, "bank deposit")
+}
+
+// SetBankDeposit sets the time added to the time bank each day (e.g. "30m").
+// Pass an empty string for no deposit.
+func (c *Instance) SetBankDeposit(duration string) error {
+	if err := validatePlaytimeDuration(duration); err != nil {
+		return fmt.Errorf("invalid bank deposit duration: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Playtime.Limits.BankDeposit = duration
+	return nil
+}
+
+// BankMax returns the most the time bank can hold, or 0 for no cap.
+func (c *Instance) BankMax() time.Duration {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return parsePlaytimeDuration(c.vals.Playtime.Limits.BankMax, "bank max")
+}
+
+// SetBankMax sets the most the time bank can hold (e.g. "5h"). Pass an empty
+// string for no cap.
+func (c *Instance) SetBankMax(duration string) error {
+	if err := validatePlaytimeDuration(duration); err != nil {
+		return fmt.Errorf("invalid bank max duration: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Playtime.Limits.BankMax = duration
+	return nil
+}
+
+// LaunchLimit returns how many games can be started each day, or 0 for no
+// limit.
+func (c *Instance) LaunchLimit() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.vals.Playtime.Limits.Launches < 0 {
+		return 0
+	}
+	return c.vals.Playtime.Limits.Launches
+}
+
+// SetLaunchLimit sets how many games can be started each day. Pass 0 for no
+// limit.
+func (c *Instance) SetLaunchLimit(launches int) error {
+	if launches < 0 {
+		return fmt.Errorf("invalid launch limit %d: must not be negative", launches)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Playtime.Limits.Launches = launches
+	return nil
+}
+
+// validatePlaytimeDuration accepts an empty string or a duration that is not
+// negative.
+func validatePlaytimeDuration(duration string) error {
+	if duration == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(duration)
+	if err != nil {
+		return fmt.Errorf("parse %q: %w", duration, err)
+	}
+	if d < 0 {
+		return fmt.Errorf("%q must not be negative", duration)
+	}
+	return nil
+}
+
+// parsePlaytimeDuration reads a duration setting. An empty, unparseable or
+// negative value reads as 0, which turns the setting off.
+func parsePlaytimeDuration(raw, name string) time.Duration {
+	if raw == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		log.Warn().Str("value", raw).Msgf("playtime: invalid %s duration in config, ignored", name)
+		return 0
+	}
+	return d
 }

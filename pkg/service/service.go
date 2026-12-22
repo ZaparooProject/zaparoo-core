@@ -802,6 +802,7 @@ func startServiceWithOptions(
 	log.Info().Msg("initializing playtime limits")
 	limitsManager := playtime.NewLimitsManager(db, pl, cfg, clockwork.NewRealClock(), player)
 	limitsResolver := profiles.NewLimitsResolver(cfg, st)
+	limitsResolver.SetProfileLookup(db.UserDB.GetProfile)
 	limitsManager.SetLimitsProvider(limitsResolver)
 	limitsManager.SetBeforeExitHook(st.RunBeforeExitHook)
 	limitsManager.SetMediaStopRecorder(st.RecordMediaStop)
@@ -814,6 +815,10 @@ func startServiceWithOptions(
 	// Restore granted extensions after the session, so a session-scoped
 	// grant is only reinstated when the session it belongs to came back.
 	limitsManager.RestoreExtensions(time.Now())
+	// Take any play finished before the restart, such as a game closed
+	// above after a crash, off the time banks. After the extensions, so
+	// play under a day waiver is still free.
+	limitsManager.FoldBanks()
 	if limitsResolver.PlaytimeLimitsEnabled() {
 		limitsManager.SetEnabled(true)
 	}
@@ -1274,6 +1279,7 @@ func startServiceWithOptions(
 		clock:           clockwork.NewRealClock(),
 		heartbeat:       playHeartbeat,
 		requestPlaySync: requestPlaySync,
+		historyFinished: limitsManager.FoldBanks,
 	}
 	historyNotifications, _ := notifBroker.Subscribe(100, models.NotificationStarted, models.NotificationStopped)
 	historyListenDone := make(chan struct{})

@@ -360,8 +360,18 @@ type PlaytimeLimitsResponse struct {
 	Session      *string  `json:"session,omitempty"`
 	SessionReset *string  `json:"sessionReset,omitempty"`
 	Retention    *int     `json:"retention,omitempty"`
+	BankDeposit  *string  `json:"bankDeposit,omitempty"`
+	BankMax      *string  `json:"bankMax,omitempty"`
+	Launches     *int     `json:"launches,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
 	Enabled      bool     `json:"enabled"`
+	Bank         bool     `json:"bank"`
+}
+
+// PlaytimeBankResponse reports a time bank's balance.
+type PlaytimeBankResponse struct {
+	ProfileID string `json:"profileId,omitempty"`
+	Balance   string `json:"balance"`
 }
 
 type PlaytimeStatusResponse struct {
@@ -375,13 +385,37 @@ type PlaytimeStatusResponse struct {
 	// SessionExtension is the time granted on top of the configured session
 	// limit for the current session. Omitted when nothing was granted.
 	SessionExtension *string `json:"sessionExtension,omitempty"`
-	// SessionExtendedUntil is when a session-limit waiver lapses, RFC3339.
-	// While it is set the session limit is not enforced and
-	// sessionRemaining is omitted; the daily limit still applies.
+	// SessionExtendedUntil is when a day waiver lapses, RFC3339. While it
+	// is set the session limit, the launch limit and the time bank are not
+	// enforced and sessionRemaining is omitted; the daily limit still
+	// applies.
 	SessionExtendedUntil *string `json:"sessionExtendedUntil,omitempty"`
-	State                string  `json:"state"`
-	SessionActive        bool    `json:"sessionActive"`
-	LimitsEnabled        bool    `json:"limitsEnabled"`
+	// DailyExtension is the time granted on top of the daily limit for the
+	// rest of today, already included in dailyRemaining. Omitted when
+	// nothing was granted.
+	DailyExtension *string `json:"dailyExtension,omitempty"`
+	// BankBalance is what is left in the time bank. Omitted when the time
+	// bank is off.
+	BankBalance *string `json:"bankBalance,omitempty"`
+	// BankMax is the most the time bank can hold. Omitted when it has no
+	// cap or is off.
+	BankMax *string `json:"bankMax,omitempty"`
+	// LaunchLimit is how many games can be started today, launches granted
+	// for today included. Omitted when there is no launch limit or a day
+	// waiver lifts it.
+	LaunchLimit *int `json:"launchLimit,omitempty"`
+	// LaunchesToday is how many games were started today. Omitted when no
+	// launch limit is set or the clock is unreliable.
+	LaunchesToday *int `json:"launchesToday,omitempty"`
+	// LaunchesRemaining is how many more games can be started today.
+	// Omitted with launchLimit.
+	LaunchesRemaining *int `json:"launchesRemaining,omitempty"`
+	// LaunchExtension is the launches granted for today. Omitted when none
+	// were granted.
+	LaunchExtension *int   `json:"launchExtension,omitempty"`
+	State           string `json:"state"`
+	SessionActive   bool   `json:"sessionActive"`
+	LimitsEnabled   bool   `json:"limitsEnabled"`
 }
 
 // System describes a system. Name, Category, Categories and Manufacturer are
@@ -517,10 +551,17 @@ type PlaytimeExtendedParams struct {
 	Expires string `json:"expires,omitempty"`
 	// SessionExtension is the session's accumulated duration grant.
 	SessionExtension string `json:"sessionExtension,omitempty"`
+	// DailyExtension is the time granted on top of today's daily limit.
+	DailyExtension string `json:"dailyExtension,omitempty"`
+	// BankBalance is the time bank's balance after the grant, when its
+	// time went into the bank.
+	BankBalance string `json:"bankBalance,omitempty"`
 	// ProfileID is the recipient. Empty is the shared profile.
 	ProfileID string `json:"profileId,omitempty"`
 	// GrantedBy is the profile that authorized the grant.
 	GrantedBy string `json:"grantedBy,omitempty"`
+	// Launches is the launches this grant added for today.
+	Launches int `json:"launches,omitempty"`
 }
 
 // ExtendPlaytimeResponse reports what a playtime.extend request granted.
@@ -529,7 +570,10 @@ type ExtendPlaytimeResponse struct {
 	Duration         string `json:"duration,omitempty"`
 	Expires          string `json:"expires,omitempty"`
 	SessionExtension string `json:"sessionExtension,omitempty"`
+	DailyExtension   string `json:"dailyExtension,omitempty"`
+	BankBalance      string `json:"bankBalance,omitempty"`
 	ProfileID        string `json:"profileId,omitempty"`
+	Launches         int    `json:"launches,omitempty"`
 	// Replayed is true when a repeated requestId matched an earlier grant
 	// and no additional time was added.
 	Replayed bool `json:"replayed"`
@@ -1397,6 +1441,10 @@ type ProfileResponse struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	LastUsedAt    *int64  `json:"lastUsedAt,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
@@ -1431,6 +1479,10 @@ type ActiveProfile struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
 	Role          string  `json:"role"`

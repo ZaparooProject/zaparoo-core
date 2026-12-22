@@ -515,6 +515,7 @@ func NewMethodMap() *MethodMap {
 		models.MethodPlaytimeLimitsUpdate:        methods.HandlePlaytimeLimitsUpdate,
 		models.MethodPlaytime:                    methods.HandlePlaytime,
 		models.MethodPlaytimeExtend:              methods.HandlePlaytimeExtend,
+		models.MethodPlaytimeBankSet:             methods.HandlePlaytimeBankSet,
 		// systems
 		models.MethodSystems: methods.HandleSystems,
 		// launchers

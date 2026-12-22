@@ -578,12 +578,19 @@ type ProfileSwitchRequest struct {
 // credential from the card; the service layer resolves it and checks the
 // profile's role, so the command layer never sees a verified identity.
 type PlaytimeExtensionRequest struct {
-	// Mode is models.PlaytimeExtendModeDuration or ...ModeToday.
+	// Mode is models.PlaytimeExtendModeDuration, ...ModeToday or
+	// ...ModeLaunches.
 	Mode string
 	// AuthorizerSwitchID is the switch ID of the authorizing profile.
 	AuthorizerSwitchID string
 	// Duration is the time to add, for duration mode only.
 	Duration time.Duration
+	// Launches is the launches to add for today, carried by a duration
+	// grant or making up a launches grant.
+	Launches int
+	// Paid reports that the card pays for the grant with a credit, so every
+	// tap is a grant of its own.
+	Paid bool
 }
 
 // CmdResult returns a summary of what global side effects may or may not have

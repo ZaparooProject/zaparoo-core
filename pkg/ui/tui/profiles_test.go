@@ -48,6 +48,25 @@ func TestValidDuration(t *testing.T) {
 	assert.False(t, validDuration("abc"))
 }
 
+func TestValidLaunchLimit(t *testing.T) {
+	t.Parallel()
+	assert.True(t, validLaunchLimit(""), "empty inherits")
+	assert.True(t, validLaunchLimit("0"), "0 is no limit")
+	assert.True(t, validLaunchLimit("3"))
+	assert.False(t, validLaunchLimit("-1"))
+	assert.False(t, validLaunchLimit("1.5"))
+	assert.False(t, validLaunchLimit("1001"))
+}
+
+func TestTriStateOverride(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, triStateOverride(0), "Inherit sends no override")
+	require.NotNil(t, triStateOverride(1))
+	assert.True(t, *triStateOverride(1))
+	require.NotNil(t, triStateOverride(2))
+	assert.False(t, *triStateOverride(2))
+}
+
 func TestPINValidation(t *testing.T) {
 	t.Parallel()
 

@@ -104,6 +104,11 @@ type RunCommandOptions struct {
 	// BeforeCommand is called once the command is admitted and its credit
 	// taken, before it runs. An error from it is returned as it is.
 	BeforeCommand func() error
+	// CheckPlaytimeGrant reports whether a playtime extension would be
+	// granted right now, without granting it. A card paying for one with a
+	// credit is checked first, so a refused grant keeps its credit. Nil
+	// skips the check.
+	CheckPlaytimeGrant func(req *platforms.PlaytimeExtensionRequest) error
 }
 
 var (
@@ -1035,6 +1040,14 @@ func executeCommand(
 	if token.AllowedCommands.Guarded() && opts.GuardPermits != nil && !opts.GuardPermits(cmd.Name) {
 		log.Warn().Str("command", cmd.Name).Msg("command is not permitted while the device is locked")
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
+	}
+
+	// A paid command the device would refuse is refused before the card
+	// pays for it.
+	if HasCredits(&cmd) {
+		if checkErr := checkBeforePaying(pl, cfg, &cmd, token.Source, totalCmds+len(newCmds), opts); checkErr != nil {
+			return platforms.CmdResult{}, checkErr
+		}
 	}
 
 	// The credit is taken only for a command that may run, and before

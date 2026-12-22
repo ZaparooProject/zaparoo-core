@@ -709,3 +709,38 @@ func TestSetSessionResetTimeout(t *testing.T) {
 func stringPtr(s string) *string {
 	return &s
 }
+
+func TestPlaytimeBankAndLaunchSettings(t *testing.T) {
+	t.Parallel()
+
+	inst := &Instance{}
+	assert.False(t, inst.PlaytimeBankEnabled(), "the bank is off by default")
+	assert.Equal(t, time.Duration(0), inst.BankDeposit())
+	assert.Equal(t, time.Duration(0), inst.BankMax())
+	assert.Equal(t, 0, inst.LaunchLimit())
+
+	inst.SetPlaytimeBankEnabled(true)
+	require.NoError(t, inst.SetBankDeposit("30m"))
+	require.NoError(t, inst.SetBankMax("5h"))
+	require.NoError(t, inst.SetLaunchLimit(4))
+	assert.True(t, inst.PlaytimeBankEnabled())
+	assert.Equal(t, 30*time.Minute, inst.BankDeposit())
+	assert.Equal(t, 5*time.Hour, inst.BankMax())
+	assert.Equal(t, 4, inst.LaunchLimit())
+
+	require.Error(t, inst.SetBankDeposit("-30m"))
+	require.Error(t, inst.SetBankMax("soon"))
+	require.Error(t, inst.SetLaunchLimit(-1))
+	assert.Equal(t, 30*time.Minute, inst.BankDeposit(), "a refused value leaves the setting alone")
+
+	require.NoError(t, inst.SetBankDeposit(""))
+	assert.Equal(t, time.Duration(0), inst.BankDeposit())
+
+	// Hand-edited values that do not parse turn the setting off.
+	edited := &Instance{vals: Values{Playtime: Playtime{Limits: PlaytimeLimits{
+		BankDeposit: "-1h", BankMax: "lots", Launches: -2,
+	}}}}
+	assert.Equal(t, time.Duration(0), edited.BankDeposit())
+	assert.Equal(t, time.Duration(0), edited.BankMax())
+	assert.Equal(t, 0, edited.LaunchLimit())
+}

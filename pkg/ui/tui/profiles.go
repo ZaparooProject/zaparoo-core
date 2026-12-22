@@ -21,6 +21,7 @@ package tui
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -604,6 +605,20 @@ func profileRoleStates() []string {
 	return []string{i18n.T("Admin"), i18n.T("Member")}
 }
 
+// maxProfileLaunchLimit is the largest launch limit a profile can set, the
+// same bound the API accepts.
+const maxProfileLaunchLimit = 1000
+
+// validLaunchLimit reports whether the text is empty (inherit) or a whole
+// number of launches ("0" means unlimited).
+func validLaunchLimit(text string) bool {
+	if text == "" {
+		return true
+	}
+	n, err := strconv.Atoi(text)
+	return err == nil && n >= 0 && n <= maxProfileLaunchLimit
+}
+
 // validDuration reports whether the text is empty (inherit) or a valid
 // duration string ("0" means unlimited).
 func validDuration(text string) bool {
@@ -612,6 +627,29 @@ func validDuration(text string) bool {
 	}
 	_, err := time.ParseDuration(text)
 	return err == nil
+}
+
+// triStateOverride turns an Inherit/On/Off cycle position into an override:
+// nil inherits.
+func triStateOverride(state int) *bool {
+	switch state {
+	case 1:
+		v := true
+		return &v
+	case 2:
+		v := false
+		return &v
+	default:
+		return nil
+	}
+}
+
+// optionalText returns nil for empty text, which inherits.
+func optionalText(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
 }
 
 // buildProfileEditPage creates the profile settings editor. A nil profile
@@ -658,6 +696,10 @@ func buildProfileEditPage(
 	}
 	daily := ""
 	session := ""
+	bankState := 0
+	bankDeposit := ""
+	bankMax := ""
+	launches := ""
 	hasPIN := false
 	if !isNew {
 		name = profile.Name
@@ -677,6 +719,22 @@ func buildProfileEditPage(
 		}
 		if profile.SessionLimit != nil {
 			session = *profile.SessionLimit
+		}
+		if profile.BankEnabled != nil {
+			if *profile.BankEnabled {
+				bankState = 1
+			} else {
+				bankState = 2
+			}
+		}
+		if profile.BankDeposit != nil {
+			bankDeposit = *profile.BankDeposit
+		}
+		if profile.BankMax != nil {
+			bankMax = *profile.BankMax
+		}
+		if profile.LaunchLimit != nil {
+			launches = strconv.Itoa(*profile.LaunchLimit)
 		}
 	}
 	clearPIN := false
@@ -792,6 +850,33 @@ func buildProfileEditPage(
 		&daily, limitEditOptions(), nil)
 	menu.AddTextEdit(i18n.T("Session limit"), i18n.T("Empty inherits global; 0 means unlimited"),
 		&session, limitEditOptions(), nil)
+	menu.AddTextEdit(i18n.T("Launch limit"), i18n.T("Empty inherits global; 0 means unlimited"),
+		&launches, &SettingsTextEditOptions{
+			App:          app,
+			FieldWidth:   12,
+			EmptyDisplay: i18n.T("Inherit"),
+			HelpText:     i18n.T("Games started each day, such as 3. Empty inherits; 0 means unlimited."),
+			Validate: func(text string) error {
+				if !validLaunchLimit(strings.TrimSpace(text)) {
+					return errors.New(i18n.T("launch limit must be a whole number; use 0 for unlimited"))
+				}
+				return nil
+			},
+		}, nil)
+	menu.AddCycle(i18n.T("Time bank"), i18n.T("Override the global time bank"), limitsEnabledStates(), &bankState, nil)
+	bankEditOptions := func() *SettingsTextEditOptions {
+		return &SettingsTextEditOptions{
+			App:          app,
+			FieldWidth:   12,
+			EmptyDisplay: i18n.T("Inherit"),
+			HelpText:     i18n.T("Examples: 30m, 2h30m. Empty inherits; 0 means none."),
+			Validate:     durationValidator,
+		}
+	}
+	menu.AddTextEdit(i18n.T("Bank deposit"), i18n.T("Empty inherits global; 0 means none"),
+		&bankDeposit, bankEditOptions(), nil)
+	menu.AddTextEdit(i18n.T("Bank max"), i18n.T("Empty inherits global; 0 means none"),
+		&bankMax, bankEditOptions(), nil)
 
 	doSave := func() {
 		nameVal := strings.TrimSpace(name)
@@ -816,28 +901,33 @@ func buildProfileEditPage(
 		}
 		dailyVal := strings.TrimSpace(daily)
 		sessionVal := strings.TrimSpace(session)
-		if !validDuration(dailyVal) || !validDuration(sessionVal) {
+		depositVal := strings.TrimSpace(bankDeposit)
+		bankMaxVal := strings.TrimSpace(bankMax)
+		if !validDuration(dailyVal) || !validDuration(sessionVal) ||
+			!validDuration(depositVal) || !validDuration(bankMaxVal) {
 			ShowErrorModal(pages, app, i18n.T("Limits must be durations like 2h30m (0 = unlimited)"), func() {
 				app.SetFocus(menu.List)
 			})
 			return
 		}
+		launchesVal := strings.TrimSpace(launches)
+		if !validLaunchLimit(launchesVal) {
+			ShowErrorModal(pages, app, i18n.T("launch limit must be a whole number; use 0 for unlimited"), func() {
+				app.SetFocus(menu.List)
+			})
+			return
+		}
 
-		var limitsEnabled *bool
-		switch limitsState {
-		case 1:
-			v := true
-			limitsEnabled = &v
-		case 2:
-			v := false
-			limitsEnabled = &v
-		}
-		var dailyPtr, sessionPtr *string
-		if dailyVal != "" {
-			dailyPtr = &dailyVal
-		}
-		if sessionVal != "" {
-			sessionPtr = &sessionVal
+		limitsEnabled := triStateOverride(limitsState)
+		bankEnabled := triStateOverride(bankState)
+		dailyPtr := optionalText(dailyVal)
+		sessionPtr := optionalText(sessionVal)
+		depositPtr := optionalText(depositVal)
+		bankMaxPtr := optionalText(bankMaxVal)
+		var launchPtr *int
+		if launchesVal != "" {
+			n, _ := strconv.Atoi(launchesVal) //nolint:errcheck // validated above
+			launchPtr = &n
 		}
 
 		role := profileRoleIDs[roleState]
@@ -848,6 +938,10 @@ func buildProfileEditPage(
 				LimitsEnabled: limitsEnabled,
 				DailyLimit:    dailyPtr,
 				SessionLimit:  sessionPtr,
+				BankEnabled:   bankEnabled,
+				BankDeposit:   depositPtr,
+				BankMax:       bankMaxPtr,
+				LaunchLimit:   launchPtr,
 			}
 			if pinVal != "" {
 				params.PIN = &pinVal
@@ -877,6 +971,10 @@ func buildProfileEditPage(
 			LimitsEnabled: limitsEnabled,
 			DailyLimit:    dailyPtr,
 			SessionLimit:  sessionPtr,
+			BankEnabled:   bankEnabled,
+			BankDeposit:   depositPtr,
+			BankMax:       bankMaxPtr,
+			LaunchLimit:   launchPtr,
 			ClearPIN:      clearPIN && pinVal == "",
 		}
 		if pinVal != "" {

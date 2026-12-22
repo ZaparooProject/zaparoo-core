@@ -118,19 +118,22 @@ func (db *UserDB) DeleteDeviceState(key string) error {
  */
 
 const profileColumns = `DBID, ProfileID, Name, Role, SwitchID, PINHash, LimitsEnabled,
-	DailyLimit, SessionLimit, CreatedAt, UpdatedAt, LastUsedAt`
+	DailyLimit, SessionLimit, BankEnabled, BankDeposit, BankMax, LaunchLimit,
+	CreatedAt, UpdatedAt, LastUsedAt`
 
 func sqlCreateProfile(ctx context.Context, db *sql.DB, p *database.Profile) error {
 	var dbid int64
 	err := db.QueryRowContext(ctx, `
 		INSERT INTO Profiles (ProfileID, Name, Role, SwitchID, PINHash, LimitsEnabled,
-			DailyLimit, SessionLimit, CreatedAt, UpdatedAt)
+			DailyLimit, SessionLimit, BankEnabled, BankDeposit, BankMax, LaunchLimit,
+			CreatedAt, UpdatedAt)
 		VALUES (?, ?,
 			CASE WHEN NOT EXISTS (SELECT 1 FROM Profiles) THEN 'admin' ELSE ? END,
-			?, ?, ?, ?, ?, ?, ?)
+			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING DBID, Role;
 	`, p.ProfileID, p.Name, p.Role, p.SwitchID, nullableString(p.PINHash),
 		nullableBool(p.LimitsEnabled), p.DailyLimit, p.SessionLimit,
+		nullableBool(p.BankEnabled), p.BankDeposit, p.BankMax, nullableInt(p.LaunchLimit),
 		p.CreatedAt, p.UpdatedAt).Scan(&dbid, &p.Role)
 	if err != nil {
 		return fmt.Errorf("failed to insert profile: %w", err)
@@ -198,12 +201,14 @@ func sqlUpdateProfile(ctx context.Context, db *sql.DB, p *database.Profile) erro
 	result, err := db.ExecContext(ctx, `
 		UPDATE Profiles
 		SET Name = ?, Role = ?, SwitchID = ?, PINHash = ?, LimitsEnabled = ?,
-		    DailyLimit = ?, SessionLimit = ?, UpdatedAt = ?
+		    DailyLimit = ?, SessionLimit = ?, BankEnabled = ?, BankDeposit = ?,
+		    BankMax = ?, LaunchLimit = ?, UpdatedAt = ?
 		WHERE ProfileID = ?
 		  AND (Role <> 'admin' OR ? = 'admin' OR
 		       (SELECT COUNT(*) FROM Profiles WHERE Role = 'admin') > 1);
 	`, p.Name, p.Role, p.SwitchID, nullableString(p.PINHash), nullableBool(p.LimitsEnabled),
-		p.DailyLimit, p.SessionLimit, p.UpdatedAt, p.ProfileID, p.Role)
+		p.DailyLimit, p.SessionLimit, nullableBool(p.BankEnabled), p.BankDeposit,
+		p.BankMax, nullableInt(p.LaunchLimit), p.UpdatedAt, p.ProfileID, p.Role)
 	if err != nil {
 		return fmt.Errorf("failed to execute profile update: %w", err)
 	}
@@ -313,9 +318,10 @@ func sqlDeleteProfile(ctx context.Context, db *sql.DB, profileID string) error {
 		`DELETE FROM PlaylistMemory WHERE ProfileID = ?;`,
 		`DELETE FROM OpenPlaylists WHERE ProfileID = ?;`,
 		`DELETE FROM MediaPositions WHERE ProfileID = ?;`,
+		`DELETE FROM PlaytimeBanks WHERE ProfileID = ?;`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, profileID); err != nil {
-			return fmt.Errorf("failed to clear profile playlist state: %w", err)
+			return fmt.Errorf("failed to clear profile state: %w", err)
 		}
 	}
 
@@ -365,13 +371,14 @@ func sqlDeleteDeviceState(ctx context.Context, db *sql.DB, key string) error {
 func scanProfile(scan func(dest ...any) error) (*database.Profile, error) {
 	var p database.Profile
 	var pinHash sql.NullString
-	var limitsEnabled sql.NullBool
-	var dailyLimit, sessionLimit sql.NullString
-	var lastUsedAt sql.NullInt64
+	var limitsEnabled, bankEnabled sql.NullBool
+	var dailyLimit, sessionLimit, bankDeposit, bankMax sql.NullString
+	var launchLimit, lastUsedAt sql.NullInt64
 
 	err := scan(
 		&p.DBID, &p.ProfileID, &p.Name, &p.Role, &p.SwitchID, &pinHash,
-		&limitsEnabled, &dailyLimit, &sessionLimit, &p.CreatedAt, &p.UpdatedAt, &lastUsedAt,
+		&limitsEnabled, &dailyLimit, &sessionLimit, &bankEnabled, &bankDeposit,
+		&bankMax, &launchLimit, &p.CreatedAt, &p.UpdatedAt, &lastUsedAt,
 	)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // callers wrap with query context
@@ -389,6 +396,19 @@ func scanProfile(scan func(dest ...any) error) (*database.Profile, error) {
 	if sessionLimit.Valid {
 		p.SessionLimit = &sessionLimit.String
 	}
+	if bankEnabled.Valid {
+		p.BankEnabled = &bankEnabled.Bool
+	}
+	if bankDeposit.Valid {
+		p.BankDeposit = &bankDeposit.String
+	}
+	if bankMax.Valid {
+		p.BankMax = &bankMax.String
+	}
+	if launchLimit.Valid {
+		launches := int(launchLimit.Int64)
+		p.LaunchLimit = &launches
+	}
 	if lastUsedAt.Valid {
 		p.LastUsedAt = &lastUsedAt.Int64
 	}
@@ -401,6 +421,14 @@ func nullableString(s string) any {
 		return nil
 	}
 	return s
+}
+
+// nullableInt stores nil as NULL.
+func nullableInt(n *int) any {
+	if n == nil {
+		return nil
+	}
+	return *n
 }
 
 // nullableBool stores nil as NULL and otherwise 0/1.

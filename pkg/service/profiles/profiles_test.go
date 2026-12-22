@@ -334,6 +334,68 @@ func TestUpdate_ClearLimits(t *testing.T) {
 	mockDB.AssertExpectations(t)
 }
 
+// An empty override in an update means "inherit the global setting". It
+// used to be stored as "", which reads as a zero duration, which means no
+// limit at all: a request to inherit turned the limit off.
+func TestUpdate_EmptyOverrideInherits(t *testing.T) {
+	t.Parallel()
+	svc, mockDB, _ := newTestService(t)
+
+	existing := pinProfile(t, "")
+	daily := "1h"
+	session := "30m"
+	deposit := "20m"
+	existing.DailyLimit = &daily
+	existing.SessionLimit = &session
+	existing.BankDeposit = &deposit
+
+	mockDB.On("GetProfile", "profile-1").Return(existing, nil)
+	mockDB.On("UpdateProfile", mock.MatchedBy(func(p *database.Profile) bool {
+		return p.DailyLimit == nil && p.BankDeposit == nil &&
+			p.SessionLimit != nil && *p.SessionLimit == "30m"
+	})).Return(nil)
+
+	empty := ""
+	_, err := svc.Update(&models.UpdateProfileParams{
+		ProfileID:   "profile-1",
+		DailyLimit:  &empty,
+		BankDeposit: &empty,
+	})
+	require.NoError(t, err)
+	mockDB.AssertExpectations(t)
+}
+
+func TestUpdate_ClearLimitsClearsBankAndLaunches(t *testing.T) {
+	t.Parallel()
+	svc, mockDB, _ := newTestService(t)
+
+	existing := pinProfile(t, "")
+	enabled := true
+	bankMax := "2h"
+	launches := 3
+	existing.BankEnabled = &enabled
+	existing.BankMax = &bankMax
+	existing.LaunchLimit = &launches
+
+	mockDB.On("GetProfile", "profile-1").Return(existing, nil)
+	mockDB.On("UpdateProfile", mock.MatchedBy(func(p *database.Profile) bool {
+		return p.BankEnabled == nil && p.BankMax == nil && p.BankDeposit == nil && p.LaunchLimit == nil
+	})).Return(nil)
+
+	_, err := svc.Update(&models.UpdateProfileParams{ProfileID: "profile-1", ClearLimits: true})
+	require.NoError(t, err)
+	mockDB.AssertExpectations(t)
+}
+
+func TestUpdate_RejectsNegativeLaunchLimit(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := newTestService(t)
+
+	negative := -1
+	_, err := svc.Update(&models.UpdateProfileParams{ProfileID: "profile-1", LaunchLimit: &negative})
+	require.Error(t, err)
+}
+
 // TestUpdate_ClearLimitsThenSet pins the clear-then-set contract: a form
 // can submit its full desired limit state in one call by combining
 // ClearLimits with the fields that should remain set.

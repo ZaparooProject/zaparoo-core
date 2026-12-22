@@ -899,17 +899,17 @@ func sqlCleanupMediaHistory(
 		query = `DELETE FROM MediaHistory WHERE StartTime < ?
 			AND (SyncedAt IS NOT NULL OR SessionConfidence = 'approximate');`
 	}
-	stmt, err := db.PrepareContext(ctx, query)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("failed to prepare media history cleanup statement: %w", err)
+		return 0, fmt.Errorf("failed to begin media history cleanup: %w", err)
 	}
 	defer func() {
-		if closeErr := stmt.Close(); closeErr != nil {
-			log.Warn().Err(closeErr).Msg("failed to close sql statement")
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			log.Warn().Err(rollbackErr).Msg("failed to rollback media history cleanup")
 		}
 	}()
 
-	result, err := stmt.ExecContext(ctx, cutoffTime)
+	result, err := tx.ExecContext(ctx, query, cutoffTime)
 	if err != nil {
 		return 0, fmt.Errorf("failed to execute media history cleanup: %w", err)
 	}
@@ -917,6 +917,26 @@ func sqlCleanupMediaHistory(
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	// Row IDs are reused once the newest rows are gone, as when cleanup
+	// empties the table. A time bank's checkpoint above every remaining row
+	// would then skip the new rows that take those IDs, so it comes down to
+	// the newest remaining row it had already covered. This runs in the
+	// same transaction, before any new row can take a freed ID.
+	if rowsAffected > 0 {
+		_, err = tx.ExecContext(ctx, `
+			UPDATE PlaytimeBanks SET CheckpointDBID = (
+				SELECT COALESCE(MAX(DBID), 0) FROM MediaHistory
+				WHERE DBID <= PlaytimeBanks.CheckpointDBID
+			);
+		`)
+		if err != nil {
+			return 0, fmt.Errorf("failed to move time bank checkpoints after cleanup: %w", err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, fmt.Errorf("failed to commit media history cleanup: %w", err)
 	}
 
 	externalRows, err := sqlCleanupExternalSessions(ctx, db, cutoffTime)

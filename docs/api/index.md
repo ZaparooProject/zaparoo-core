@@ -409,7 +409,8 @@ Methods execute actions and return data from Core. See [API Methods](./methods) 
 | settings.playtime.limits        | Return playtime limit configuration.                                                  | All clients |
 | settings.playtime.limits.update | Update playtime limits.                                                               | `settings.write` |
 | playtime                        | Return playtime session status and usage.                                             | All clients |
-| playtime.extend                 | Grant extra time to the session currently being limited.                              | `playtime.extend` |
+| playtime.extend                 | Grant extra time or launches to whoever playtime is limiting.                         | `playtime.extend` |
+| playtime.bank.set               | Set a profile's time bank balance.                                                    | `playtime.extend` |
 | systems                         | List indexed or supported systems.                                                    | All clients |
 | launchers                       | List launchers known to running service.                                              | All clients |
 | launchers.refresh               | Refresh launcher cache.                                                               | All clients |
@@ -505,9 +506,9 @@ Notifications let a server or client know an event has occurred. See the [API No
 | playlists.changed      | An open playlist changed; carries every open playlist.                            |
 | media.indexing         | The state of the indexing or optimization process has changed.                    |
 | media.scraping         | Progress updates emitted during media scraping (includes progress/status details). |
-| playtime.limit.reached | A playtime limit (session or daily) has been reached and enforced.                |
+| playtime.limit.reached | A playtime limit (session, daily, launches or time bank) has been reached and enforced. |
 | playtime.limit.warning | A playtime warning notification sent at configured intervals before limit reached. |
-| playtime.extended      | Extra playtime was granted to the session currently being limited.                |
+| playtime.extended      | Extra playtime or launches were granted to whoever playtime is limiting.          |
 | kiosk.state            | The kiosk lock was turned on or off, locked, unlocked, or reconfigured.           |
 | kiosk.launch.refused   | The kiosk lock refused a launch.                                                  |
 | inbox.added            | A new inbox message was added to the server.                                      |
