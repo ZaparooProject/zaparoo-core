@@ -293,6 +293,7 @@ func cmdSimStop(ts *testscript.TestScript, neg bool, _ []string) {
 	noNeg(ts, neg, "sim-stop")
 	st := running(ts)
 	ts.Check(st.in.Close())
+	st.closeWSClients()
 	st.in = nil
 }
 

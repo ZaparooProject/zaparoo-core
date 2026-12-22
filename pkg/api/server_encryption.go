@@ -173,7 +173,7 @@ func settleWebSocketTransport(session *melody.Session, state webSocketAuthState,
 		}
 		setWebSocketAuthState(session, state)
 		stopWebSocketSettleGrace(session)
-		getClientPresence(session).connect()
+		connectClientPresence(session)
 		return
 	}
 
@@ -187,7 +187,7 @@ func settleWebSocketTransport(session *melody.Session, state webSocketAuthState,
 	queue.settled = true
 	setWebSocketAuthState(session, state)
 	stopWebSocketSettleGrace(session)
-	getClientPresence(session).connect()
+	connectClientPresence(session)
 	if state != webSocketAuthPlaintext {
 		return
 	}

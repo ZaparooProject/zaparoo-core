@@ -65,6 +65,7 @@ func cmdSimRestart(ts *testscript.TestScript, neg bool, args []string) {
 		}
 	}
 	ts.Check(st.in.Restart(ctx))
+	st.closeWSClients()
 	st.notifications = 0
 	st.journal = 0
 }

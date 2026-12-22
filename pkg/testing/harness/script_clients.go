@@ -69,6 +69,15 @@ func cmdWSClient(ts *testscript.TestScript, neg bool, args []string) {
 	}
 }
 
+// closeWSClients drops the named clients along with the service they were
+// connected to, so a script can open the same names on the next one.
+func (st *scriptState) closeWSClients() {
+	for _, conn := range st.wsClients {
+		_ = conn.Close()
+	}
+	st.wsClients = nil
+}
+
 func openWSClient(ts *testscript.TestScript, in *Instance, userAgent string) *websocket.Conn {
 	ctx, cancel := ctxFor(ScriptWaitTimeout)
 	defer cancel()

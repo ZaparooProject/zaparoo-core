@@ -114,7 +114,10 @@ func webSocketClientInfo(r *http.Request) ClientInfo {
 // parseClientProduct reads the first product of a User-Agent, such as
 // "Zaparoo-Frontend/2.3.0" in "Zaparoo-Frontend/2.3.0 (mister)".
 func parseClientProduct(userAgent string) (name, version string) {
-	product, _, _ := strings.Cut(strings.TrimSpace(userAgent), " ")
+	product := strings.TrimSpace(userAgent)
+	if end := strings.IndexAny(product, " \t"); end >= 0 {
+		product = product[:end]
+	}
 	name, version, _ = strings.Cut(product, "/")
 	return truncateClientProduct(name), truncateClientProduct(version)
 }
@@ -129,6 +132,15 @@ func truncateClientProduct(s string) string {
 func attachClientPresence(s *melody.Session, events ClientEvents) {
 	if p := newClientPresence(events, webSocketClientInfo(s.Request)); p != nil {
 		s.Set(melodySessionPresenceKey, p)
+	}
+}
+
+// connectClientPresence reports a session whose transport mode settled, if it
+// authenticated. A legacy remote client is admitted without credentials, so
+// settling alone does not make it one a hook may run for.
+func connectClientPresence(s *melody.Session) {
+	if sessionGrant(s.Request, getClientSession(s), "").Authenticated() {
+		getClientPresence(s).connect()
 	}
 }
 

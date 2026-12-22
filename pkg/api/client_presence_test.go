@@ -20,10 +20,13 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/olahol/melody"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -66,6 +69,7 @@ func TestParseClientProduct(t *testing.T) {
 			name: "comment after product", userAgent: "Zaparoo-Core/2.18.0 (mister; linux/arm)",
 			wantName: "Zaparoo-Core", wantVersion: "2.18.0",
 		},
+		{name: "tab after product", userAgent: "Tool/1\tOther/2", wantName: "Tool", wantVersion: "1"},
 		{name: "no version", userAgent: "curl", wantName: "curl"},
 		{name: "none", userAgent: ""},
 		{name: "surrounding space", userAgent: "  Tool/1  ", wantName: "Tool", wantVersion: "1"},
@@ -116,4 +120,37 @@ func TestClientPresence(t *testing.T) {
 		p.connect()
 		p.disconnect()
 	})
+}
+
+// A platform with legacy access admits remote clients without credentials.
+// They settle as plaintext like a local client does, but run no hook.
+func TestClientPresenceNeedsAnAuthenticatedSession(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		remoteAddr string
+		want       int
+	}{
+		{name: "local plaintext", remoteAddr: "127.0.0.1:5000", want: 2},
+		{name: "legacy remote plaintext", remoteAddr: "203.0.113.5:5000"},
+	}
+	for _, tt := range tests {
+		for _, queued := range []bool{true, false} {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				rec := &clientEventRecorder{}
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v0.1", http.NoBody)
+				r.RemoteAddr = tt.remoteAddr
+				s := &melody.Session{Request: r}
+				if queued {
+					s.Set(melodySessionNotifQueueKey, &wsNotificationQueue{})
+				}
+				attachClientPresence(s, rec)
+				settleWebSocketTransport(s, webSocketAuthPlaintext, false)
+				getClientPresence(s).disconnect()
+				assert.Len(t, rec.recorded(), tt.want)
+			})
+		}
+	}
 }

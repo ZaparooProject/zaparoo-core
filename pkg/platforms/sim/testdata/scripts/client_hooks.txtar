@@ -20,6 +20,12 @@ ws-client close cli
 
 ws-client close frontend
 notification media.stopped slot=background reason=stopped
+
+# A restart drops the named clients, so their names can be used again.
+ws-client open frontend Zaparoo-Frontend/2.3.0
+sim-restart
+ws-client open frontend Zaparoo-Frontend/2.3.0
+sim-stop
 -- album.cue --
 TITLE "Sim Album"
 PERFORMER "Sim Band"

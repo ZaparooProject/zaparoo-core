@@ -39,11 +39,11 @@ func dialClientHookWS(t *testing.T, server *networkTestServer, unix bool, userAg
 	t.Helper()
 	header := http.Header{}
 	header.Set("User-Agent", userAgent)
+	header.Set("Authorization", "Bearer "+networkTestListenerKey)
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	url := "ws://" + server.listener.Addr().String() + "/api/v0.1"
 	if unix {
 		dialer.NetDialContext = server.dialUnix
-		header.Set("Authorization", "Bearer "+networkTestListenerKey)
 		url = "ws://core.invalid/api/v0.1"
 	}
 	conn, resp, err := dialer.DialContext(t.Context(), url, header)
@@ -108,6 +108,19 @@ func TestWebSocketClientEvents(t *testing.T) {
 		assert.Equal(t, []clientEvent{{"connected", listener}}, rec.recorded())
 		closeClientHookWS(t, conn)
 		require.Eventually(t, func() bool { return len(rec.recorded()) == 2 }, 5*time.Second, time.Millisecond)
+		server.stop(t)
+	})
+
+	t.Run("a remote client with an API key connects", func(t *testing.T) {
+		t.Parallel()
+		rec := &clientEventRecorder{}
+		server := startAPITestServer(t, helpers.NewMemoryFS(), "127.0.0.1", 0, apiTestSuppliedTCP,
+			func(o *ListenerOptions) { o.ClientEvents = rec })
+		conn := dialClientHookWS(t, server, false, "Tool/1")
+		require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(networkTestVersionCall)))
+		var reply map[string]json.RawMessage
+		require.NoError(t, conn.ReadJSON(&reply))
+		assert.Equal(t, []clientEvent{{"connected", ClientInfo{Name: "Tool", Version: "1"}}}, rec.recorded())
 		server.stop(t)
 	})
 
