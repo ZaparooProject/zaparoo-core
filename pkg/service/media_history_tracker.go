@@ -28,6 +28,7 @@ import (
 	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/go-slugs/filetitle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediascanner"
@@ -93,15 +94,24 @@ type mediaHistoryTracker struct {
 	cfg                       *config.Instance
 	db                        *database.Database
 	requestPlaySync           func()
-	currentHistoryID          string
-	currentHistoryDBID        int64
-	closingHistoryDBID        int64
-	mu                        syncutil.RWMutex
+	// historyFinished is called after a row is closed, so the play it holds
+	// comes off any time bank as the game ends. Nil does nothing.
+	historyFinished    func()
+	currentHistoryID   string
+	currentHistoryDBID int64
+	closingHistoryDBID int64
+	mu                 syncutil.RWMutex
 }
 
 // listen processes media start/stop notifications and records them in the database.
 func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification) {
 	for notif := range notificationChan {
+		// Background audio plays in its own slot and is not a session of
+		// the active media. Recording it would close the running game's row
+		// early and open a second row for the same game.
+		if !notifications.IsPrimarySlot(notif) {
+			continue
+		}
 		switch notif.Method {
 		case models.NotificationStarted:
 			// If a previous session is still open (e.g., a stop notification was
@@ -126,8 +136,13 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 				if closeErr := t.db.UserDB.CloseMediaHistory(prevDBID, endTime, playTime); closeErr != nil {
 					log.Error().Err(closeErr).Int64("dbid", prevDBID).
 						Msg("media history: failed to close orphaned entry")
-				} else if t.requestPlaySync != nil {
-					t.requestPlaySync()
+				} else {
+					if t.requestPlaySync != nil {
+						t.requestPlaySync()
+					}
+					if t.historyFinished != nil {
+						t.historyFinished()
+					}
 				}
 				t.mu.Lock()
 				if t.currentHistoryDBID == prevDBID {
@@ -258,6 +273,9 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 					log.Debug().Int64("dbid", dbid).Int("playTime", playTime).Msg("closed media history entry")
 					if t.requestPlaySync != nil {
 						t.requestPlaySync()
+					}
+					if t.historyFinished != nil {
+						t.historyFinished()
 					}
 				}
 			}

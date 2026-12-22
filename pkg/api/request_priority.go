@@ -90,6 +90,7 @@ func classifyAPIMethod(method string) apiRequestPriority {
 		models.MethodSettingsZapScriptHold,
 		models.MethodPlaytimeLimitsUpdate,
 		models.MethodPlaytimeExtend,
+		models.MethodPlaytimeBankSet,
 		models.MethodClientsDelete,
 		models.MethodInboxDelete,
 		models.MethodInboxClear,

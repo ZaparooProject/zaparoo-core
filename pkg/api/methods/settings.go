@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -755,6 +756,19 @@ func HandlePlaytimeLimits(env requests.RequestEnv) (any, error) {
 		resp.Retention = &retention
 	}
 
+	resp.Bank = env.Config.PlaytimeBankEnabled()
+	if deposit := env.Config.BankDeposit(); deposit > 0 {
+		depositStr := deposit.String()
+		resp.BankDeposit = &depositStr
+	}
+	if bankMax := env.Config.BankMax(); bankMax > 0 {
+		bankMaxStr := bankMax.String()
+		resp.BankMax = &bankMaxStr
+	}
+	if launches := env.Config.LaunchLimit(); launches > 0 {
+		resp.Launches = &launches
+	}
+
 	return resp, nil
 }
 
@@ -992,6 +1006,52 @@ func launcherRefExists(cache *helpers.LauncherCache, ref string) bool {
 	return false
 }
 
+// validateBankDurations rejects a negative bank deposit or maximum. The
+// params validator accepts any Go duration, negative ones included.
+func validateBankDurations(params *models.UpdatePlaytimeLimitsParams) error {
+	for field, value := range map[string]*string{"bankDeposit": params.BankDeposit, "bankMax": params.BankMax} {
+		if value == nil || *value == "" {
+			continue
+		}
+		d, err := time.ParseDuration(*value)
+		if err != nil {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid %s: %w", field, err)
+		}
+		if d < 0 {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid %s: must not be negative", field)
+		}
+	}
+	return nil
+}
+
+// applyPlaytimeBankAndLaunches applies the launch limit and time bank
+// fields of a playtime limits update.
+func applyPlaytimeBankAndLaunches(cfg *config.Instance, params *models.UpdatePlaytimeLimitsParams) error {
+	if params.Launches != nil {
+		log.Info().Int("launches", *params.Launches).Msg("playtime limits update")
+		if err := cfg.SetLaunchLimit(*params.Launches); err != nil {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid launch limit: %w", err)
+		}
+	}
+	if params.Bank != nil {
+		log.Info().Bool("bank", *params.Bank).Msg("playtime limits update")
+		cfg.SetPlaytimeBankEnabled(*params.Bank)
+	}
+	if params.BankDeposit != nil {
+		log.Info().Str("bank_deposit", *params.BankDeposit).Msg("playtime limits update")
+		if err := cfg.SetBankDeposit(*params.BankDeposit); err != nil {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid bank deposit: %w", err)
+		}
+	}
+	if params.BankMax != nil {
+		log.Info().Str("bank_max", *params.BankMax).Msg("playtime limits update")
+		if err := cfg.SetBankMax(*params.BankMax); err != nil {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid bank max: %w", err)
+		}
+	}
+	return nil
+}
+
 //nolint:gocritic // single-use parameter in API handler
 func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received playtime limits update request")
@@ -1005,6 +1065,11 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 		if err := requireCapability(&env, permissions.CapSettingsWrite); err != nil {
 			return nil, err
 		}
+	}
+	// Checked before anything changes, so a rejected request leaves the
+	// running limits and the other fields of the request untouched.
+	if err := validateBankDurations(&params); err != nil {
+		return nil, err
 	}
 
 	releaseConfig := env.Config.AcquireUpdateLock()
@@ -1069,6 +1134,10 @@ func HandlePlaytimeLimitsUpdate(env requests.RequestEnv) (any, error) {
 	if params.Retention != nil {
 		log.Info().Int("retention", *params.Retention).Msg("playtime limits update")
 		env.Config.SetPlaytimeRetention(*params.Retention)
+	}
+
+	if err := applyPlaytimeBankAndLaunches(env.Config, &params); err != nil {
+		return nil, err
 	}
 
 	err := env.Config.Save()
