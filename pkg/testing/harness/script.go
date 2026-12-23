@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	simreader "github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/sim"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/simfixtures"
+	"github.com/gorilla/websocket"
 	"github.com/rogpeppe/go-internal/testscript"
 )
 
@@ -58,6 +59,8 @@ type scriptState struct {
 	in *Instance
 	// background is the result of the last api -bg call.
 	background chan apiResult
+	// wsClients are the WebSocket clients ws-client holds open, by name.
+	wsClients map[string]*websocket.Conn
 	// notifications is the index of the next notification wait looks at.
 	notifications int
 	// journal is the journal sequence event looks after.
@@ -181,6 +184,7 @@ func ScriptCommands() map[string]func(ts *testscript.TestScript, neg bool, args 
 		"online":         cmdOnline,
 		"api-until":      cmdAPIUntil,
 		"backup":         cmdBackup,
+		"ws-client":      cmdWSClient,
 	}
 }
 
@@ -289,6 +293,7 @@ func cmdSimStop(ts *testscript.TestScript, neg bool, _ []string) {
 	noNeg(ts, neg, "sim-stop")
 	st := running(ts)
 	ts.Check(st.in.Close())
+	st.closeWSClients()
 	st.in = nil
 }
 

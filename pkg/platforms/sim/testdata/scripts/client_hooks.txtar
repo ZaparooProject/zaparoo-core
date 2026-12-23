@@ -1,0 +1,41 @@
+# on_client_disconnect stops background music when the Frontend goes away, the
+# way a MiSTer switching to an ini without the Frontend does, and only then:
+# Core's own CLI connecting and leaving does not stop it.
+
+sim-start
+rom -size 10586352 Audio/album.bin
+cp album.cue $ROMS/Audio/album.cue
+
+api settings.update {"serviceOnClientDisconnect":"**stop?slot=background&when=[[client.name == \"Zaparoo-Frontend\"]]"}
+
+tap -uid 01 **launch:$ROMS/Audio/album.cue/2?slot=background
+notification media.playback slot=background playbackState=playing
+remove
+
+mark
+ws-client open frontend Zaparoo-Frontend/2.3.0
+ws-client open cli Zaparoo-Core/2.18.0
+ws-client close cli
+! notification media.stopped slot=background
+
+ws-client close frontend
+notification media.stopped slot=background reason=stopped
+
+# A restart drops the named clients, so their names can be used again.
+ws-client open frontend Zaparoo-Frontend/2.3.0
+sim-restart
+ws-client open frontend Zaparoo-Frontend/2.3.0
+sim-stop
+-- album.cue --
+TITLE "Sim Album"
+PERFORMER "Sim Band"
+FILE "album.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Second"
+    INDEX 00 00:00:00
+    INDEX 01 00:00:01
+  TRACK 03 AUDIO
+    TITLE "Third"
+    INDEX 01 00:30:01

@@ -208,6 +208,8 @@ func adminSettingsResponse(env *requests.RequestEnv) *models.AdminSettings {
 		InternetCheck:              cfg.InternetCheckEnabled(),
 		ServiceOnBoot:              cfg.ServiceOnBoot(),
 		ServiceOnReady:             cfg.ServiceOnReady(),
+		ServiceOnClientConnect:     cfg.ServiceOnClientConnect(),
+		ServiceOnClientDisconnect:  cfg.ServiceOnClientDisconnect(),
 		PublishersMQTT:             publishersMQTT,
 		PublishersPixelcade:        publishersPixelcade,
 		DeviceID:                   cfg.DeviceID(),
@@ -504,6 +506,8 @@ func settingsHookChanges(cfg *config.Instance, params *models.UpdateSettingsPara
 	add("launchersBeforeExit", p.LaunchersBeforeExit, cfg.LaunchersBeforeExit())
 	add("serviceOnBoot", p.ServiceOnBoot, cfg.ServiceOnBoot())
 	add("serviceOnReady", p.ServiceOnReady, cfg.ServiceOnReady())
+	add("serviceOnClientConnect", p.ServiceOnClientConnect, cfg.ServiceOnClientConnect())
+	add("serviceOnClientDisconnect", p.ServiceOnClientDisconnect, cfg.ServiceOnClientDisconnect())
 
 	if p.LauncherDefaults != nil {
 		existing := cfg.LauncherDefaults()
@@ -835,6 +839,12 @@ func applyAdminSettings(
 	}
 	if p.ServiceOnReady != nil {
 		cfg.SetServiceOnReady(*p.ServiceOnReady)
+	}
+	if p.ServiceOnClientConnect != nil {
+		cfg.SetServiceOnClientConnect(*p.ServiceOnClientConnect)
+	}
+	if p.ServiceOnClientDisconnect != nil {
+		cfg.SetServiceOnClientDisconnect(*p.ServiceOnClientDisconnect)
 	}
 
 	if p.PublishersMQTT != nil || p.PublishersPixelcade != nil {

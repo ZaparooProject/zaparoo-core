@@ -92,10 +92,14 @@ func TestServiceHooks(t *testing.T) {
 	require.NoError(t, cfg.LoadTOML(`[service]
 on_boot = "**echo:boot"
 on_ready = "**echo:ready"
+on_client_connect = "**echo:connect"
+on_client_disconnect = "**echo:disconnect"
 `))
 
 	assert.Equal(t, "**echo:boot", cfg.ServiceOnBoot())
 	assert.Equal(t, "**echo:ready", cfg.ServiceOnReady())
+	assert.Equal(t, "**echo:connect", cfg.ServiceOnClientConnect())
+	assert.Equal(t, "**echo:disconnect", cfg.ServiceOnClientDisconnect())
 }
 
 func TestDiscoveryEnabled(t *testing.T) {

@@ -1014,8 +1014,10 @@ func startServiceWithOptions(
 	log.Info().Msg("starting API service")
 	apiReady := make(chan error, 1)
 	apiDone := make(chan error, 1)
+	// Queues runs from here, but only works them after StartPost.
+	clientHookRunner := newClientHooks(svc)
 	go func() {
-		listenerOptions := api.ListenerOptions{Bluetooth: bleManager}
+		listenerOptions := api.ListenerOptions{Bluetooth: bleManager, ClientEvents: clientHookRunner}
 		if opts != nil {
 			listenerOptions.Listener = opts.Listener
 			listenerOptions.APIKeys = opts.APIKeys
@@ -1447,6 +1449,9 @@ func startServiceWithOptions(
 		return nil, fmt.Errorf("service stopped during startup: %w", err)
 	}
 	log.Info().Msg("platform post start completed, service fully initialized")
+	// StartPost sets platform fields that commands reach into, and the API
+	// takes clients before it, so no client hook may run until it returns.
+	backgroundWG.Go(func() { clientHookRunner.run(st.GetContext()) })
 	if pl.ID() == ids.Mister {
 		backgroundWG.Go(func() { importScreenshotArtwork(st.GetContext(), pl, db.MediaDB) })
 	}

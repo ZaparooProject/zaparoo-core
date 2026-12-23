@@ -282,6 +282,18 @@ func (c *Instance) SetServiceOnReady(script string) {
 	c.vals.Service.OnReady = script
 }
 
+func (c *Instance) SetServiceOnClientConnect(script string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Service.OnClientConnect = script
+}
+
+func (c *Instance) SetServiceOnClientDisconnect(script string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.vals.Service.OnClientDisconnect = script
+}
+
 func (c *Instance) SetInternetCheck(enabled bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

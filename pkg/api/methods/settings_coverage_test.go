@@ -223,6 +223,8 @@ var configKeyAPI = map[string]any{
 	"service.internet_check":               adminField("internetCheck"),
 	"service.on_boot":                      adminField("serviceOnBoot"),
 	"service.on_ready":                     adminField("serviceOnReady"),
+	"service.on_client_connect":            adminField("serviceOnClientConnect"),
+	"service.on_client_disconnect":         adminField("serviceOnClientDisconnect"),
 	"service.online_base_url":              readOnlyField("onlineBaseUrl"),
 	"service.publishers.mqtt.broker":       fileOnly(reasonHost),
 	"service.publishers.mqtt.enabled":      adminField("publishersMqtt"),
