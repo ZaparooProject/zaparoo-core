@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
@@ -117,7 +118,11 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 		}
 	}
 
+	endCache := apidiag.Begin(env.Context, apidiag.LauncherCache)
 	all := env.LauncherCache.GetAllLaunchers()
+	endCache()
+	endDetails := apidiag.Begin(env.Context, apidiag.LauncherDetails)
+	defer endDetails()
 	resp := make([]models.Launcher, 0, len(all))
 	for i := range all {
 		l := all[i]

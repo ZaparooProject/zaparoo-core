@@ -688,3 +688,38 @@ func TestMiSTerConsoleManager_Open_CoreTimeoutIsNotConsoleUnavailable(t *testing
 	require.NotErrorIs(t, err, platforms.ErrConsoleUnavailable)
 	assert.False(t, cm.active)
 }
+
+// loadingCoreNameGetter reports the menu once, then the core that loaded.
+type loadingCoreNameGetter struct {
+	reads atomic.Int32
+}
+
+func (g *loadingCoreNameGetter) GetCoreName() string {
+	if g.reads.Add(1) == 1 {
+		return "MENU"
+	}
+	return "3DO"
+}
+
+// A core that comes up while the console is being opened holds the display;
+// the error must not send the user to fb_terminal.
+func TestMiSTerConsoleManager_Open_CoreLoadingDuringOpen(t *testing.T) {
+	t.Parallel()
+
+	mockExec := &mocks.MockCommandExecutor{}
+	mockExec.On("Run", mock.Anything, "chvt", []string{"2"}).Return(nil)
+
+	cm := newConsoleManager(&Platform{})
+	cm.frontendActive = func() bool { return false }
+	cm.coreNameGetter = &loadingCoreNameGetter{}
+	cm.ttyReader = &mockTTYReader{tty: "tty2"}
+	cm.fbChecker = &mockFramebufferChecker{ready: true}
+	cm.executor = mockExec
+	cm.switchTimeout = 100 * time.Millisecond
+	cm.pressKey = func(string) error { return nil }
+
+	err := cm.Open(context.Background(), "2")
+	require.ErrorIs(t, err, platforms.ErrConsoleUnavailable)
+	require.ErrorContains(t, err, "core 3DO loaded")
+	assert.NotContains(t, err.Error(), "fb_terminal")
+}

@@ -45,6 +45,14 @@ const (
 	ResponseQueue
 	ResponseWrite
 	AfterWrite
+	// Steps inside a handler, for the methods whose timeouts the handler
+	// stage alone does not explain.
+	LauncherCache
+	LauncherDetails
+	MediaCounts
+	MediaResolve
+	UserData
+	MetadataRefresh
 	stageCount
 )
 
@@ -52,6 +60,7 @@ func (s Stage) String() string {
 	names := [...]string{
 		"dispatch", "database_lock", "database_pool", "concurrency_slot", "handler", "database",
 		"response_build", "response_queue", "response_write", "after_write",
+		"launcher_cache", "launcher_details", "media_counts", "media_resolve", "user_data", "metadata_refresh",
 	}
 	if int(s) >= len(names) {
 		return "unknown"

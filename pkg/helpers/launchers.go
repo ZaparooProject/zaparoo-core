@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -233,6 +234,12 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 // customLauncherCommand evaluates a custom launcher's execute expression into
 // the command to run. Env holds only the variables added to the caller's
 // environment.
+// mediaPathPlaceholder stands in for the media path while a custom launcher
+// command is split into arguments.
+const mediaPathPlaceholder = "__ZAPAROO_MEDIA_PATH__"
+
+var mediaPathExpr = regexp.MustCompile(`\[\[\s*media_path\s*\]\]`)
+
 func customLauncherCommand(
 	pl platforms.Platform,
 	launcherID string,
@@ -271,7 +278,10 @@ func customLauncherCommand(
 			LauncherID: launcherID,
 		}
 
-		parseReader := zapscript.NewParser(executeCmd)
+		// A plain [[media_path]] is filled in after the command is split, so
+		// quotes and spaces in a file name cannot break the argument apart.
+		template := mediaPathExpr.ReplaceAllLiteralString(executeCmd, mediaPathPlaceholder)
+		parseReader := zapscript.NewParser(template)
 		parsed, parseErr := parseReader.ParseExpressions()
 		if parseErr != nil {
 			return nil, fmt.Errorf("error parsing expressions: %w", parseErr)
@@ -288,8 +298,11 @@ func customLauncherCommand(
 		if len(parts) == 0 {
 			return nil, errors.New("execute command is empty after parsing")
 		}
+		for i := range parts {
+			parts[i] = strings.ReplaceAll(parts[i], mediaPathPlaceholder, path)
+		}
 
-		log.Debug().Str("launcherID", launcherID).Str("command", output).Strs("argv", parts).
+		log.Debug().Str("launcherID", launcherID).Strs("argv", parts).
 			Msg("executing custom launcher")
 		spec := &platforms.LaunchCommand{
 			Executable: resolveCustomLauncherExecutable(parts[0]),

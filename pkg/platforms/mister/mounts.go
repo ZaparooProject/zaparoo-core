@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -131,12 +132,20 @@ func toMountEntries(entries []helpers.MountEntry) []mountEntry {
 	return out
 }
 
+// sameMountPath compares two mount paths. Every profile data target sits on
+// exFAT or FAT, where mountinfo reports whichever casing the kernel holds for
+// the directory: a user's "Saves" folder is listed as such for a mount made on
+// "saves".
+func sameMountPath(a, b string) bool {
+	return strings.EqualFold(a, b)
+}
+
 // mountsAt returns the mounts stacked on target in mount order: the last
 // entry is the one paths currently resolve through.
 func mountsAt(mounts []mountEntry, target string) []mountEntry {
 	var stack []mountEntry
 	for _, m := range mounts {
-		if m.Mountpoint == target {
+		if sameMountPath(m.Mountpoint, target) {
 			stack = append(stack, m)
 		}
 	}
@@ -191,12 +200,17 @@ func (l *mountLedger) save() error {
 	return nil
 }
 
+// matches reports whether the live mount is the one this entry records.
+func (e *mountLedgerEntry) matches(m *mountEntry) bool {
+	return sameMountPath(e.Target, m.Mountpoint) && e.Root == m.Root && e.Source == m.Source
+}
+
 // find returns our ledger entry for the given live mount, or nil when the
 // mount is not one we created.
 func (l *mountLedger) find(m *mountEntry) *mountLedgerEntry {
 	for i := range l.entries {
 		e := &l.entries[i]
-		if e.Target == m.Mountpoint && e.Root == m.Root && e.Source == m.Source {
+		if e.matches(m) {
 			return e
 		}
 	}
@@ -224,7 +238,7 @@ func (l *mountLedger) remove(m *mountEntry) {
 func (l *mountLedger) removeInMemory(m *mountEntry) {
 	kept := l.entries[:0]
 	for _, e := range l.entries {
-		if e.Target == m.Mountpoint && e.Root == m.Root && e.Source == m.Source {
+		if e.matches(m) {
 			continue
 		}
 		kept = append(kept, e)
@@ -239,8 +253,7 @@ func (l *mountLedger) prune(mounts []mountEntry) {
 	for _, e := range l.entries {
 		found := false
 		for i := range mounts {
-			m := &mounts[i]
-			if e.Target == m.Mountpoint && e.Root == m.Root && e.Source == m.Source {
+			if e.matches(&mounts[i]) {
 				found = true
 				break
 			}

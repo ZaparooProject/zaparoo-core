@@ -21,6 +21,7 @@ package catalog_test
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -489,5 +490,25 @@ func TestMGLSlotsMatchCoreMenu(t *testing.T) {
 				t.Fatalf("want %s/%d, got %s/%d", tt.method, tt.index, params.Method, params.Index)
 			}
 		})
+	}
+}
+
+// MiSTer Floppy's Minimig also loads IPF and SCP images. Core does not index
+// them, but loads them into df0 when a custom launcher has added them.
+func TestAmigaFloppySlotLoadsCapturedDiskImages(t *testing.T) {
+	t.Parallel()
+
+	core, err := catalog.Lookup("Amiga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(core.Extensions, []string{".adf"}) {
+		t.Errorf("Amiga indexes %v, want only .adf", core.Extensions)
+	}
+	for _, path := range []string{"Disk.ADF", "Disk.ipf", "Disk.scp"} {
+		params, err := catalog.PathToMGLDef(core, path)
+		if err != nil || params.Method != "f" {
+			t.Errorf("PathToMGLDef(%q) = %v, %v, want a file mount", path, params, err)
+		}
 	}
 }

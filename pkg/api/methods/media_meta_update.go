@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
@@ -65,7 +66,9 @@ func HandleMediaMetaUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
+	endResolve := apidiag.Begin(env.Context, apidiag.MediaResolve)
 	resolved, err := resolveMediaRefs(&env, []mediaRefParam{mediaRef})
+	endResolve()
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +80,8 @@ func HandleMediaMetaUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 	}
 
 	row := resolved[0].Row
+	endUserData := apidiag.Begin(env.Context, apidiag.UserData)
+	defer endUserData()
 	if prepareErr := prepareMediaImageEdits(&env, patch.Fields); prepareErr != nil {
 		return nil, prepareErr
 	}

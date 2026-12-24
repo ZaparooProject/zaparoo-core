@@ -48,6 +48,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/rs/zerolog/log"
 	"github.com/shirou/gopsutil/v4/process"
+	"github.com/spf13/afero"
 )
 
 const (
@@ -266,17 +267,28 @@ func findLaunchBoxDir(cfg *config.Instance) (string, error) {
 		"E:\\LaunchBox",
 	}
 
-	if def := cfg.LookupLauncherDefaults("LaunchBox", nil); def.InstallDir != "" {
-		dirs = append([]string{def.InstallDir}, dirs...)
-	}
+	return findLaunchBoxDirFS(afero.NewOsFs(), cfg.LookupLauncherDefaults("LaunchBox", nil).InstallDir, dirs)
+}
 
-	for _, dir := range dirs {
-		if _, err := os.Stat(dir); err == nil {
+// errLaunchBoxNotInstalled reports that no LaunchBox folder was configured and
+// none of the usual ones exists.
+var errLaunchBoxNotInstalled = errors.New("launchbox directory not found")
+
+// findLaunchBoxDirFS returns the configured folder, or the first candidate
+// that exists. A configured folder that is missing stays a reportable failure.
+func findLaunchBoxDirFS(fs afero.Fs, configured string, candidates []string) (string, error) {
+	if configured != "" {
+		candidates = append([]string{configured}, candidates...)
+	}
+	for _, dir := range candidates {
+		if _, err := fs.Stat(dir); err == nil {
 			return dir, nil
 		}
 	}
-
-	return "", errors.New("launchbox directory not found")
+	if configured != "" {
+		return "", fmt.Errorf("configured LaunchBox directory %q not found", configured)
+	}
+	return "", errLaunchBoxNotInstalled
 }
 
 // pendingGamesRequest tracks a pending synchronous game request during scanning
@@ -1276,6 +1288,11 @@ func (p *Platform) NewLaunchBoxLauncher() platforms.Launcher {
 
 			// Fall back to XML parsing (no additional apps available)
 			lbDir, err := findLaunchBoxDir(cfg)
+			if errors.Is(err, errLaunchBoxNotInstalled) {
+				// Returned bare: the indexer skips this exact value without
+				// reporting it once for every system.
+				return results, platforms.ErrScannerUnavailable
+			}
 			if err != nil {
 				return results, err
 			}
