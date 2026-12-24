@@ -150,6 +150,7 @@ func TestScanHeroicGamesGOGInstallRecord(t *testing.T) {
 	tests := []struct {
 		name      string
 		installed string
+		wantErr   string
 		want      []string
 	}{
 		{
@@ -162,7 +163,7 @@ func TestScanHeroicGamesGOGInstallRecord(t *testing.T) {
 			want: []string{"Hades", "Cuphead"},
 		},
 		{name: "missing record", want: []string{"Hades"}},
-		{name: "malformed record", installed: `{"installed":`, want: []string{"Hades"}},
+		{name: "malformed record", installed: `{"installed":`, wantErr: "read Heroic GOG install record"},
 	}
 
 	for _, tt := range tests {
@@ -182,6 +183,11 @@ func TestScanHeroicGamesGOGInstallRecord(t *testing.T) {
 			}
 
 			results, err := ScanHeroicGames(storeCacheDir)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.Empty(t, results)
+				return
+			}
 			require.NoError(t, err)
 
 			names := make([]string, 0, len(results))
@@ -191,6 +197,21 @@ func TestScanHeroicGamesGOGInstallRecord(t *testing.T) {
 			assert.Equal(t, tt.want, names)
 		})
 	}
+}
+
+// A library that cannot be read must fail the scan, so the indexer keeps what
+// it already has instead of treating those games as gone.
+func TestScanHeroicGamesMalformedLibrary(t *testing.T) {
+	t.Parallel()
+
+	storeCacheDir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(storeCacheDir, "nile_library.json"), []byte(`{"library":`), 0o600,
+	))
+
+	results, err := ScanHeroicGames(storeCacheDir)
+	require.ErrorContains(t, err, "nile_library.json")
+	assert.Empty(t, results)
 }
 
 func TestScanHeroicGames(t *testing.T) {

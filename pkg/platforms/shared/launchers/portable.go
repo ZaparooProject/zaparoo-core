@@ -66,6 +66,8 @@ const (
 )
 
 // ScanHeroicGames scans Heroic Games Launcher library files for installed games.
+// Missing files are skipped. A file that cannot be read fails the whole scan, so
+// the indexer does not treat the games it lists as removed.
 func ScanHeroicGames(storeCacheDir string) ([]platforms.ScanResult, error) {
 	info, err := os.Stat(storeCacheDir)
 	if os.IsNotExist(err) {
@@ -105,8 +107,7 @@ func ScanHeroicGames(storeCacheDir string) ([]platforms.ScanResult, error) {
 	for _, library := range libraries {
 		games, scanErr := readHeroicLibraryFile(library.path, library.jsonKey)
 		if scanErr != nil {
-			log.Warn().Err(scanErr).Str("file", library.label).Msg("failed to scan Heroic library")
-			continue
+			return nil, fmt.Errorf("read Heroic library %s: %w", library.label, scanErr)
 		}
 		// Heroic never writes GOG install state to its library cache, so
 		// is_installed there is meaningless for GOG.
@@ -115,8 +116,7 @@ func ScanHeroicGames(storeCacheDir string) ([]platforms.ScanResult, error) {
 				filepath.Join(filepath.Dir(storeCacheDir), "gog_store", "installed.json"),
 			)
 			if installedErr != nil {
-				log.Warn().Err(installedErr).Msg("failed to read Heroic GOG install record")
-				continue
+				return nil, fmt.Errorf("read Heroic GOG install record: %w", installedErr)
 			}
 			for i := range games {
 				_, games[i].IsInstalled = installed[strings.TrimSpace(games[i].AppName)]
