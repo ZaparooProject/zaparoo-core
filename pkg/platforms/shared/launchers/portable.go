@@ -48,6 +48,17 @@ type heroicGameInfo struct {
 	IsInstalled bool   `json:"is_installed"` //nolint:tagliatelle // External JSON format from Heroic
 }
 
+// heroicGOGInstall is one entry in Heroic's record of installed GOG games.
+type heroicGOGInstall struct {
+	AppName string `json:"appName"`
+	IsDLC   bool   `json:"is_dlc"` //nolint:tagliatelle // External JSON format from Heroic
+}
+
+// heroicGOGInstalled is Heroic's record of installed GOG games.
+type heroicGOGInstalled struct {
+	Installed []heroicGOGInstall `json:"installed"`
+}
+
 const (
 	maxHeroicLibrarySize = 16 << 20
 	maxHeroicGames       = 100_000
@@ -92,11 +103,26 @@ func ScanHeroicGames(storeCacheDir string) ([]platforms.ScanResult, error) {
 	}
 	results := make([]platforms.ScanResult, 0)
 	for _, library := range libraries {
-		items, scanErr := scanHeroicLibraryFile(library.path, library.jsonKey, library.runner)
+		games, scanErr := readHeroicLibraryFile(library.path, library.jsonKey)
 		if scanErr != nil {
 			log.Warn().Err(scanErr).Str("file", library.label).Msg("failed to scan Heroic library")
 			continue
 		}
+		// Heroic never writes GOG install state to its library cache, so
+		// is_installed there is meaningless for GOG.
+		if library.runner == "gog" && len(games) > 0 {
+			installed, installedErr := readHeroicGOGInstalled(
+				filepath.Join(filepath.Dir(storeCacheDir), "gog_store", "installed.json"),
+			)
+			if installedErr != nil {
+				log.Warn().Err(installedErr).Msg("failed to read Heroic GOG install record")
+				continue
+			}
+			for i := range games {
+				_, games[i].IsInstalled = installed[strings.TrimSpace(games[i].AppName)]
+			}
+		}
+		items := heroicScanResults(games, library.runner)
 		if len(results)+len(items) > maxHeroicGames {
 			return nil, errors.New("heroic game library exceeds entry limit")
 		}
@@ -106,11 +132,33 @@ func ScanHeroicGames(storeCacheDir string) ([]platforms.ScanResult, error) {
 	return results, nil
 }
 
-func scanHeroicLibraryFile(filePath, jsonKey string, defaultRunners ...string) ([]platforms.ScanResult, error) {
-	defaultRunner := ""
-	if len(defaultRunners) > 0 {
-		defaultRunner = defaultRunners[0]
+// readHeroicGOGInstalled returns the app names of installed GOG games. A
+// missing record means none are installed.
+func readHeroicGOGInstalled(filePath string) (map[string]struct{}, error) {
+	data, err := readLimitedApplicationFile(filePath, maxHeroicLibrarySize)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]struct{}{}, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	var record heroicGOGInstalled
+	if err := json.Unmarshal(data, &record); err != nil {
+		return nil, fmt.Errorf("parse Heroic GOG install record: %w", err)
+	}
+	if len(record.Installed) > maxHeroicGames {
+		return nil, errors.New("heroic GOG install record exceeds entry limit")
+	}
+	installed := make(map[string]struct{}, len(record.Installed))
+	for _, game := range record.Installed {
+		if !game.IsDLC {
+			installed[strings.TrimSpace(game.AppName)] = struct{}{}
+		}
+	}
+	return installed, nil
+}
+
+func readHeroicLibraryFile(filePath, jsonKey string) ([]heroicGameInfo, error) {
 	//nolint:gosec // filePath is constructed from a known Heroic cache directory.
 	file, err := os.Open(filePath)
 	if os.IsNotExist(err) {
@@ -143,7 +191,10 @@ func scanHeroicLibraryFile(filePath, jsonKey string, defaultRunners ...string) (
 	if len(games) > maxHeroicGames {
 		return nil, errors.New("heroic game library exceeds entry limit")
 	}
+	return games, nil
+}
 
+func heroicScanResults(games []heroicGameInfo, defaultRunner string) []platforms.ScanResult {
 	results := make([]platforms.ScanResult, 0, len(games))
 	for _, game := range games {
 		if !game.IsInstalled {
@@ -167,7 +218,7 @@ func scanHeroicLibraryFile(filePath, jsonKey string, defaultRunners ...string) (
 			), NoExt: true,
 		})
 	}
-	return results, nil
+	return results
 }
 
 func validHeroicRunner(runner string) bool {

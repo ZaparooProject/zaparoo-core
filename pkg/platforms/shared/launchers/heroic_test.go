@@ -114,6 +114,85 @@ func TestScanHeroicGamesIncludesSideloads(t *testing.T) {
 	assert.Equal(t, "heroic://sideload:zaparoo-openttd/Zaparoo%20OpenTTD", results[0].Path)
 }
 
+// scanHeroicLibraryFile parses one library file without the GOG install record.
+func scanHeroicLibraryFile(filePath, jsonKey string, defaultRunners ...string) ([]platforms.ScanResult, error) {
+	defaultRunner := ""
+	if len(defaultRunners) > 0 {
+		defaultRunner = defaultRunners[0]
+	}
+	games, err := readHeroicLibraryFile(filePath, jsonKey)
+	if err != nil {
+		return nil, err
+	}
+	return heroicScanResults(games, defaultRunner), nil
+}
+
+// writeHeroicGOGInstalled writes Heroic's GOG install record, which sits
+// beside the store cache.
+func writeHeroicGOGInstalled(t *testing.T, storeCacheDir, content string) {
+	t.Helper()
+	gogStoreDir := filepath.Join(filepath.Dir(storeCacheDir), "gog_store")
+	require.NoError(t, os.MkdirAll(gogStoreDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(gogStoreDir, "installed.json"), []byte(content), 0o600))
+}
+
+func TestScanHeroicGamesGOGInstallRecord(t *testing.T) {
+	t.Parallel()
+
+	// Heroic caches the GOG library with is_installed false for every game.
+	const gogLibrary = `{"games":[
+		{"runner":"gog","app_name":"1963513391","title":"Cuphead","install":{"is_dlc":false},"is_installed":false},
+		{"runner":"gog","app_name":"2048763853","title":"Cuphead DLC","is_installed":false},
+		{"runner":"gog","app_name":"1207658924","title":"Not Installed","is_installed":true}
+	]}`
+	const epicLibrary = `{"library":[{"app_name":"Hades","title":"Hades","runner":"legendary","is_installed":true}]}`
+
+	tests := []struct {
+		name      string
+		installed string
+		want      []string
+	}{
+		{
+			name: "installed game is found",
+			installed: `{"installed":[
+				{"appName":"1963513391","is_dlc":false,"installedDLCs":["2048763853"]},
+				{"appName":"2048763853","is_dlc":true},
+				{"appName":"9999999999","is_dlc":false}
+			]}`,
+			want: []string{"Hades", "Cuphead"},
+		},
+		{name: "missing record", want: []string{"Hades"}},
+		{name: "malformed record", installed: `{"installed":`, want: []string{"Hades"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			storeCacheDir := filepath.Join(t.TempDir(), "store_cache")
+			require.NoError(t, os.MkdirAll(storeCacheDir, 0o750))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(storeCacheDir, "gog_library.json"), []byte(gogLibrary), 0o600,
+			))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(storeCacheDir, "legendary_library.json"), []byte(epicLibrary), 0o600,
+			))
+			if tt.installed != "" {
+				writeHeroicGOGInstalled(t, storeCacheDir, tt.installed)
+			}
+
+			results, err := ScanHeroicGames(storeCacheDir)
+			require.NoError(t, err)
+
+			names := make([]string, 0, len(results))
+			for _, result := range results {
+				names = append(names, result.Name)
+			}
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
 func TestScanHeroicGames(t *testing.T) {
 	t.Parallel()
 
@@ -196,6 +275,9 @@ func TestScanHeroicGames(t *testing.T) {
 		}`
 		gogPath := filepath.Join(storeCacheDir, "gog_library.json")
 		require.NoError(t, os.WriteFile(gogPath, []byte(gogLibrary), 0o600))
+		writeHeroicGOGInstalled(t, storeCacheDir, `{"installed":[
+			{"appName":"1207664543"},{"appName":"1441974651"},{"appName":"gog-redist"}
+		]}`)
 
 		// Scan the library
 		results, err := ScanHeroicGames(storeCacheDir)
@@ -320,6 +402,7 @@ func TestScanHeroicGames(t *testing.T) {
 		}`
 		gogPath := filepath.Join(storeCacheDir, "gog_library.json")
 		require.NoError(t, os.WriteFile(gogPath, []byte(gogLibrary), 0o600))
+		writeHeroicGOGInstalled(t, storeCacheDir, `{"installed":[{"appName":"1207664543"}]}`)
 
 		// Scan should find GOG game only
 		results, err := ScanHeroicGames(storeCacheDir)
