@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
@@ -63,6 +64,8 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	scope, kioskCapped := kioskScope(&env)
 	excludeHidden := kioskCapped || !filters.IncludesHidden(tagFilters, params.IncludeHidden)
 	countsStarted := time.Now()
+	endCounts := apidiag.Begin(env.Context, apidiag.MediaCounts)
+	defer endCounts()
 	mediaCounts := make(map[string]int)
 	mediaCountsAvailable := false
 	var indexed []string
@@ -106,6 +109,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	}
 
 	countsDuration := time.Since(countsStarted)
+	endCounts()
 	if len(indexed) == 0 {
 		log.Debug().Msg("no indexed systems found")
 	}
@@ -133,7 +137,9 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	}
 
 	if env.LauncherCache != nil {
+		endCache := apidiag.Begin(env.Context, apidiag.LauncherCache)
 		launchers := env.LauncherCache.GetAllLaunchers()
+		endCache()
 		for i := range launchers {
 			if !params.All && !launchers[i].Available {
 				continue

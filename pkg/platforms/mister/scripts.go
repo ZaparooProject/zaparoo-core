@@ -141,23 +141,11 @@ func runScriptContext(
 		return nil
 	}
 
-	if pl.activeMedia() != nil {
-		// Scripts need clean console state (normal resolution, not scaled video mode)
-		// Use StopForConsoleReset to ensure menu is opened before console switch
-		log.Debug().Msg("stopping active launcher for script...")
-		err := pl.StopActiveLauncher(platforms.StopForConsoleReset)
-		if err != nil {
-			return err
-		}
-
-		// Wait for menu core to become active to ensure console state is reset
-		if err := waitForMenuCore(ctx); err != nil {
-			return err
-		}
-	}
-
 	scriptPath := misterScriptPath
 	runScript, widgetScript := scriptRunMode(bin, args)
+	if err := showMenuForScript(ctx, pl, widgetScript); err != nil {
+		return err
+	}
 	vt := scriptConsoleVT
 	log.Debug().Msgf("bin: %s", bin)
 	log.Debug().Msgf("args: %s", args)
@@ -287,6 +275,38 @@ func waitForMenuCore(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// showMenuForScript returns to the menu before an on-screen script: Main only
+// shows the Linux console from the menu, and scripts need its normal
+// resolution. A core loaded outside Core has no active media, so the loaded
+// core is checked too. A widget is only a notice over what is running, so it
+// never ends a core Core is not tracking.
+func showMenuForScript(ctx context.Context, pl *Platform, widget bool) error {
+	switch {
+	case pl.activeMedia() != nil:
+		log.Debug().Msg("stopping active launcher for script...")
+		if err := pl.StopActiveLauncher(platforms.StopForConsoleReset); err != nil {
+			return err
+		}
+	case !widget && scriptFPGAActive(pl):
+		log.Debug().Msg("returning to menu from untracked core for script...")
+		// With a process still tracked, such as a widget, returning to the
+		// menu would only stop that process and leave the core loaded.
+		if pl.hasTrackedProcess() {
+			if err := pl.StopActiveLauncher(platforms.StopForConsoleReset); err != nil {
+				return err
+			}
+		}
+		if err := scriptReturnToMenu(pl); err != nil {
+			return fmt.Errorf("failed to return to menu: %w", err)
+		}
+	default:
+		return nil
+	}
+
+	// Wait for the menu core to become active so the console state is reset.
+	return waitForMenuCore(ctx)
 }
 
 // createScriptsLauncher exposes the MiSTer Scripts folder as the Scripts

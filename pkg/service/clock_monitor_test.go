@@ -28,6 +28,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -317,4 +318,21 @@ func TestMonitorClockAndHealTimestamps_StopsAfterHealing(t *testing.T) {
 		t.Fatal("monitor kept running after healing")
 	}
 	assert.Equal(t, 1, heals)
+}
+
+func TestHealTimestampsIfClockReliable_RetriesAfterLockedDatabase(t *testing.T) {
+	t.Parallel()
+
+	mockUserDB := &testhelpers.MockUserDBI{}
+	db := &database.Database{UserDB: mockUserDB}
+	reliableNow := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	fixedUptime := func() (time.Duration, error) { return 2 * time.Hour, nil }
+
+	mockUserDB.On("HealTimestamps", "boot-uuid", mock.AnythingOfType("time.Time")).
+		Return(int64(0), sqlite3.Error{Code: sqlite3.ErrBusy}).Once()
+
+	healed := healTimestampsIfClockReliable(db, "boot-uuid", reliableNow, false, false, fixedUptime)
+	assert.False(t, healed)
+
+	mockUserDB.AssertExpectations(t)
 }

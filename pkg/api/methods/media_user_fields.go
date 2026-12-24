@@ -39,6 +39,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -570,6 +571,8 @@ func applyMediaFieldEdits(env *requests.RequestEnv, row *database.MediaFullRow, 
 	changes, err := writeMediaFieldEdits(env, row, edits)
 	// Edits written before a failed one stay written, so the caches and the
 	// refill follow them either way.
+	endRefresh := apidiag.Begin(env.Context, apidiag.MetadataRefresh)
+	defer endRefresh()
 	if changes.tags {
 		refreshScrapedTags(env.Context, env.Database.MediaDB)
 	}

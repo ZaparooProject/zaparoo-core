@@ -23,6 +23,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -157,6 +158,9 @@ func healTimestampsIfClockReliableWithDeps(
 	// Heal all timestamps for this boot session
 	rowsHealed, healErr := db.UserDB.HealTimestamps(bootUUID, trueBootTime)
 	if healErr != nil {
+		if _, contended := database.LockContention(healErr); contended {
+			healErr = fmt.Errorf("userdb_calls=%v: %w", database.UserDBCallsInFlight(), healErr)
+		}
 		log.Error().Err(healErr).Msg("failed to heal timestamps")
 		return healed
 	}

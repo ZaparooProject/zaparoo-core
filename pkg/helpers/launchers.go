@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -233,6 +234,26 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 // customLauncherCommand evaluates a custom launcher's execute expression into
 // the command to run. Env holds only the variables added to the caller's
 // environment.
+// mediaPathPlaceholder stands in for the media path while a custom launcher
+// command is split into arguments.
+// Control characters keep it from matching anything written in a command.
+const mediaPathPlaceholder = "\x1fzaparoo-media-path\x1f"
+
+// mediaPathExpr matches a plain media path expression and any ^ before it.
+var mediaPathExpr = regexp.MustCompile(`(\^*)\[\[\s*media_path\s*\]\]`)
+
+// protectMediaPath swaps each plain [[media_path]] for the placeholder. An odd
+// number of ^ before one escapes it, so it stays literal text.
+func protectMediaPath(cmd string) string {
+	return mediaPathExpr.ReplaceAllStringFunc(cmd, func(match string) string {
+		carets := len(match) - len(strings.TrimLeft(match, "^"))
+		if carets%2 == 1 {
+			return match
+		}
+		return match[:carets] + mediaPathPlaceholder
+	})
+}
+
 func customLauncherCommand(
 	pl platforms.Platform,
 	launcherID string,
@@ -271,7 +292,10 @@ func customLauncherCommand(
 			LauncherID: launcherID,
 		}
 
-		parseReader := zapscript.NewParser(executeCmd)
+		// A plain [[media_path]] is filled in after the command is split, so
+		// quotes and spaces in a file name cannot break the argument apart.
+		template := protectMediaPath(executeCmd)
+		parseReader := zapscript.NewParser(template)
 		parsed, parseErr := parseReader.ParseExpressions()
 		if parseErr != nil {
 			return nil, fmt.Errorf("error parsing expressions: %w", parseErr)
@@ -288,8 +312,11 @@ func customLauncherCommand(
 		if len(parts) == 0 {
 			return nil, errors.New("execute command is empty after parsing")
 		}
+		for i := range parts {
+			parts[i] = strings.ReplaceAll(parts[i], mediaPathPlaceholder, path)
+		}
 
-		log.Debug().Str("launcherID", launcherID).Str("command", output).Strs("argv", parts).
+		log.Debug().Str("launcherID", launcherID).Strs("argv", parts).
 			Msg("executing custom launcher")
 		spec := &platforms.LaunchCommand{
 			Executable: resolveCustomLauncherExecutable(parts[0]),

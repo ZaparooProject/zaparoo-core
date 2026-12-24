@@ -628,3 +628,39 @@ func TestCustomLauncherMissingExecutableIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// A file name is one argument however the template quotes it: an apostrophe
+// used to fail as an unclosed quote, and spaces split an unquoted path.
+func TestParseCustomLaunchers_MediaPathStaysOneArgument(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	mediaPath := `roms/amiga/The Bard's "Tale".mgl`
+	tests := []struct {
+		execute string
+		want    []string
+	}{
+		{execute: "zaparoo-test-emu [[media_path]]", want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu "[[media_path]]"`, want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu '[[ media_path ]]'`, want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu --rom="[[media_path]]" -f`, want: []string{"--rom=" + mediaPath, "-f"}},
+		{execute: `zaparoo-test-emu "a b" [[system_id]]`, want: []string{"a b", "Amiga"}},
+		{execute: `zaparoo-test-emu ^[[media_path]]`, want: []string{"[[media_path]]"}},
+		{execute: `zaparoo-test-emu ^^[[media_path]]`, want: []string{"^" + mediaPath}},
+		{execute: `zaparoo-test-emu __ZAPAROO_MEDIA_PATH__`, want: []string{"__ZAPAROO_MEDIA_PATH__"}},
+	}
+	for _, tc := range tests {
+		launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{
+			ID: "Custom", System: "Amiga", Execute: tc.execute,
+		}})
+		require.Len(t, launchers, 1)
+
+		spec, err := launchers[0].BuildLaunchCommand(cfg, mediaPath, nil)
+		require.NoError(t, err, tc.execute)
+		assert.Equal(t, tc.want, spec.Args, tc.execute)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/spf13/afero"
@@ -333,4 +334,96 @@ func TestCmdMisterScript_AcceptsLaunchOriginAdvarg(t *testing.T) {
 
 	err = run(map[string]string{"launch_origin": "zaparoo_frontend"})
 	require.ErrorContains(t, err, "invalid advanced arguments")
+}
+
+// A core loaded outside Core has no active media, but it still holds the
+// display, so an on-screen script has to return to the menu first.
+func TestRunScript_UntrackedCoreReturnsToMenu(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	core := "3DO"
+	var order []string
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return core != misterconfig.MenuCore }
+	scriptActiveCoreName = func() string { return core }
+	scriptReturnToMenu = func(*Platform) error {
+		order = append(order, "menu")
+		core = misterconfig.MenuCore
+		return nil
+	}
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		order = append(order, "console")
+		return &testConsoleManager{openErr: assert.AnError}
+	}
+
+	err := runScript(newTestScriptPlatform(), newTestScript(t, "test.sh"), "", false)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, []string{"menu", "console"}, order)
+}
+
+func TestRunScript_WidgetLeavesUntrackedCoreRunning(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return true }
+	scriptReturnToMenu = func(*Platform) error {
+		t.Fatal("a widget must not end an untracked core")
+		return nil
+	}
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		return &testConsoleManager{openErr: assert.AnError}
+	}
+
+	err := runScript(newTestScriptPlatform(), newTestScript(t, "zaparoo.sh"), "'-show-picker' 'a'", false)
+	require.ErrorIs(t, err, assert.AnError)
+}
+
+// A widget is a tracked process, and returning to the menu would only stop it:
+// it goes first, so the menu request reaches the untracked core.
+func TestRunScript_UntrackedCoreStopsTrackedWidgetBeforeMenu(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	pl := newTestScriptPlatform()
+	cmd := exec.CommandContext(t.Context(), "sleep", "60")
+	require.NoError(t, cmd.Start())
+	done := make(chan struct{})
+	pl.setTrackedProcessWithCleanup(cmd.Process, done, false)
+	go func() {
+		defer close(done)
+		_ = cmd.Wait()
+		pl.clearTrackedProcess(cmd.Process)
+	}()
+
+	core := "3DO"
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return core != misterconfig.MenuCore }
+	scriptActiveCoreName = func() string { return core }
+	scriptReturnToMenu = func(p *Platform) error {
+		assert.False(t, p.hasTrackedProcess(), "the widget must be stopped first")
+		core = misterconfig.MenuCore
+		return nil
+	}
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		return &testConsoleManager{openErr: assert.AnError}
+	}
+
+	err := runScript(pl, newTestScript(t, "test.sh"), "", false)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, misterconfig.MenuCore, core)
+}
+
+func TestRunScript_UntrackedCoreMenuFailureStopsTheScript(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return true }
+	scriptReturnToMenu = func(*Platform) error { return assert.AnError }
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		t.Fatal("a core still loaded must not open a console")
+		return nil
+	}
+
+	err := runScript(newTestScriptPlatform(), newTestScript(t, "test.sh"), "", false)
+	require.ErrorIs(t, err, assert.AnError)
+	require.ErrorContains(t, err, "failed to return to menu")
 }

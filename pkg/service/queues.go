@@ -2151,11 +2151,16 @@ func writeTokenHistory(
 	sleep func(context.Context, time.Duration) error,
 ) error {
 	started := time.Now()
+	var inFlight []string
 	for attempt := 0; ; attempt++ {
 		err := userDB.AddHistory(he)
 		sqliteErr, contended := database.LockContention(err)
 		if !contended {
 			return err //nolint:wrapcheck // the caller logs it as the history write failure
+		}
+		// Read while the holder is most likely still in there.
+		if attempt == 0 {
+			inFlight = database.UserDBCallsInFlight()
 		}
 		var sleepErr error
 		if attempt < len(retryDelays) {
@@ -2165,9 +2170,9 @@ func writeTokenHistory(
 			// A shutdown that ends the wait stays in the chain, so the
 			// write is logged as cut off rather than as a lock failure.
 			return fmt.Errorf("token history write [sqlite_code=%d sqlite_extended_code=%d "+
-				"attempts=%d elapsed_ms=%d]: %w",
+				"attempts=%d elapsed_ms=%d userdb_calls=%v]: %w",
 				int(sqliteErr.Code), int(sqliteErr.ExtendedCode), attempt+1,
-				time.Since(started).Milliseconds(), errors.Join(err, sleepErr))
+				time.Since(started).Milliseconds(), inFlight, errors.Join(err, sleepErr))
 		}
 	}
 }
