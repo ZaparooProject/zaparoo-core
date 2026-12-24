@@ -4,6 +4,7 @@ package mistex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,6 +58,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
+	"gopkg.in/ini.v1"
 )
 
 // arcadeCardLaunchCache stores the last arcade game launched via card to prevent duplicate tracker notifications.
@@ -69,11 +71,15 @@ type arcadeCardLaunchCache struct {
 type Platform struct {
 	shared.InputManager // Embedded for keyboard/gamepad support
 	platforms.MenuReturn
-	tr               *tracker.Tracker
-	stopTr           func() error
-	activeMedia      func() *models.ActiveMedia
-	setActiveMedia   func(*models.ActiveMedia)
-	trackedProcess   *os.Process
+	tr             *tracker.Tracker
+	stopTr         func() error
+	activeMedia    func() *models.ActiveMedia
+	setActiveMedia func(*models.ActiveMedia)
+	trackedProcess *os.Process
+	// cmdPath and iniPath override Main's command interface and MiSTer.ini in
+	// tests. Empty means the real paths.
+	cmdPath          string
+	iniPath          string
 	arcadeCardLaunch arcadeCardLaunchCache
 	processMu        syncutil.RWMutex
 }
@@ -206,13 +212,14 @@ func (p *Platform) StartPost(
 }
 
 func (p *Platform) Stop() error {
+	var err error
 	if p.stopTr != nil {
-		return p.stopTr()
+		err = p.stopTr()
 	}
 
 	p.CloseDevices()
 
-	return nil
+	return err
 }
 
 func (p *Platform) SetTrackedProcess(proc *os.Process) {
@@ -260,23 +267,56 @@ func (p *Platform) BackupRestoreRoot() string {
 	return mister.BackupRestoreRoot(p.Settings())
 }
 
-func LaunchMenu() error {
-	if _, err := os.Stat(misterconfig.CmdInterface); err != nil {
-		return fmt.Errorf("command interface not accessible: %w", err)
+// menuCoreName returns the file name Main_MiSTeX knows its menu core by:
+// "menu" plus BITSTREAM_EXTENSION from MiSTer.ini.
+func (p *Platform) menuCoreName() string {
+	const defaultName = "menu.rbf"
+
+	path := p.iniPath
+	if path == "" {
+		path = filepath.Join(misterconfig.SDRootDir, misterconfig.DefaultIniFilename)
 	}
 
-	cmd, err := os.OpenFile(misterconfig.CmdInterface, os.O_RDWR, 0)
+	settings, err := ini.LoadSources(ini.LoadOptions{
+		Insensitive:             true,
+		SkipUnrecognizableLines: true,
+	}, path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn().Err(err).Msg("failed to read MiSTer.ini, assuming default menu core")
+		}
+		return defaultName
+	}
+
+	// Main limits the extension to four characters, including the dot.
+	ext := settings.Section("MiSTer").Key("BITSTREAM_EXTENSION").String()
+	if len(ext) < 2 || len(ext) > 4 || ext[0] != '.' {
+		return defaultName
+	}
+
+	return "menu" + ext
+}
+
+func (p *Platform) launchMenu() (err error) {
+	path := p.cmdPath
+	if path == "" {
+		path = misterconfig.CmdInterface
+	}
+
+	//nolint:gosec // G304: Main's command interface, overridden only in tests
+	cmd, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open command interface: %w", err)
 	}
 	defer func() {
-		if err := cmd.Close(); err != nil {
-			log.Warn().Err(err).Msg("failed to close command")
+		if closeErr := cmd.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("failed to close command interface: %w", closeErr)
 		}
 	}()
 
-	if _, err := fmt.Fprintf(cmd, "load_core %s\n", filepath.Join(misterconfig.SDRootDir, "menu.bit")); err != nil {
-		log.Warn().Err(err).Msg("failed to write to command")
+	// A bare name, so Main finds the menu core on its storage device.
+	if _, err := fmt.Fprintf(cmd, "load_core %s\n", p.menuCoreName()); err != nil {
+		return fmt.Errorf("failed to write to command interface: %w", err)
 	}
 
 	return nil
@@ -301,7 +341,7 @@ func (p *Platform) StopActiveLauncher(_ platforms.StopIntent) error {
 	}
 	p.processMu.Unlock()
 
-	err := LaunchMenu()
+	err := p.launchMenu()
 	if err == nil {
 		p.setActiveMedia(nil)
 	}
@@ -318,9 +358,8 @@ func (*Platform) GetActiveLauncher() string {
 	return core
 }
 
-func (*Platform) ReturnToMenu() error {
-	// No menu concept on this platform
-	return nil
+func (p *Platform) ReturnToMenu() error {
+	return p.StopActiveLauncher(platforms.StopForMenu)
 }
 
 func (p *Platform) ActiveSystem() string {
@@ -342,7 +381,7 @@ func (p *Platform) ActiveGamePath() string {
 func (p *Platform) LaunchSystem(cfg *config.Instance, id string) error {
 	// Handle menu specially - launch menu core directly
 	if strings.EqualFold(id, platforms.SystemMenu) {
-		if err := LaunchMenu(); err != nil {
+		if err := p.launchMenu(); err != nil {
 			return fmt.Errorf("failed to launch menu: %w", err)
 		}
 		return nil
