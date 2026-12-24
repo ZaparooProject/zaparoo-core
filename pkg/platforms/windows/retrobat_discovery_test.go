@@ -158,3 +158,25 @@ func TestFindLaunchBoxDirFS(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, configured, dir)
 }
+
+func TestFindLaunchBoxDirFS_ProbeFailures(t *testing.T) {
+	t.Parallel()
+
+	denied := filepath.Join("locked", "LaunchBox")
+	candidate := filepath.Join("games", "LaunchBox")
+	mem := afero.NewMemMapFs()
+
+	fs := failingStatFS{Fs: mem, path: denied, err: os.ErrPermission}
+	_, err := findLaunchBoxDirFS(fs, "", []string{denied, candidate})
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NotErrorIs(t, err, errLaunchBoxNotInstalled)
+
+	empty := failingStatFS{Fs: mem, path: denied, err: windows.ERROR_NOT_READY}
+	_, err = findLaunchBoxDirFS(empty, "", []string{denied})
+	require.ErrorIs(t, err, errLaunchBoxNotInstalled)
+
+	require.NoError(t, mem.MkdirAll(candidate, 0o755))
+	dir, err := findLaunchBoxDirFS(fs, "", []string{denied, candidate})
+	require.NoError(t, err)
+	assert.Equal(t, candidate, dir)
+}

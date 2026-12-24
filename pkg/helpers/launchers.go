@@ -236,9 +236,23 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 // environment.
 // mediaPathPlaceholder stands in for the media path while a custom launcher
 // command is split into arguments.
-const mediaPathPlaceholder = "__ZAPAROO_MEDIA_PATH__"
+// Control characters keep it from matching anything written in a command.
+const mediaPathPlaceholder = "\x1fzaparoo-media-path\x1f"
 
-var mediaPathExpr = regexp.MustCompile(`\[\[\s*media_path\s*\]\]`)
+// mediaPathExpr matches a plain media path expression and any ^ before it.
+var mediaPathExpr = regexp.MustCompile(`(\^*)\[\[\s*media_path\s*\]\]`)
+
+// protectMediaPath swaps each plain [[media_path]] for the placeholder. An odd
+// number of ^ before one escapes it, so it stays literal text.
+func protectMediaPath(cmd string) string {
+	return mediaPathExpr.ReplaceAllStringFunc(cmd, func(match string) string {
+		carets := len(match) - len(strings.TrimLeft(match, "^"))
+		if carets%2 == 1 {
+			return match
+		}
+		return match[:carets] + mediaPathPlaceholder
+	})
+}
 
 func customLauncherCommand(
 	pl platforms.Platform,
@@ -280,7 +294,7 @@ func customLauncherCommand(
 
 		// A plain [[media_path]] is filled in after the command is split, so
 		// quotes and spaces in a file name cannot break the argument apart.
-		template := mediaPathExpr.ReplaceAllLiteralString(executeCmd, mediaPathPlaceholder)
+		template := protectMediaPath(executeCmd)
 		parseReader := zapscript.NewParser(template)
 		parsed, parseErr := parseReader.ParseExpressions()
 		if parseErr != nil {

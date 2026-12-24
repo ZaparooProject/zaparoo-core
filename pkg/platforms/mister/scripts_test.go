@@ -377,3 +377,53 @@ func TestRunScript_WidgetLeavesUntrackedCoreRunning(t *testing.T) {
 	err := runScript(newTestScriptPlatform(), newTestScript(t, "zaparoo.sh"), "'-show-picker' 'a'", false)
 	require.ErrorIs(t, err, assert.AnError)
 }
+
+// A widget is a tracked process, and returning to the menu would only stop it:
+// it goes first, so the menu request reaches the untracked core.
+func TestRunScript_UntrackedCoreStopsTrackedWidgetBeforeMenu(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	pl := newTestScriptPlatform()
+	cmd := exec.CommandContext(t.Context(), "sleep", "60")
+	require.NoError(t, cmd.Start())
+	done := make(chan struct{})
+	pl.setTrackedProcessWithCleanup(cmd.Process, done, false)
+	go func() {
+		defer close(done)
+		_ = cmd.Wait()
+		pl.clearTrackedProcess(cmd.Process)
+	}()
+
+	core := "3DO"
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return core != misterconfig.MenuCore }
+	scriptActiveCoreName = func() string { return core }
+	scriptReturnToMenu = func(p *Platform) error {
+		assert.False(t, p.hasTrackedProcess(), "the widget must be stopped first")
+		core = misterconfig.MenuCore
+		return nil
+	}
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		return &testConsoleManager{openErr: assert.AnError}
+	}
+
+	err := runScript(pl, newTestScript(t, "test.sh"), "", false)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, misterconfig.MenuCore, core)
+}
+
+func TestRunScript_UntrackedCoreMenuFailureStopsTheScript(t *testing.T) {
+	restoreScriptTestHooks(t)
+
+	checkScriptActive = func(context.Context) bool { return false }
+	scriptFPGAActive = func(*Platform) bool { return true }
+	scriptReturnToMenu = func(*Platform) error { return assert.AnError }
+	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager {
+		t.Fatal("a core still loaded must not open a console")
+		return nil
+	}
+
+	err := runScript(newTestScriptPlatform(), newTestScript(t, "test.sh"), "", false)
+	require.ErrorIs(t, err, assert.AnError)
+	require.ErrorContains(t, err, "failed to return to menu")
+}

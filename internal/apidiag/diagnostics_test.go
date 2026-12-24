@@ -212,3 +212,18 @@ func TestMissingContextDiagnosticsAreNoOps(t *testing.T) {
 	Begin(nil, Database)()
 	RecordError(nil, context.DeadlineExceeded)
 }
+
+// The names are what a report is read by, so each stage keeps its own.
+func TestHandlerStepStageNames(t *testing.T) {
+	t.Parallel()
+	for stage, name := range map[Stage]string{
+		LauncherCache:   "launcher_cache",
+		LauncherDetails: "launcher_details",
+		MediaCounts:     "media_counts",
+		MediaResolve:    "media_resolve",
+		UserData:        "user_data",
+		MetadataRefresh: "metadata_refresh",
+	} {
+		assert.Equal(t, name, stage.String())
+	}
+}

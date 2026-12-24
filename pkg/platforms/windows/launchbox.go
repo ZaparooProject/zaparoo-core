@@ -49,6 +49,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/spf13/afero"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -275,15 +276,25 @@ func findLaunchBoxDir(cfg *config.Instance) (string, error) {
 var errLaunchBoxNotInstalled = errors.New("launchbox directory not found")
 
 // findLaunchBoxDirFS returns the configured folder, or the first candidate
-// that exists. A configured folder that is missing stays a reportable failure.
+// that exists. A configured folder that is missing, or a folder that cannot be
+// read, stays a reportable failure.
 func findLaunchBoxDirFS(fs afero.Fs, configured string, candidates []string) (string, error) {
 	if configured != "" {
 		candidates = append([]string{configured}, candidates...)
 	}
+	var failures []error
 	for _, dir := range candidates {
-		if _, err := fs.Stat(dir); err == nil {
+		_, err := fs.Stat(dir)
+		if err == nil {
 			return dir, nil
 		}
+		// An empty removable or optical drive is as absent as a missing folder.
+		if !os.IsNotExist(err) && !errors.Is(err, windows.ERROR_NOT_READY) {
+			failures = append(failures, fmt.Errorf("probe LaunchBox directory: %w", err))
+		}
+	}
+	if len(failures) > 0 {
+		return "", fmt.Errorf("LaunchBox installation discovery failed: %w", errors.Join(failures...))
 	}
 	if configured != "" {
 		return "", fmt.Errorf("configured LaunchBox directory %q not found", configured)

@@ -240,7 +240,7 @@ func (m *MiSTerConsoleManager) Open(ctx context.Context, vt string) error {
 	// A core loaded from outside Core can come up while the console is being
 	// opened. It holds the display, so the menu settings are not at fault.
 	if loaded := m.coreNameGetter.GetCoreName(); coreName == misterconfig.MenuCore &&
-		loaded != misterconfig.MenuCore {
+		loaded != "" && loaded != misterconfig.MenuCore {
 		log.Warn().Str("core", loaded).Msg("a core loaded while opening the console")
 		return fmt.Errorf("%w: core %s loaded while opening the console",
 			platforms.ErrConsoleUnavailable, loaded)

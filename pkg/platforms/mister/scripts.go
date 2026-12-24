@@ -291,6 +291,13 @@ func showMenuForScript(ctx context.Context, pl *Platform, widget bool) error {
 		}
 	case !widget && scriptFPGAActive(pl):
 		log.Debug().Msg("returning to menu from untracked core for script...")
+		// With a process still tracked, such as a widget, returning to the
+		// menu would only stop that process and leave the core loaded.
+		if pl.hasTrackedProcess() {
+			if err := pl.StopActiveLauncher(platforms.StopForConsoleReset); err != nil {
+				return err
+			}
+		}
 		if err := scriptReturnToMenu(pl); err != nil {
 			return fmt.Errorf("failed to return to menu: %w", err)
 		}

@@ -649,6 +649,9 @@ func TestParseCustomLaunchers_MediaPathStaysOneArgument(t *testing.T) {
 		{execute: `zaparoo-test-emu '[[ media_path ]]'`, want: []string{mediaPath}},
 		{execute: `zaparoo-test-emu --rom="[[media_path]]" -f`, want: []string{"--rom=" + mediaPath, "-f"}},
 		{execute: `zaparoo-test-emu "a b" [[system_id]]`, want: []string{"a b", "Amiga"}},
+		{execute: `zaparoo-test-emu ^[[media_path]]`, want: []string{"[[media_path]]"}},
+		{execute: `zaparoo-test-emu ^^[[media_path]]`, want: []string{"^" + mediaPath}},
+		{execute: `zaparoo-test-emu __ZAPAROO_MEDIA_PATH__`, want: []string{"__ZAPAROO_MEDIA_PATH__"}},
 	}
 	for _, tc := range tests {
 		launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{

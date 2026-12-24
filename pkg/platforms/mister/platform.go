@@ -555,6 +555,13 @@ func (p *Platform) setTrackedProcessWithCleanup(proc *os.Process, done chan stru
 	p.trackedProcessGroup = processGroup
 }
 
+// hasTrackedProcess reports whether a launched process is still tracked.
+func (p *Platform) hasTrackedProcess() bool {
+	p.processMu.RLock()
+	defer p.processMu.RUnlock()
+	return p.trackedProcess != nil
+}
+
 // clearTrackedProcess clears lifecycle state when proc is still current.
 func (p *Platform) clearTrackedProcess(proc *os.Process) {
 	p.processMu.Lock()
