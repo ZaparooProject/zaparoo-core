@@ -297,7 +297,7 @@ func (p *Platform) menuCoreName() string {
 	return "menu" + ext
 }
 
-func (p *Platform) launchMenu() (err error) {
+func (p *Platform) launchMenu() error {
 	path := p.cmdPath
 	if path == "" {
 		path = misterconfig.CmdInterface
@@ -309,8 +309,8 @@ func (p *Platform) launchMenu() (err error) {
 		return fmt.Errorf("failed to open command interface: %w", err)
 	}
 	defer func() {
-		if closeErr := cmd.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("failed to close command interface: %w", closeErr)
+		if err := cmd.Close(); err != nil {
+			log.Warn().Err(err).Msg("failed to close command interface")
 		}
 	}()
 
@@ -341,11 +341,15 @@ func (p *Platform) StopActiveLauncher(_ platforms.StopIntent) error {
 	}
 	p.processMu.Unlock()
 
-	err := p.launchMenu()
-	if err == nil {
+	if err := p.launchMenu(); err != nil {
+		// The core is still running, so callers must not treat it as stopped.
+		return fmt.Errorf("%w: %w", platforms.ErrStopFailed, err)
+	}
+	// A run dispatched before StartPost has no setter yet.
+	if p.setActiveMedia != nil {
 		p.setActiveMedia(nil)
 	}
-	return err
+	return nil
 }
 
 func (*Platform) GetActiveLauncher() string {

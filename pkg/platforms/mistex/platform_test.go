@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,5 +162,35 @@ func TestReturnToMenu_NoCommandInterface(t *testing.T) {
 
 	platform := &Platform{cmdPath: filepath.Join(t.TempDir(), "missing")}
 
-	require.ErrorContains(t, platform.ReturnToMenu(), "failed to open command interface")
+	err := platform.ReturnToMenu()
+	require.ErrorIs(t, err, platforms.ErrStopFailed)
+	require.ErrorContains(t, err, "failed to open command interface")
+}
+
+func TestReturnToMenu_WriteFailureKeepsActiveMedia(t *testing.T) {
+	t.Parallel()
+
+	active := &models.ActiveMedia{}
+	platform := &Platform{
+		// Opens for writing, then fails every write.
+		cmdPath:        "/dev/full",
+		iniPath:        filepath.Join(t.TempDir(), "missing"),
+		setActiveMedia: func(media *models.ActiveMedia) { active = media },
+	}
+
+	err := platform.ReturnToMenu()
+
+	require.ErrorIs(t, err, platforms.ErrStopFailed)
+	require.ErrorContains(t, err, "failed to write to command interface")
+	assert.NotNil(t, active)
+}
+
+func TestReturnToMenu_BeforeStartPost(t *testing.T) {
+	t.Parallel()
+
+	cmdPath := filepath.Join(t.TempDir(), "cmd")
+	require.NoError(t, os.WriteFile(cmdPath, nil, 0o600))
+	platform := &Platform{cmdPath: cmdPath, iniPath: cmdPath + ".ini"}
+
+	require.NoError(t, platform.ReturnToMenu())
 }
