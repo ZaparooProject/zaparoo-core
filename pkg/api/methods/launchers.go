@@ -190,6 +190,7 @@ func HandleLaunchersCustom(env requests.RequestEnv) (any, error) { //nolint:gocr
 			Execute:    d.Execute,
 			Lifecycle:  d.Lifecycle,
 			LoadPath:   d.LoadPath,
+			Base:       d.Base,
 			MediaDirs:  slices.Clone(d.MediaDirs),
 			FileExts:   slices.Clone(d.FileExts),
 			Groups:     slices.Clone(d.Groups),

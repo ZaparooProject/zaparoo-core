@@ -729,6 +729,10 @@ type LaunchOptions struct {
 	// SetName should keep the original game directory. On MiSTer this maps to the
 	// MGL setname same_dir attribute. Unsupported platforms may ignore it.
 	SetNameSameDir string
+	// LoadPath is the implementation file a derived launcher loads in place of
+	// its base's own. Core sets it; only launchers with LoadPathAvailability
+	// honor it.
+	LoadPath string
 	// AudioStream is an http(s) stream Core has already probed, handed to
 	// the native audio launcher so playing it does not connect twice.
 	AudioStream *radio.Probe
@@ -789,8 +793,17 @@ type Launcher struct {
 	// media of a launcher that says nothing is running is cleared, so a game
 	// that never started is not left playing. Launchers without it, such as
 	// custom launchers that run scripts, are never checked.
-	GameRunning           func(context.Context, *config.Instance, *models.ActiveMedia) (bool, error)
-	ID                    string
+	GameRunning func(context.Context, *config.Instance, *models.ActiveMedia) (bool, error)
+	// LoadPathAvailability reports whether the implementation file at loadPath
+	// can be loaded in place of the launcher's own. Setting it declares that
+	// the launcher honors LaunchOptions.LoadPath, which is what lets a custom
+	// launcher name it as its base.
+	LoadPathAvailability func(cfg *config.Instance, loadPath string) error
+	ID                   string
+	// BaseID and LoadPath are set on a custom launcher derived from another:
+	// the launcher it copies, and the implementation file it loads instead.
+	BaseID                string
+	LoadPath              string
 	SystemID              string
 	UsesRunningInstance   string
 	AvailabilityReason    string

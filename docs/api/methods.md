@@ -7453,6 +7453,7 @@ None.
 | system     | string   | No       | System the launcher targets. |
 | kind       | string   | No       | Launcher kind. |
 | backend    | string   | No       | Backend the launcher runs on. |
+| base       | string   | No       | Built-in launcher this entry copies, loading `loadPath` instead of that launcher's own core. |
 | category   | string   | No       | Category. |
 | categories | string[] | No       | Categories. |
 | execute    | string   | No       | Command run to launch media. |

@@ -1237,6 +1237,7 @@ type CustomLauncher struct {
 	Execute    string            `json:"execute,omitempty"`
 	Lifecycle  string            `json:"lifecycle,omitempty"`
 	LoadPath   string            `json:"loadPath,omitempty"`
+	Base       string            `json:"base,omitempty"`
 	Source     string            `json:"source,omitempty"`
 	Categories []string          `json:"categories,omitempty"`
 	MediaDirs  []string          `json:"mediaDirs,omitempty"`
