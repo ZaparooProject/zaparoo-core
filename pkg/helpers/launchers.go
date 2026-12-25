@@ -33,6 +33,7 @@ import (
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -202,7 +203,7 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 			cmd := exec.Command(spec.Executable, spec.Args...)
 			cmd.Dir = spec.Dir
 			cmd.Env = MergeEnviron(os.Environ(), spec.Env)
-			if startErr := cmd.Start(); startErr != nil {
+			if startErr := command.Start(cmd); startErr != nil {
 				output := strings.Join(append([]string{spec.Executable}, spec.Args...), " ")
 				// A configured program that is not installed is the user's
 				// setup, not a fault in Core.

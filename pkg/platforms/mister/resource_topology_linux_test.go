@@ -359,5 +359,50 @@ func TestApplyTaskAffinityReportsAnUnsettledBudget(t *testing.T) {
 	}
 
 	err := applyTaskAffinity(dir, &newSet, ops)
-	require.ErrorIs(t, err, errAffinityUnsettled)
+	require.ErrorIs(t, err, errTasksUnsettled)
+}
+
+// Every thread is lowered, including one started mid-pass, and an idle worker
+// keeps its lower priority.
+func TestApplyTaskNiceLowersEveryThreadButIdleOnes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	levels := map[int]int{}
+	addTask := func(tid, nice int) {
+		levels[tid] = nice
+		require.NoError(t, os.Mkdir(filepath.Join(dir, strconv.Itoa(tid)), 0o750))
+	}
+	addTask(100, 1)
+	addTask(101, 0)
+	addTask(102, 19)
+
+	spawned := false
+	ops := taskNiceOps{
+		get: func(tid int) (int, error) { return levels[tid], nil },
+		set: func(tid, nice int) error {
+			levels[tid] = nice
+			if !spawned {
+				spawned = true
+				addTask(103, 0)
+			}
+			return nil
+		},
+	}
+
+	require.NoError(t, applyTaskNice(dir, coreNice, ops))
+	assert.Equal(t, map[int]int{100: 10, 101: 10, 102: 19, 103: 10}, levels)
+}
+
+func TestApplyTaskNiceReportsASetFailure(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "100"), 0o750))
+
+	err := applyTaskNice(dir, coreNice, taskNiceOps{
+		get: func(int) (int, error) { return 0, nil },
+		set: func(int, int) error { return unix.EPERM },
+	})
+	require.ErrorIs(t, err, unix.EPERM)
 }
