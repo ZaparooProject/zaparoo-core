@@ -162,12 +162,14 @@ func TestRunResourceTopologyManagerReWarnsAfterRecoveryAndFailureAgain(t *testin
 	assert.Equal(t, 2, strings.Count(buf.String(), `"level":"warn"`))
 }
 
-// Main_MiSTer pins itself to CPU1. Issue #1572: with no frontend, Core ran on
-// both CPUs, and a long index on slow storage starved Main's OSD and input.
-func TestCoreCPUStaysOffTheForegroundCPU(t *testing.T) {
+// The frontend owns CPU0 while it is active. Without it Core may use both
+// CPUs, so a busy game on one does not hold up card scans.
+func TestCoreCPUsLeaveCPU0ToTheFrontend(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, 1, coreCPU(true), "the frontend owns CPU0")
-	assert.Equal(t, 0, coreCPU(false), "Main owns CPU1")
+
+	active, inactive := coreCPUs(true), coreCPUs(false)
+	assert.Equal(t, []bool{false, true}, []bool{active.IsSet(0), active.IsSet(1)})
+	assert.Equal(t, []bool{true, true}, []bool{inactive.IsSet(0), inactive.IsSet(1)})
 }
 
 // Core's affinity is applied on start and on each lease change, not on every

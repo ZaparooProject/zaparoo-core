@@ -56,8 +56,8 @@ func (w *recurringWarning) reset() {
 	w.lastError = ""
 }
 
-// StartResourceTopologyManager keeps CPU0 available to the software frontend
-// only while frontend holds its kernel-backed activity lease. The lease is
+// StartResourceTopologyManager lowers Core's priority and keeps CPU0 available
+// to the software frontend only while frontend holds its kernel-backed activity lease. The lease is
 // released automatically on exit or forced termination, so Core restarts and
 // frontend startup ordering cannot leave topology in a stale state.
 func StartResourceTopologyManager(ctx context.Context) {
@@ -119,7 +119,7 @@ func runResourceTopologyManager(
 					if active {
 						log.Info().Msg("MiSTer frontend active: Core and MMC assigned to CPU1")
 					} else {
-						log.Info().Msg("MiSTer frontend inactive: Core assigned to CPU0, clear of Main on CPU1")
+						log.Info().Msg("MiSTer frontend inactive: Core assigned to CPUs 0-1")
 					}
 					initialized = true
 					lastActive = active
@@ -168,20 +168,20 @@ func frontendResourceLeaseActive() (bool, error) {
 	return false, nil
 }
 
-func coreCPU(frontendActive bool) int {
-	if frontendActive {
-		return 1
+// coreCPUs is where Core may run. The frontend takes CPU0, so Core joins Main
+// on CPU1 while it is active. Otherwise the kernel places Core on whichever CPU
+// has room, and Core's low priority keeps it behind Main and the game.
+func coreCPUs(frontendActive bool) unix.CPUSet {
+	var cpus unix.CPUSet
+	cpus.Set(1)
+	if !frontendActive {
+		cpus.Set(0)
 	}
-	return 0
+	return cpus
 }
 
-// setCoreAffinity keeps Core off whichever CPU the foreground needs. The
-// frontend takes CPU0, so Core joins Main on CPU1. Without it, Main pins itself
-// to CPU1 and Core takes CPU0: on both CPUs, a long index or scrape on slow
-// storage competed with Main for CPU1 and stalled its OSD and input.
 func setCoreAffinity(frontendActive bool) error {
-	var cpus unix.CPUSet
-	cpus.Set(coreCPU(frontendActive))
+	cpus := coreCPUs(frontendActive)
 	return command.HoldStarts(func() error { //nolint:wrapcheck // Error from the closure
 		return applyTaskAffinity(coreTasksPath, &cpus, taskAffinityOps{
 			get: unix.SchedGetaffinity,
