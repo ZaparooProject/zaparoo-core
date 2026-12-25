@@ -128,6 +128,10 @@ type shownNotice struct {
 type Platform struct {
 	dbLoadTime   time.Time
 	lastUIHidden time.Time
+	// customCoreAt and customCoreSystem are the last launch of a replacement
+	// core, guarded by processMu.
+	customCoreAt     time.Time
+	customCoreSystem string
 	// notice is the notice or loader on screen, guarded by platformMu.
 	notice           shownNotice
 	launcherRBFCache launcherRBFCache
@@ -1124,7 +1128,9 @@ func (p *Platform) installedAltSystemLauncher(
 	launchers := p.Launchers(cfg)
 	for i := range launchers {
 		l := &launchers[i]
-		if l.SystemID != systemID || l.ID == systemID || !misterCoreBacked(l.ID, systemID) {
+		// A derived launcher only runs when named.
+		if l.SystemID != systemID || l.ID == systemID || l.BaseID != "" ||
+			!misterCoreBacked(l.ID, systemID) {
 			continue
 		}
 		if _, ok := cores.GlobalRBFCache.ResolveLauncherStrict(cfg, l.ID, systemID); ok {
@@ -1139,12 +1145,15 @@ func (p *Platform) installedAltSystemLauncher(
 // system's default. The caller (cmdSystem) has already verified launcher
 // belongs to systemID.
 func (p *Platform) LaunchSystemLauncher(cfg *config.Instance, systemID string, launcher *platforms.Launcher) error {
-	if !misterCoreBacked(launcher.ID, systemID) {
+	if launcher.BaseID == "" && !misterCoreBacked(launcher.ID, systemID) {
 		return fmt.Errorf("launcher has no selectable core: %s", launcher.ID)
 	}
-	rbfInfo, ok := cores.GlobalRBFCache.ResolveLauncher(cfg, launcher.ID, systemID)
+	rbfInfo, ok := resolveLauncherCore(cfg, launcher, systemID)
 	if !ok {
-		corePath := misterExpectedCorePath(cfg, launcher.ID, systemID)
+		corePath := launcher.LoadPath
+		if corePath == "" {
+			corePath = misterExpectedCorePath(cfg, launcher.ID, systemID)
+		}
 		log.Warn().Str("launcher", launcher.ID).Str("rbf", corePath).Msg("core not installed")
 		return errMissingCore(corePath)
 	}
@@ -1154,7 +1163,13 @@ func (p *Platform) LaunchSystemLauncher(cfg *config.Instance, systemID string, l
 	}
 	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
+	var expected string
+	if launcher.LoadPath != "" {
+		expected = systemID
+	}
+	p.expectCustomCore(expected)
 	if err := launch(rbfInfo); err != nil {
+		p.expectCustomCore("")
 		return fmt.Errorf("failed to launch core: %w", err)
 	}
 	p.clearTrackedActiveGame()
@@ -1806,6 +1821,61 @@ func validCoreName(name string) bool {
 	return true
 }
 
+// customCoreWait bounds how long after a launch a new core name is taken to be
+// the replacement core that launch loaded.
+const customCoreWait = 30 * time.Second
+
+func (p *Platform) expectCustomCore(systemID string) {
+	p.processMu.Lock()
+	defer p.processMu.Unlock()
+	p.customCoreSystem = systemID
+	p.customCoreAt = time.Now()
+}
+
+// TakeExpectedCustomCore returns, once, the system a recent launch loaded a
+// replacement core for.
+func (p *Platform) TakeExpectedCustomCore() (string, bool) {
+	p.processMu.Lock()
+	defer p.processMu.Unlock()
+	systemID := p.customCoreSystem
+	p.customCoreSystem = ""
+	return systemID, systemID != "" && time.Since(p.customCoreAt) <= customCoreWait
+}
+
+// resolveLauncherCore is ResolveLauncher for a launcher value, which may be a
+// derived one naming its own core.
+func resolveLauncherCore(
+	cfg *config.Instance, l *platforms.Launcher, systemID string,
+) (cores.RBFInfo, bool) {
+	if l.LoadPath != "" {
+		return cores.GlobalRBFCache.GetByMglPath(l.LoadPath)
+	}
+	return cores.GlobalRBFCache.ResolveLauncher(cfg, l.ID, systemID)
+}
+
+// setLoadPathSupport lets custom launchers be based on these, which must all
+// load their games through launchGame. An arcade .mra names its own core.
+func setLoadPathSupport(launchers []platforms.Launcher) {
+	for i := range launchers {
+		l := &launchers[i]
+		if l.Launch == nil || l.SystemID == "" || l.SystemID == systemdefs.SystemArcade {
+			continue
+		}
+		l.LoadPathAvailability = loadPathAvailability
+	}
+}
+
+func loadPathAvailability(_ *config.Instance, loadPath string) error {
+	// An empty cache has not been scanned yet, so nothing is known missing.
+	if _, rbfs := cores.GlobalRBFCache.Count(); rbfs == 0 {
+		return nil
+	}
+	if _, ok := cores.GlobalRBFCache.GetByMglPath(loadPath); ok {
+		return nil
+	}
+	return errMissingCore(loadPath)
+}
+
 // misterExpectedCorePath names the RBF a core-backed launcher looks for,
 // used to explain an unavailable launcher. It follows the resolver: a
 // configured load_path comes first, then the launcher's registered paths,
@@ -1833,15 +1903,24 @@ func misterExpectedCorePath(cfg *config.Instance, launcherID, systemID string) s
 // the FPGA core a launcher loads. It never rescans the filesystem — it only
 // reads whatever the RBF cache currently holds, which Launchers keeps fresh.
 func (*Platform) LauncherRuntime(cfg *config.Instance, l *platforms.Launcher) models.LauncherRuntime {
-	if !misterCoreBacked(l.ID, l.SystemID) {
+	// A derived launcher is named for its own core but behaves as its base.
+	id := l.ID
+	if l.BaseID != "" {
+		id = l.BaseID
+	}
+	if l.LoadPath == "" && !misterCoreBacked(id, l.SystemID) {
 		return models.LauncherRuntime{}
 	}
 	runtime := models.LauncherRuntime{Backend: models.LauncherBackendMisterCore}
-	if info, ok := cores.GlobalRBFCache.ResolveLauncher(cfg, l.ID, l.SystemID); ok {
+	resolved := *l
+	if l.LoadPath == "" {
+		resolved.ID = id
+	}
+	if info, ok := resolveLauncherCore(cfg, &resolved, l.SystemID); ok {
 		coreName := info.ShortName
-		if setName, found := retroAchievementsSetName(l.ID); found {
+		if setName, found := retroAchievementsSetName(id); found {
 			coreName = setName
-		} else if l.ID == hybridDVDCore.LauncherID {
+		} else if id == hybridDVDCore.LauncherID {
 			coreName = hybridDVDCore.SetName
 		}
 		runtime.MisterCore = &models.MisterCoreInfo{
@@ -2143,8 +2222,14 @@ func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoG
 
 	neoGeoBase := neogeo.Scanner
 	neogeo, neogeoMVS := addNeoGeoMVSLauncher(p, &neogeo)
-	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, CreateLaunchers(p))))
-	ls = append(ls, withCoreReadiness(p, withCoreControls(p, []platforms.Launcher{amiga, neogeo, neogeoMVS}))...)
+	coreLaunchers := CreateLaunchers(p)
+	setLoadPathSupport(coreLaunchers)
+	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, coreLaunchers)))
+	neoGeoLaunchers := []platforms.Launcher{neogeo, neogeoMVS}
+	setLoadPathSupport(neoGeoLaunchers)
+	ls = append(ls, withCoreReadiness(p, withCoreControls(
+		p, append([]platforms.Launcher{amiga}, neoGeoLaunchers...),
+	))...)
 	ls = append(
 		ls,
 		createMediaCenterLauncher(p), createVideoLauncher(p), createScummVMLauncher(p),

@@ -279,7 +279,7 @@ func launchWithOptions(
 			s = &sn
 		}
 
-		err = mgls.LaunchGameWithOptions(cfg, pl, s, path, options)
+		err = launchGame(cfg, pl, s, path, opts, options...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -367,7 +367,7 @@ func launchSinden(
 
 		log.Debug().Str("rbf", sn.RBF).Str("launcher", launcherID).Msgf("launching Sinden: %v", sn)
 
-		err = mgls.LaunchGame(cfg, pl, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -391,8 +391,8 @@ const (
 // resolution fall back to the GameNWatch system core (_Console/GnW).
 func launchAggGnw(pl platforms.Platform) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
 	cores.GlobalRBFCache.RegisterAltCore(gameAndWatchLauncherID, gameAndWatchRBF)
-	return func(cfg *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
-		return launchAggGnwPath(cfg, pl, path)
+	return func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) (*os.Process, error) {
+		return launchAggGnwPath(cfg, pl, path, opts)
 	}
 }
 
@@ -419,14 +419,16 @@ func gameAndWatchCore() (*cores.Core, error) {
 	return &sn, nil
 }
 
-func launchAggGnwPath(cfg *config.Instance, pl platforms.Platform, path string) (*os.Process, error) {
+func launchAggGnwPath(
+	cfg *config.Instance, pl platforms.Platform, path string, opts *platforms.LaunchOptions,
+) (*os.Process, error) {
 	sn, err := gameAndWatchCore()
 	if err != nil {
 		return nil, err
 	}
 	path = checkInZip(path)
 
-	err = mgls.LaunchGame(cfg, pl, sn, path)
+	err = launchGame(cfg, pl, sn, path, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to launch game: %w", err)
 	}
@@ -460,6 +462,56 @@ func parseSetNameSameDir(value string) (bool, error) {
 		return false, fmt.Errorf("invalid set_name_same_dir value %q", value)
 	}
 	return sameDir, nil
+}
+
+// launchGameFn is replaced by tests to see the core a launcher loads.
+var launchGameFn = mgls.LaunchGameWithOptions
+
+// customCoreExpecter is told which system a launch is loading a replacement
+// core for, since that core may report a name nothing knows. An empty system
+// means the launch loads no replacement.
+type customCoreExpecter interface {
+	expectCustomCore(systemID string)
+}
+
+// launchGame is how every MiSTer launcher loads a game, so that a derived
+// launcher's replacement core reaches all of them.
+func launchGame(
+	cfg *config.Instance,
+	pl platforms.Platform,
+	core *cores.Core,
+	path string,
+	opts *platforms.LaunchOptions,
+	settings ...mgls.Setting,
+) error {
+	if opts != nil && opts.LoadPath != "" {
+		if _, rbfs := cores.GlobalRBFCache.Count(); rbfs > 0 {
+			if _, ok := cores.GlobalRBFCache.GetByMglPath(opts.LoadPath); !ok {
+				return errMissingCore(opts.LoadPath)
+			}
+		}
+		custom := *core
+		custom.LoadPath = opts.LoadPath
+		core = &custom
+	}
+	// Every launch replaces the expectation, so an older one cannot claim the
+	// core this launch loads.
+	var systemID string
+	if core.LoadPath != "" {
+		systemID = opts.LoadPathSystemID
+	}
+	expectCustomCore(pl, systemID)
+	if err := launchGameFn(cfg, pl, core, path, settings); err != nil {
+		expectCustomCore(pl, "")
+		return err
+	}
+	return nil
+}
+
+func expectCustomCore(pl platforms.Platform, systemID string) {
+	if expecter, ok := pl.(customCoreExpecter); ok {
+		expecter.expectCustomCore(systemID)
+	}
 }
 
 func applySetNameOptions(core *cores.Core, opts *platforms.LaunchOptions) error {
@@ -776,7 +828,7 @@ func launchAltCoreWithDefinition(
 		}
 
 		// A different media protocol cannot safely fall back to the primary RBF.
-		if definition.Slots != nil {
+		if definition.Slots != nil && (opts == nil || opts.LoadPath == "") {
 			if _, ok := cores.GlobalRBFCache.ResolveLauncherStrict(cfg, definition.LauncherID, definition.ID); !ok {
 				corePath := misterExpectedCorePath(cfg, definition.LauncherID, definition.ID)
 				log.Warn().Str("launcher", definition.LauncherID).Str("rbf", corePath).
@@ -787,7 +839,7 @@ func launchAltCoreWithDefinition(
 
 		log.Debug().Str("rbf", sn.RBF).Str("launcher", definition.LauncherID).Msgf("launching alt core: %v", sn)
 
-		err = mgls.LaunchGame(cfg, pl, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -801,7 +853,7 @@ func launchAltCoreWithDefinition(
 }
 
 func launchDOS(pl platforms.Platform) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return func(cfg *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
+	return func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) (*os.Process, error) {
 		if filepath.Ext(strings.ToLower(path)) == ".mgl" {
 			err := mgls.LaunchBasicFile(path)
 			if err != nil {
@@ -821,7 +873,7 @@ func launchDOS(pl platforms.Platform) func(*config.Instance, string, *platforms.
 
 		path = checkInZip(path)
 
-		err = mgls.LaunchGame(cfg, pl, s, path)
+		err = launchGame(cfg, pl, s, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -901,7 +953,7 @@ func launchAtari2600(
 		}
 		applyAtari2600Slots(&sn)
 
-		err = mgls.LaunchGame(cfg, pl, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -933,7 +985,7 @@ func launchAtari2600AltCore(
 			return nil, configureErr
 		}
 
-		err = mgls.LaunchGame(cfg, pl, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -1867,6 +1919,14 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:       "80MHzNintendo64",
 			SystemID: systemdefs.SystemNintendo64,
 			Launch:   launchAltCore(pl, "80MHzNintendo64", systemdefs.SystemNintendo64, "_Other/N64_80MHz"),
+		},
+		{
+			ID:       "94MHzNintendo64",
+			SystemID: systemdefs.SystemNintendo64,
+			Launch: launchAltCoreCandidates(
+				pl, "94MHzNintendo64", systemdefs.SystemNintendo64,
+				"_Other/N64_94MHz", "_Console/N64_94MHz",
+			),
 		},
 		{
 			ID:       "PWMNintendo64",

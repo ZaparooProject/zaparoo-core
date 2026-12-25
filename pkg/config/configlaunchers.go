@@ -112,6 +112,9 @@ type LaunchersCustom struct {
 	Execute    string            `toml:"execute,omitempty"`
 	Lifecycle  string            `toml:"lifecycle,omitempty"`
 	LoadPath   string            `toml:"load_path,omitempty"`
+	// Base is the ID of a built-in launcher this entry copies, loading LoadPath
+	// in place of the implementation that launcher would load.
+	Base string `toml:"base,omitempty"`
 	// Source is the launchers folder file the entry came from, empty for an
 	// entry in config.toml.
 	Source     string   `toml:"-"`

@@ -89,7 +89,14 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 	}
 
 	launcher.Availability = func(cfg *config.Instance) error {
-		core, err := resolveCore(cfg, &c, opts.coreSuffix())
+		core, err := resolveCore(cfg, &c, opts.coreSuffix(), "")
+		if err != nil {
+			return err
+		}
+		return validateLaunch(&opts, filepath.Join(opts.CoresDir, core))
+	}
+	launcher.LoadPathAvailability = func(cfg *config.Instance, loadPath string) error {
+		core, err := resolveCore(cfg, &c, opts.coreSuffix(), loadPath)
 		if err != nil {
 			return err
 		}
@@ -98,9 +105,13 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 	launcher.BuildLaunchCommand = func(
 		cfg *config.Instance,
 		mediaPath string,
-		_ *platforms.LaunchOptions,
+		launchOpts *platforms.LaunchOptions,
 	) (*platforms.LaunchCommand, error) {
-		core, err := resolveCore(cfg, &c, opts.coreSuffix())
+		var loadPath string
+		if launchOpts != nil {
+			loadPath = launchOpts.LoadPath
+		}
+		core, err := resolveCore(cfg, &c, opts.coreSuffix(), loadPath)
 		if err != nil {
 			return nil, err
 		}
@@ -165,9 +176,14 @@ func NewLaunchers(opts Options, cs []CoreLaunch) []platforms.Launcher { //nolint
 	return launchers
 }
 
-func resolveCore(cfg *config.Instance, c *CoreLaunch, suffix string) (string, error) {
+// resolveCore names the core file to load. loadPath, a derived launcher's own
+// core, beats the configured default for the launcher it was copied from.
+func resolveCore(cfg *config.Instance, c *CoreLaunch, suffix, loadPath string) (string, error) {
 	core := c.Core
-	if cfg != nil {
+	switch {
+	case loadPath != "":
+		core = loadPath
+	case cfg != nil:
 		if override := cfg.LookupLauncherDefaults(c.ID, nil).LoadPath; override != "" {
 			core = override
 		}

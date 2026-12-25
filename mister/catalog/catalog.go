@@ -58,10 +58,13 @@ type Slot struct {
 // builds whose names do not follow the Name_YYYYMMDD convention, such as
 // release candidates. Of several matches the last in name order wins.
 type Core struct {
-	ID             string   `json:"id"`
-	LauncherID     string   `json:"launcherId,omitempty"`
-	SetName        string   `json:"setName,omitempty"`
-	RBF            string   `json:"rbf,omitempty"`
+	ID         string `json:"id"`
+	LauncherID string `json:"launcherId,omitempty"`
+	SetName    string `json:"setName,omitempty"`
+	RBF        string `json:"rbf,omitempty"`
+	// LoadPath is one launch's replacement core, as an MGL-form RBF path. It
+	// is set on a copy at launch time, never in the catalog.
+	LoadPath       string   `json:"-"`
 	RBFAliases     []string `json:"rbfAliases,omitempty"`
 	Folders        []string `json:"folders,omitempty"`
 	Extensions     []string `json:"extensions,omitempty"`

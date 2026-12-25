@@ -96,6 +96,10 @@ func validateCustomLauncher(entry *LaunchersCustom) error {
 		return errors.New("lifecycle must be blocking or background")
 	}
 
+	if entry.Base != "" {
+		return validateDerivedLauncher(entry)
+	}
+
 	kind := effectiveCustomLauncherKind(entry)
 	switch kind {
 	case CustomLauncherKindLauncher, CustomLauncherKindVirtualSystem:
@@ -179,19 +183,45 @@ func validateCustomLauncher(entry *LaunchersCustom) error {
 	return nil
 }
 
+// validateDerivedLauncher checks an entry naming a base launcher. Everything
+// about such a launcher comes from its base, so it may set nothing else. The
+// platform checks that the base exists and what form its load_path takes.
+func validateDerivedLauncher(entry *LaunchersCustom) error {
+	if strings.TrimSpace(entry.Base) != entry.Base {
+		return errors.New("base must not have surrounding whitespace")
+	}
+	if effectiveCustomLauncherKind(entry) != CustomLauncherKindLauncher {
+		return fmt.Errorf("base requires kind %q", CustomLauncherKindLauncher)
+	}
+	if entry.Backend != "" || entry.Execute != "" || entry.System != "" || entry.Name != "" ||
+		entry.Category != "" || entry.Lifecycle != "" || len(entry.Categories) > 0 ||
+		len(entry.MediaDirs) > 0 || len(entry.FileExts) > 0 || len(entry.Schemes) > 0 ||
+		len(entry.Controls) > 0 || entry.Restricted {
+		return errors.New("a launcher with base can only set id, base, load_path, and groups")
+	}
+	if entry.LoadPath == "" {
+		return errors.New("base requires load_path")
+	}
+	if err := validateMisterLoadPath(entry.LoadPath); err != nil {
+		return err
+	}
+	entry.Kind = CustomLauncherKindLauncher
+	return nil
+}
+
 func validateMisterLoadPath(loadPath string) error {
 	if strings.TrimSpace(loadPath) != loadPath {
-		return errors.New("mister_core load_path must not have surrounding whitespace")
+		return errors.New("load_path must not have surrounding whitespace")
 	}
 	if strings.Contains(loadPath, `\`) || strings.HasPrefix(loadPath, "/") {
-		return errors.New("mister_core load_path must use a relative forward-slash path")
+		return errors.New("load_path must use a relative forward-slash path")
 	}
 	if loadPath == "." || path.Clean(loadPath) != loadPath || strings.HasSuffix(strings.ToLower(loadPath), ".rbf") {
-		return errors.New("mister_core load_path must be a clean extensionless MGL path")
+		return errors.New("load_path must be a clean extensionless MGL path")
 	}
 	for _, component := range strings.Split(loadPath, "/") {
 		if component == "" || component == "." || component == ".." {
-			return errors.New("mister_core load_path contains an invalid path component")
+			return errors.New("load_path contains an invalid path component")
 		}
 	}
 	return nil

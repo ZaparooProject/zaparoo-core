@@ -97,9 +97,10 @@ type Tracker struct {
 	coreReadAt time.Time
 	// loadSent reports when Core last sent Main a core load; nil means
 	// mgls.LastLoadSent. Tests replace it.
-	loadSent func() time.Time
-	NameMap  []NameMapping
-	mu       syncutil.Mutex
+	loadSent     func() time.Time
+	NameMap      []NameMapping
+	learnedCores []NameMapping
+	mu           syncutil.Mutex
 }
 
 // malformedMGLKey identifies one version of an MGL file that failed to decode.
@@ -309,12 +310,49 @@ func (tr *Tracker) ReloadNameMap() {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
-	nameMap := generateNameMap(tr.pl, tr.cfg)
+	nameMap := append(generateNameMap(tr.pl, tr.cfg), tr.learnedCores...)
 	log.Info().Int("count", len(nameMap)).Msg("reloaded name mappings")
 	tr.NameMap = nameMap
 	// Set-name to MRA-path resolutions may change along with the name map
 	// (an ArcadeDatabase.csv update can add or rename entries).
 	tr.arcadeResolved = nil
+}
+
+// platformWithCustomCores reports the system a launch just loaded a
+// user-supplied core for.
+type platformWithCustomCores interface {
+	TakeExpectedCustomCore() (string, bool)
+}
+
+// discardExpectedCustomCore forgets a replacement launch that ended without a
+// new core name, so a later unrelated core is not taken for it.
+func (tr *Tracker) discardExpectedCustomCore() {
+	if pl, ok := tr.pl.(platformWithCustomCores); ok {
+		pl.TakeExpectedCustomCore()
+	}
+}
+
+// learnCustomCore maps a core name nothing knows to the system Core just
+// launched a replacement core for, so the media it launched is not taken to
+// belong to a different core. The mapping lasts as long as the tracker.
+func (tr *Tracker) learnCustomCore(coreName string) {
+	pl, ok := tr.pl.(platformWithCustomCores)
+	if !ok {
+		return
+	}
+	expected, ok := pl.TakeExpectedCustomCore()
+	if !ok || tr.LookupCoreName(coreName) != nil {
+		return
+	}
+	system, err := systemdefs.LookupSystem(expected)
+	if err != nil {
+		log.Warn().Err(err).Str("system", expected).Str("core", coreName).Msg("unknown system for custom core")
+		return
+	}
+	mapping := NameMapping{CoreName: coreName, System: system.ID, Name: system.ID}
+	tr.learnedCores = append(tr.learnedCores, mapping)
+	tr.NameMap = append(tr.NameMap, mapping)
+	log.Info().Str("core", coreName).Str("system", system.ID).Msg("learned custom core name")
 }
 
 func (tr *Tracker) LookupCoreName(name string) *NameMapping {
@@ -469,14 +507,18 @@ func (tr *Tracker) readCoreName() bool {
 	log.Info().Str("old_core", oldCore).Str("new_core", coreName).Msg("core changed")
 
 	if stopper, ok := tr.pl.(platformWithCoreLoadStops); ok && stopper.StopCoreLoadedAfterStop(coreName) {
+		tr.discardExpectedCustomCore()
 		return false
 	}
 
 	if coreName == misterconfig.MenuCore {
+		tr.discardExpectedCustomCore()
 		log.Debug().Msg("in menu, stopping game")
 		tr.retireLocalGame()
 		return true
 	}
+
+	tr.learnCustomCore(coreName)
 
 	// set arcade core details
 	if result := tr.LookupCoreName(coreName); result != nil && result.ArcadeName != "" {

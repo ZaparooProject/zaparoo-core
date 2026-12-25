@@ -28,7 +28,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -157,6 +159,17 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 			return platforms.Launcher{}, false
 		}
 		systemID = system.ID
+	}
+
+	// A derived launcher is only a reference until CombineParsedLaunchers
+	// copies it from the platform's built-in launchers.
+	if v.Base != "" {
+		return platforms.Launcher{
+			ID:       v.ID,
+			BaseID:   v.Base,
+			LoadPath: v.LoadPath,
+			Groups:   v.Groups,
+		}, true
 	}
 
 	lifecycle := parseLifecycle(v.Lifecycle)
@@ -393,9 +406,97 @@ func CombineLaunchers(
 func CombineParsedLaunchers(custom, builtIn []platforms.Launcher) []platforms.Launcher {
 	custom = FilterConflictingLaunchers(custom, builtIn)
 	combined := make([]platforms.Launcher, 0, len(custom)+len(builtIn))
-	combined = append(combined, custom...)
+	var derived []platforms.Launcher
+	for i := range custom {
+		if custom[i].BaseID == "" {
+			combined = append(combined, custom[i])
+			continue
+		}
+		if launcher, ok := deriveLauncher(&custom[i], builtIn); ok {
+			derived = append(derived, launcher)
+		}
+	}
 	combined = append(combined, builtIn...)
-	return combined
+	// Last, so a group preference reaches a built-in launcher first.
+	return append(combined, derived...)
+}
+
+// warnedDerived keeps each rejected derived launcher to one warning: launcher
+// lists are built on hot paths.
+var warnedDerived sync.Map
+
+func warnDerived(ref *platforms.Launcher, reason string) {
+	if _, seen := warnedDerived.LoadOrStore(ref.ID+"\x00"+ref.BaseID+"\x00"+reason, struct{}{}); seen {
+		return
+	}
+	log.Warn().Str("launcherID", ref.ID).Str("base", ref.BaseID).Msg("skipping custom launcher: " + reason)
+}
+
+// deriveLauncher copies the built-in launcher ref names, changing only its ID
+// and the implementation file it loads. The copy never indexes media and is
+// never picked by matching a path: it runs only when named.
+func deriveLauncher(ref *platforms.Launcher, builtIn []platforms.Launcher) (platforms.Launcher, bool) {
+	i := slices.IndexFunc(builtIn, func(l platforms.Launcher) bool {
+		return strings.EqualFold(l.ID, ref.BaseID)
+	})
+	if i < 0 {
+		warnDerived(ref, "base is not a built-in launcher on this platform")
+		return platforms.Launcher{}, false
+	}
+	base := builtIn[i]
+	if base.LoadPathAvailability == nil {
+		warnDerived(ref, "base launcher cannot load a different core")
+		return platforms.Launcher{}, false
+	}
+
+	launcher := base
+	launcher.ID = ref.ID
+	launcher.BaseID = base.ID
+	launcher.LoadPath = ref.LoadPath
+	launcher.Groups = append(slices.Clone(base.Groups), ref.Groups...)
+	launcher.ExplicitOnly = true
+	launcher.SkipFilesystemScan = true
+	launcher.Scanner = nil
+	// Availability is the replacement file's, not the base's.
+	launcher.Available = false
+	launcher.AvailabilityReason = ""
+	launcher.Detected = nil
+
+	loadPath := ref.LoadPath
+	available := base.LoadPathAvailability
+	launcher.Availability = func(cfg *config.Instance) error {
+		return available(cfg, loadPath)
+	}
+
+	withLoadPath := func(opts *platforms.LaunchOptions) *platforms.LaunchOptions {
+		var next platforms.LaunchOptions
+		if opts != nil {
+			next = *opts
+		}
+		next.LoadPath = loadPath
+		next.LoadPathSystemID = base.SystemID
+		return &next
+	}
+	if launch := base.Launch; launch != nil {
+		launcher.Launch = func(
+			cfg *config.Instance, path string, opts *platforms.LaunchOptions,
+		) (*os.Process, error) {
+			return launch(cfg, path, withLoadPath(opts))
+		}
+	}
+	if build := base.BuildLaunchCommand; build != nil {
+		launcher.BuildLaunchCommand = func(
+			cfg *config.Instance, path string, opts *platforms.LaunchOptions,
+		) (*platforms.LaunchCommand, error) {
+			return build(cfg, path, withLoadPath(opts))
+		}
+	}
+	if preflight := base.Preflight; preflight != nil {
+		launcher.Preflight = func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) error {
+			return preflight(cfg, path, withLoadPath(opts))
+		}
+	}
+	return launcher, true
 }
 
 // FilterConflictingLaunchers drops custom launchers whose ID matches a built-in

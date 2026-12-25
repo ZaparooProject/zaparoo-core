@@ -104,6 +104,7 @@ var configKeyAPI = map[string]any{
 	"launchers.before_exit":                     adminField("launchersBeforeExit"),
 	"launchers.before_media_start":              adminField("launchersBeforeMediaStart"),
 	"launchers.custom.backend":                  fileOnly(reasonCustom),
+	"launchers.custom.base":                     fileOnly(reasonCustom),
 	"launchers.custom.categories":               fileOnly(reasonCustom),
 	"launchers.custom.category":                 fileOnly(reasonCustom),
 	"launchers.custom.controls":                 fileOnly(reasonCustom),

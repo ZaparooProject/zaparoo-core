@@ -725,8 +725,9 @@ func missingCoreError(core *Core, key string, candidates []string) error {
 	)
 }
 
-// Resolve returns the RBFInfo for a core, honoring config load_path override,
-// then alt core LauncherID, then system ID. It errors if load_path is set but
+// Resolve returns the RBFInfo for a core, honoring the launch's own
+// core.LoadPath, then the config load_path override, then alt core LauncherID,
+// then system ID. It errors if load_path is set but
 // doesn't match a scanned RBF, or if no lookup succeeds.
 func (c *RBFCache) Resolve(cfg *config.Instance, core *Core) (RBFInfo, error) {
 	if core == nil {
@@ -735,6 +736,14 @@ func (c *RBFCache) Resolve(cfg *config.Instance, core *Core) (RBFInfo, error) {
 	key := core.LauncherID
 	if key == "" {
 		key = core.ID
+	}
+
+	if core.LoadPath != "" {
+		rbfInfo, ok := c.GetByMglPath(core.LoadPath)
+		if !ok {
+			return RBFInfo{}, fmt.Errorf("load_path %q for %s not found in RBF cache", core.LoadPath, key)
+		}
+		return rbfInfo, nil
 	}
 
 	if cfg != nil {
