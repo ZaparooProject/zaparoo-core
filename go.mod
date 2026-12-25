@@ -30,7 +30,7 @@ require (
 	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/gen2brain/malgo v0.11.28
 	github.com/getsentry/sentry-go v0.50.1
-	github.com/getsentry/sentry-go/zerolog v0.50.0
+	github.com/getsentry/sentry-go/zerolog v0.50.1
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
 	github.com/go-ole/go-ole v1.3.0
