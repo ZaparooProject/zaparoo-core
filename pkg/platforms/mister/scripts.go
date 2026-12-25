@@ -46,7 +46,7 @@ var (
 		return exec.CommandContext(ctx, "chvt", vt).Run() //nolint:gosec // Fixed executable; VT is internal.
 	}
 	writeScriptLauncher          = os.WriteFile
-	startScriptCommand           = command.Start
+	startScriptCommand           = command.StartContext
 	runHiddenScriptCommand       = runCommand
 	killHiddenScriptProcessGroup = func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }
 	scriptActiveCoreName         = mistermain.GetActiveCoreName
@@ -242,7 +242,7 @@ export ZAPAROO_RUN_SCRIPT=%s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := startScriptCommand(cmd); err != nil {
+	if err := startScriptCommand(ctx, cmd); err != nil {
 		return fmt.Errorf("failed to start script: %w", err)
 	}
 

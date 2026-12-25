@@ -22,6 +22,8 @@
 package command
 
 import (
+	"context"
+	"fmt"
 	"os/exec"
 	"runtime"
 
@@ -94,6 +96,23 @@ func HoldStarts(fn func() error) error {
 func Start(cmd *exec.Cmd) error {
 	schedMu.RLock()
 	defer schedMu.RUnlock()
+	return startLocked(cmd)
+}
+
+// StartContext is Start, but starts nothing once ctx is done, including while
+// it waited for HoldStarts. Use it for a program that outlives ctx, so that
+// cmd cannot carry ctx itself.
+func StartContext(ctx context.Context, cmd *exec.Cmd) error {
+	schedMu.RLock()
+	defer schedMu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("not starting program: %w", err)
+	}
+	return startLocked(cmd)
+}
+
+//nolint:wrapcheck // Wrapping exec errors loses important context
+func startLocked(cmd *exec.Cmd) error {
 	if childScheduling == nil {
 		return cmd.Start()
 	}

@@ -102,7 +102,7 @@ func TestRunScriptContext_RejectsBusyRunnerBeforeSideEffects(t *testing.T) {
 				t.Fatal("busy refusal must not open a console")
 				return nil
 			}
-			startScriptCommand = func(*exec.Cmd) error {
+			startScriptCommand = func(context.Context, *exec.Cmd) error {
 				t.Fatal("busy refusal must not start a visible script")
 				return nil
 			}
@@ -193,7 +193,7 @@ func TestRunScript_CleansUpCommandStartFailure(t *testing.T) {
 	getScriptConsoleManager = func(*Platform) platforms.ConsoleManager { return cm }
 	runScriptChvt = func(context.Context, string) error { return nil }
 	writeScriptLauncher = func(string, []byte, os.FileMode) error { return nil }
-	startScriptCommand = func(*exec.Cmd) error { return assert.AnError }
+	startScriptCommand = func(context.Context, *exec.Cmd) error { return assert.AnError }
 
 	err := runScript(newTestScriptPlatform(), newTestScript(t, "test.sh"), "", false)
 	require.ErrorIs(t, err, assert.AnError)
@@ -223,7 +223,7 @@ func captureScriptLauncher(t *testing.T, bin, args, launchOrigin string) string 
 		launcher = string(data)
 		return nil
 	}
-	startScriptCommand = func(*exec.Cmd) error { return assert.AnError }
+	startScriptCommand = func(context.Context, *exec.Cmd) error { return assert.AnError }
 
 	err := runScriptContext(t.Context(), newTestScriptPlatform(), bin, args, false, launchOrigin)
 	require.ErrorIs(t, err, assert.AnError)

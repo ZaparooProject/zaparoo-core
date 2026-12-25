@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/unix"
@@ -36,6 +37,7 @@ var (
 
 type resourceTopologyHooks struct {
 	leaseActive     func() (bool, error)
+	setCoreNice     func() error
 	setCoreAffinity func(bool) error
 	setMMCAffinity  func(bool) error
 }
@@ -63,15 +65,12 @@ func (w *recurringWarning) reset() {
 func StartResourceTopologyManager(ctx context.Context) {
 	// Programs Core starts get normal priority and both CPUs, not Core's.
 	command.SetChildScheduling(&command.Scheduling{CPUs: []int{0, 1}})
-	if err := setCoreNice(); err != nil {
-		log.Warn().Err(err).Msg("failed to lower MiSTer Core priority")
-	}
-
 	ticker := time.NewTicker(resourceTopologyInterval)
 	go func() {
 		defer ticker.Stop()
 		runResourceTopologyManager(ctx, ticker.C, resourceTopologyHooks{
 			leaseActive:     frontendResourceLeaseActive,
+			setCoreNice:     setCoreNice,
 			setCoreAffinity: setCoreAffinity,
 			setMMCAffinity:  setMMCAffinity,
 		})
@@ -88,7 +87,19 @@ func runResourceTopologyManager(
 	coreApplied := false
 	coreActive := false
 	var leaseWarning, coreWarning, irqWarning recurringWarning
+	niced := false
+	var niceWarning recurringWarning
 	for {
+		// Retried until a whole pass succeeds. Threads created after that
+		// copy the level.
+		if !niced {
+			if niceErr := hooks.setCoreNice(); niceErr != nil {
+				niceWarning.report(niceErr, "failed to lower MiSTer Core priority")
+			} else {
+				niced = true
+			}
+		}
+
 		active, err := hooks.leaseActive()
 		if err != nil {
 			leaseWarning.report(err, "failed to read MiSTer frontend resource lease")
@@ -193,16 +204,19 @@ func setCoreAffinity(frontendActive bool) error {
 // setCoreNice lowers every thread of Core. Linux keeps a nice level per
 // thread, so setting it once would reach only the calling thread.
 func setCoreNice() error {
+	ops := taskNiceOps{
+		get: func(tid int) (int, error) {
+			// The syscall returns 20 - nice.
+			prio, err := unix.Getpriority(unix.PRIO_PROCESS, tid)
+			return 20 - prio, err //nolint:wrapcheck // Wrapped by applyTaskNice
+		},
+		set: func(tid, nice int) error {
+			return unix.Setpriority(unix.PRIO_PROCESS, tid, nice)
+		},
+	}
 	return command.HoldStarts(func() error { //nolint:wrapcheck // Error from the closure
-		return applyTaskNice(coreTasksPath, coreNice, taskNiceOps{
-			get: func(tid int) (int, error) {
-				// The syscall returns 20 - nice.
-				prio, err := unix.Getpriority(unix.PRIO_PROCESS, tid)
-				return 20 - prio, err //nolint:wrapcheck // Wrapped by applyTaskNice
-			},
-			set: func(tid, nice int) error {
-				return unix.Setpriority(unix.PRIO_PROCESS, tid, nice)
-			},
+		return bgpriority.Hold(func() error {
+			return applyTaskNice(coreTasksPath, coreNice, ops)
 		})
 	})
 }
@@ -222,7 +236,7 @@ type taskNiceOps struct {
 }
 
 // errTasksUnsettled is returned when applyToTasks runs out of passes before a
-// pass found nothing to change. The manager retries affinity next tick.
+// pass found nothing to change. The manager retries on the next tick.
 var errTasksUnsettled = errors.New("thread settings did not settle")
 
 // applyTaskAffinity gives every thread of the process the CPU set.

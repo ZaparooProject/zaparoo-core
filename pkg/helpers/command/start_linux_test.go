@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,4 +111,96 @@ func TestStartWithoutChildSchedulingTouchesNothing(t *testing.T) {
 	require.NoError(t, cmd.Wait())
 
 	assert.Empty(t, thread.sets)
+}
+
+func TestStartContextStartsNothingOnceDone(t *testing.T) {
+	thread := useFakeThread(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	cmd := exec.CommandContext(context.Background(), "true")
+	require.ErrorIs(t, StartContext(ctx, cmd), context.Canceled)
+
+	assert.Nil(t, cmd.Process)
+	assert.Empty(t, thread.sets)
+}
+
+// The context can end while the start waits for a pass over Core's threads.
+func TestStartContextChecksAfterWaitingForHeldStarts(t *testing.T) {
+	useFakeThread(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(context.Background(), "true")
+	started := make(chan error, 1)
+
+	require.NoError(t, HoldStarts(func() error {
+		go func() { started <- StartContext(ctx, cmd) }()
+		cancel()
+		return nil
+	}))
+
+	require.ErrorIs(t, <-started, context.Canceled)
+	assert.Nil(t, cmd.Process)
+}
+
+func TestStartContextStarts(t *testing.T) {
+	useFakeThread(t)
+
+	cmd := exec.CommandContext(context.Background(), "true")
+	require.NoError(t, StartContext(context.Background(), cmd))
+	require.NoError(t, cmd.Wait())
+}
+
+func TestStartRunsWhenSchedulingCannotBeReadOrRestored(t *testing.T) {
+	failure := errors.New("not permitted")
+	for name, broken := range map[string]func(){
+		"affinity read": func() { schedOps.getAffinity = func(*unix.CPUSet) error { return failure } },
+		"affinity set":  func() { schedOps.setAffinity = func(*unix.CPUSet) error { return failure } },
+		"nice read":     func() { schedOps.getNice = func() (int, error) { return 0, failure } },
+		"nice restore": func() {
+			schedOps.setNice = func(nice int) error {
+				if nice != 0 {
+					return failure
+				}
+				return nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useFakeThread(t)
+			broken()
+
+			cmd := exec.CommandContext(context.Background(), "true")
+			require.NoError(t, Start(cmd))
+			require.NoError(t, cmd.Wait())
+		})
+	}
+}
+
+// The real system calls, asking for what the thread already has so that no
+// privilege is needed.
+func TestStartWithTheThreadsOwnScheduling(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	var cpus unix.CPUSet
+	require.NoError(t, schedOps.getAffinity(&cpus))
+	nice, err := schedOps.getNice()
+	require.NoError(t, err)
+
+	own := &Scheduling{Nice: nice}
+	for cpu := 0; len(own.CPUs) < cpus.Count(); cpu++ {
+		if cpus.IsSet(cpu) {
+			own.CPUs = append(own.CPUs, cpu)
+		}
+	}
+	SetChildScheduling(own)
+	t.Cleanup(func() { SetChildScheduling(nil) })
+
+	cmd := exec.CommandContext(context.Background(), "true")
+	require.NoError(t, Start(cmd))
+	require.NoError(t, cmd.Wait())
+
+	var after unix.CPUSet
+	require.NoError(t, schedOps.getAffinity(&after))
+	assert.Equal(t, cpus, after)
 }
