@@ -733,6 +733,9 @@ type LaunchOptions struct {
 	// its base's own. Core sets it; only launchers with LoadPathAvailability
 	// honor it.
 	LoadPath string
+	// LoadPathSystemID is the system of the launcher LoadPath belongs to. A
+	// platform's own core identifier can differ from it.
+	LoadPathSystemID string
 	// AudioStream is an http(s) stream Core has already probed, handed to
 	// the native audio launcher so playing it does not connect twice.
 	AudioStream *radio.Probe

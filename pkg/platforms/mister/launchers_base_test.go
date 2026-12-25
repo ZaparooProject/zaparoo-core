@@ -111,6 +111,57 @@ func TestDerivedLauncherRuntimeNamesItsOwnCore(t *testing.T) {
 	assert.Equal(t, "_Other/N64_94MHz", runtime.MisterCore.MGLPath)
 }
 
+// The tracker learns a replacement core against a system, which is not always
+// the MiSTer core ID, and only for a launch that went through.
+func TestLaunchGameExpectsTheLauncherSystem(t *testing.T) {
+	cache := &cores.RBFCache{}
+	cache.BuildFromRBFs([]cores.RBFInfo{{Filename: "Odd.rbf", ShortName: "Odd", MglName: "_Other/Odd"}})
+	oldCache, oldLaunch := cores.GlobalRBFCache, launchGameFn
+	cores.GlobalRBFCache = cache
+	var launchErr error
+	launchGameFn = func(*config.Instance, cores.RootDirLister, *cores.Core, string, []mgls.Setting) error {
+		return launchErr
+	}
+	t.Cleanup(func() { cores.GlobalRBFCache, launchGameFn = oldCache, oldLaunch })
+
+	p := NewPlatform()
+	core := &cores.Core{ID: "Z486"}
+	opts := &platforms.LaunchOptions{LoadPath: "_Other/Odd", LoadPathSystemID: systemdefs.SystemDOS}
+
+	require.NoError(t, launchGame(nil, p, core, "game.img", opts))
+	systemID, ok := p.TakeExpectedCustomCore()
+	require.True(t, ok)
+	assert.Equal(t, systemdefs.SystemDOS, systemID)
+
+	launchErr = assert.AnError
+	require.Error(t, launchGame(nil, p, core, "game.img", opts))
+	_, ok = p.TakeExpectedCustomCore()
+	assert.False(t, ok, "a failed launch must leave nothing expected")
+
+	// Only unrelated cores are indexed, none belonging to a system.
+	require.Error(t, loadPathAvailability(nil, "_Other/Missing"))
+}
+
+func TestLaunchSystemLauncherExpectsItsReplacementCore(t *testing.T) {
+	cache := &cores.RBFCache{}
+	cache.BuildFromRBFs([]cores.RBFInfo{{Filename: "Odd.rbf", ShortName: "Odd", MglName: "_Other/Odd"}})
+	oldCache := cores.GlobalRBFCache
+	cores.GlobalRBFCache = cache
+	t.Cleanup(func() { cores.GlobalRBFCache = oldCache })
+
+	p := NewPlatform()
+	p.launchCoreAtRBF = func(cores.RBFInfo) error { return nil }
+	launcher := &platforms.Launcher{
+		ID: "Turbo", BaseID: systemdefs.SystemNintendo64, SystemID: systemdefs.SystemNintendo64,
+		LoadPath: "_Other/Odd",
+	}
+
+	require.NoError(t, p.LaunchSystemLauncher(&config.Instance{}, systemdefs.SystemNintendo64, launcher))
+	systemID, ok := p.TakeExpectedCustomCore()
+	require.True(t, ok)
+	assert.Equal(t, systemdefs.SystemNintendo64, systemID)
+}
+
 func TestExpectedCustomCoreIsTakenOnce(t *testing.T) {
 	t.Parallel()
 

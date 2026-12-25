@@ -50,6 +50,9 @@ func TestCombineLaunchersDerivesFromBase(t *testing.T) {
 					loadPath = opts.LoadPath
 				}
 				launched = append(launched, loadPath)
+				if loadPath != "" {
+					assert.Equal(t, "Nintendo64", opts.LoadPathSystemID)
+				}
 				return nil, nil //nolint:nilnil // no process to track
 			},
 			LoadPathAvailability: func(_ *config.Instance, loadPath string) error {

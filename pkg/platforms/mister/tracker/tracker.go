@@ -324,6 +324,14 @@ type platformWithCustomCores interface {
 	TakeExpectedCustomCore() (string, bool)
 }
 
+// discardExpectedCustomCore forgets a replacement launch that ended without a
+// new core name, so a later unrelated core is not taken for it.
+func (tr *Tracker) discardExpectedCustomCore() {
+	if pl, ok := tr.pl.(platformWithCustomCores); ok {
+		pl.TakeExpectedCustomCore()
+	}
+}
+
 // learnCustomCore maps a core name nothing knows to the system Core just
 // launched a replacement core for, so the media it launched is not taken to
 // belong to a different core. The mapping lasts as long as the tracker.
@@ -499,10 +507,12 @@ func (tr *Tracker) readCoreName() bool {
 	log.Info().Str("old_core", oldCore).Str("new_core", coreName).Msg("core changed")
 
 	if stopper, ok := tr.pl.(platformWithCoreLoadStops); ok && stopper.StopCoreLoadedAfterStop(coreName) {
+		tr.discardExpectedCustomCore()
 		return false
 	}
 
 	if coreName == misterconfig.MenuCore {
+		tr.discardExpectedCustomCore()
 		log.Debug().Msg("in menu, stopping game")
 		tr.retireLocalGame()
 		return true

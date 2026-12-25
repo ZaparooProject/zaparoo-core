@@ -485,7 +485,7 @@ func launchGame(
 	settings ...mgls.Setting,
 ) error {
 	if opts != nil && opts.LoadPath != "" {
-		if count, _ := cores.GlobalRBFCache.Count(); count > 0 {
+		if _, rbfs := cores.GlobalRBFCache.Count(); rbfs > 0 {
 			if _, ok := cores.GlobalRBFCache.GetByMglPath(opts.LoadPath); !ok {
 				return errMissingCore(opts.LoadPath)
 			}
@@ -494,16 +494,24 @@ func launchGame(
 		custom.LoadPath = opts.LoadPath
 		core = &custom
 	}
+	// Every launch replaces the expectation, so an older one cannot claim the
+	// core this launch loads.
+	var systemID string
+	if core.LoadPath != "" {
+		systemID = opts.LoadPathSystemID
+	}
+	expectCustomCore(pl, systemID)
+	if err := launchGameFn(cfg, pl, core, path, settings); err != nil {
+		expectCustomCore(pl, "")
+		return err
+	}
+	return nil
+}
+
+func expectCustomCore(pl platforms.Platform, systemID string) {
 	if expecter, ok := pl.(customCoreExpecter); ok {
-		// Every launch replaces the expectation, so an older one cannot claim
-		// the core this launch loads.
-		var systemID string
-		if core.LoadPath != "" {
-			systemID = core.ID
-		}
 		expecter.expectCustomCore(systemID)
 	}
-	return launchGameFn(cfg, pl, core, path, settings)
 }
 
 func applySetNameOptions(core *cores.Core, opts *platforms.LaunchOptions) error {

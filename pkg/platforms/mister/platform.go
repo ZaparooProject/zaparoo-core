@@ -1163,7 +1163,13 @@ func (p *Platform) LaunchSystemLauncher(cfg *config.Instance, systemID string, l
 	}
 	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
+	var expected string
+	if launcher.LoadPath != "" {
+		expected = systemID
+	}
+	p.expectCustomCore(expected)
 	if err := launch(rbfInfo); err != nil {
+		p.expectCustomCore("")
 		return fmt.Errorf("failed to launch core: %w", err)
 	}
 	p.clearTrackedActiveGame()
@@ -1861,7 +1867,7 @@ func setLoadPathSupport(launchers []platforms.Launcher) {
 
 func loadPathAvailability(_ *config.Instance, loadPath string) error {
 	// An empty cache has not been scanned yet, so nothing is known missing.
-	if systems, _ := cores.GlobalRBFCache.Count(); systems == 0 {
+	if _, rbfs := cores.GlobalRBFCache.Count(); rbfs == 0 {
 		return nil
 	}
 	if _, ok := cores.GlobalRBFCache.GetByMglPath(loadPath); ok {

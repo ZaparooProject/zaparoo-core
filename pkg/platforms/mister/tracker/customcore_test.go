@@ -61,4 +61,10 @@ func TestLearnCustomCore(t *testing.T) {
 	tr.learnCustomCore("Mystery")
 	assert.Nil(t, tr.LookupCoreName("Mystery"))
 	assert.Len(t, tr.learnedCores, 1)
+
+	// A launch that ended back at the menu claims nothing.
+	pl.expected = systemdefs.SystemNintendo64
+	tr.discardExpectedCustomCore()
+	tr.learnCustomCore("Later")
+	assert.Nil(t, tr.LookupCoreName("Later"))
 }

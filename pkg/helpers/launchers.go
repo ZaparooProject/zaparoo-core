@@ -474,6 +474,7 @@ func deriveLauncher(ref *platforms.Launcher, builtIn []platforms.Launcher) (plat
 			next = *opts
 		}
 		next.LoadPath = loadPath
+		next.LoadPathSystemID = base.SystemID
 		return &next
 	}
 	if launch := base.Launch; launch != nil {
