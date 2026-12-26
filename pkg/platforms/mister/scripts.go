@@ -46,13 +46,23 @@ var (
 		return exec.CommandContext(ctx, "chvt", vt).Run() //nolint:gosec // Fixed executable; VT is internal.
 	}
 	writeScriptLauncher          = os.WriteFile
-	startScriptCommand           = func(cmd *exec.Cmd) error { return cmd.Start() }
-	runHiddenScriptCommand       = func(cmd *exec.Cmd) error { return cmd.Run() }
+	startScriptCommand           = command.StartContext
+	runHiddenScriptCommand       = runCommand
 	killHiddenScriptProcessGroup = func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }
 	scriptActiveCoreName         = mistermain.GetActiveCoreName
 	scriptFPGAActive             = func(pl *Platform) bool { return pl.isFPGAActive() }
 	scriptReturnToMenu           = func(pl *Platform) error { return pl.loadMenu(false) }
 )
+
+// runCommand is cmd.Run with the scheduling launched programs get.
+//
+//nolint:wrapcheck // Wrapping exec errors loses important context
+func runCommand(cmd *exec.Cmd) error {
+	if err := command.Start(cmd); err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
 
 func scriptIsActive(ctx context.Context) bool {
 	cmd := exec.CommandContext(ctx, "bash", "-c", misterScriptGrepCommand)
@@ -232,7 +242,7 @@ export ZAPAROO_RUN_SCRIPT=%s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := startScriptCommand(cmd); err != nil {
+	if err := startScriptCommand(ctx, cmd); err != nil {
 		return fmt.Errorf("failed to start script: %w", err)
 	}
 

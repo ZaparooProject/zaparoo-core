@@ -68,6 +68,7 @@ func TestResourceTopologyManager_TransitionsAndRestoresOnCancellation(t *testing
 
 	go func() {
 		runResourceTopologyManager(ctx, ticks, resourceTopologyHooks{
+			setCoreNice: func() error { return nil },
 			leaseActive: func() (bool, error) {
 				return <-leaseStates, nil
 			},
@@ -108,6 +109,7 @@ func TestResourceTopologyManager_RetriesFailedMMCAffinityUpdate(t *testing.T) {
 
 	go func() {
 		runResourceTopologyManager(ctx, ticks, resourceTopologyHooks{
+			setCoreNice: func() error { return nil },
 			leaseActive: func() (bool, error) { return true, nil },
 			setCoreAffinity: func(active bool) error {
 				coreCalls <- active
@@ -161,6 +163,7 @@ func TestResourceTopologyManager_PersistentMMCAffinityFailureWarnsOnce(t *testin
 
 	go func() {
 		runResourceTopologyManager(ctx, ticks, resourceTopologyHooks{
+			setCoreNice: func() error { return nil },
 			leaseActive: func() (bool, error) { return true, nil },
 			setCoreAffinity: func(active bool) error {
 				coreCalls <- active
@@ -208,6 +211,7 @@ func TestResourceTopologyManager_RestoresIRQAfterCoreRestoreFailure(t *testing.T
 
 	go func() {
 		runResourceTopologyManager(ctx, make(chan time.Time), resourceTopologyHooks{
+			setCoreNice: func() error { return nil },
 			leaseActive: func() (bool, error) { return true, nil },
 			setCoreAffinity: func(active bool) error {
 				coreCalls <- active
@@ -247,6 +251,7 @@ func TestResourceTopologyManager_RetriesLeaseProbeAfterError(t *testing.T) {
 
 	go func() {
 		runResourceTopologyManager(ctx, ticks, resourceTopologyHooks{
+			setCoreNice: func() error { return nil },
 			leaseActive: func() (bool, error) {
 				attempt++
 				leaseCalls <- attempt

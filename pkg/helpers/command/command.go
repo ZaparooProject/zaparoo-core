@@ -65,7 +65,7 @@ func StartAndReap(cmd *exec.Cmd) error {
 //
 //nolint:wrapcheck // Wrapping exec errors loses important context
 func startReaped(cmd *exec.Cmd) (<-chan struct{}, error) {
-	if err := cmd.Start(); err != nil {
+	if err := Start(cmd); err != nil {
 		return nil, err
 	}
 	reaped := make(chan struct{})
