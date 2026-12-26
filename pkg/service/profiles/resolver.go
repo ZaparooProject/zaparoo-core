@@ -63,7 +63,7 @@ func (r *LimitsResolver) PlaytimeLimitsEnabled() bool {
 // DailyLimit returns the active profile's daily limit override, or the
 // global config value. Returns 0 for "no limit".
 func (r *LimitsResolver) DailyLimit() time.Duration {
-	if p := r.st.ActiveProfile(); p != nil && p.DailyLimit != nil {
+	if p := r.st.ActiveProfile(); p != nil && hasLimitOverride(p.DailyLimit) {
 		return parseLimit(*p.DailyLimit)
 	}
 	return r.cfg.DailyLimit()
@@ -72,7 +72,7 @@ func (r *LimitsResolver) DailyLimit() time.Duration {
 // SessionLimit returns the active profile's session limit override, or the
 // global config value. Returns 0 for "no limit".
 func (r *LimitsResolver) SessionLimit() time.Duration {
-	if p := r.st.ActiveProfile(); p != nil && p.SessionLimit != nil {
+	if p := r.st.ActiveProfile(); p != nil && hasLimitOverride(p.SessionLimit) {
 		return parseLimit(*p.SessionLimit)
 	}
 	return r.cfg.SessionLimit()
@@ -170,6 +170,13 @@ func (r *LimitsResolver) ActiveProfileID() string {
 		return p.ProfileID
 	}
 	return ""
+}
+
+// hasLimitOverride reports whether a profile sets its own duration limit. An
+// empty string does not: Core 2.25 and older stored one when a limit was
+// cleared, and "0" is what lifts a limit.
+func hasLimitOverride(limit *string) bool {
+	return limit != nil && *limit != ""
 }
 
 // parseLimit parses a stored limit duration string. Strings are validated

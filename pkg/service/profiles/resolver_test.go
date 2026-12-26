@@ -111,6 +111,26 @@ func TestLimitsResolver_PartialOverridesInheritRest(t *testing.T) {
 	assert.Equal(t, time.Hour, resolver.SessionLimit())
 }
 
+// Core 2.25 and older stored a cleared limit as "" instead of removing it.
+func TestLimitsResolver_EmptyOverrideInheritsGlobal(t *testing.T) {
+	t.Parallel()
+	resolver, cfg, st := newResolver(t)
+
+	cfg.SetPlaytimeLimitsEnabled(true)
+	require.NoError(t, cfg.SetDailyLimit("1h"))
+	require.NoError(t, cfg.SetSessionLimit("30m"))
+
+	st.SetActiveProfile(&models.ActiveProfile{
+		ProfileID:    "kid-c",
+		Name:         "Kid C",
+		DailyLimit:   strPtr(""),
+		SessionLimit: strPtr(""),
+	})
+
+	assert.Equal(t, time.Hour, resolver.DailyLimit())
+	assert.Equal(t, 30*time.Minute, resolver.SessionLimit())
+}
+
 func TestLimitsResolver_ZeroMeansUnlimited(t *testing.T) {
 	t.Parallel()
 	resolver, cfg, st := newResolver(t)
