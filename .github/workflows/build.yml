@@ -98,12 +98,24 @@ jobs:
             TITLE="${tag}"
           fi
 
-          gh release create "$tag" \
-              --repo="$GITHUB_REPOSITORY" \
-              --title="${TITLE}" \
-              --draft \
-              ${PRERELEASE} \
-              --notes ""
+          create() {
+            gh release create "$tag" \
+                --repo="$GITHUB_REPOSITORY" \
+                --title="${TITLE}" \
+                --draft \
+                ${PRERELEASE} \
+                --notes ""
+          }
+          # A failed request may still have made the draft, so look before
+          # asking again.
+          for wait in 5 15 30 60; do
+            create && exit 0
+            sleep "$wait"
+            if gh release view "$tag" --repo="$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              exit 0
+            fi
+          done
+          create
 
   build:
     runs-on: ubuntu-latest
@@ -187,7 +199,10 @@ jobs:
       - name: Get latest Zaparoo App release tag
         id: zaparooapprel
         run: |
-          RELEASE=$(gh api repos/ZaparooProject/zaparoo-app/releases/latest --jq '.tag_name')
+          # A failed gh api prints the error body, so only a good answer is passed on.
+          # shellcheck disable=SC2016 # expanded by the inner bash
+          RELEASE=$(scripts/ci/retry.sh bash -c \
+            'tag=$(gh api repos/ZaparooProject/zaparoo-app/releases/latest --jq .tag_name) && printf "%s\n" "$tag"')
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -196,7 +211,7 @@ jobs:
           APP_TAG="${{ steps.zaparooapprel.outputs.release }}"
           APP_VERSION="${APP_TAG#v}"
           APP_FILENAME="zaparoo_app-web-core-${APP_VERSION}.tar.gz"
-          curl -fsSL -o "pkg/assets/_app/${APP_FILENAME}" "https://github.com/ZaparooProject/zaparoo-app/releases/download/${APP_TAG}/${APP_FILENAME}"
+          scripts/ci/retry.sh curl -fsSL -o "pkg/assets/_app/${APP_FILENAME}" "https://github.com/ZaparooProject/zaparoo-app/releases/download/${APP_TAG}/${APP_FILENAME}"
           mkdir pkg/assets/_app/dist
           tar xf "pkg/assets/_app/${APP_FILENAME}" -C pkg/assets/_app/dist/
       - name: Write release version
@@ -215,7 +230,7 @@ jobs:
           cache: true
       - name: Install Task
         run: |
-          gh release download -R go-task/task -p 'task_linux_amd64.tar.gz' -O /tmp/task.tar.gz
+          scripts/ci/retry.sh gh release download -R go-task/task -p 'task_linux_amd64.tar.gz' -O /tmp/task.tar.gz --clobber
           sudo tar -xzf /tmp/task.tar.gz -C /usr/local/bin task
           rm /tmp/task.tar.gz
         env:
@@ -239,7 +254,7 @@ jobs:
         run: |
           ZIGCC_VERSION="${{ needs.ensure-zigcc.outputs.version }}"
           echo "Using zigcc version: $ZIGCC_VERSION"
-          docker pull ghcr.io/${{ env.OWNER_LC }}/zigcc:${ZIGCC_VERSION}
+          scripts/ci/retry.sh docker pull ghcr.io/${{ env.OWNER_LC }}/zigcc:${ZIGCC_VERSION}
           docker tag ghcr.io/${{ env.OWNER_LC }}/zigcc:${ZIGCC_VERSION} zaparoo/zigcc
       - name: Build
         env:
@@ -251,7 +266,10 @@ jobs:
           SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
           SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
           HASHEOUS_CLIENT_API_KEY: ${{ secrets.HASHEOUS_CLIENT_API_KEY }}
-        run: APP_VERSION=${VERSION} task ${{matrix.platform}}:build-${{matrix.arch}}
+          # Images, packages and data files are fetched inside the task.
+          RETRY_ATTEMPTS: 3
+          RETRY_DELAY: 30
+        run: APP_VERSION=${VERSION} scripts/ci/retry.sh task ${{matrix.platform}}:build-${{matrix.arch}}
       - name: Upload unsigned Windows exe
         if: matrix.platform == 'windows' && !inputs.test_build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -306,7 +324,7 @@ jobs:
               EXT="tar.gz"
               ;;
           esac
-          gh release upload "$tag" "_build/${{matrix.platform}}_${{matrix.arch}}/zaparoo-${{matrix.platform}}_${{matrix.arch}}-${VERSION}.${EXT}" --clobber
+          scripts/ci/retry.sh gh release upload "$tag" "_build/${{matrix.platform}}_${{matrix.arch}}/zaparoo-${{matrix.platform}}_${{matrix.arch}}-${VERSION}.${EXT}" --clobber
       - name: Add Batocera package
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -323,7 +341,7 @@ jobs:
           PKG_VERSION="${VERSION//-/_}"
           mkdir -p _build/packages/batocera
           BUILD_ARCH=${{matrix.arch}} PKG_ARCH=${PKG_ARCH} VERSION=${VERSION} task batocera:package-arch
-          gh release upload "$tag" "_build/packages/batocera/zaparoo-core-${PKG_VERSION}-1-${PKG_ARCH}.pkg.tar.zst" --clobber
+          scripts/ci/retry.sh gh release upload "$tag" "_build/packages/batocera/zaparoo-core-${PKG_VERSION}-1-${PKG_ARCH}.pkg.tar.zst" --clobber
       - name: Upload Batocera binary as artifact
         if: matrix.platform == 'batocera'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -475,12 +493,12 @@ jobs:
               "zaparoo-windows_${arch}-${VERSION}.zip"
 
             # Upload distribution ZIP
-            gh release upload "$tag" "_dist/${arch}/zaparoo-windows_${arch}-${VERSION}.zip" --clobber
+            scripts/ci/retry.sh gh release upload "$tag" "_dist/${arch}/zaparoo-windows_${arch}-${VERSION}.zip" --clobber
 
             # Upload signed installer
             mv "_signed/${arch}/zaparoo-setup.exe" \
                "_signed/${arch}/zaparoo-${arch}-${VERSION}-setup.exe"
-            gh release upload "$tag" \
+            scripts/ci/retry.sh gh release upload "$tag" \
                "_signed/${arch}/zaparoo-${arch}-${VERSION}-setup.exe" --clobber
           done
 
@@ -578,7 +596,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.BUILD_TAG }}
         run: |
-          gh release upload "$tag" \
+          scripts/ci/retry.sh gh release upload "$tag" \
             "_dist/zaparoo-mac_arm64-${VERSION}.zip" \
             "_dist/zaparoo-mac_amd64-${VERSION}.zip" \
             "_dist/zaparoo-macapp_universal-${VERSION}.zip" \
@@ -626,11 +644,11 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y zstd
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y zstd
       - name: Install Task
         run: |
-          gh release download -R go-task/task -p 'task_linux_amd64.tar.gz' -O /tmp/task.tar.gz
+          scripts/ci/retry.sh gh release download -R go-task/task -p 'task_linux_amd64.tar.gz' -O /tmp/task.tar.gz --clobber
           sudo tar -xzf /tmp/task.tar.gz -C /usr/local/bin task
           rm /tmp/task.tar.gz
         env:
@@ -660,7 +678,7 @@ jobs:
         run: |
           # Sanitize version for pacman: replace dashes with underscores
           PKG_VERSION="${VERSION//-/_}"
-          gh release upload "$tag" "_build/packages/batocera/zaparoo-core-${PKG_VERSION}-1-any.pkg.tar.zst" --clobber
+          scripts/ci/retry.sh gh release upload "$tag" "_build/packages/batocera/zaparoo-core-${PKG_VERSION}-1-any.pkg.tar.zst" --clobber
 
   mister-module-tag:
     runs-on: ubuntu-latest
@@ -733,7 +751,7 @@ jobs:
           tag: ${{ env.BUILD_TAG }}
         run: |
           mkdir -p _release
-          gh release download "$tag" --dir _release \
+          scripts/ci/retry.sh gh release download "$tag" --dir _release --clobber \
             --pattern "zaparoo-*.tar.gz" \
             --pattern "zaparoo-*.zip" \
             --pattern "zaparoo-core-*.pkg.tar.zst" \
@@ -765,4 +783,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.BUILD_TAG }}
-        run: gh release upload "$tag" _release/sbom.spdx.json --clobber
+        run: scripts/ci/retry.sh gh release upload "$tag" _release/sbom.spdx.json --clobber

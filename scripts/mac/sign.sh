@@ -69,19 +69,35 @@ sign() {
 	if [[ "$mode" == adhoc ]]; then
 		codesign --force --options runtime --sign - --timestamp=none "$@"
 	else
-		codesign --force --options runtime --sign "$IDENTITY" --timestamp \
+		retry codesign --force --options runtime --sign "$IDENTITY" --timestamp \
 			${KEYCHAIN:+--keychain "$KEYCHAIN"} "$@"
 	fi
 }
 
-notarize() {
-	local file=$1 result="$work/notary.json" status id
-	if ! xcrun notarytool submit "$file" \
+submit_for_notarization() {
+	xcrun notarytool submit "$1" \
 		--key "$APPLE_API_KEY_PATH" \
 		--key-id "$APPLE_API_KEY_ID" \
 		--issuer "$APPLE_API_ISSUER_ID" \
 		--wait \
-		--output-format json >"$result"; then
+		--output-format json >"$2"
+}
+
+# retry runs a command that talks to Apple up to four times. A release build
+# cannot be re-run, so one failed request would mean starting it over.
+retry() {
+	local attempt
+	for attempt in 1 2 3; do
+		"$@" && return 0
+		echo "attempt $attempt failed, trying again: $1" >&2
+		sleep $((attempt * 15))
+	done
+	"$@"
+}
+
+notarize() {
+	local file=$1 result="$work/notary.json" status id
+	if ! retry submit_for_notarization "$file" "$result"; then
 		cat "$result" >&2 || true
 		echo "error: notarization submission failed for $file" >&2
 		exit 1
@@ -126,7 +142,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 if [[ "$mode" == developer-id ]]; then
 	ditto -c -k --keepParent "$app" "$work/app.zip"
 	notarize "$work/app.zip"
-	xcrun stapler staple "$app"
+	retry xcrun stapler staple "$app"
 	xcrun stapler validate "$app"
 	spctl --assess --type execute --verbose=2 "$app"
 fi
@@ -146,7 +162,7 @@ if [[ "$mode" == adhoc ]]; then
 else
 	codesign --force --sign "$IDENTITY" --timestamp ${KEYCHAIN:+--keychain "$KEYCHAIN"} "$dmg"
 	notarize "$dmg"
-	xcrun stapler staple "$dmg"
+	retry xcrun stapler staple "$dmg"
 	xcrun stapler validate "$dmg"
 	spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi

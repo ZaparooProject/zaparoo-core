@@ -25,7 +25,7 @@ tasks:
         set -e
         out=_build/vendor/ViGEmBusSetup.exe
         if [ ! -f "$out" ]; then
-          curl -fsSL -o "$out" \
+          curl -fsSL --retry 6 --retry-all-errors -o "$out" \
             "https://github.com/nefarius/ViGEmBus/releases/download/v{{.VIGEMBUS_VERSION}}/ViGEmBus_{{.VIGEMBUS_VERSION}}_x64_x86_arm64.exe"
         fi
         echo "{{.VIGEMBUS_SHA256}}  $out" | sha256sum -c -
