@@ -257,15 +257,86 @@ func TestCoreLoadStopsCommandsReadIn(t *testing.T) {
 	assert.Zero(t, c.commandsReadIn(now.Add(mainSettle)))
 }
 
-func TestCoreLoadStopsDropStop(t *testing.T) {
+// A menu request that fails takes back only the stop it recorded.
+func TestCoreLoadStopsUndoStop(t *testing.T) {
 	t.Parallel()
+
+	now := time.Now()
+	later := now.Add(time.Second)
+	tests := []struct {
+		between func(c *coreLoadStops, undo func())
+		name    string
+		want    bool
+	}{
+		{
+			name:    "failed stop",
+			between: func(_ *coreLoadStops, undo func()) { undo() },
+		},
+		{
+			name: "earlier stop stays",
+			between: func(c *coreLoadStops, _ func()) {
+				c.stopWhenLoaded(now)()
+			},
+			want: true,
+		},
+		{
+			name: "stop of a newer launch stays",
+			between: func(c *coreLoadStops, undo func()) {
+				c.launched(now)
+				c.stopWhenLoaded(now)
+				undo()
+			},
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var c coreLoadStops
+			c.launched(now)
+			tt.between(&c, c.stopWhenLoaded(now))
+			assert.Equal(t, tt.want, c.coreChanged("SNES", later))
+		})
+	}
+}
+
+// The core name is unchanged when the launch loads the core already running, so
+// the platform goes by when Main wrote it.
+func TestStopCoreReloadedAfterStop(t *testing.T) {
+	m := &fakeMain{core: "SNES"}
+	withFakeMain(t, m)
+	name := &fakeCoreName{core: "SNES", written: time.Now().Add(-time.Minute)}
+	withFakeCoreName(t, name, time.Second)
+
+	p := NewPlatform()
+	p.coreLoads.launched(time.Now())
+	p.coreLoads.stopWhenLoaded(time.Now())
+	assert.False(t, p.StopCoreReloadedAfterStop("SNES"), "the name is still the outgoing core's")
+
+	name.mu.Lock()
+	name.written = time.Now()
+	name.mu.Unlock()
+	assert.False(t, p.StopCoreReloadedAfterStop("NES"), "the core has changed since")
+	require.True(t, p.StopCoreReloadedAfterStop("SNES"))
+	p.coreLoads.retries.Wait()
+	assert.Equal(t, misterconfig.MenuCore, m.coreName())
+}
+
+// A launch that begins as the stopped core comes up must not be taken for the
+// one the stop was meant for.
+func TestStoppedLaunchIsTheOneTheStopWasFor(t *testing.T) {
+	m := &fakeMain{core: "SNES", ignored: 100}
+	withFakeMain(t, m)
 
 	now := time.Now()
 	var c coreLoadStops
 	c.launched(now)
 	c.stopWhenLoaded(now)
-	c.dropStop()
-	assert.False(t, c.coreChanged("SNES", now.Add(time.Second)), "the stop failed and was reported so")
+	require.True(t, c.coreChanged("SNES", now.Add(time.Second)))
+	c.launched(now.Add(2 * time.Second))
+	c.menuUntilShown("SNES", c.stoppedLaunch())
+
+	assert.Zero(t, m.sends)
 }
 
 // fakeCoreName stands in for CORENAME: it reports the old core until it has

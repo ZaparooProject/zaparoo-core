@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -51,7 +52,9 @@ type coreLoadStops struct {
 	stopUntil     time.Time
 	settleUntil   time.Time // the next launch waits for the last one's core to settle
 	launches      uint64
+	stopped       uint64 // the launch coreChanged last found a stop for
 	mu            syncutil.Mutex
+	retries       sync.WaitGroup
 }
 
 // launchSettle is how long a launched core is left to settle before another
@@ -112,25 +115,28 @@ func (c *coreLoadStops) launchCount() uint64 {
 }
 
 // stopWhenLoaded records a menu request. It is kept only while a launch's
-// core has not come up yet; otherwise the request reached a running core.
-func (c *coreLoadStops) stopWhenLoaded(now time.Time) {
+// core has not come up yet; otherwise the request reached a running core. The
+// function it returns takes the stop back if the request then fails, leaving an
+// earlier stop, a newer launch and a stop already acted on as they are.
+func (c *coreLoadStops) stopWhenLoaded(now time.Time) (undo func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.launchedAt.IsZero() || !c.coreChangedAt.Before(c.launchedAt) {
-		return
+	if c.launchedAt.IsZero() || !c.coreChangedAt.Before(c.launchedAt) || !c.stopUntil.IsZero() {
+		return func() {}
 	}
 	until := c.launchedAt.Add(coreLoadWindow)
 	if !now.Before(until) {
-		return
+		return func() {}
 	}
 	c.stopUntil = until
-}
-
-// dropStop forgets a stop recorded by stopWhenLoaded.
-func (c *coreLoadStops) dropStop() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.stopUntil = time.Time{}
+	launch := c.launches
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.launches == launch {
+			c.stopUntil = time.Time{}
+		}
+	}
 }
 
 // commandsReadIn is how long until Main reads commands after the last core it
@@ -162,7 +168,19 @@ func (c *coreLoadStops) coreChanged(core string, now time.Time) bool {
 	if until.IsZero() || core == misterconfig.MenuCore {
 		return false
 	}
-	return now.Before(until)
+	if !now.Before(until) {
+		return false
+	}
+	c.stopped = c.launches
+	return true
+}
+
+// stoppedLaunch identifies the launch coreChanged last found a stop for, which
+// a launch begun since does not change.
+func (c *coreLoadStops) stoppedLaunch() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopped
 }
 
 // coreReloaded is coreChanged for a core whose name Main wrote again, which is
@@ -326,7 +344,8 @@ func (p *Platform) stopLoadedCore(core string, stopped bool) bool {
 		return false
 	}
 	log.Info().Str("core", core).Msg("core came up after a stop meant for it, returning to menu")
-	go p.coreLoads.menuUntilShown(core, p.coreLoads.launchCount())
+	launch := p.coreLoads.stoppedLaunch()
+	p.coreLoads.retries.Go(func() { p.coreLoads.menuUntilShown(core, launch) })
 	return true
 }
 
