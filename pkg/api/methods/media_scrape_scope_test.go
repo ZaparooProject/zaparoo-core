@@ -22,6 +22,7 @@ package methods
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -177,6 +178,30 @@ func TestResumeScrapeScopeFailsClosed(t *testing.T) {
 	}, mdb, nil)
 	err := ResumeMediaScrape(&env, database.ScrapingOperation{ScraperID: "test", Scope: &database.ScrapeScope{}})
 	require.Error(t, err)
+	require.False(t, IsScrapingRunning())
+	mdb.AssertNotCalled(t, "SetScrapingOperation", mock.Anything)
+	mdb.AssertExpectations(t)
+}
+
+// Only a file known to be gone ends its job. A failed read says nothing about
+// the file, so the job stays stored for a later resume.
+func TestResumeScrapeScopeKeepsTheJobWhenTheFileCannotBeRead(t *testing.T) {
+	// Shared operation status prevents parallel execution.
+	ClearScrapingStatus()
+	statusInstance.clear()
+	path, err := database.CanonicalScrapePath(browseTestAbsPath("roms", "NES", "game.nes"), false)
+	require.NoError(t, err)
+	scope := &database.ScrapeScope{SystemID: "NES", MediaID: 42, Path: path}
+	readErr := errors.New("database is locked")
+	mdb := helpers.NewMockMediaDBI()
+	mdb.On("GetScrapeMedia", mock.Anything, *scope).Return([]database.MediaFullRow(nil), readErr).Once()
+	env := makeScrapeEnv(t, map[string]platforms.Scraper{
+		"test": emptyPlatformScraper("test", "Test"),
+	}, mdb, nil)
+
+	err = ResumeMediaScrape(&env, database.ScrapingOperation{ScraperID: "test", Scope: scope})
+
+	require.ErrorIs(t, err, readErr)
 	require.False(t, IsScrapingRunning())
 	mdb.AssertNotCalled(t, "SetScrapingOperation", mock.Anything)
 	mdb.AssertExpectations(t)

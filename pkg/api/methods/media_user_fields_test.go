@@ -702,6 +702,27 @@ func TestHandleMediaMetaUpdate_ResetOnAliasScrapesItsTarget(t *testing.T) {
 	assert.False(t, job.resumable, "nothing is left to block another scrape")
 }
 
+// With the target gone there is nothing to scrape, so the reset stores no job.
+func TestHandleMediaMetaUpdate_ResetOnAliasOfMissingTargetStoresNoJob(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	e, gotOptions := newResetScrapeEnv(t, dir+"/_Organized/Alpha (USA).nes", dir+"/Alpha (USA).nes")
+	sqlDB := e.env.Database.MediaDB.UnsafeGetSQLDb()
+	_, err := sqlDB.ExecContext(t.Context(),
+		`INSERT INTO MediaLinks (MediaDBID, TargetMediaDBID) VALUES (?, ?)`, e.ids[0], e.ids[1])
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE Media SET IsMissing = 1 WHERE DBID = ?`, e.ids[1])
+	require.NoError(t, err)
+
+	e.update(t, 0, `{"description": "mine"}`)
+	e.update(t, 0, `{"description": null}`)
+
+	job, err := readStoredScrapeJob(e.env.Database.MediaDB)
+	require.NoError(t, err)
+	assert.False(t, job.resumable)
+	assert.False(t, IsScrapingRunning())
+	assert.Empty(t, gotOptions)
+}
+
 // A stored job whose file has gone can never start. It ends, and the jobs
 // behind it run.
 func TestResumeMediaScrape_MissingFileDoesNotBlockTheQueue(t *testing.T) {
