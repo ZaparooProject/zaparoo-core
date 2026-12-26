@@ -25,6 +25,7 @@ package steamtracker
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -237,7 +238,7 @@ func TestScanReaperProcessesWithProcPath(t *testing.T) {
 func createMockProcess(t *testing.T, procDir string, pid int, comm, cmdline string) {
 	t.Helper()
 
-	pidStr := filepath.Join(procDir, formatPID(pid))
+	pidStr := filepath.Join(procDir, strconv.Itoa(pid))
 	//nolint:gosec // G301: test directory permissions are fine
 	require.NoError(t, os.Mkdir(pidStr, 0o755))
 
@@ -248,16 +249,6 @@ func createMockProcess(t *testing.T, procDir string, pid int, comm, cmdline stri
 	// Write cmdline file
 	//nolint:gosec // G306: test file permissions are fine
 	require.NoError(t, os.WriteFile(filepath.Join(pidStr, "cmdline"), []byte(cmdline), 0o644))
-}
-
-func formatPID(pid int) string {
-	return string([]byte{
-		byte('0' + pid/10000%10),
-		byte('0' + pid/1000%10),
-		byte('0' + pid/100%10),
-		byte('0' + pid/10%10),
-		byte('0' + pid%10),
-	})
 }
 
 func TestAppIDRegex(t *testing.T) {

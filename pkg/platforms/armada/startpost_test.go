@@ -85,6 +85,10 @@ func fakeProc(t *testing.T) string {
 	return procDir
 }
 
+// fakePID is above Linux's highest process ID (1<<22): the scanner watches the
+// machine's own process with a given ID for its exit.
+const fakePID = 1 << 23
+
 // startSteamGame writes a Steam reaper process into the fake /proc tree.
 func startSteamGame(t *testing.T, procDir string, pid, appID int) {
 	t.Helper()
@@ -128,7 +132,7 @@ func TestStartPostTracksSteamGames(t *testing.T) {
 	require.NotNil(t, p.procScanner)
 	require.NotNil(t, p.steamTracker)
 
-	startSteamGame(t, procDir, 4242, 620)
+	startSteamGame(t, procDir, fakePID, 620)
 	require.Eventually(t, func() bool { return store.path() != "" }, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, steam.MediaPath(620, "Portal 2"), store.path(), "named from the configured Steam root")
 
