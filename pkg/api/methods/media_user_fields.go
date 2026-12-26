@@ -655,12 +655,9 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 	if env.Platform == nil || env.State == nil {
 		return
 	}
-	path, err := database.CanonicalScrapePath(row.Path, false)
+	scope, err := scrapeScopeForRow(env, row)
 	if err != nil {
-		return
-	}
-	scope := &database.ScrapeScope{SystemID: row.System.SystemID, Path: path, MediaID: row.DBID}
-	if scope.Validate() != nil {
+		log.Debug().Err(err).Str("path", row.Path).Msg("not scraping a file again after a metadata reset")
 		return
 	}
 	scrapers := env.Platform.Scrapers(env.Config)
@@ -669,11 +666,11 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 		if !s.SupportsFillMissing || s.Scrape == nil {
 			continue
 		}
-		if len(s.SupportedSystemIDs) > 0 && !slices.Contains(s.SupportedSystemIDs, row.System.SystemID) {
+		if len(s.SupportedSystemIDs) > 0 && !slices.Contains(s.SupportedSystemIDs, scope.SystemID) {
 			continue
 		}
 		jobs = append(jobs, database.ScrapeJob{
-			ScraperID: id, Systems: []string{row.System.SystemID}, FillMissing: true, Scope: scope,
+			ScraperID: id, Systems: []string{scope.SystemID}, FillMissing: true, Scope: scope,
 			RunID: uuid.NewString(),
 		})
 	}

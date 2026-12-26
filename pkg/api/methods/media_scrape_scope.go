@@ -103,8 +103,13 @@ func resolveScrapeScope(env *requests.RequestEnv, params models.MediaScrapeParam
 	if err != nil {
 		return nil, fmt.Errorf("resolve scrape media: %w", err)
 	}
-	// A linked row is never scraped itself: its target is, and the link takes
-	// the result once the run finishes.
+	return scrapeScopeForRow(env, row)
+}
+
+// scrapeScopeForRow is the scope that scrapes one row. A linked row is never
+// scraped itself: its target is, and the link takes the result once the run
+// finishes.
+func scrapeScopeForRow(env *requests.RequestEnv, row *database.MediaFullRow) (*database.ScrapeScope, error) {
 	target, linked, err := env.Database.MediaDB.GetMediaLinkTarget(env.Context, row.DBID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve scrape media link: %w", err)

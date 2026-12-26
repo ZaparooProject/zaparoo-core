@@ -861,8 +861,15 @@ func startMediaScrapeOperation(
 		if err == nil && !scope.Subtree {
 			var rows []database.MediaFullRow
 			rows, err = env.Database.MediaDB.GetScrapeMedia(env.Context, *scope)
-			if err == nil && len(rows) != 1 {
-				err = models.ClientErrf(models.ErrorCategoryMediaNotFound, "stored scrape media no longer exists")
+			if err != nil {
+				err = fmt.Errorf("find stored scrape media: %w", err)
+			}
+			// A job whose file has gone can never start, so it ends like one
+			// whose scraper has gone and the jobs behind it get their turn.
+			// Left stored it would be retried forever and refuse every other
+			// scrape.
+			if err == nil && len(rows) != 1 && startErr == nil {
+				startErr = models.ClientErrf(models.ErrorCategoryMediaNotFound, "stored scrape media no longer exists")
 			}
 		}
 	}
