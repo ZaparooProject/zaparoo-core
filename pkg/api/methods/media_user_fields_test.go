@@ -625,8 +625,14 @@ func TestHandleUploads_UnavailableWithoutAPlatform(t *testing.T) {
 
 // A reset leaves the field empty; the scrapers that fill missing fields are
 // asked to fill it again, for that one file.
-func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
-	// Not parallel — manipulates shared scrapingStatusInstance.
+// newResetScrapeEnv is a userFieldsTestEnv over real databases with one scraper
+// that fills missing fields and one that cannot, both reporting the options
+// they are started with. Tests using it must not run in parallel: they share
+// scrapingStatusInstance.
+func newResetScrapeEnv(
+	t *testing.T, paths ...string,
+) (env *userFieldsTestEnv, started <-chan scraper.ScrapeOptions) {
+	t.Helper()
 	ClearScrapingStatus()
 	statusInstance.clear()
 	t.Cleanup(ClearScrapingStatus)
@@ -635,8 +641,7 @@ func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
 	t.Cleanup(cleanup)
 	userDB, userCleanup := testhelpers.NewInMemoryUserDB(t)
 	t.Cleanup(userCleanup)
-	path := filepath.ToSlash(filepath.Join(t.TempDir(), "Metroid (USA).nes"))
-	ids := addTestMediaPaths(t, mediaDB, path)
+	ids := addTestMediaPaths(t, mediaDB, paths...)
 
 	gotOptions := make(chan scraper.ScrapeOptions, 2)
 	fake := func(id string, fillMissing bool) platforms.Scraper {
@@ -665,13 +670,110 @@ func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
 	st, ns := state.NewState(pl, "test")
 	t.Cleanup(st.StopService)
 	drainNotifications(t, ns)
-	e := &userFieldsTestEnv{
+	return &userFieldsTestEnv{
 		env: requests.RequestEnv{
 			Context: context.Background(), Platform: pl, State: st, IsLocal: true,
 			Database: &database.Database{MediaDB: mediaDB, UserDB: userDB, UserImages: NewUserImages(pl)},
 		},
-		paths: []string{path}, ids: ids,
+		paths: paths, ids: ids,
+	}, gotOptions
+}
+
+// A symlink alias is never scraped itself, so a reset on one scrapes its
+// target. A job stored for the alias could never start, and blocked every
+// other scrape.
+func TestHandleMediaMetaUpdate_ResetOnAliasScrapesItsTarget(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	e, gotOptions := newResetScrapeEnv(t, dir+"/_Organized/Alpha (USA).nes", dir+"/Alpha (USA).nes")
+	_, err := e.env.Database.MediaDB.UnsafeGetSQLDb().ExecContext(t.Context(),
+		`INSERT INTO MediaLinks (MediaDBID, TargetMediaDBID) VALUES (?, ?)`, e.ids[0], e.ids[1])
+	require.NoError(t, err)
+
+	e.update(t, 0, `{"description": "mine"}`)
+	e.update(t, 0, `{"description": null}`)
+
+	opts := receiveScrapeOptions(t, gotOptions)
+	require.NotNil(t, opts.Scope)
+	assert.Equal(t, e.ids[1], opts.Scope.MediaID)
+	assert.Equal(t, e.paths[1], opts.Scope.Path)
+	require.Eventually(t, func() bool { return !IsScrapingRunning() }, 15*time.Second, 10*time.Millisecond)
+	job, err := readStoredScrapeJob(e.env.Database.MediaDB)
+	require.NoError(t, err)
+	assert.False(t, job.resumable, "nothing is left to block another scrape")
+}
+
+// With the target gone there is nothing to scrape, so the reset stores no job.
+func TestHandleMediaMetaUpdate_ResetOnAliasOfMissingTargetStoresNoJob(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	e, gotOptions := newResetScrapeEnv(t, dir+"/_Organized/Alpha (USA).nes", dir+"/Alpha (USA).nes")
+	sqlDB := e.env.Database.MediaDB.UnsafeGetSQLDb()
+	_, err := sqlDB.ExecContext(t.Context(),
+		`INSERT INTO MediaLinks (MediaDBID, TargetMediaDBID) VALUES (?, ?)`, e.ids[0], e.ids[1])
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE Media SET IsMissing = 1 WHERE DBID = ?`, e.ids[1])
+	require.NoError(t, err)
+
+	e.update(t, 0, `{"description": "mine"}`)
+	e.update(t, 0, `{"description": null}`)
+
+	job, err := readStoredScrapeJob(e.env.Database.MediaDB)
+	require.NoError(t, err)
+	assert.False(t, job.resumable)
+	assert.False(t, IsScrapingRunning())
+	assert.Empty(t, gotOptions)
+}
+
+// A stored job whose file has gone can never start. It ends, and the jobs
+// behind it run.
+func TestResumeMediaScrape_MissingFileDoesNotBlockTheQueue(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	e, gotOptions := newResetScrapeEnv(t, dir+"/Metroid (USA).nes")
+	gone := &database.ScrapeScope{SystemID: "NES", MediaID: e.ids[0] + 100, Path: dir + "/Gone (USA).nes"}
+	here := &database.ScrapeScope{SystemID: "NES", MediaID: e.ids[0], Path: e.paths[0]}
+	job := func(scope *database.ScrapeScope, runID string) database.ScrapeJob {
+		return database.ScrapeJob{
+			ScraperID: "fills", Systems: []string{"NES"}, FillMissing: true, Scope: scope, RunID: runID,
+		}
 	}
+	for _, tt := range []struct {
+		name    string
+		pending []database.ScrapeJob
+	}{
+		{name: "alone"},
+		{name: "with jobs behind it", pending: []database.ScrapeJob{job(gone, "gone-too"), job(here, "here")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			operation := database.ScrapingOperation{
+				Version: 1, Status: mediadb.IndexingStatusPending, ScraperID: "fills", RunID: "gone",
+				Systems: []string{"NES"}, FillMissing: true, Scope: gone, Pending: tt.pending,
+			}
+			require.NoError(t, e.env.Database.MediaDB.SetScrapingOperation(operation))
+
+			require.NoError(t, ResumeMediaScrape(&e.env, operation))
+
+			if len(tt.pending) > 0 {
+				for {
+					opts := receiveScrapeOptions(t, gotOptions)
+					require.NotNil(t, opts.Scope, "a job for one file never widens to its system")
+					require.NotEqual(t, "gone", opts.RunID, "the job without a file never starts")
+					if opts.Scope.MediaID == here.MediaID {
+						break
+					}
+				}
+			}
+			require.Eventually(t, func() bool {
+				job, err := readStoredScrapeJob(e.env.Database.MediaDB)
+				return err == nil && !job.resumable && !IsScrapingRunning()
+			}, 15*time.Second, 10*time.Millisecond)
+			assert.Empty(t, gotOptions)
+		})
+	}
+}
+
+func TestHandleMediaMetaUpdate_ResetScrapesTheFileAgain(t *testing.T) {
+	path := filepath.ToSlash(filepath.Join(t.TempDir(), "Metroid (USA).nes"))
+	e, gotOptions := newResetScrapeEnv(t, path)
+	ids, userDB := e.ids, e.env.Database.UserDB
 
 	e.update(t, 0, `{"description": "mine"}`)
 	select {
