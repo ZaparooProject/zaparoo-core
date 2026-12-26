@@ -240,11 +240,8 @@ func scrapeAppsForSystem(
 			return c, fmt.Errorf("android-apps: %w", err)
 		}
 		if opts.Pauser != nil {
-			if opts.Pauser.IsPaused() {
-				// Commit what is queued before the run stops for a while.
-				flush()
-			}
-			if err := opts.Pauser.Wait(ctx); err != nil {
+			// Commit what is queued before the run stops for a while.
+			if err := opts.Pauser.WaitPrepared(ctx, func() error { flush(); return nil }); err != nil {
 				flush()
 				return c, fmt.Errorf("android-apps: wait while paused: %w", err)
 			}

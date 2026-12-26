@@ -91,6 +91,9 @@ type slugMediaSelection struct {
 	mediaLevelSafe bool
 }
 
+// errRunEnded stops a wait whose run ended while reporting its last writes.
+var errRunEnded = errors.New("scrape run ended")
+
 // GamelistXMLScraper loads and maps EmulationStation gamelist.xml records.
 // Use [NewPlatformScraper] to obtain a configured [platforms.Scraper].
 type GamelistXMLScraper struct {
@@ -1542,10 +1545,18 @@ func (g *GamelistXMLScraper) scrapeLoop(
 		// waitInLoop yields to the pauser, first committing the queued writes
 		// when the run is about to stop for a while.
 		waitInLoop := func() bool {
-			if opts.Pauser.IsPaused() && !flushAndReport() {
+			ended := false
+			waitErr := opts.Pauser.WaitPrepared(ctx, func() error {
+				if !flushAndReport() {
+					ended = true
+					return errRunEnded
+				}
+				return nil
+			})
+			if ended {
 				return false
 			}
-			if waitErr := opts.Pauser.Wait(ctx); waitErr != nil {
+			if waitErr != nil {
 				endCancelled()
 				return false
 			}

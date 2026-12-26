@@ -383,7 +383,7 @@ func (s *scraperImpl) scrapeSystemRows(
 	ch chan<- scraper.ScrapeUpdate,
 ) bool {
 	system := systems[systemIdx]
-	if err := waitForScrape(ctx, opts); err != nil {
+	if err := waitForScrape(ctx, opts, nil); err != nil {
 		ch <- scraper.ScrapeUpdate{FatalErr: err, Done: true}
 		return false
 	}
@@ -503,11 +503,8 @@ func (s *scraperImpl) scrapeSystemRows(
 		if batch.Due() {
 			flush()
 		}
-		if opts.Pauser.IsPaused() {
-			// Commit what is queued before the run stops for a while.
-			flush()
-		}
-		if err := waitForScrape(ctx, opts); err != nil {
+		// Commit what is queued before the run stops for a while.
+		if err := waitForScrape(ctx, opts, func() error { flush(); return nil }); err != nil {
 			flush()
 			ch <- scraper.ScrapeUpdate{FatalErr: err, Done: true}
 			return false
@@ -635,7 +632,7 @@ func (s *scraperImpl) scrapeSystemRows(
 
 	directoryProps := make([]database.DirectoryProperty, 0)
 	for _, directoryPath := range directoryPaths {
-		if err := waitForScrape(ctx, opts); err != nil {
+		if err := waitForScrape(ctx, opts, nil); err != nil {
 			ch <- scraper.ScrapeUpdate{FatalErr: err, Done: true}
 			return false
 		}
@@ -796,14 +793,16 @@ func (s *scraperImpl) scanSystem(ctx context.Context, system scraper.ScrapeSyste
 	return systemScan{rows: rows, directoryPaths: directories.paths(), targets: targets.Map()}, nil
 }
 
-func waitForScrape(ctx context.Context, opts scraper.ScrapeOptions) error {
+// waitForScrape waits out a pause. beforePause, which may be nil, runs just
+// before it blocks.
+func waitForScrape(ctx context.Context, opts scraper.ScrapeOptions, beforePause func() error) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
 	}
 	if opts.Pauser != nil {
-		if err := opts.Pauser.Wait(ctx); err != nil {
+		if err := opts.Pauser.WaitPrepared(ctx, beforePause); err != nil {
 			return fmt.Errorf("localmedia: wait while paused: %w", err)
 		}
 	}
