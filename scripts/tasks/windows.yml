@@ -24,11 +24,13 @@ tasks:
       - |
         set -e
         out=_build/vendor/ViGEmBusSetup.exe
-        if [ ! -f "$out" ]; then
-          curl -fsSL --retry 6 --retry-all-errors -o "$out" \
+        # A file cut off partway is fetched again, not kept.
+        if ! echo "{{.VIGEMBUS_SHA256}}  $out" | sha256sum -c --status 2>/dev/null; then
+          curl -fsSL --retry 6 --retry-all-errors -o "$out.tmp" \
             "https://github.com/nefarius/ViGEmBus/releases/download/v{{.VIGEMBUS_VERSION}}/ViGEmBus_{{.VIGEMBUS_VERSION}}_x64_x86_arm64.exe"
+          echo "{{.VIGEMBUS_SHA256}}  $out.tmp" | sha256sum -c -
+          mv "$out.tmp" "$out"
         fi
-        echo "{{.VIGEMBUS_SHA256}}  $out" | sha256sum -c -
 
   build-installer:
     internal: true
