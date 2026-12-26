@@ -21,6 +21,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -355,6 +356,30 @@ func TestLauncherPublishesLater(t *testing.T) {
 	assert.False(t, launcherPublishesLater(&platforms.Launcher{
 		Lifecycle: platforms.LifecycleExternal, NoActiveMedia: true,
 	}), "a launcher that starts no media publishes nothing")
+}
+
+func TestTargetPublishesLater(t *testing.T) {
+	t.Parallel()
+
+	browser := platforms.Launcher{ID: "WebBrowser", Lifecycle: platforms.LifecycleFireAndForget}
+	steam := platforms.Launcher{ID: "Steam", Lifecycle: platforms.LifecycleExternal}
+	unused := func(string) (platforms.Launcher, error) {
+		t.Error("the launcher was already known")
+		return platforms.Launcher{}, nil
+	}
+	finds := func(l platforms.Launcher, err error) func(string) (platforms.Launcher, error) {
+		return func(string) (platforms.Launcher, error) { return l, err }
+	}
+
+	assert.False(t, targetPublishesLater(&platforms.ResolvedLaunch{Path: "http://x", Launcher: &browser}, unused))
+	assert.True(t, targetPublishesLater(&platforms.ResolvedLaunch{Path: "steam://1", Launcher: &steam}, unused))
+
+	// The platform picked the launcher from the path.
+	assert.False(t, targetPublishesLater(&platforms.ResolvedLaunch{Path: "http://x"}, finds(browser, nil)))
+	assert.True(t, targetPublishesLater(&platforms.ResolvedLaunch{Path: "steam://1"}, finds(steam, nil)))
+	assert.True(t, targetPublishesLater(
+		&platforms.ResolvedLaunch{Path: "x"}, finds(platforms.Launcher{}, errors.New("no launcher"))))
+	assert.True(t, targetPublishesLater(&platforms.ResolvedLaunch{}, unused), "no target was resolved")
 }
 
 // The playlist worker is told which launcher an item resolved to as the launch

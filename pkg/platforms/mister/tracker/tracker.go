@@ -44,6 +44,9 @@ const (
 type platformWithCoreLoadStops interface {
 	platforms.Platform
 	StopCoreLoadedAfterStop(core string) bool
+	// StopCoreReloadedAfterStop is the same for a launch that loads the core
+	// already running: its name is written again without changing.
+	StopCoreReloadedAfterStop(core string) bool
 }
 
 // platformWithMenuReturn is an optional interface for platforms told when the
@@ -498,6 +501,10 @@ func (tr *Tracker) readCoreName() bool {
 	}
 
 	if coreName == tr.ActiveCore {
+		stopper, ok := tr.pl.(platformWithCoreLoadStops)
+		if ok && stopper.StopCoreReloadedAfterStop(coreName) {
+			tr.discardExpectedCustomCore()
+		}
 		return false
 	}
 

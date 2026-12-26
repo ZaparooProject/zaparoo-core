@@ -189,7 +189,7 @@ func TestHoldLaunchIndicatorReleasesWhenMediaReady(t *testing.T) {
 	svc.State.SetActiveMedia(media)
 
 	released := make(chan struct{})
-	holdLaunchIndicator(svc, func() { close(released) }, 0, false)
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
 
 	select {
 	case <-released:
@@ -217,7 +217,7 @@ func TestHoldLaunchIndicatorReleasesWhenMediaCleared(t *testing.T) {
 	svc.State.SetActiveMedia(media)
 
 	released := make(chan struct{})
-	holdLaunchIndicator(svc, func() { close(released) }, 0, false)
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
 
 	svc.State.SetActiveMedia(nil)
 
@@ -239,7 +239,7 @@ func TestHoldLaunchIndicatorReleasesAtCap(t *testing.T) {
 	svc.State.SetActiveMedia(media)
 
 	released := make(chan struct{})
-	holdLaunchIndicator(svc, func() { close(released) }, 0, false)
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
 
 	select {
 	case <-released:
@@ -255,7 +255,7 @@ func TestHoldLaunchIndicatorReleasesSynchronouslyWithoutIndicator(t *testing.T) 
 	svc.launchIndicator = nil
 
 	called := false
-	holdLaunchIndicator(svc, func() { called = true }, 0, false)
+	holdLaunchIndicator(svc, func() { called = true }, 0, false, true)
 	assert.True(t, called)
 }
 
@@ -266,7 +266,7 @@ func TestHoldLaunchIndicatorWaitsForUnpublishedMedia(t *testing.T) {
 	svc := newIndicatorService(ind, clockwork.NewFakeClock())
 
 	released := make(chan struct{})
-	holdLaunchIndicator(svc, func() { close(released) }, 0, false)
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
 
 	select {
 	case <-released:
@@ -296,7 +296,7 @@ func TestHoldLaunchIndicatorReleasesWhenUnpublishedMediaNeverAppears(t *testing.
 	svc := newIndicatorService(ind, clockwork.NewFakeClock())
 
 	released := make(chan struct{})
-	holdLaunchIndicator(svc, func() { close(released) }, 0, false)
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
 
 	select {
 	case <-released:
@@ -305,7 +305,33 @@ func TestHoldLaunchIndicatorReleasesWhenUnpublishedMediaNeverAppears(t *testing.
 	}
 }
 
+func TestHoldLaunchIndicatorEndsWhenStopped(t *testing.T) {
+	t.Parallel()
+
+	ind := &recordingIndicator{MockPlatform: mocks.NewMockPlatform()}
+	svc := newIndicatorService(ind, clockwork.NewFakeClock())
+
+	released := make(chan struct{})
+	holdLaunchIndicator(svc, func() { close(released) }, 0, false, true)
+
+	// Stopping ends the launcher's context, whether or not media appeared.
+	svc.State.LauncherManager().NewContext()
+
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatal("release was not called when the launch was stopped")
+	}
+}
+
 func setupIndicatorRun(t *testing.T) (*ServiceContext, *recordingIndicator, string) {
+	t.Helper()
+	return setupIndicatorRunWith(t, []platforms.Launcher{})
+}
+
+func setupIndicatorRunWith(
+	t *testing.T, launchers []platforms.Launcher,
+) (*ServiceContext, *recordingIndicator, string) {
 	t.Helper()
 	svc, mockPlatform, cfg := setupNextActionTestEnv(t)
 	require.NoError(t, cfg.LoadTOML(`[zapscript.input]
@@ -315,7 +341,7 @@ mode = "unrestricted"`))
 	svc.launchIndicator = newLaunchIndicator(ind, clockwork.NewFakeClock())
 	game := filepath.Join(t.TempDir(), "game.chd")
 	require.NoError(t, os.WriteFile(game, []byte("rom"), 0o600))
-	mockPlatform.On("Launchers", cfg).Return([]platforms.Launcher{}).Maybe()
+	mockPlatform.On("Launchers", cfg).Return(launchers).Maybe()
 	mockPlatform.On("LaunchMedia", cfg, game, mock.Anything, mock.Anything, mock.Anything).
 		Return(nil).Maybe()
 	mockPlatform.On("KeyboardPress", mock.Anything).Return(nil).Maybe()
@@ -357,14 +383,48 @@ func TestLaunchIndicatorCapReleasesFromLaunchStart(t *testing.T) {
 
 func TestRunTokenZapScript_SuccessfulLaunchHoldsIndicator(t *testing.T) {
 	t.Parallel()
-	svc, ind, game := setupIndicatorRun(t)
+	svc, ind, game := setupIndicatorRunWith(t, []platforms.Launcher{{
+		ID: "Tracked", Extensions: []string{".chd"}, Lifecycle: platforms.LifecycleExternal,
+	}})
 
 	plsc := playlists.PlaylistController{Queue: make(chan *playlists.Playlist, 1)}
-	token := tokens.Token{Text: "**launch:" + game, ScanTime: time.Now()}
+	token := tokens.Token{Text: "**launch:" + game + "?launcher=Tracked", ScanTime: time.Now()}
 	require.NoError(t, runTokenZapScript(svc, token, plsc, nil, false))
 
 	assert.Equal(t, 1, svc.launchIndicator.holders())
 	assert.Empty(t, ind.record())
+}
+
+// A launcher that publishes nothing after it returns, such as the web browser,
+// has no media to wait for, so the busy pointer ends with the launch.
+func TestRunTokenZapScript_LaunchWithoutMediaReleasesIndicator(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		lifecycle platforms.LauncherLifecycle
+		holders   int
+	}{
+		{name: "fire and forget", lifecycle: platforms.LifecycleFireAndForget, holders: 0},
+		{name: "published by a tracker", lifecycle: platforms.LifecycleExternal, holders: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			svc, ind, game := setupIndicatorRunWith(t, []platforms.Launcher{{
+				ID:         "NoMedia",
+				Extensions: []string{".chd"},
+				Lifecycle:  tt.lifecycle,
+			}})
+
+			plsc := playlists.PlaylistController{Queue: make(chan *playlists.Playlist, 1)}
+			token := tokens.Token{Text: "**launch:" + game + "?launcher=NoMedia", ScanTime: time.Now()}
+			require.NoError(t, runTokenZapScript(svc, token, plsc, nil, false))
+
+			assert.Equal(t, tt.holders, svc.launchIndicator.holders())
+			assert.Empty(t, ind.record())
+		})
+	}
 }
 
 func TestRunTokenZapScript_NonLaunchScriptNeverBeginsIndicator(t *testing.T) {

@@ -1617,13 +1617,36 @@ func TestLocalCoreExitKeepsRemoteMedia(t *testing.T) {
 // interface and records the cores it was told about.
 type coreLoadStopPlatform struct {
 	*mocks.MockPlatform
-	stop  string
-	cores []string
+	stop     string
+	cores    []string
+	reloaded []string
 }
 
 func (p *coreLoadStopPlatform) StopCoreLoadedAfterStop(core string) bool {
 	p.cores = append(p.cores, core)
 	return core == p.stop
+}
+
+func (p *coreLoadStopPlatform) StopCoreReloadedAfterStop(core string) bool {
+	p.reloaded = append(p.reloaded, core)
+	return core == p.stop
+}
+
+// A launch that loads the core already running writes the same name again, and
+// a stop made while it loads depends on the platform hearing of that.
+func TestLoadCoreReportsSameCoreWrittenAgain(t *testing.T) {
+	t.Parallel()
+
+	coreFile := filepath.Join(t.TempDir(), "CORENAME")
+	require.NoError(t, os.WriteFile(coreFile, []byte("SNES"), 0o600))
+	pl := &coreLoadStopPlatform{MockPlatform: mocks.NewMockPlatform(), stop: "SNES"}
+	tr := &Tracker{pl: pl, coreNameFile: coreFile, ActiveCore: "SNES"}
+
+	tr.LoadCore()
+
+	assert.Equal(t, []string{"SNES"}, pl.reloaded)
+	assert.Empty(t, pl.cores, "the core did not change")
+	assert.Equal(t, "SNES", tr.ActiveCore)
 }
 
 // A core that comes up after a stop meant for it is sent back to the menu by

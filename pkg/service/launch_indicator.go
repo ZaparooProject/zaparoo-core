@@ -121,10 +121,13 @@ func (l *launchIndicator) holders() int {
 }
 
 // holdLaunchIndicator keeps the busy pointer until the launch's media is
-// ready or replaced, or the cap ends the wait. When no media is ever
-// published the wait lasts until the cap. genBefore and hadBefore
-// describe the active media before the launch.
-func holdLaunchIndicator(svc *ServiceContext, release func(), genBefore uint64, hadBefore bool) {
+// ready or replaced, the launch is stopped, or the cap ends the wait.
+// publishesLater says a tracker may publish the media after the launch
+// returned; without it, a launch that published nothing has nothing to wait
+// for. genBefore and hadBefore describe the active media before the launch.
+func holdLaunchIndicator(
+	svc *ServiceContext, release func(), genBefore uint64, hadBefore, publishesLater bool,
+) {
 	if svc.launchIndicator == nil {
 		release()
 		return
@@ -132,12 +135,19 @@ func holdLaunchIndicator(svc *ServiceContext, release func(), genBefore uint64, 
 
 	gen, ok := svc.State.ActiveMediaReadyGeneration()
 	published := ok && (!hadBefore || gen != genBefore)
+	if !published && !publishesLater {
+		release()
+		return
+	}
+	launchCtx := svc.State.LauncherManager().GetContext()
 
 	go func() {
 		defer release()
 
 		ctx, cancel := context.WithTimeout(svc.State.GetContext(), svc.launchIndicator.limit)
 		defer cancel()
+		// A stop or a newer launch replaces the launcher context.
+		defer context.AfterFunc(launchCtx, cancel)()
 
 		if !published {
 			// Steam's external tracker announces the game only once it

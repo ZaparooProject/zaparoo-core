@@ -174,12 +174,12 @@ type Platform struct {
 	uiFrontendRunning func() bool
 	// uiReloadWait replaces frontendReloadWait; tests shorten it.
 	uiReloadWait *time.Duration
-	coreLoads    coreLoadStops
 	lastLauncher platforms.Launcher
 	platforms.MenuReturn
 	shared.InputManager
 	playerInput      *mainPlayerInput
 	arcadeCardLaunch arcadeCardLaunchCache
+	coreLoads        coreLoadStops
 	stopIntent       platforms.StopIntent
 	processMu        syncutil.RWMutex
 	platformMu       syncutil.Mutex
@@ -1041,13 +1041,17 @@ func (p *Platform) loadMenu(stopLoadingCore bool) error {
 		}
 	}
 
+	time.Sleep(p.coreLoads.commandsReadIn(time.Now()))
+	undoStop := func() {}
+	if stopLoadingCore {
+		// Before the request, so a core coming up meanwhile is caught.
+		undoStop = p.coreLoads.stopWhenLoaded(time.Now())
+	}
 	err := p.coreLoads.requestMenu(mistermain.LaunchMenu)
 	if err != nil {
+		undoStop()
 		log.Error().Err(err).Msg("failed to launch menu")
 		return fmt.Errorf("failed to launch menu: %w", err)
-	}
-	if stopLoadingCore {
-		p.coreLoads.stopWhenLoaded(time.Now())
 	}
 	p.clearTrackedActiveGame()
 
