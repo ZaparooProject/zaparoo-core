@@ -202,6 +202,72 @@ func TestCoreLoadStopsLoading(t *testing.T) {
 	assert.False(t, c.loading(now.Add(3*time.Second)), "the core came up")
 }
 
+// Loading the core already running changes no core name, so the stop waits for
+// the name to be written again.
+func TestCoreLoadStopsSameCoreReloaded(t *testing.T) {
+	t.Parallel()
+
+	launch := time.Now()
+	stop := launch.Add(time.Second)
+	up := launch.Add(3 * time.Second)
+	tests := []struct {
+		written time.Time
+		name    string
+		core    string
+		stopped bool
+		want    bool
+		loading bool
+	}{
+		{name: "stopped while loading", core: "SNES", written: up, stopped: true, want: true},
+		{name: "not stopped", core: "SNES", written: up},
+		{
+			name: "written before the launch", core: "SNES", written: launch.Add(-time.Second),
+			stopped: true, loading: true,
+		},
+		{name: "menu", core: misterconfig.MenuCore, written: up, stopped: true, loading: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var c coreLoadStops
+			c.coreChanged("SNES", launch.Add(-time.Minute))
+			c.launched(launch)
+			if tt.stopped {
+				c.stopWhenLoaded(stop)
+			}
+			assert.Equal(t, tt.want, c.coreReloaded(tt.core, tt.written, up))
+			assert.Equal(t, tt.loading, c.loading(up))
+			if tt.want {
+				assert.False(t, c.coreReloaded(tt.core, tt.written, up), "one stop, one return to the menu")
+			}
+		})
+	}
+}
+
+// Main drops what it is sent in the moment after it reports a new core, and by
+// then the stop is no longer kept for a loading core.
+func TestCoreLoadStopsCommandsReadIn(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	var c coreLoadStops
+	assert.Zero(t, c.commandsReadIn(now), "no core has come up")
+	c.coreChanged("SNES", now)
+	assert.Equal(t, mainSettle-100*time.Millisecond, c.commandsReadIn(now.Add(100*time.Millisecond)))
+	assert.Zero(t, c.commandsReadIn(now.Add(mainSettle)))
+}
+
+func TestCoreLoadStopsDropStop(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	var c coreLoadStops
+	c.launched(now)
+	c.stopWhenLoaded(now)
+	c.dropStop()
+	assert.False(t, c.coreChanged("SNES", now.Add(time.Second)), "the stop failed and was reported so")
+}
+
 // fakeCoreName stands in for CORENAME: it reports the old core until it has
 // been read upTo times, then the menu written at that moment.
 type fakeCoreName struct {

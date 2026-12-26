@@ -126,6 +126,21 @@ func (c *coreLoadStops) stopWhenLoaded(now time.Time) {
 	c.stopUntil = until
 }
 
+// dropStop forgets a stop recorded by stopWhenLoaded.
+func (c *coreLoadStops) dropStop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopUntil = time.Time{}
+}
+
+// commandsReadIn is how long until Main reads commands after the last core it
+// reported. A menu request sent sooner is dropped.
+func (c *coreLoadStops) commandsReadIn(now time.Time) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(c.coreChangedAt.Add(mainSettle).Sub(now), 0)
+}
+
 // loading reports whether a launch's core may still be coming up: Main has
 // reported no core since the launch, and the load window is still open.
 func (c *coreLoadStops) loading(now time.Time) bool {
@@ -148,6 +163,20 @@ func (c *coreLoadStops) coreChanged(core string, now time.Time) bool {
 		return false
 	}
 	return now.Before(until)
+}
+
+// coreReloaded is coreChanged for a core whose name Main wrote again, which is
+// all that shows when a launch loads the core already running. A name written
+// before the launch is the outgoing core's, and the menu settles nothing: a
+// launch from it may still be loading.
+func (c *coreLoadStops) coreReloaded(core string, written, now time.Time) bool {
+	c.mu.Lock()
+	came := !c.launchedAt.IsZero() && c.coreChangedAt.Before(c.launchedAt) && !written.Before(c.launchedAt)
+	c.mu.Unlock()
+	if !came || core == misterconfig.MenuCore {
+		return false
+	}
+	return c.coreChanged(core, now)
 }
 
 // requestMenu sends a menu request and records it, so the next launch waits
@@ -279,7 +308,21 @@ var (
 // core is one a stop was meant for, it returns to the menu and reports true, so
 // the tracker leaves the game unpublished.
 func (p *Platform) StopCoreLoadedAfterStop(core string) bool {
-	if !p.coreLoads.coreChanged(core, time.Now()) {
+	return p.stopLoadedCore(core, p.coreLoads.coreChanged(core, time.Now()))
+}
+
+// StopCoreReloadedAfterStop is StopCoreLoadedAfterStop for a core name written
+// again without changing.
+func (p *Platform) StopCoreReloadedAfterStop(core string) bool {
+	current, written, err := mainCoreState()
+	if err != nil || current != core {
+		return false
+	}
+	return p.stopLoadedCore(core, p.coreLoads.coreReloaded(core, written, time.Now()))
+}
+
+func (p *Platform) stopLoadedCore(core string, stopped bool) bool {
+	if !stopped {
 		return false
 	}
 	log.Info().Str("core", core).Msg("core came up after a stop meant for it, returning to menu")

@@ -1041,13 +1041,16 @@ func (p *Platform) loadMenu(stopLoadingCore bool) error {
 		}
 	}
 
+	time.Sleep(p.coreLoads.commandsReadIn(time.Now()))
+	if stopLoadingCore {
+		// Before the request, so a core coming up meanwhile is caught.
+		p.coreLoads.stopWhenLoaded(time.Now())
+	}
 	err := p.coreLoads.requestMenu(mistermain.LaunchMenu)
 	if err != nil {
+		p.coreLoads.dropStop()
 		log.Error().Err(err).Msg("failed to launch menu")
 		return fmt.Errorf("failed to launch menu: %w", err)
-	}
-	if stopLoadingCore {
-		p.coreLoads.stopWhenLoaded(time.Now())
 	}
 	p.clearTrackedActiveGame()
 
