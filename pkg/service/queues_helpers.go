@@ -265,3 +265,19 @@ func launcherPublishesLater(l *platforms.Launcher) bool {
 	}
 	return l.Lifecycle == platforms.LifecycleExternal && !l.NoActiveMedia
 }
+
+// targetPublishesLater is launcherPublishesLater for a launch that has
+// returned. When the platform chose the launcher itself, find makes the same
+// choice again to learn which one ran.
+func targetPublishesLater(
+	target *platforms.ResolvedLaunch, find func(path string) (platforms.Launcher, error),
+) bool {
+	if target.Launcher != nil || target.Path == "" {
+		return launcherPublishesLater(target.Launcher)
+	}
+	launcher, err := find(target.Path)
+	if err != nil {
+		return true
+	}
+	return launcherPublishesLater(&launcher)
+}

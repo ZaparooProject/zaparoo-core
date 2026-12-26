@@ -461,6 +461,16 @@ func executeTokenZapScript(
 				return inner != nil && inner(target)
 			}
 		}
+		// The target the launch settled on, for whether its media may still
+		// come once the launch has returned.
+		var launchTarget platforms.ResolvedLaunch
+		if svc.launchIndicator != nil {
+			inner := skipLaunch
+			skipLaunch = func(target platforms.ResolvedLaunch) bool {
+				launchTarget = target
+				return inner != nil && inner(target)
+			}
+		}
 		if note := plsc.LaunchResolved; note != nil {
 			// The launcher is known by the time the launch asks whether to go
 			// ahead, which is the earliest the playlist worker can learn how
@@ -624,7 +634,11 @@ func executeTokenZapScript(
 			// Nothing took the place of media stopped during the launch.
 			resumeBackgroundIfNoMedia(svc)
 		} else if primaryLaunch {
-			holdLaunchIndicator(svc, releaseIndicator, indicatorGen, indicatorHad)
+			later := svc.launchIndicator != nil && targetPublishesLater(&launchTarget,
+				func(path string) (platforms.Launcher, error) {
+					return helpers.FindLauncher(svc.Config, svc.Platform, path)
+				})
+			holdLaunchIndicator(svc, releaseIndicator, indicatorGen, indicatorHad, later)
 		}
 		releaseStopGate()
 		if errors.Is(beforeErr, errSkipCommand) {
