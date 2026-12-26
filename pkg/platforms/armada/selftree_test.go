@@ -76,7 +76,7 @@ func TestStartPostIgnoresSteamReaperThatStartedCore(t *testing.T) {
 	assert.Never(t, func() bool { return store.path() != "" }, 300*time.Millisecond, 10*time.Millisecond,
 		"Core's own Steam reaper is not a game")
 
-	startSteamGame(t, procDir, 4242, 730)
+	startSteamGame(t, procDir, fakePID, 730)
 	require.Eventually(t, func() bool { return store.path() != "" }, 2*time.Second, 10*time.Millisecond,
 		"other Steam games are still tracked")
 }

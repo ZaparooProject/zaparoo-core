@@ -265,24 +265,34 @@ func (p *Pauser) SetBaselineThrottleQuanta(work, sleep time.Duration) {
 // returns the context error if the context is cancelled while blocked or
 // sleeping. A nil receiver returns nil.
 func (p *Pauser) Wait(ctx context.Context) error {
-	return p.applyState(ctx, true)
+	return p.applyState(ctx, true, nil)
+}
+
+// WaitPrepared is Wait for a caller holding work to finish before a pause, such
+// as queued writes to commit. beforePause runs once, just before the call
+// blocks, and an error from it ends the wait. Checking IsPaused and then
+// calling Wait would miss a Pause landing between the two and block with the
+// work still held.
+func (p *Pauser) WaitPrepared(ctx context.Context, beforePause func() error) error {
+	return p.applyState(ctx, true, beforePause)
 }
 
 // WaitForPacing applies baseline and explicit throttle pacing without blocking
 // for a full pause. Use it while a transaction or other resource must be
 // released before the caller can safely honor Pause with Wait.
 func (p *Pauser) WaitForPacing(ctx context.Context) error {
-	return p.applyState(ctx, false)
+	return p.applyState(ctx, false, nil)
 }
 
-// applyState is the shared state machine behind Wait and WaitForPacing.
+// applyState is the shared state machine behind Wait, WaitPrepared and
+// WaitForPacing.
 // Reading state exactly once per loop iteration under a single lock
 // acquisition, then branching on blockWhilePaused within that same
 // iteration, avoids a race a separate "check IsPaused, then call Wait" split
 // would leave open: Pause landing between those two acquisitions would make
 // a delegated Wait call observe the new paused state and block on Resume
 // regardless of the earlier check.
-func (p *Pauser) applyState(ctx context.Context, blockWhilePaused bool) error {
+func (p *Pauser) applyState(ctx context.Context, blockWhilePaused bool, beforePause func() error) error {
 	if p == nil {
 		return nil
 	}
@@ -344,6 +354,15 @@ func (p *Pauser) applyState(ctx context.Context, blockWhilePaused bool) error {
 					timer.Stop()
 					return ctx.Err()
 				}
+			}
+			if beforePause != nil {
+				prepare := beforePause
+				beforePause = nil
+				if err := prepare(); err != nil {
+					return err
+				}
+				// It took time, so the pause may be over.
+				continue
 			}
 			select {
 			case <-ch:
