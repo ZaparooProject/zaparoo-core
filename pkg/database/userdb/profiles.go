@@ -390,10 +390,12 @@ func scanProfile(scan func(dest ...any) error) (*database.Profile, error) {
 	if limitsEnabled.Valid {
 		p.LimitsEnabled = &limitsEnabled.Bool
 	}
-	if dailyLimit.Valid {
+	// Core 2.25 and older stored a cleared limit as "", which would read as a
+	// zero duration: unlimited, instead of inheriting the global limit.
+	if dailyLimit.String != "" {
 		p.DailyLimit = &dailyLimit.String
 	}
-	if sessionLimit.Valid {
+	if sessionLimit.String != "" {
 		p.SessionLimit = &sessionLimit.String
 	}
 	if bankEnabled.Valid {

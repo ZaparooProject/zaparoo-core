@@ -98,6 +98,26 @@ func TestProfiles_CRUD_Integration(t *testing.T) {
 	require.ErrorIs(t, err, ErrProfileNotFound)
 }
 
+// Core 2.25 and older stored a cleared limit as "" instead of removing it, and
+// "" must not read as a limit of its own: a zero duration means unlimited.
+func TestProfiles_EmptyLimitReadsAsUnset(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	db, cleanup := setupTempUserDB(t)
+	defer cleanup()
+
+	empty := ""
+	p := newTestProfile("p-empty", "corn-arm-truck")
+	p.DailyLimit, p.SessionLimit = &empty, &empty
+	require.NoError(t, db.CreateProfile(p))
+
+	got, err := db.GetProfile("p-empty")
+	require.NoError(t, err)
+	assert.Nil(t, got.DailyLimit)
+	assert.Nil(t, got.SessionLimit)
+}
+
 func TestProfiles_ActivateTracksLastUsed(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
