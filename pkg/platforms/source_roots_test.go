@@ -68,3 +68,27 @@ func TestIsSourceScheme(t *testing.T) {
 	assert.False(t, platforms.IsSourcePath("source://"))
 	assert.True(t, platforms.IsSourcePath("source://abc"))
 }
+
+func TestSourcePathBeside(t *testing.T) {
+	t.Parallel()
+
+	const path = "source://root/Music/My%20Lists/Mix.m3u"
+	for rel, want := range map[string]string{
+		"01 Track.mp3":       "source://root/Music/My%20Lists/01%20Track.mp3",
+		"./sub//50%.mp3":     "source://root/Music/My%20Lists/sub/50%25.mp3",
+		"../Album/Track.mp3": "source://root/Music/Album/Track.mp3",
+		"../../Track.mp3":    "source://root/Track.mp3",
+	} {
+		got, err := platforms.SourcePathBeside(path, rel)
+		require.NoError(t, err, rel)
+		assert.Equal(t, want, got)
+	}
+	for _, rel := range []string{"../../../Track.mp3", "../..", "a\\b.mp3"} {
+		_, err := platforms.SourcePathBeside(path, rel)
+		require.Error(t, err, rel)
+	}
+	for _, base := range []string{"/music/Mix.m3u", "source://root"} {
+		_, err := platforms.SourcePathBeside(base, "Track.mp3")
+		require.ErrorIs(t, err, platforms.ErrNotSourcePath, base)
+	}
+}

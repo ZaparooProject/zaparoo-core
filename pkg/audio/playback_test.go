@@ -565,6 +565,64 @@ func TestLongformPlaybackManager_PlayReplacesSourceAndUsesDrainCallback(t *testi
 	second.stopAndDeregister()
 }
 
+func TestLongformPlaybackManager_PlaysAResolvedFileAndReleasesIt(t *testing.T) {
+	oldDevice := globalDevice
+	testDevice := newSharedDevice()
+	testDevice.opening = true
+	globalDevice = testDevice
+	t.Cleanup(func() { globalDevice = oldDevice })
+
+	local := filepath.Join(t.TempDir(), "Track.wav")
+	require.NoError(t, os.WriteFile(local, validWAVHeader(), 0o600))
+	const remote = "source://root/Music/Track.wav"
+
+	m := NewLongformPlaybackManager(false)
+	var asked []string
+	var released atomic.Int32
+	m.SetFileResolver(func(path string) (string, func(), error) {
+		asked = append(asked, path)
+		if path != remote {
+			return "", nil, os.ErrNotExist
+		}
+		return local, func() { released.Add(1) }, nil
+	})
+
+	require.NoError(t, m.Play(mediaslot.Primary, remote, PlaybackOptions{}))
+	src := m.primary
+	require.NotNil(t, src)
+	assert.Equal(t, remote, src.path, "the source keeps the path it was asked for")
+	assert.Equal(t, local, src.openPath())
+	assert.Equal(t, remote, m.State(mediaslot.Primary).Path)
+	assert.Zero(t, released.Load(), "the file is kept while it plays")
+
+	src.stopAndDeregister()
+	assert.Equal(t, int32(1), released.Load(), "the file is released once the decoder closes")
+
+	err := m.Play(mediaslot.Primary, "source://root/Music/Missing.wav", PlaybackOptions{})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, []string{remote, "source://root/Music/Missing.wav"}, asked)
+}
+
+func TestLongformPlaybackManager_ResolvesTheFileOfASingleTrack(t *testing.T) {
+	t.Parallel()
+
+	m := NewLongformPlaybackManager(false)
+	m.SetFileResolver(func(path string) (string, func(), error) {
+		if path != "source://root/Music/game.nsf" {
+			return "", nil, os.ErrNotExist
+		}
+		return "/cache/game.nsf", func() {}, nil
+	})
+
+	local, _, err := m.resolveFile("source://root/Music/game.nsf/3")
+	require.NoError(t, err)
+	assert.Equal(t, "/cache/game.nsf/3", local)
+
+	local, _, err = m.resolveFile("http://example.com/stream")
+	require.NoError(t, err)
+	assert.Equal(t, "http://example.com/stream", local, "streams are never resolved")
+}
+
 func TestLongformPlaybackManager_LateDrainOfReplacedSourceIsNotNatural(t *testing.T) {
 	oldDevice := globalDevice
 	testDevice := newSharedDevice()

@@ -281,6 +281,21 @@ func (lc *LauncherCache) getExtraLaunchers() []platforms.Launcher {
 	return append([]platforms.Launcher(nil), lc.extraLaunchers...)
 }
 
+// CoreLauncher returns the launcher Core itself built and passed to
+// Initialize with exactly id, such as native audio. A platform that only
+// trusts launchers it built can still run these, since they never come from
+// user configuration.
+func (lc *LauncherCache) CoreLauncher(id string) (platforms.Launcher, bool) {
+	lc.awaitReady()
+	extra := lc.getExtraLaunchers()
+	for i := range extra {
+		if extra[i].ID == id {
+			return extra[i], true
+		}
+	}
+	return platforms.Launcher{}, false
+}
+
 // GetLauncherByID finds a launcher by its case-insensitive unique ID.
 // Returns nil if no launcher is found or IDs differing only by case make the lookup ambiguous.
 func (lc *LauncherCache) GetLauncherByID(id string) *platforms.Launcher {

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -135,6 +136,7 @@ type LongformPlaybackManager struct {
 	metaPending     map[string]*streamingSource
 	midiSoundFont   atomic.Pointer[func() string]
 	normalize       atomic.Pointer[func() bool]
+	fileResolver    atomic.Pointer[FileResolver]
 	resampleQuality int
 	metaMaxBytes    atomic.Int64
 	// levelRuns counts level measurements, for tests.
@@ -197,6 +199,44 @@ func (m *LongformPlaybackManager) SetNormalizeSource(fn func() bool) {
 		return
 	}
 	m.normalize.Store(&fn)
+}
+
+// FileResolver returns a local file the decoders can open for path, and a
+// release to call once it is no longer read. A path it does not handle, such
+// as a local file, comes back unchanged with a release that does nothing.
+type FileResolver func(path string) (local string, release func(), err error)
+
+// SetFileResolver registers fn to turn a track path into a local file before
+// it is opened, for media a platform keeps somewhere the decoders cannot open
+// by path. It is not part of the PlaybackManager interface and is called at
+// service startup.
+func (m *LongformPlaybackManager) SetFileResolver(fn FileResolver) {
+	if fn == nil {
+		m.fileResolver.Store(nil)
+		return
+	}
+	m.fileResolver.Store(&fn)
+}
+
+// resolveFile returns the local file to open for path. A single track of a
+// multi-track file, <file>/<n>, resolves its file and keeps the track.
+func (m *LongformPlaybackManager) resolveFile(path string) (local string, release func(), err error) {
+	fn := m.fileResolver.Load()
+	if fn == nil || IsStreamURL(path) {
+		return path, func() {}, nil
+	}
+	file, track := path, ""
+	if _, _, ok := SplitTrackPath(path); ok {
+		// Split as written: filepath.Dir would also fold the "//" of a
+		// scheme.
+		cut := strings.LastIndexAny(path, `/\`)
+		file, track = path[:cut], path[cut:]
+	}
+	local, release, err = (*fn)(file)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve track file: %w", err)
+	}
+	return local + track, release, nil
 }
 
 func (m *LongformPlaybackManager) midiSoundFontPath() string {
@@ -288,7 +328,14 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 			m.notifyChange(key)
 		}
 	}
-	src, err := newStreamingSource(path, opts.Volume, m.resampleQuality, decodeOptions{
+	local, release := path, func() {}
+	if opts.Stream == nil {
+		local, release, err = m.resolveFile(path)
+		if err != nil {
+			return err
+		}
+	}
+	src, err := newStreamingSource(local, opts.Volume, m.resampleQuality, decodeOptions{
 		radio:         opts.Stream,
 		onMeta:        onMeta,
 		midiSoundFont: m.midiSoundFontPath(),
@@ -296,8 +343,12 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 		openDrive:     m.openDrive,
 	})
 	if err != nil {
+		release()
 		return fmt.Errorf("open streaming source: %w", err)
 	}
+	// The source is known by the path it was asked for, and reads its local
+	// file until the prefetch goroutine releases it.
+	src.path, src.localPath, src.release = path, local, release
 	metaMu.Lock()
 	srcRef = src
 	if pendingMeta != nil {
@@ -421,7 +472,7 @@ func (m *LongformPlaybackManager) loadMeta(key string, src *streamingSource) {
 	if !current {
 		return
 	}
-	meta, err := readMeta(src.path, m.metaMaxBytes.Load())
+	meta, err := readMeta(src.openPath(), m.metaMaxBytes.Load())
 	if err != nil {
 		log.Debug().Err(err).Str("path", src.path).Msg("no track metadata")
 		return
@@ -635,8 +686,12 @@ type streamingSource struct {
 	cancelFn context.CancelFunc
 	meta     atomic.Pointer[trackmeta.Meta]
 	path     string
-	ring     [][2]float64
-	chunk    [][2]float64
+	// localPath is the file the source reads when it is not path itself,
+	// and release frees it once the decoder is closed.
+	localPath string
+	release   func()
+	ring      [][2]float64
+	chunk     [][2]float64
 	// appliedVolume is the gain the last mixAdd ended on. Only mixAdd reads
 	// or writes it, on the audio thread.
 	appliedVolume float64
@@ -667,6 +722,14 @@ type streamingSource struct {
 	paused         atomic.Bool
 	// ownMeta is set when the decoder supplied the track's tags at open.
 	ownMeta bool
+}
+
+// openPath is the file the source reads.
+func (s *streamingSource) openPath() string {
+	if s.localPath != "" {
+		return s.localPath
+	}
+	return s.path
 }
 
 func streamerAtTargetSampleRate(source beep.Streamer, sourceRate beep.SampleRate, quality int) beep.Streamer {
@@ -844,11 +907,13 @@ func (s *streamingSource) prefetch(ctx context.Context, done chan struct{}) {
 		if err := s.decoder.Close(); err != nil {
 			log.Warn().Err(err).Str("path", s.path).Msg("close audio decoder")
 		}
-		if s.file == nil {
-			return
+		if s.file != nil {
+			if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
+			}
 		}
-		if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
+		if s.release != nil {
+			s.release()
 		}
 	}()
 

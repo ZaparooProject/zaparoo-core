@@ -231,11 +231,21 @@ func controlSeekDuration(args map[string]string, fallback time.Duration) time.Du
 
 // nativeAudioTrackExists reports whether path names a track of a multi-track
 // chiptune file or cue sheet that exists, or an audio CD drive. A drive is
-// not opened here: whether it holds a disc is found out on launch.
+// not opened here: whether it holds a disc is found out on launch. So is
+// whether a track in a source root exists, since the file has to be copied out
+// of the root to be read.
 func nativeAudioTrackExists(path string) bool {
 	if cdda.IsCDAudioPath(path) {
 		_, _, err := cdda.ParseCDAudioPath(path)
 		return err == nil
+	}
+	if IsSourcePath(path) {
+		_, segments, err := SourceLocation(path)
+		if err != nil {
+			return false
+		}
+		_, _, ok := audio.SplitTrackPath(strings.Join(segments, "/"))
+		return ok
 	}
 	file, track, ok := audio.SplitTrackPath(path)
 	if !ok {
