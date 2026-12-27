@@ -22,6 +22,7 @@ package mediascanner
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -71,7 +72,10 @@ func TestNewIndexLauncherCacheIncludesPlatformLaunchers(t *testing.T) {
 
 	launcherCache, allLaunchers := newIndexLauncherCache(cfg, platform)
 
-	assert.Len(t, allLaunchers, 2)
+	assert.Len(t, allLaunchers, 3)
+	audioLaunchers := launcherCache.GetLaunchersBySystem(systemdefs.SystemAudio)
+	require.Len(t, audioLaunchers, 1, "native audio is indexed on every platform")
+	assert.Equal(t, platforms.NativeAudioLauncherID, audioLaunchers[0].ID)
 	systemLaunchers := launcherCache.GetLaunchersBySystem(systemdefs.SystemCPS3)
 	require.Len(t, systemLaunchers, 2)
 
@@ -132,4 +136,51 @@ func TestNewNamesIndexIndexesVirtualMediaAndPreservesVirtualSystems(t *testing.T
 	assert.Equal(t, item.ZapScript(), media[0].Path)
 	assert.Equal(t, systemdefs.SystemCPS3, media[0].SystemID)
 	platform.AssertExpectations(t)
+}
+
+// A platform can have an audio scanner of its own that covers the folders
+// native audio names. A track both find is one media.
+func TestNativeAudioFoldersOverlapAPlatformScanner(t *testing.T) {
+	dir := t.TempDir()
+	track := filepath.Join(dir, "Audio", "Track.mp3")
+	require.NoError(t, os.MkdirAll(filepath.Dir(track), 0o750))
+	require.NoError(t, os.WriteFile(track, nil, 0o600))
+
+	launchers := []platforms.Launcher{{
+		ID: "audio-scanner", SystemID: systemdefs.SystemAudio, SkipFilesystemScan: true,
+		Scanner: func(context.Context, *config.Instance, string, []platforms.ScanResult) (
+			[]platforms.ScanResult, error,
+		) {
+			return []platforms.ScanResult{{Path: track}}, nil
+		},
+	}}
+	pl := mocks.NewMockPlatform()
+	pl.On("ID").Return("audio-test")
+	pl.On("Settings").Return(platforms.Settings{})
+	pl.On("RootDirs", mock.Anything).Return([]string{dir})
+	pl.On("Launchers", mock.Anything).Return(launchers)
+	cfg, err := testhelpers.NewTestConfig(testhelpers.NewMemoryFS(), t.TempDir())
+	require.NoError(t, err)
+	db, cleanup := testhelpers.NewTestDatabase(t)
+	t.Cleanup(cleanup)
+
+	testLauncherCacheMutex.Lock()
+	previous := helpers.GlobalLauncherCache
+	cache := &helpers.LauncherCache{}
+	cache.InitializeFromSlice(append(launchers, platforms.NativeAudioLauncher(nil, nil, nil, nil)))
+	helpers.GlobalLauncherCache = cache
+	t.Cleanup(func() {
+		helpers.GlobalLauncherCache = previous
+		testLauncherCacheMutex.Unlock()
+	})
+
+	for range 2 {
+		_, err = NewNamesIndex(t.Context(), pl, cfg,
+			[]systemdefs.System{{ID: systemdefs.SystemAudio}}, db, func(IndexStatus) {}, nil)
+		require.NoError(t, err)
+		rows, rowsErr := db.MediaDB.GetMediaBySystemID(systemdefs.SystemAudio)
+		require.NoError(t, rowsErr)
+		require.Len(t, rows, 1)
+		assert.False(t, rows[0].IsMissing)
+	}
 }
