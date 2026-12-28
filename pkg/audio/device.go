@@ -77,6 +77,8 @@ type sharedDevice struct {
 	devMu        syncutil.Mutex
 	drainPending atomic.Bool
 	opening      bool
+	// playingOut is set while the last sound's queued samples still play.
+	playingOut bool
 }
 
 func newSharedDevice() *sharedDevice {
@@ -132,10 +134,12 @@ func (d *sharedDevice) register(src mixSource) {
 }
 
 // deregister removes src and closes the device when no active source remains.
+// While the last sound still plays out, paused sources leave the closing to
+// manage, so stopping one of them does not cut that sound.
 func (d *sharedDevice) deregister(src mixSource) {
 	d.devMu.Lock()
 	removed := d.removeSourceLocked(src)
-	idle := !hasActiveSource(d.sources)
+	idle := len(d.sources) == 0 || (!hasActiveSource(d.sources) && !d.playingOut)
 	d.devMu.Unlock()
 
 	if removed && idle {
@@ -321,13 +325,19 @@ func (d *sharedDevice) open() {
 		startDevice = startPlaybackDevice
 	}
 	start := func() (*malgo.Device, error) {
-		return startDevice(malgoCtx.Context, cfg, callbacks)
+		device, startErr := startDevice(malgoCtx.Context, cfg, callbacks)
+		// ALSA's default output reports being busy as failing to open.
+		if cfg.Playback.DeviceID == nil && errors.Is(startErr, malgo.ErrFailedToOpenBackendDevice) {
+			startErr = fmt.Errorf("%w: %w", malgo.ErrBusy, startErr)
+		}
+		return device, startErr
 	}
-	device, err := d.startWhenFree(ctx, start)
+	deadline := time.Now().Add(busyWait)
+	device, err := d.startWhenFree(ctx, deadline, start)
 	if err != nil && !errors.Is(err, errNotWanted) && cfg.Playback.DeviceID != nil {
 		log.Warn().Err(err).Msg("failed to start chosen audio device, using system default")
 		cfg.Playback.DeviceID = nil
-		device, err = d.startWhenFree(ctx, start)
+		device, err = d.startWhenFree(ctx, deadline, start)
 	}
 	if errors.Is(err, errNotWanted) {
 		cancelFn()
@@ -363,14 +373,14 @@ const (
 
 var errNotWanted = errors.New("nothing needs the audio device any more")
 
-// startWhenFree starts a device, waiting up to busyWait for an output that
+// startWhenFree starts a device, waiting until deadline for an output that
 // another program holds. It gives up with errNotWanted once ctx is cancelled
 // or no source needs the device.
 func (d *sharedDevice) startWhenFree(
 	ctx context.Context,
+	deadline time.Time,
 	start func() (*malgo.Device, error),
 ) (*malgo.Device, error) {
-	deadline := time.Now().Add(busyWait)
 	for {
 		if ctx.Err() != nil || !d.wanted() {
 			return nil, errNotWanted
@@ -490,8 +500,14 @@ func (d *sharedDevice) manage(
 		case <-played:
 			played = nil
 			d.devMu.Lock()
+			idle := !hasActiveSource(d.sources)
+			d.playingOut = false
 			// Another sound that has just drained still has its own queue to play.
-			idle := !hasActiveSource(d.sources) && !d.drainPending.Load()
+			if idle && d.drainPending.Load() {
+				d.playingOut = true
+				played = time.After(queuedAudio)
+				idle = false
+			}
 			d.devMu.Unlock()
 			if idle {
 				return
@@ -516,7 +532,10 @@ func (d *sharedDevice) manage(
 			}
 			// Paused music stays registered but needs no device: a game that
 			// paused it may be waiting for the output.
-			idle := !hasActiveSource(d.sources)
+			playOut := len(drained) > 0 && !hasActiveSource(d.sources)
+			if playOut {
+				d.playingOut = true
+			}
 			d.devMu.Unlock()
 
 			for _, src := range drained {
@@ -528,7 +547,7 @@ func (d *sharedDevice) manage(
 				}(src)
 			}
 
-			if len(drained) > 0 && idle {
+			if playOut {
 				played = time.After(queuedAudio)
 			}
 		}
@@ -559,6 +578,7 @@ func (d *sharedDevice) cleanup(
 	d.devMu.Lock()
 	d.device = nil
 	d.malgoCtx = nil
+	d.playingOut = false
 	// A source may have registered while a real device was tearing down (register saw
 	// device!=nil and skipped open). Re-trigger open so active playback isn't silently orphaned.
 	// Guard on device!=nil: init-failure paths call cleanup with device==nil (nothing ran).

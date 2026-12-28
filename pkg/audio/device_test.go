@@ -35,6 +35,7 @@ import (
 )
 
 type testMixSource struct {
+	drainedAt   time.Time
 	onDrainedCh chan struct{}
 	frames      [][2]float64
 	active      bool
@@ -56,6 +57,7 @@ func (s *testMixSource) isActive() bool {
 
 func (s *testMixSource) onDrained() {
 	if s.onDrainedCh != nil {
+		s.drainedAt = time.Now()
 		close(s.onDrainedCh)
 	}
 }
@@ -259,14 +261,13 @@ func TestSharedDeviceManagePlaysOutQueuedAudio(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected drained source callback")
 	}
-	drained := time.Now()
 
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("expected the device to close once its queue has played")
 	}
-	assert.GreaterOrEqual(t, time.Since(drained), queuedAudio-50*time.Millisecond)
+	assert.GreaterOrEqual(t, time.Since(drainedSrc.drainedAt), queuedAudio-50*time.Millisecond)
 }
 
 // TestSharedDeviceManageReleasesForPausedMusic checks music paused for a game
@@ -395,4 +396,63 @@ func (s *switchableSource) isActive() bool                                     {
 func nullContext([]malgo.Backend, malgo.ContextConfig, malgo.LogProc) (*malgo.AllocatedContext, error) {
 	//nolint:wrapcheck // Stands in for malgo.InitContext itself.
 	return malgo.InitContext([]malgo.Backend{malgo.BackendNull}, malgo.ContextConfig{}, nil)
+}
+
+// TestSharedDeviceOpenWaitsForBusyDefaultOutput checks the error ALSA gives for
+// a busy default output, which does not say that it is busy.
+func TestSharedDeviceOpenWaitsForBusyDefaultOutput(t *testing.T) {
+	t.Parallel()
+
+	d := newSharedDevice()
+	d.initContext = nullContext
+	attempts := 0
+	d.startDevice = func(malgo.Context, malgo.DeviceConfig, malgo.DeviceCallbacks) (*malgo.Device, error) {
+		attempts++
+		if attempts < 3 {
+			return nil, fmt.Errorf("init audio device: %w", malgo.ErrFailedToOpenBackendDevice)
+		}
+		return nil, malgo.ErrNoDevice
+	}
+	setTestSources(d, &testMixSource{active: true})
+	d.opening = true
+
+	d.open()
+
+	assert.Equal(t, 3, attempts)
+}
+
+func TestSharedDeviceStartWhenFreeStopsAtDeadline(t *testing.T) {
+	t.Parallel()
+
+	d := newSharedDevice()
+	setTestSources(d, &testMixSource{active: true})
+	attempts := 0
+
+	_, err := d.startWhenFree(t.Context(), time.Now(), func() (*malgo.Device, error) {
+		attempts++
+		return nil, malgo.ErrBusy
+	})
+
+	require.ErrorIs(t, err, malgo.ErrBusy)
+	assert.Equal(t, 1, attempts, "a second output gets one try once the time is used up")
+}
+
+// TestSharedDeviceStoppingPausedMusicKeepsTail checks that stopping one of two
+// paused slots does not cut a sound that is still playing out.
+func TestSharedDeviceStoppingPausedMusicKeepsTail(t *testing.T) {
+	t.Parallel()
+
+	primary, background := &testMixSource{}, &testMixSource{}
+	d := newSharedDevice()
+	setTestSources(d, primary, background)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.cancelFn = cancel
+	d.playingOut = true
+
+	d.deregister(primary)
+	require.NoError(t, ctx.Err())
+
+	d.deregister(background)
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "with nothing registered the output closes at once")
 }
