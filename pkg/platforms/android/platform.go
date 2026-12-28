@@ -28,6 +28,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -68,6 +69,8 @@ var errNotAFile = errors.New("source path names no file")
 // Platform implements platforms.Platform for Android. Token readers, input
 // and screenshots have no host capability yet and report ErrNotSupported.
 type Platform struct {
+	// MenuReturn tells the service when the user is back from a launched app.
+	platforms.MenuReturn
 	snapshotAt       time.Time
 	launcherContexts platforms.LauncherContextManager
 	host             Host
@@ -81,9 +84,12 @@ type Platform struct {
 	db               *database.Database
 	settings         platforms.Settings
 	entries          []catalogEntry
-	mu               syncutil.RWMutex
-	deviceMu         syncutil.RWMutex
-	snapshotMu       syncutil.Mutex
+	// awaySinceMs is the wall clock of the launch the user has not returned
+	// from, or 0 when Zaparoo itself is in front.
+	awaySinceMs atomic.Int64
+	mu          syncutil.RWMutex
+	deviceMu    syncutil.RWMutex
+	snapshotMu  syncutil.Mutex
 }
 
 var (
@@ -92,6 +98,7 @@ var (
 	_ platforms.SourceFileReader     = (*Platform)(nil)
 	_ platforms.SourceFileCopier     = (*Platform)(nil)
 	_ platforms.MediaHistoryRecorder = (*Platform)(nil)
+	_ platforms.MenuReporter         = (*Platform)(nil)
 )
 
 // New builds the platform over the directories the host owns. A nil host
@@ -285,6 +292,10 @@ func (*Platform) SupportedReaders(*config.Instance) []readers.Reader { return ni
 func (*Platform) RootDirs(*config.Instance) []string { return nil }
 
 func (*Platform) StopActiveLauncher(platforms.StopIntent) error { return unsupported("stop launcher") }
+
+// AtMenu reports whether Zaparoo itself is in front, rather than an app a
+// launch started.
+func (p *Platform) AtMenu() bool { return p.awaySinceMs.Load() == 0 }
 
 func (*Platform) ReturnToMenu() error { return unsupported("return to menu") }
 

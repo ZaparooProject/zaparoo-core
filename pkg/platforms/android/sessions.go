@@ -42,8 +42,9 @@ import (
 // No database, or a UserDB that does not implement ExternalSessionStore,
 // dispatches exactly as if this file did not exist.
 func (p *Platform) track(
-	ctx context.Context, definition *LaunchDefinition, launcherID, path string, dispatch func() error,
+	ctx context.Context, definition *LaunchDefinition, launcherID, path string, start func() error,
 ) error {
+	dispatch := func() error { return p.leaveMenu(start) }
 	db := p.database()
 	if db == nil {
 		return dispatch()
@@ -95,6 +96,32 @@ func (p *Platform) track(
 		notify()
 	}
 	return nil
+}
+
+// leaveMenu runs dispatch and notes that the user is away in the app it
+// starts, unless the host gave a definite reason nothing started.
+func (p *Platform) leaveMenu(dispatch func() error) error {
+	leftMs := time.Now().UnixMilli()
+	previous := p.awaySinceMs.Swap(leftMs)
+	err := dispatch()
+	if err != nil && definitelyFailed(err) {
+		p.awaySinceMs.CompareAndSwap(leftMs, previous)
+	}
+	return err
+}
+
+// returnedToMenu runs the menu hook when the host saw its own UI come back
+// after the last launch. Android never reports that a launched app ended, so
+// this is what lets music paused for it play again. A return from before the
+// launch, delivered late, is not one from it.
+func (p *Platform) returnedToMenu(observed HostReturn) {
+	leftMs := p.awaySinceMs.Load()
+	if leftMs == 0 || observed.ReturnedWallMs < leftMs {
+		return
+	}
+	if p.awaySinceMs.CompareAndSwap(leftMs, 0) {
+		p.ReturnedToMenu()
+	}
 }
 
 // definitelyFailed reports whether the host gave a definite reason the target
@@ -190,10 +217,11 @@ type HostReturn struct {
 	ReturnedElapsedMs int64
 }
 
-// ReconcileSessions runs after the frontend returns: it closes approximate
-// launches from the observed return, then queries foreground evidence once
-// it has settled.
+// ReconcileSessions runs after the frontend returns: it reports the return to
+// the menu hook, closes approximate launches from the observed return, then
+// queries foreground evidence once it has settled.
 func (p *Platform) ReconcileSessions(ctx context.Context, observed HostReturn) error {
+	p.returnedToMenu(observed)
 	lifecycleErr := p.reconcileHostReturnSessions(ctx, observed)
 	select {
 	case <-ctx.Done():

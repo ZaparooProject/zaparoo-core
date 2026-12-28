@@ -608,3 +608,51 @@ func TestTrackDispatchesUntrackedWhenPersistenceFails(t *testing.T) {
 	require.True(t, dispatched, "a bookkeeping failure must not block the launch itself")
 	require.Empty(t, store.sessionOrder)
 }
+
+// Android never says a launched app ended, so the user coming back to Zaparoo
+// is what tells the service it can resume the music it paused.
+func TestReturnAfterALaunchRunsTheMenuHook(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	platform := trackedPlatform(ctx, t, &fakeHost{state: &defaultForegroundState}, &sessionStoreProbe{})
+	returns := 0
+	platform.SetOnReturnToMenu(func() { returns++ })
+	launch := func(err error) {
+		_ = platform.track(ctx, testDefinition(), "GameNative.Steam", "source://test/PC/game.steam",
+			func() error { return err })
+	}
+	now := func() HostReturn { return HostReturn{ReturnedWallMs: time.Now().UnixMilli()} }
+
+	require.True(t, platform.AtMenu())
+	platform.returnedToMenu(now())
+	require.Zero(t, returns, "opening Zaparoo is not a return from a launch")
+
+	beforeLaunch := HostReturn{ReturnedWallMs: time.Now().UnixMilli() - 1000}
+	launch(nil)
+	require.False(t, platform.AtMenu())
+	platform.returnedToMenu(beforeLaunch)
+	platform.returnedToMenu(HostReturn{})
+	require.Zero(t, returns, "a return from before the launch, or none, leaves the user in the app")
+	require.False(t, platform.AtMenu())
+
+	platform.returnedToMenu(now())
+	platform.returnedToMenu(now())
+	require.Equal(t, 1, returns, "one return per launch")
+	require.True(t, platform.AtMenu())
+
+	launch(&HostError{Reason: FailureNotInstalled})
+	require.True(t, platform.AtMenu(), "nothing started, so the user never left")
+	launch(&HostError{Reason: FailureOutcomeUnknown})
+	require.False(t, platform.AtMenu(), "the app may have started")
+}
+
+func TestReturnAfterAnUntrackedLaunchRunsTheMenuHook(t *testing.T) {
+	t.Parallel()
+	platform := &Platform{}
+	returns := 0
+	platform.SetOnReturnToMenu(func() { returns++ })
+	require.NoError(t, platform.track(t.Context(), testDefinition(), "id", "source://test/PC/game.steam",
+		func() error { return nil }))
+	platform.returnedToMenu(HostReturn{ReturnedWallMs: time.Now().UnixMilli()})
+	require.Equal(t, 1, returns, "a launch that could not be timed still ends with a return")
+}
