@@ -291,12 +291,8 @@ func (s *probeState) clearSessionFailure(path string) {
 type PN532Device interface {
 	Init(ctx context.Context) error
 	SetTimeout(timeout time.Duration) error
-	Close() error
-}
-
-// receiverGainSetter is the part of a PN532 device that tunes its receiver.
-type receiverGainSetter interface {
 	SetReceiverGain(ctx context.Context, gain int) error
+	Close() error
 }
 
 // PollingSession abstracts the polling.Session for testing.
@@ -603,11 +599,7 @@ func (r *Reader) applyReceiverGain(ctx context.Context, path string) {
 	if gain == 0 {
 		return
 	}
-	device, ok := r.device.(receiverGainSetter)
-	if !ok {
-		return
-	}
-	if err := device.SetReceiverGain(ctx, gain); err != nil {
+	if err := r.device.SetReceiverGain(ctx, gain); err != nil {
 		log.Warn().Err(err).Str("reader", r.name).Int("gain", gain).Msg("PN532 receiver gain not set")
 		return
 	}
