@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -290,4 +291,66 @@ func TestRawUploadSurfacesAFailedPayloadWrite(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write payload")
 	assert.Zero(t, dev.countCommands("ASSET_END"), "a failed upload is never committed")
+}
+
+func TestPlayingSendsKnownDetailsOnly(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r := NewReader(&config.Instance{})
+	r.clock = clockwork.NewFakeClock()
+	r.SetArtworkSource(&stubArtwork{
+		err: readers.ErrNoArtwork,
+		details: readers.MediaDetails{
+			Year: "1992", Developer: strings.Repeat("Pok\u00e9", 20), Players: "1-2",
+		},
+	})
+
+	require.NoError(t, r.renderPlaying(t.Context(), newRenderSession(dev, "meta"), testMedia("Genesis", "Sonic"), r.clock.Now()))
+
+	commands := dev.commandLog()
+	assert.Contains(t, commands, "YEAR 1992")
+	assert.Contains(t, commands, "PLAYERS 1-2")
+	assert.Contains(t, commands, "DEVELOPER "+strings.Repeat("Poke", 20)[:maxDeveloperLen])
+	assert.Zero(t, dev.countCommands("GENRE"), "an unknown field is left out, not sent empty")
+	assert.Equal(t, "SHOW", commands[len(commands)-1])
+}
+
+func TestPlayingLeavesDetailsOutForOlderFirmware(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r := NewReader(&config.Instance{})
+	r.clock = clockwork.NewFakeClock()
+	r.SetArtworkSource(&stubArtwork{err: readers.ErrNoArtwork, details: readers.MediaDetails{Year: "1992"}})
+
+	require.NoError(t, r.renderPlaying(t.Context(), newRenderSession(dev, "scenes"), testMedia("Genesis", "Sonic"), r.clock.Now()))
+	assert.Zero(t, dev.countCommands("YEAR"))
+}
+
+func TestNoticeIsShownOverTheScene(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r := NewReader(&config.Instance{})
+	r.session = newRenderSession(dev, "toast")
+
+	r.showNotice(t.Context(), notice{text: "No matching\ngame found", duration: 5 * time.Second})
+	r.showNotice(t.Context(), notice{text: "\u65e5\u672c", duration: time.Second})
+	assert.Equal(t, []string{"TOAST 5 No matching game found"}, dev.commandLog(), "nothing printable is not shown")
+
+	older := newFakeDevice()
+	r.session = newRenderSession(older, "scenes")
+	r.showNotice(t.Context(), notice{text: "Hello", duration: time.Second})
+	assert.Empty(t, older.commandLog())
+}
+
+func TestShowNoticeNeverBlocks(t *testing.T) {
+	t.Parallel()
+
+	r := NewReader(&config.Instance{})
+	for range maxPendingNotices * 3 {
+		r.ShowNotice("Hello", time.Second)
+	}
+	assert.Len(t, r.notices, maxPendingNotices)
 }

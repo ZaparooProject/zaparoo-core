@@ -255,6 +255,9 @@ func (f *fakeDevice) handleLineLocked(line string) {
 		f.handleAccentLocked(strings.TrimPrefix(line, "ACCENT "))
 	case strings.HasPrefix(line, "SET "):
 		f.handleSetLocked(strings.TrimPrefix(line, "SET "))
+	case strings.HasPrefix(line, "YEAR "), strings.HasPrefix(line, "DEVELOPER "),
+		strings.HasPrefix(line, "GENRE "), strings.HasPrefix(line, "PLAYERS "), strings.HasPrefix(line, "TOAST "):
+		f.replyLocked("OK")
 	case strings.HasPrefix(line, "ELAPSED"), strings.HasPrefix(line, "TIME "):
 		f.replyLocked("OK")
 	case strings.HasPrefix(line, "ASSET_CHUNK_RAW "):

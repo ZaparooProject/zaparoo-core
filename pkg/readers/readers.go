@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -180,6 +181,25 @@ type MediaArtwork struct {
 // callers should scale to their own dimensions.
 type ArtworkSource interface {
 	Artwork(ctx context.Context, systemID, path string, maxSize int) (*MediaArtwork, error)
+	// Details returns what is known about the same media item. Any field may be
+	// empty, and all of them are for media that was never scraped.
+	Details(ctx context.Context, systemID, path string) (*MediaDetails, error)
+}
+
+// MediaDetails is catalogue information about a media item, ready to show.
+type MediaDetails struct {
+	Year      string
+	Developer string
+	Genre     string
+	// Players is a count or a range, such as "1" or "1-4".
+	Players string
+}
+
+// NoticeConsumer is implemented by display drivers that can put a short message
+// over whatever they are showing. ShowNotice must not block, and may drop the
+// message if the display is busy or gone.
+type NoticeConsumer interface {
+	ShowNotice(text string, duration time.Duration)
 }
 
 // ArtworkConsumer is implemented by display drivers that render Core's stored

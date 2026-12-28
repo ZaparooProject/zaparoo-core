@@ -82,6 +82,7 @@ const (
 var (
 	_ readers.Reader          = (*Reader)(nil)
 	_ readers.ArtworkConsumer = (*Reader)(nil)
+	_ readers.NoticeConsumer  = (*Reader)(nil)
 )
 
 // vendorLookup reports the USB vendor and product IDs behind a serial device,
@@ -89,6 +90,16 @@ var (
 // the port factory and the clock, so a test can exercise the vendor filter
 // without a real device attached.
 type vendorLookup func(path string) (vid, pid string, ok bool)
+
+// maxPendingNotices is how many messages can wait for the display. More than a
+// few would only be read long after they mattered.
+const maxPendingNotices = 4
+
+// notice is a message shown over the current scene for a while.
+type notice struct {
+	text     string
+	duration time.Duration
+}
 
 // interfaceLookup reports the USB interface name behind a serial device, or an
 // empty string when it is unknown.
@@ -110,6 +121,7 @@ type Reader struct {
 	// collapses into one render of the newest state.
 	desired    *models.ActiveMedia
 	wake       chan struct{}
+	notices    chan notice
 	appliedKey string
 	cachedKey  string
 	cachedID   string
@@ -145,6 +157,7 @@ func NewReaderWithDefaults(cfg *config.Instance, defaultEnabled bool) *Reader {
 		vendorIDs:      helpers.SerialDeviceVIDPID,
 		interfaces:     helpers.SerialDeviceInterface,
 		wake:           make(chan struct{}, 1),
+		notices:        make(chan notice, maxPendingNotices),
 		defaultEnabled: defaultEnabled,
 	}
 }
@@ -473,6 +486,8 @@ func (r *Reader) worker() {
 			return
 		case <-r.wake:
 			r.guard("apply", func() { r.applyDesired(ctx) })
+		case n := <-r.notices:
+			r.guard("notice", func() { r.showNotice(ctx, n) })
 		case <-ticker.Chan():
 			r.guard("refresh", func() { r.refreshScene(ctx) })
 		}
@@ -660,6 +675,9 @@ func (r *Reader) renderPlaying(
 	if _, err := sess.command(ctx, "STATUS "+status, commandTimeout, "OK"); err != nil {
 		return err
 	}
+	if err := r.sendDetails(ctx, sess, media); err != nil {
+		return err
+	}
 	// Core knows when the session began, so the device is told once and counts
 	// on from there. Sending a duration every minute would be the only reason
 	// left to talk to it during a long session.
@@ -674,6 +692,67 @@ func (r *Reader) renderPlaying(
 	}
 	_, err := sess.command(ctx, "SHOW", commandTimeout, "OK")
 	return err
+}
+
+// sendDetails adds the catalogue rows the device shows in its details layout. A
+// game with nothing known about it is shown without them.
+func (r *Reader) sendDetails(ctx context.Context, sess *session, media *models.ActiveMedia) error {
+	r.mu.RLock()
+	source := r.artwork
+	r.mu.RUnlock()
+	if source == nil || !sess.features["meta"] {
+		return nil
+	}
+
+	details, err := source.Details(ctx, media.SystemID, media.Path)
+	if err != nil {
+		log.Debug().Err(err).Str("media", media.Name).Msg("zapdisplay: could not resolve details")
+		return nil
+	}
+	for _, field := range []struct {
+		command string
+		value   string
+		maxLen  int
+	}{
+		{command: "YEAR", value: details.Year, maxLen: maxYearLen},
+		{command: "DEVELOPER", value: details.Developer, maxLen: maxDeveloperLen},
+		{command: "GENRE", value: details.Genre, maxLen: maxGenreLen},
+		{command: "PLAYERS", value: details.Players, maxLen: maxPlayersLen},
+	} {
+		text := displayField(field.value, field.maxLen, "")
+		if text == "" {
+			continue
+		}
+		if _, err := sess.command(ctx, field.command+" "+text, commandTimeout, "OK"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ShowNotice implements readers.NoticeConsumer. The message is handed to the
+// worker, which owns the port, and dropped if too many are waiting already.
+func (r *Reader) ShowNotice(text string, duration time.Duration) {
+	select {
+	case r.notices <- notice{text: text, duration: duration}:
+	default:
+		log.Debug().Msg("zapdisplay: too many notices waiting, dropping one")
+	}
+}
+
+func (r *Reader) showNotice(ctx context.Context, n notice) {
+	r.mu.RLock()
+	sess := r.session
+	r.mu.RUnlock()
+
+	text := displayField(n.text, maxNoticeLen, "")
+	if sess == nil || !sess.features["toast"] || text == "" {
+		return
+	}
+	seconds := max(1, int(n.duration.Seconds()))
+	if _, err := sess.command(ctx, fmt.Sprintf("TOAST %d %s", seconds, text), commandTimeout, "OK"); err != nil {
+		r.handleRenderError(err)
+	}
 }
 
 // applyCover gets the cover onto the device and selects it, reporting whether

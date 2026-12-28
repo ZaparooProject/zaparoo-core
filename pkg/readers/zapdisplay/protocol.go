@@ -73,10 +73,15 @@ const (
 	chunkRawBytes = 32768
 
 	// Field lengths the device silently truncates at, minus the terminator.
-	maxTitleLen   = 63
-	maxSystemLen  = 47
-	maxStatusLen  = 47
-	maxMessageLen = 95
+	maxTitleLen     = 63
+	maxSystemLen    = 47
+	maxStatusLen    = 47
+	maxMessageLen   = 95
+	maxYearLen      = 7
+	maxDeveloperLen = 47
+	maxGenreLen     = 31
+	maxPlayersLen   = 15
+	maxNoticeLen    = 63
 )
 
 // errNotZapDisplay reports that a port answered, but not as a display.

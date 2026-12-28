@@ -57,6 +57,11 @@ type stubArtwork struct {
 	// resolveFor advances the fake clock, standing in for a slow lookup.
 	resolveFor time.Duration
 	calls      atomic.Int32
+	details    readers.MediaDetails
+}
+
+func (s *stubArtwork) Details(context.Context, string, string) (*readers.MediaDetails, error) {
+	return &s.details, nil
 }
 
 func (s *stubArtwork) Artwork(_ context.Context, _, _ string, _ int) (*readers.MediaArtwork, error) {
@@ -468,6 +473,10 @@ func TestRefreshResendsSceneWithoutReuploadingCover(t *testing.T) {
 // panicArtwork stands in for anything in the render path that can panic. In
 // production that is the PNG, JPEG and WebP decoders running on scraped files.
 type panicArtwork struct{}
+
+func (panicArtwork) Details(context.Context, string, string) (*readers.MediaDetails, error) {
+	return &readers.MediaDetails{}, nil
+}
 
 func (panicArtwork) Artwork(_ context.Context, _, _ string, _ int) (*readers.MediaArtwork, error) {
 	panic("malformed cover")

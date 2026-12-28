@@ -34,6 +34,10 @@ import (
 
 type stubSource struct{}
 
+func (*stubSource) Details(context.Context, string, string) (*readers.MediaDetails, error) {
+	return &readers.MediaDetails{}, nil
+}
+
 func (*stubSource) Artwork(context.Context, string, string, int) (*readers.MediaArtwork, error) {
 	return nil, readers.ErrNoArtwork
 }
