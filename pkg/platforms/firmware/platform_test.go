@@ -170,8 +170,10 @@ func TestReturnToMenuStopsRunningGame(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			cmd := exec.CommandContext(t.Context(), "sleep", "60")
+			//nolint:noctx // The platform reaps it, so a context's watcher would never end.
+			cmd := exec.Command("sleep", "60")
 			require.NoError(t, cmd.Start())
+			t.Cleanup(func() { _ = cmd.Process.Kill() })
 			platform := NewPlatform()
 			platform.SetTrackedProcess(cmd.Process)
 

@@ -358,7 +358,7 @@ func executeTokenZapScript(
 				// the stop now would kill what the hook just started instead
 				// of what the token asked to stop, so skip the command
 				// entirely.
-				if commandStopsPrimaryMedia(cmd) &&
+				if (commandStopsPrimaryMedia(cmd) || launchesMenu(cmd)) &&
 					svc.State.ActiveMediaReplacedSince(outgoingGen, hadOutgoing) {
 					log.Info().Str("command", cmd.Name).
 						Msg("before_exit replaced the outgoing media, skipping stop")
