@@ -192,6 +192,7 @@ func (p *Platform) launcher(entry *catalogEntry, snapshot *hostSnapshot) platfor
 	}
 	launcher := media
 	launcher.Groups = []string{entry.group}
+	launcher.DownloadURL = downloadPages[entry.definition.Package]
 	launcher.Lifecycle = platforms.LifecycleExternal
 	launcher.Available = availability == nil
 	launcher.Availability = func(*config.Instance) error { return availability }

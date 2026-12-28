@@ -1212,6 +1212,7 @@ type Launcher struct {
 	SystemID           string   `json:"systemId,omitempty"`
 	SystemName         string   `json:"systemName,omitempty"`
 	AvailabilityReason string   `json:"availabilityReason,omitempty"`
+	DownloadURL        string   `json:"downloadUrl,omitempty"`
 	Groups             []string `json:"groups,omitempty"`
 	Available          bool     `json:"available"`
 	Default            bool     `json:"default,omitempty"`

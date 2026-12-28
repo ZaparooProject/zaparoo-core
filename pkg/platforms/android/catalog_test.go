@@ -22,6 +22,7 @@ package android
 import (
 	_ "embed"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -358,4 +359,42 @@ func TestPrBoomLauncherMatchesDoomFolders(t *testing.T) {
 	assert.True(t, helpers.PathIsLauncher(cfg, platform, launcher, identity(t, "prboom", "Sub", "tnt.wad")))
 	assert.True(t, helpers.PathIsLauncher(cfg, platform, launcher, identity(t, "gzdoom", "plutonia.iwad")))
 	assert.False(t, helpers.PathIsLauncher(cfg, platform, launcher, identity(t, "dos", "doom2.wad")))
+}
+
+// A client offers these to a user who has games and no app for them, so every
+// app the catalog launches has one, over HTTPS, or is known to have none.
+func TestEveryCatalogAppHasADownloadPage(t *testing.T) {
+	t.Parallel()
+	entries, err := loadCatalog()
+	require.NoError(t, err)
+	packages := map[string]struct{}{scummVMPackage: {}, gameNativePackage: {}}
+	for i := range entries {
+		packages[entries[i].definition.Package] = struct{}{}
+	}
+	without := map[string]struct{}{"com.theboisclub.pokemonred": {}}
+	for name := range packages {
+		if _, ok := without[name]; ok {
+			assert.NotContains(t, downloadPages, name)
+			continue
+		}
+		page, parseErr := url.Parse(downloadPages[name])
+		require.NoError(t, parseErr, name)
+		assert.Equal(t, "https", page.Scheme, name)
+		assert.NotEmpty(t, page.Host, name)
+	}
+	for name := range downloadPages {
+		assert.Contains(t, packages, name, "a page for an app the catalog does not launch")
+	}
+}
+
+func TestLaunchersCarryTheirDownloadPage(t *testing.T) {
+	t.Parallel()
+	platform := startedPlatform(t.Context(), t, &fakeHost{})
+	pages := map[string]string{}
+	for _, launcher := range platform.Launchers(nil) {
+		pages[launcher.ID] = launcher.DownloadURL
+	}
+	assert.Equal(t, downloadPages[scummVMPackage], pages[scummVMStandaloneID])
+	assert.Equal(t, downloadPages[retroArchPackage], pages["RetroArch.Mesen"])
+	assert.Equal(t, downloadPages["org.ppsspp.ppsspp"], pages["PPSSPP.PSP"])
 }
