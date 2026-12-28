@@ -828,6 +828,48 @@ func TestHandleSettingsUpdate_ReaderConnectionsWithIDSource(t *testing.T) {
 // connection's features survive a settings round trip, so a client that
 // echoes the list back does not drop them, and that unknown names are
 // rejected.
+func TestHandleSettingsUpdate_ReaderConnectionReceiverGain(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.SetupBasicMock()
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+
+	env := requests.RequestEnv{
+		Context: context.Background(), Platform: mockPlatform, Config: cfg, State: appState, IsLocal: true,
+	}
+	update := func(conn string) error {
+		request := env
+		request.Params = json.RawMessage(`{"readersConnect":[` + conn + `]}`)
+		_, updateErr := HandleSettingsUpdate(request)
+		return updateErr
+	}
+	gain := func() int { return cfg.Readers().Connect[0].ReceiverGain }
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":33}`))
+	assert.Equal(t, 33, gain())
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1"}`))
+	assert.Equal(t, 33, gain(), "a client that does not know the field keeps it")
+
+	require.Error(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":30}`))
+	assert.Equal(t, 33, gain())
+
+	result, err := HandleSettings(env)
+	require.NoError(t, err)
+	response, ok := result.(models.SettingsResponse)
+	require.True(t, ok)
+	require.NotNil(t, response.ReadersConnect[0].ReceiverGain)
+	assert.Equal(t, 33, *response.ReadersConnect[0].ReceiverGain)
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":0}`))
+	assert.Zero(t, gain())
+}
+
 func TestHandleSettingsUpdate_ReaderConnectionFeatures(t *testing.T) {
 	t.Parallel()
 

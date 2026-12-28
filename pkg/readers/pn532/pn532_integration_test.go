@@ -74,6 +74,8 @@ type mockPN532Device struct {
 	setTimeoutErr error
 	closeErr      error
 	onClose       func()
+	gainErr       error
+	gains         []int
 	timeoutSet    time.Duration
 	initCalled    bool
 	closeCalled   bool
@@ -87,6 +89,11 @@ func (m *mockPN532Device) Init(_ context.Context) error {
 func (m *mockPN532Device) SetTimeout(timeout time.Duration) error {
 	m.timeoutSet = timeout
 	return m.setTimeoutErr
+}
+
+func (m *mockPN532Device) SetReceiverGain(_ context.Context, gain int) error {
+	m.gains = append(m.gains, gain)
+	return m.gainErr
 }
 
 func (m *mockPN532Device) Close() error {
@@ -1460,4 +1467,37 @@ func TestOpen_FeliCaFeature(t *testing.T) {
 // creates.
 func sendTo(queue chan<- readers.Scan) func(readers.Scan) {
 	return func(scan readers.Scan) { queue <- scan }
+}
+
+func TestOpen_AppliesReceiverGain(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		gainErr error
+		name    string
+		toml    string
+		want    []int
+	}{
+		{name: "left alone when unset", toml: ""},
+		{name: "driver value", toml: "[readers.drivers.pn532]\nreceiver_gain = 33\n", want: []int{33}},
+		{
+			name: "a failure does not stop the reader", toml: "[readers.drivers.pn532]\nreceiver_gain = 30\n",
+			want: []int{30}, gainErr: errors.New("invalid parameter"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &config.Instance{}
+			require.NoError(t, cfg.LoadTOML(tt.toml))
+			reader := NewReader(cfg)
+			device := &mockPN532Device{gainErr: tt.gainErr}
+
+			openWithMocks(t, reader, "/dev/test-gain", device, &mockPollingSession{}, make(chan readers.Scan, 1))
+			t.Cleanup(func() { _ = reader.Close() })
+
+			assert.Equal(t, tt.want, device.gains)
+			assert.True(t, reader.Connected())
+		})
+	}
 }

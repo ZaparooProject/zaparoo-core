@@ -249,10 +249,13 @@ type ReaderConnection struct {
 	Enabled  *bool     `json:"enabled,omitempty"`
 	Features *[]string `json:"features,omitempty"`
 	Name     *string   `json:"name,omitempty"`
-	Driver   string    `json:"driver" validate:"required,min=1"`
-	Path     string    `json:"path"`
-	IDSource string    `json:"idSource,omitempty"`
-	ScanMode string    `json:"scanMode,omitempty"`
+	// ReceiverGain is a PN532 reader's receiver gain in dB. Left as it is
+	// when omitted; 0 goes back to the driver's.
+	ReceiverGain *int   `json:"receiverGain,omitempty" validate:"omitempty,oneof=0 18 23 33 38 43 48"`
+	Driver       string `json:"driver" validate:"required,min=1"`
+	Path         string `json:"path"`
+	IDSource     string `json:"idSource,omitempty"`
+	ScanMode     string `json:"scanMode,omitempty"`
 }
 
 type SystemDefault struct {

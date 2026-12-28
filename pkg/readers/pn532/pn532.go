@@ -294,6 +294,11 @@ type PN532Device interface {
 	Close() error
 }
 
+// receiverGainSetter is the part of a PN532 device that tunes its receiver.
+type receiverGainSetter interface {
+	SetReceiverGain(ctx context.Context, gain int) error
+}
+
 // PollingSession abstracts the polling.Session for testing.
 type PollingSession interface {
 	Start(ctx context.Context) error
@@ -588,6 +593,27 @@ func (*Reader) IDs() []string {
 	}
 }
 
+// applyReceiverGain sets the receiver gain the config gives this reader. The
+// reader still works at its own gain, so a failure is only logged.
+func (r *Reader) applyReceiverGain(ctx context.Context, path string) {
+	if r.cfg == nil {
+		return
+	}
+	gain := r.cfg.ReaderReceiverGain(readers.DriverIDs(r), path)
+	if gain == 0 {
+		return
+	}
+	device, ok := r.device.(receiverGainSetter)
+	if !ok {
+		return
+	}
+	if err := device.SetReceiverGain(ctx, gain); err != nil {
+		log.Warn().Err(err).Str("reader", r.name).Int("gain", gain).Msg("PN532 receiver gain not set")
+		return
+	}
+	log.Info().Str("reader", r.name).Int("gain", gain).Msg("PN532 receiver gain set")
+}
+
 func (r *Reader) Open(
 	device config.ReadersConnect, //nolint:gocritic // hugeParam
 	iq chan<- readers.Scan,
@@ -675,6 +701,8 @@ func (r *Reader) Open(
 		_ = r.device.Close()
 		return fmt.Errorf("failed to set device timeout: %w", err)
 	}
+
+	r.applyReceiverGain(initCtx, device.Path)
 
 	r.deviceInfo = device
 	r.ctx, r.cancel = context.WithCancel(context.Background())

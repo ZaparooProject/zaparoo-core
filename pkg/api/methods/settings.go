@@ -66,6 +66,8 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 			ScanMode: rc.ScanMode,
 			Features: knownReaderFeatures(rc.Features),
 			Name:     readerConnectionName(rc.Name),
+
+			ReceiverGain: readerConnectionGain(rc.ReceiverGain),
 		})
 	}
 
@@ -821,6 +823,10 @@ func buildReaderConnections(
 			}
 			names[key] = rc.ConnectionLabel()
 		}
+		receiverGain := existingReaderGain(existing, rc.Driver, rc.Path)
+		if rc.ReceiverGain != nil {
+			receiverGain = *rc.ReceiverGain
+		}
 		out = append(out, config.ReadersConnect{
 			Enabled:  rc.Enabled,
 			Driver:   rc.Driver,
@@ -829,6 +835,8 @@ func buildReaderConnections(
 			ScanMode: scanMode,
 			Features: features,
 			Name:     name,
+
+			ReceiverGain: receiverGain,
 		})
 	}
 	return out, nil
@@ -845,6 +853,28 @@ func existingReaderName(existing []config.ReadersConnect, driver, path string) s
 		}
 	}
 	return ""
+}
+
+// existingReaderGain returns the receiver gain the config already gives the
+// connection for driver and path, so a client that does not know the field
+// keeps it.
+func existingReaderGain(existing []config.ReadersConnect, driver, path string) int {
+	for i := range existing {
+		if readers.NormalizeDriverID(existing[i].Driver) == readers.NormalizeDriverID(driver) &&
+			existing[i].Path == path {
+			return existing[i].ReceiverGain
+		}
+	}
+	return 0
+}
+
+// readerConnectionGain reports a configured receiver gain to a client, leaving
+// the field out when the entry has none.
+func readerConnectionGain(gain int) *int {
+	if gain == 0 {
+		return nil
+	}
+	return &gain
 }
 
 // readerConnectionName reports a configured name to a client, leaving the
