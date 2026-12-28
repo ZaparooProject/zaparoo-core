@@ -71,6 +71,9 @@ var errNotAFile = errors.New("source path names no file")
 type Platform struct {
 	// MenuReturn tells the service when the user is back from a launched app.
 	platforms.MenuReturn
+	// away is the launch the user has not returned from, or nil when Zaparoo
+	// itself is in front.
+	away             atomic.Pointer[departure]
 	snapshotAt       time.Time
 	launcherContexts platforms.LauncherContextManager
 	host             Host
@@ -84,12 +87,9 @@ type Platform struct {
 	db               *database.Database
 	settings         platforms.Settings
 	entries          []catalogEntry
-	// awaySinceMs is the wall clock of the launch the user has not returned
-	// from, or 0 when Zaparoo itself is in front.
-	awaySinceMs atomic.Int64
-	mu          syncutil.RWMutex
-	deviceMu    syncutil.RWMutex
-	snapshotMu  syncutil.Mutex
+	mu               syncutil.RWMutex
+	deviceMu         syncutil.RWMutex
+	snapshotMu       syncutil.Mutex
 }
 
 var (
@@ -295,7 +295,7 @@ func (*Platform) StopActiveLauncher(platforms.StopIntent) error { return unsuppo
 
 // AtMenu reports whether Zaparoo itself is in front, rather than an app a
 // launch started.
-func (p *Platform) AtMenu() bool { return p.awaySinceMs.Load() == 0 }
+func (p *Platform) AtMenu() bool { return p.away.Load() == nil }
 
 func (*Platform) ReturnToMenu() error { return unsupported("return to menu") }
 

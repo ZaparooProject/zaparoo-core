@@ -44,7 +44,8 @@ import (
 func (p *Platform) track(
 	ctx context.Context, definition *LaunchDefinition, launcherID, path string, start func() error,
 ) error {
-	dispatch := func() error { return p.leaveMenu(start) }
+	var elapsedMs int64
+	dispatch := func() error { return p.leaveMenu(elapsedMs, start) }
 	db := p.database()
 	if db == nil {
 		return dispatch()
@@ -65,6 +66,7 @@ func (p *Platform) track(
 		log.Warn().Msg("Android foreground state invalid; launch cannot be timed")
 		return dispatch()
 	}
+	elapsedMs = state.ElapsedMs
 	session := p.sessionForLaunch(ctx, db.MediaDB, definition, launcherID, path, state)
 	if beginErr := store.BeginExternalSession(ctx, session); beginErr != nil {
 		// Same policy as every other reason tracking is unavailable: a
@@ -98,14 +100,22 @@ func (p *Platform) track(
 	return nil
 }
 
+// departure is a launch that took the user out of Zaparoo.
+type departure struct {
+	// elapsedMs is the host's monotonic clock just before the launch, or 0
+	// when the host could not say. The wall clock can be corrected while a
+	// game runs, so it cannot order a return against the launch.
+	elapsedMs int64
+}
+
 // leaveMenu runs dispatch and notes that the user is away in the app it
 // starts, unless the host gave a definite reason nothing started.
-func (p *Platform) leaveMenu(dispatch func() error) error {
-	leftMs := time.Now().UnixMilli()
-	previous := p.awaySinceMs.Swap(leftMs)
+func (p *Platform) leaveMenu(elapsedMs int64, dispatch func() error) error {
+	left := &departure{elapsedMs: elapsedMs}
+	previous := p.away.Swap(left)
 	err := dispatch()
 	if err != nil && definitelyFailed(err) {
-		p.awaySinceMs.CompareAndSwap(leftMs, previous)
+		p.away.CompareAndSwap(left, previous)
 	}
 	return err
 }
@@ -115,11 +125,11 @@ func (p *Platform) leaveMenu(dispatch func() error) error {
 // this is what lets music paused for it play again. A return from before the
 // launch, delivered late, is not one from it.
 func (p *Platform) returnedToMenu(observed HostReturn) {
-	leftMs := p.awaySinceMs.Load()
-	if leftMs == 0 || observed.ReturnedWallMs < leftMs {
+	left := p.away.Load()
+	if left == nil || observed.ReturnedElapsedMs <= left.elapsedMs {
 		return
 	}
-	if p.awaySinceMs.CompareAndSwap(leftMs, 0) {
+	if p.away.CompareAndSwap(left, nil) {
 		p.ReturnedToMenu()
 	}
 }

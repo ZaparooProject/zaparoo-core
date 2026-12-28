@@ -621,22 +621,24 @@ func TestReturnAfterALaunchRunsTheMenuHook(t *testing.T) {
 		_ = platform.track(ctx, testDefinition(), "GameNative.Steam", "source://test/PC/game.steam",
 			func() error { return err })
 	}
-	now := func() HostReturn { return HostReturn{ReturnedWallMs: time.Now().UnixMilli()} }
+	launchedMs := defaultForegroundState.ElapsedMs
+	after := HostReturn{ReturnedElapsedMs: launchedMs + 1}
 
 	require.True(t, platform.AtMenu())
-	platform.returnedToMenu(now())
+	platform.returnedToMenu(after)
 	require.Zero(t, returns, "opening Zaparoo is not a return from a launch")
 
-	beforeLaunch := HostReturn{ReturnedWallMs: time.Now().UnixMilli() - 1000}
 	launch(nil)
 	require.False(t, platform.AtMenu())
-	platform.returnedToMenu(beforeLaunch)
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: launchedMs - 1})
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: launchedMs})
 	platform.returnedToMenu(HostReturn{})
 	require.Zero(t, returns, "a return from before the launch, or none, leaves the user in the app")
 	require.False(t, platform.AtMenu())
 
-	platform.returnedToMenu(now())
-	platform.returnedToMenu(now())
+	// The wall clock was set back during the game; only the monotonic one counts.
+	platform.returnedToMenu(HostReturn{ReturnedWallMs: 1, ReturnedElapsedMs: launchedMs + 1})
+	platform.returnedToMenu(after)
 	require.Equal(t, 1, returns, "one return per launch")
 	require.True(t, platform.AtMenu())
 
@@ -653,6 +655,6 @@ func TestReturnAfterAnUntrackedLaunchRunsTheMenuHook(t *testing.T) {
 	platform.SetOnReturnToMenu(func() { returns++ })
 	require.NoError(t, platform.track(t.Context(), testDefinition(), "id", "source://test/PC/game.steam",
 		func() error { return nil }))
-	platform.returnedToMenu(HostReturn{ReturnedWallMs: time.Now().UnixMilli()})
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: 1})
 	require.Equal(t, 1, returns, "a launch that could not be timed still ends with a return")
 }
