@@ -666,8 +666,9 @@ func TestLaunchNativeAudio_PrimaryResumesWherePlaybackGot(t *testing.T) {
 		return 90 * time.Second, time.Hour
 	}
 
-	_, err := launchNativeAudio(fp, nil, resumeAt, nil, nil, path, nil)
+	_, err := launchNativeAudio(fp, nil, resumeAt, nil, nil, path, &LaunchOptions{Context: t.Context()})
 	require.NoError(t, err)
+	assert.Equal(t, t.Context(), fp.lastOpts.Context, "the play ends with the launch that asked for it")
 	assert.Equal(t, path, asked)
 	assert.Equal(t, 90*time.Second, fp.lastOpts.StartAt)
 	assert.Equal(t, time.Hour, fp.lastOpts.StartAtDuration)

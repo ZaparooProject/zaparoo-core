@@ -133,6 +133,7 @@ func launchNativeAudio(
 	playOpts := audio.PlaybackOptions{Volume: MusicVolumeGain(cfg)}
 	if opts != nil {
 		playOpts.Stream = opts.AudioStream
+		playOpts.Context = opts.Context
 	}
 
 	if slot == mediaslot.Primary && resumeAt != nil {

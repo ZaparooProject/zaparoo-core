@@ -20,6 +20,8 @@
 package platforms_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -91,4 +93,45 @@ func TestSourcePathBeside(t *testing.T) {
 		_, err := platforms.SourcePathBeside(base, "Track.mp3")
 		require.ErrorIs(t, err, platforms.ErrNotSourcePath, base)
 	}
+}
+
+type listedSource map[string][]platforms.SourceEntry
+
+func (listedSource) SourceRoots(context.Context) ([]string, error) { return nil, nil }
+
+func (l listedSource) ReadSourceDir(_ context.Context, path string) ([]platforms.SourceEntry, error) {
+	entries, ok := l[path]
+	if !ok {
+		return nil, errors.New("unreadable")
+	}
+	return entries, nil
+}
+
+func TestFindSourceFile(t *testing.T) {
+	t.Parallel()
+
+	tree := listedSource{
+		"source://root":            {{Name: "Music", Dir: true}, {Name: "Broken", Dir: true}, {Name: "music"}},
+		"source://root/Music":      {{Name: "A b.MP3"}, {Name: "a b.mp3"}, {Name: "Disc", Dir: true}},
+		"source://root/Music/Disc": {},
+	}
+	for path, want := range map[string]string{
+		"source://root/Music/a%20b.mp3": "source://root/Music/a%20b.mp3",
+		"source://root/MUSIC/A%20B.mp3": "source://root/Music/A%20b.MP3",
+		"source://root/Music/Disc":      "", // a folder is not a file
+		"source://root/Music/gone.mp3":  "",
+		"source://root/Gone/a.mp3":      "",
+		"source://root":                 "",
+	} {
+		found, ok, err := platforms.FindSourceFile(t.Context(), tree, path)
+		require.NoError(t, err, path)
+		assert.Equal(t, want != "", ok, path)
+		if ok {
+			assert.Equal(t, want, found)
+		}
+	}
+	_, _, err := platforms.FindSourceFile(t.Context(), tree, "source://root/Broken/a.mp3")
+	require.Error(t, err)
+	_, _, err = platforms.FindSourceFile(t.Context(), tree, "/music/a.mp3")
+	require.ErrorIs(t, err, platforms.ErrNotSourcePath)
 }

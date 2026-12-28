@@ -58,6 +58,9 @@ const (
 
 // PlaybackOptions configures a long-form Play call.
 type PlaybackOptions struct {
+	// Context ends when the play is no longer wanted. It only applies until
+	// the track is open; nil never ends.
+	Context context.Context //nolint:containedctx // scoped to one Play call
 	// Stream is an already probed stream URL, so playing it does not
 	// connect twice. nil probes http(s) paths itself.
 	Stream *radio.Probe
@@ -217,8 +220,13 @@ type pendingPlay struct {
 
 // beginPlay makes a new play the one opening in slot key, in place of any
 // other still opening there.
-func (m *LongformPlaybackManager) beginPlay(key string) (context.Context, *pendingPlay) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (m *LongformPlaybackManager) beginPlay(
+	parent context.Context, key string,
+) (context.Context, *pendingPlay) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	play := &pendingPlay{cancel: cancel}
 	m.mu.Lock()
 	m.cancelPlayLocked(key)
@@ -341,8 +349,9 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 	}
 
 	// Opening can take a while: a track may be copied first, or a stream
-	// answer slowly. A stop or a newer play in the meantime wins.
-	ctx, play := m.beginPlay(key)
+	// answer slowly. A stop, a newer play or a newer scan in the meantime
+	// wins.
+	ctx, play := m.beginPlay(opts.Context, key)
 	defer m.endPlay(key, play)
 
 	// A live stream's title changes as it plays. The source is not known
@@ -406,7 +415,7 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 	src.levelsOn = &m.levelsOn
 
 	m.mu.Lock()
-	if m.opening[key] != play {
+	if m.opening[key] != play || ctx.Err() != nil {
 		m.mu.Unlock()
 		src.close()
 		return fmt.Errorf("play %s: stopped or replaced while opening: %w", path, context.Canceled)

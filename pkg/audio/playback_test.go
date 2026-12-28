@@ -617,8 +617,10 @@ func TestLongformPlaybackManager_PendingPlayYieldsToStopAndNewerPlay(t *testing.
 	require.NoError(t, os.WriteFile(local, validWAVHeader(), 0o600))
 	const slow = "source://root/Music/Slow.wav"
 
+	var supersede context.CancelFunc
 	for name, interrupt := range map[string]func(*LongformPlaybackManager) error{
-		"stop": func(m *LongformPlaybackManager) error { return m.Stop(mediaslot.Background) },
+		"newer scan": func(*LongformPlaybackManager) error { supersede(); return nil },
+		"stop":       func(m *LongformPlaybackManager) error { return m.Stop(mediaslot.Background) },
 		"newer play": func(m *LongformPlaybackManager) error {
 			return m.Play(mediaslot.Background, local, PlaybackOptions{})
 		},
@@ -642,8 +644,13 @@ func TestLongformPlaybackManager_PendingPlayYieldsToStopAndNewerPlay(t *testing.
 					return local, func() { released.Add(1) }, nil
 				})
 
+				var launchCtx context.Context
+				launchCtx, supersede = context.WithCancel(t.Context())
+				defer supersede()
 				result := make(chan error, 1)
-				go func() { result <- m.Play(mediaslot.Background, slow, PlaybackOptions{}) }()
+				go func() {
+					result <- m.Play(mediaslot.Background, slow, PlaybackOptions{Context: launchCtx})
+				}()
 				<-started
 				require.NoError(t, interrupt(m))
 				want := m.State(mediaslot.Background).Path

@@ -278,11 +278,36 @@ func (r *playlistFileReader) add(playlistPath string, e playlistEntry) {
 		r.readNested(found)
 		return
 	}
+	if !ok && platforms.IsSourcePath(playlistPath) && namesSourceFile(e) {
+		log.Warn().Str("path", playlistPath).Str("entry", loc).
+			Msg("playlist entry has no such file in its folder, skipping it")
+		return
+	}
 	script := found
 	if !e.script {
 		script = literalLaunch(found)
 	}
 	r.items = append(r.items, playlists.PlaylistItem{Name: e.title, ZapScript: script})
+}
+
+// namesSourceFile reports whether an entry of a playlist in a source root can
+// only mean a file beside it. Run as written, one that is missing would be
+// looked up as a title and could start other media. An m3u entry is always a
+// file, and a pls entry is one when it has an audio or playlist extension and
+// is not a command.
+func namesSourceFile(e playlistEntry) bool {
+	if strings.HasPrefix(e.location, "/") {
+		return false
+	}
+	if !e.script {
+		return true
+	}
+	file, _, _ := splitEntryArgs(e.location)
+	if strings.HasPrefix(file, "**") {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(file))
+	return slices.Contains(audio.SupportedExtensions, ext) || slices.Contains(audio.PlaylistExtensions, ext)
 }
 
 // isNestedPlaylist reports whether a found entry is a playlist file to read
@@ -511,7 +536,7 @@ func startPlaylistFile(pl platforms.Platform, env *platforms.CmdEnv, path string
 	if err != nil {
 		return platforms.CmdResult{}, err
 	}
-	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	name := playlistName(path)
 	slot, err := commandSlot(env)
 	if err != nil {
 		return platforms.CmdResult{}, err

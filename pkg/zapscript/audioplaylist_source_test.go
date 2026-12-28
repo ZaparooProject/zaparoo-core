@@ -26,8 +26,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -123,9 +125,7 @@ func TestReadPlaylistFile_SourceRootM3U(t *testing.T) {
 		literalLaunch("source://root/Music/Album/Third.flac"),
 		literalLaunch("source://root/Music/Chip/game.nsf/3"),
 		literalLaunch("source://root/Music/Lists/04%20Fourth.mp3"),
-		literalLaunch("../../../outside.mp3"),
 		literalLaunch("/storage/emulated/0/Music/Else.mp3"),
-		literalLaunch("gone.mp3"),
 		literalLaunch("https://example.com/radio"),
 	}, got)
 	for dir, count := range pl.lists {
@@ -135,7 +135,8 @@ func TestReadPlaylistFile_SourceRootM3U(t *testing.T) {
 
 func TestReadPlaylistFile_SourceRootPls(t *testing.T) {
 	pl := newSourceFilesPlatform(map[string]string{
-		"Music/Mix.pls":    "[playlist]\nFile1=One.mp3\nTitle1=One\nFile2=Two.mp3?slot=background\n",
+		"Music/Mix.pls": "[playlist]\nFile1=One.mp3\nTitle1=One\nFile2=Two.mp3?slot=background\n" +
+			"File3=gone.mp3\nFile4=gone.mp3?slot=background\nFile5=**stop\nFile6=SNES/Some Game\n",
 		"Music/One.mp3":    "",
 		"Music/Two.mp3":    "",
 		"Music/Large.pls":  "[playlist]\n" + strings.Repeat("x", maxPlaylistFileBytes),
@@ -144,9 +145,11 @@ func TestReadPlaylistFile_SourceRootPls(t *testing.T) {
 
 	items, err := readPlaylistFile(pl, nil, "source://root/Music/Mix.pls")
 	require.NoError(t, err)
-	require.Len(t, items, 2)
+	require.Len(t, items, 4, "a missing file is left out rather than run as a title")
 	assert.Equal(t, "source://root/Music/One.mp3", items[0].ZapScript)
 	assert.Equal(t, "source://root/Music/Two.mp3?slot=background", items[1].ZapScript)
+	assert.Equal(t, "**stop", items[2].ZapScript)
+	assert.Equal(t, "SNES/Some Game", items[3].ZapScript)
 
 	_, err = readPlaylistFile(pl, nil, "source://root/Music/Large.pls")
 	require.ErrorIs(t, err, errPlaylistFileTooLarge)
@@ -154,4 +157,70 @@ func TestReadPlaylistFile_SourceRootPls(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = readPlaylistFile(newPlaylistTestPlatform(), nil, "source://root/Music/Mix.pls")
 	require.ErrorIs(t, err, platforms.ErrNotSupported)
+}
+
+func TestStartPlaylistFile_SourceRootNameIsDecoded(t *testing.T) {
+	pl := newSourceFilesPlatform(map[string]string{"Music/Mix Tape.m3u": "One.mp3\n", "Music/One.mp3": ""})
+	env := &platforms.CmdEnv{
+		Cfg:        &config.Instance{},
+		ServiceCtx: t.Context(),
+		Playlist:   playlists.PlaylistController{Queue: make(chan *playlists.Playlist, 1)},
+	}
+
+	res, err := startPlaylistFile(pl, env, "source://root/Music/Mix%20Tape.m3u")
+	require.NoError(t, err)
+	assert.Equal(t, "Mix Tape", res.Playlist.Name)
+}
+
+func TestLaunch_PassesTheContextOfItsScan(t *testing.T) {
+	const uri = "custom://NES/game.nes"
+	scan, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mp := mocks.NewMockPlatform()
+	mp.On("Launchers", mock.Anything).Return([]platforms.Launcher{})
+	mp.On("LaunchMedia", mock.Anything, uri, mock.Anything, mock.Anything,
+		mock.MatchedBy(func(opts *platforms.LaunchOptions) bool { return opts != nil && opts.Context == scan }),
+	).Return(nil).Once()
+
+	_, err := cmdLaunch(mp, platforms.CmdEnv{
+		Cfg:     &config.Instance{},
+		Cmd:     zapscript.Command{Name: "launch", Args: []string{uri}},
+		ScanCtx: scan,
+	})
+	require.NoError(t, err)
+	mp.AssertExpectations(t)
+}
+
+// A launch that takes a while to start is told when a newer scan supersedes
+// it, but not by the launcher context, which the launch itself ends.
+func TestSupersededContext(t *testing.T) {
+	for name, test := range map[string]struct {
+		scan, install bool
+	}{
+		"api run": {}, "scan": {scan: true}, "hold mode": {scan: true, install: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			launcherCtx, cancelLauncher := context.WithCancel(t.Context())
+			defer cancelLauncher()
+			stop, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			env := &platforms.CmdEnv{LauncherCtx: launcherCtx}
+			if test.scan {
+				env.ScanCtx = stop
+			}
+			if test.install {
+				env.ScanCtx, env.InstallCtx = t.Context(), stop
+			}
+
+			got := supersededContext(env)
+			if !test.scan {
+				assert.Nil(t, got)
+				return
+			}
+			cancelLauncher()
+			require.NoError(t, got.Err())
+			cancel()
+			require.ErrorIs(t, got.Err(), context.Canceled)
+		})
+	}
 }
