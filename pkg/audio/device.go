@@ -22,6 +22,7 @@ package audio
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -326,6 +327,11 @@ func (d *sharedDevice) open() {
 		startDevice = startPlaybackDevice
 	}
 	device, err := startDevice(malgoCtx.Context, cfg, callbacks)
+	for waited := time.Duration(0); errors.Is(err, malgo.ErrBusy) && waited < busyWait &&
+		ctx.Err() == nil && d.wanted(); waited += busyRetry {
+		time.Sleep(busyRetry)
+		device, err = startDevice(malgoCtx.Context, cfg, callbacks)
+	}
 	if err != nil && cfg.Playback.DeviceID != nil {
 		log.Warn().Err(err).Msg("failed to start chosen audio device, using system default")
 		cfg.Playback.DeviceID = nil
@@ -347,6 +353,21 @@ func (d *sharedDevice) open() {
 	d.devMu.Unlock()
 
 	go d.manage(ctx, device, malgoCtx, done)
+}
+
+const (
+	// busyWait is how long to wait for an output another program is holding.
+	// Outputs without a mixer, such as HDMI on the Raspberry Pi, stay busy for
+	// a moment after a game has ended.
+	busyWait  = 3 * time.Second
+	busyRetry = 50 * time.Millisecond
+)
+
+// wanted reports whether any source still needs the device.
+func (d *sharedDevice) wanted() bool {
+	d.devMu.Lock()
+	defer d.devMu.Unlock()
+	return hasActiveSource(d.sources)
 }
 
 // startPlaybackDevice initialises and starts a playback device, releasing it
@@ -405,8 +426,14 @@ func (d *sharedDevice) choosePlaybackDevice(malgoCtx *malgo.AllocatedContext) un
 	return unsafe.Pointer(id) //nolint:gosec // points at a Go-owned malgo.DeviceID
 }
 
+// queuedAudio is how much sound the device can still hold when the callback
+// hands over a source's last samples.
+const queuedAudio = periodCount * periodSizeInMilliseconds * time.Millisecond
+
 // manage runs while the device is open. It removes sources marked drained by
 // the callback and shuts down the device when all sources finish or ctx is cancelled.
+// Stopping a device drops what it has queued, so after the last source it stays
+// open until that has played.
 func (d *sharedDevice) manage(
 	ctx context.Context,
 	device *malgo.Device,
@@ -417,10 +444,19 @@ func (d *sharedDevice) manage(
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 
+	var played <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-played:
+			played = nil
+			d.devMu.Lock()
+			idle := !hasActiveSource(d.sources)
+			d.devMu.Unlock()
+			if idle {
+				return
+			}
 		case <-ticker.C:
 			if !d.drainPending.Swap(false) {
 				continue
@@ -439,7 +475,9 @@ func (d *sharedDevice) manage(
 				d.sources = remaining
 				d.publishSourcesLocked()
 			}
-			empty := len(d.sources) == 0
+			// Paused music stays registered but needs no device: a game that
+			// paused it may be waiting for the output.
+			idle := !hasActiveSource(d.sources)
 			d.devMu.Unlock()
 
 			for _, src := range drained {
@@ -451,8 +489,8 @@ func (d *sharedDevice) manage(
 				}(src)
 			}
 
-			if len(drained) > 0 && empty {
-				return
+			if len(drained) > 0 && idle {
+				played = time.After(queuedAudio)
 			}
 		}
 	}

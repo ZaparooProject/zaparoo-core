@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -237,4 +238,79 @@ func TestClampF64(t *testing.T) {
 	assert.InDelta(t, -1.0, clampF64(-2, -1, 1), 1e-9)
 	assert.InDelta(t, 0.25, clampF64(0.25, -1, 1), 1e-9)
 	assert.InDelta(t, 1.0, clampF64(2, -1, 1), 1e-9)
+}
+
+// TestSharedDeviceManagePlaysOutQueuedAudio checks the device is not closed on
+// the last samples it was handed: they are still queued, and closing drops them.
+func TestSharedDeviceManagePlaysOutQueuedAudio(t *testing.T) {
+	t.Parallel()
+
+	drainedSrc := &testMixSource{onDrainedCh: make(chan struct{})}
+	d := newSharedDevice()
+	setTestSources(d, drainedSrc)
+	d.sources[0].drained.Store(true)
+	d.drainPending.Store(true)
+	done := make(chan struct{})
+	go d.manage(t.Context(), nil, nil, done)
+
+	select {
+	case <-drainedSrc.onDrainedCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected drained source callback")
+	}
+	drained := time.Now()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the device to close once its queue has played")
+	}
+	assert.GreaterOrEqual(t, time.Since(drained), queuedAudio-50*time.Millisecond)
+}
+
+// TestSharedDeviceManageReleasesForPausedMusic checks music paused for a game
+// does not keep the device from it once the scan sound has ended.
+func TestSharedDeviceManageReleasesForPausedMusic(t *testing.T) {
+	t.Parallel()
+
+	paused := &testMixSource{active: false}
+	beep := &testMixSource{onDrainedCh: make(chan struct{})}
+	d := newSharedDevice()
+	setTestSources(d, paused, beep)
+	d.sources[1].drained.Store(true)
+	d.drainPending.Store(true)
+	done := make(chan struct{})
+	go d.manage(t.Context(), nil, nil, done)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the device to be released")
+	}
+	require.Len(t, d.sources, 1)
+	assert.Same(t, paused, d.sources[0].source, "music stays registered to resume")
+}
+
+func TestSharedDeviceOpenWaitsForBusyOutput(t *testing.T) {
+	t.Parallel()
+
+	d := newSharedDevice()
+	d.initContext = func([]malgo.Backend, malgo.ContextConfig, malgo.LogProc) (*malgo.AllocatedContext, error) {
+		return malgo.InitContext([]malgo.Backend{malgo.BackendNull}, malgo.ContextConfig{}, nil)
+	}
+	attempts := 0
+	d.startDevice = func(malgo.Context, malgo.DeviceConfig, malgo.DeviceCallbacks) (*malgo.Device, error) {
+		attempts++
+		if attempts < 3 {
+			return nil, fmt.Errorf("init audio device: %w", malgo.ErrBusy)
+		}
+		return nil, malgo.ErrNoDevice
+	}
+	setTestSources(d, &testMixSource{active: true})
+	d.opening = true
+
+	d.open()
+
+	assert.Equal(t, 3, attempts, "a busy output is tried again, another failure is not")
+	assert.Empty(t, d.sources)
 }
