@@ -1572,6 +1572,14 @@ func newIndexLauncherCache(
 	if romm.ServerURL(cfg) != "" {
 		allLaunchers = append(allLaunchers, romm.NewLauncher(platform))
 	}
+	// Native audio is in every platform's runtime launcher set, and its
+	// folders are how Audio media is found. The index only needs its folders
+	// and extensions, never playback, so it is built without a player.
+	if !slices.ContainsFunc(allLaunchers, func(l platforms.Launcher) bool {
+		return strings.EqualFold(l.ID, platforms.NativeAudioLauncherID)
+	}) {
+		allLaunchers = append(allLaunchers, platforms.NativeAudioLauncher(nil, nil, nil, nil))
+	}
 	launcherCache := &helpers.LauncherCache{}
 	launcherCache.InitializeFromSlice(allLaunchers)
 	return launcherCache, allLaunchers
