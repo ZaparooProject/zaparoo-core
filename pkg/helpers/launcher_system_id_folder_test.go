@@ -200,3 +200,16 @@ func TestSystemIDFolderRecognisesOtherSpellings(t *testing.T) {
 	})
 	assert.Equal(t, []string{"other"}, foldersFor(t, cache, "MSX1"))
 }
+
+func TestSystemIDFolderNotAddedToFixedFolders(t *testing.T) {
+	t.Parallel()
+
+	// A frontend that only starts games from folders it lists could never launch
+	// what was found in another one.
+	cache := &LauncherCache{}
+	cache.InitializeFromSlice([]platforms.Launcher{
+		{ID: "es-genesis", SystemID: "Genesis", Folders: []string{"megadrive"}, FixedFolders: true},
+	})
+
+	assert.Equal(t, []string{"megadrive"}, foldersFor(t, cache, "Genesis"))
+}

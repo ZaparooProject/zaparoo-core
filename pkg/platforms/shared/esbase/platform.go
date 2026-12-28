@@ -1113,6 +1113,7 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 			SystemID:     info.SystemID,
 			Extensions:   info.Extensions,
 			Folders:      append([]string{folder}, p.aliasesOf(folder)...),
+			FixedFolders: true,
 			ScanExcludes: esde.ScanExcludes(info.SystemID),
 			Controls:     p.controls(),
 			// SkipFilesystemScan defaults to false - built-in scanner will find all ROM files

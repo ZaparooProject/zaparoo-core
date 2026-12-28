@@ -290,12 +290,13 @@ func (p *Platform) esLaunchers() []platforms.Launcher {
 		}
 		byID[id] = len(result)
 		result = append(result, platforms.Launcher{
-			ID:         id,
-			SystemID:   info.SystemID,
-			Folders:    []string{folder},
-			Extensions: slices.Clone(exts),
-			Lifecycle:  platforms.LifecycleExternal,
-			Launch:     p.launchGame,
+			ID:           id,
+			SystemID:     info.SystemID,
+			Folders:      []string{folder},
+			FixedFolders: true,
+			Extensions:   slices.Clone(exts),
+			Lifecycle:    platforms.LifecycleExternal,
+			Launch:       p.launchGame,
 		})
 	}
 	return result

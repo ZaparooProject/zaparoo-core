@@ -241,6 +241,9 @@ func (lc *LauncherCache) InitializeFromSlice(launchers []platforms.Launcher) {
 //
 // A folder another system already scans by name stays with that system. Only
 // MSX1 and MSX2 hit that today: folders named msx1 and msx2 are declared by MSX.
+//
+// EmulationStation ignores a launch from a folder it does not list, so games found
+// in one could never start. Its launchers set FixedFolders and are left alone.
 func applySystemIDFolders(launchers []platforms.Launcher) {
 	declared := make(map[string]map[string]struct{})
 	for i := range launchers {
@@ -262,7 +265,7 @@ func applySystemIDFolders(launchers []platforms.Launcher) {
 
 	for i := range launchers {
 		launcher := &launchers[i]
-		if launcher.SystemID == "" || launcher.SkipFilesystemScan {
+		if launcher.SystemID == "" || launcher.SkipFilesystemScan || launcher.FixedFolders {
 			continue
 		}
 		// Only extend launchers that already scan a root-relative folder.
