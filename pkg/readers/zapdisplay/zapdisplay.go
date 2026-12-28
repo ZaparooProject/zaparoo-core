@@ -487,7 +487,7 @@ func (r *Reader) worker() {
 		case <-r.wake:
 			r.guard("apply", func() { r.applyDesired(ctx) })
 		case n := <-r.notices:
-			r.guard("notice", func() { r.showNotice(ctx, n) })
+			r.guard("notice", func() { r.sendNotice(ctx, n) })
 		case <-ticker.Chan():
 			r.guard("refresh", func() { r.refreshScene(ctx) })
 		}
@@ -740,7 +740,7 @@ func (r *Reader) ShowNotice(text string, duration time.Duration) {
 	}
 }
 
-func (r *Reader) showNotice(ctx context.Context, n notice) {
+func (r *Reader) sendNotice(ctx context.Context, n notice) {
 	r.mu.RLock()
 	sess := r.session
 	r.mu.RUnlock()

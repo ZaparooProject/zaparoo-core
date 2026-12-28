@@ -95,7 +95,9 @@ func TestDisplayNoticesReachDisplaysOnly(t *testing.T) {
 		})
 	}()
 
-	raw, err := json.Marshal(models.RunFailedParams{Category: models.ErrorCategoryMediaNotFound, Message: "file not found"})
+	raw, err := json.Marshal(models.RunFailedParams{
+		Category: models.ErrorCategoryMediaNotFound, Message: "file not found",
+	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		b.Publish(models.Notification{Method: models.NotificationRunFailed, Params: raw})

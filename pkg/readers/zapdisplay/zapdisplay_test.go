@@ -52,12 +52,11 @@ func testMedia(systemID, name string) *models.ActiveMedia {
 type stubArtwork struct {
 	err         error
 	clock       *clockwork.FakeClock
+	details     readers.MediaDetails
 	contentType string
 	data        []byte
-	// resolveFor advances the fake clock, standing in for a slow lookup.
-	resolveFor time.Duration
-	calls      atomic.Int32
-	details    readers.MediaDetails
+	resolveFor  time.Duration
+	calls       atomic.Int32
 }
 
 func (s *stubArtwork) Details(context.Context, string, string) (*readers.MediaDetails, error) {

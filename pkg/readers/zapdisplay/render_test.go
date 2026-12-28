@@ -306,7 +306,8 @@ func TestPlayingSendsKnownDetailsOnly(t *testing.T) {
 		},
 	})
 
-	require.NoError(t, r.renderPlaying(t.Context(), newRenderSession(dev, "meta"), testMedia("Genesis", "Sonic"), r.clock.Now()))
+	sess := newRenderSession(dev, "meta")
+	require.NoError(t, r.renderPlaying(t.Context(), sess, testMedia("Genesis", "Sonic"), r.clock.Now()))
 
 	commands := dev.commandLog()
 	assert.Contains(t, commands, "YEAR 1992")
@@ -324,7 +325,8 @@ func TestPlayingLeavesDetailsOutForOlderFirmware(t *testing.T) {
 	r.clock = clockwork.NewFakeClock()
 	r.SetArtworkSource(&stubArtwork{err: readers.ErrNoArtwork, details: readers.MediaDetails{Year: "1992"}})
 
-	require.NoError(t, r.renderPlaying(t.Context(), newRenderSession(dev, "scenes"), testMedia("Genesis", "Sonic"), r.clock.Now()))
+	sess := newRenderSession(dev, "scenes")
+	require.NoError(t, r.renderPlaying(t.Context(), sess, testMedia("Genesis", "Sonic"), r.clock.Now()))
 	assert.Zero(t, dev.countCommands("YEAR"))
 }
 
@@ -335,13 +337,13 @@ func TestNoticeIsShownOverTheScene(t *testing.T) {
 	r := NewReader(&config.Instance{})
 	r.session = newRenderSession(dev, "toast")
 
-	r.showNotice(t.Context(), notice{text: "No matching\ngame found", duration: 5 * time.Second})
-	r.showNotice(t.Context(), notice{text: "\u65e5\u672c", duration: time.Second})
+	r.sendNotice(t.Context(), notice{text: "No matching\ngame found", duration: 5 * time.Second})
+	r.sendNotice(t.Context(), notice{text: "\u65e5\u672c", duration: time.Second})
 	assert.Equal(t, []string{"TOAST 5 No matching game found"}, dev.commandLog(), "nothing printable is not shown")
 
 	older := newFakeDevice()
 	r.session = newRenderSession(older, "scenes")
-	r.showNotice(t.Context(), notice{text: "Hello", duration: time.Second})
+	r.sendNotice(t.Context(), notice{text: "Hello", duration: time.Second})
 	assert.Empty(t, older.commandLog())
 }
 
