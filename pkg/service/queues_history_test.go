@@ -25,6 +25,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/runfailure"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -161,11 +162,30 @@ type exclusiveAudioPlatform struct {
 
 func (exclusiveAudioPlatform) ExclusiveAudio() bool { return true }
 
+func TestHeldScanSound_LeavesSoundToGameStartedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	env := setupRunFailedEnv(t)
+	pl, ok := env.svc.Platform.(*mocks.MockPlatform)
+	require.True(t, ok)
+	env.svc.Platform = exclusiveAudioPlatform{pl}
+	plays := 0
+
+	newHeldScanSound(env.svc, func() { plays++ }).Play()
+	assert.Equal(t, 1, plays)
+
+	held := newHeldScanSound(env.svc, func() { plays++ })
+	env.svc.State.SetActiveMedia(&models.ActiveMedia{Path: "/games/game.sfc", Name: "Game"})
+	held.Play()
+	assert.Equal(t, 1, plays, "the game started before the card was written")
+}
+
 func TestLaunchQueuedToken_LeavesSoundToRunningGame(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name      string
+		launcher  string
 		exclusive bool
 		playing   bool
 		wantSound bool
@@ -173,6 +193,10 @@ func TestLaunchQueuedToken_LeavesSoundToRunningGame(t *testing.T) {
 		{name: "shared output", playing: true, wantSound: true},
 		{name: "exclusive output, nothing running", exclusive: true, wantSound: true},
 		{name: "exclusive output, game running", exclusive: true, playing: true},
+		{
+			name: "exclusive output, Core's own music", launcher: platforms.NativeAudioLauncherID,
+			exclusive: true, playing: true, wantSound: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -185,7 +209,9 @@ func TestLaunchQueuedToken_LeavesSoundToRunningGame(t *testing.T) {
 				env.svc.Platform = exclusiveAudioPlatform{pl}
 			}
 			if tt.playing {
-				env.svc.State.SetActiveMedia(&models.ActiveMedia{Path: "/games/game.sfc", Name: "Game"})
+				env.svc.State.SetActiveMedia(&models.ActiveMedia{
+					LauncherID: tt.launcher, Path: "/games/game.sfc", Name: "Game",
+				})
 			}
 
 			env.svc.BackgroundWG.Add(1)
