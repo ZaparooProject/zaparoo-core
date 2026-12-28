@@ -1,0 +1,76 @@
+name: Retry Runner Shortage
+
+# GitHub cancels a job after about 15 minutes when it has no machine free for
+# it, which happens to macOS jobs for weeks at a time. This runs such jobs
+# again. A run where anything else failed is left alone, so a real failure
+# stays visible.
+on:
+  workflow_run:
+    workflows: ["Lint and Test"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  retry:
+    name: Retry jobs that never got a runner
+    # The first attempt and up to five more.
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt <= 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          # Fails whenever a job it waits for did not pass.
+          GATE_JOB: CI Status
+        run: |
+          set -euo pipefail
+
+          jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            .jobs[]
+            | select(.conclusion | IN("success", "skipped", "neutral") | not)
+            | [.id, (.steps | length), .name] | @tsv')"
+
+          waiting=0
+          while IFS=$'\t' read -r id steps name; do
+            [ -n "$id" ] || continue
+            [ "$name" != "$GATE_JOB" ] || continue
+            unacquired=false
+            if [ "$steps" -eq 0 ]; then
+              unacquired="$(gh api "repos/$GH_REPO/check-runs/$id/annotations" \
+                --jq 'any(.[]; .message | contains("was not acquired by Runner of type hosted"))')"
+            fi
+            if [ "$unacquired" != "true" ]; then
+              echo "\"$name\" did not pass for another reason; leaving the run alone."
+              exit 0
+            fi
+            echo "\"$name\" never got a runner."
+            waiting=$((waiting + 1))
+          done <<< "$jobs"
+
+          if [ "$waiting" -eq 0 ]; then
+            echo "No job was waiting for a runner."
+            exit 0
+          fi
+
+          # A newer push has its own run, and runners are what is short.
+          heads="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].head.sha'
+            gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if ! grep -qxF "$SHA" <<< "$heads"; then
+            echo "$SHA is no longer the newest commit of main or an open pull request."
+            exit 0
+          fi
+
+          gh run rerun "$RUN_ID" --failed
+          echo "::notice::Started attempt $((ATTEMPT + 1)): $waiting job(s) never got a runner."
