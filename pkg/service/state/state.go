@@ -583,8 +583,19 @@ func (s *State) SetReader(reader readers.Reader) {
 // Called during service startup once the database is ready.
 func (s *State) SetArtworkSource(source readers.ArtworkSource) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.artworkSource = source
+	consumers := make([]readers.ArtworkConsumer, 0, len(s.readers))
+	for _, r := range s.readers {
+		if consumer, ok := r.(readers.ArtworkConsumer); ok {
+			consumers = append(consumers, consumer)
+		}
+	}
+	s.mu.Unlock()
+
+	// Outside the lock, as in SetReader, because a reader may call back in.
+	for _, consumer := range consumers {
+		consumer.SetArtworkSource(source)
+	}
 }
 
 // ArtworkSource returns the cover art source, or nil if one was never set.

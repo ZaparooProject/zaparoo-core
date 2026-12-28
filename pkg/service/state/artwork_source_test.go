@@ -134,3 +134,16 @@ func TestSetReaderDoesNotPushWhenNothingIsPlaying(t *testing.T) {
 
 	reader.AssertNotCalled(t, "OnMediaChange", mock.Anything)
 }
+
+func TestSetArtworkSourceReachesReadersAlreadyConnected(t *testing.T) {
+	t.Parallel()
+
+	st, _ := state.NewState(nil, "boot")
+	reader := newDisplayReader("zapdisplay-abc")
+	st.SetReader(reader)
+
+	source := &stubSource{}
+	st.SetArtworkSource(source)
+
+	assert.Same(t, source, reader.source)
+}

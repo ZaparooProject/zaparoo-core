@@ -180,3 +180,23 @@ func TestSystemIDFolderSkippedWithoutSystemID(t *testing.T) {
 	require.Len(t, launchers, 1)
 	assert.Equal(t, []string{"media"}, launchers[0].Folders)
 }
+
+func TestSystemIDFolderRecognisesOtherSpellings(t *testing.T) {
+	t.Parallel()
+
+	for _, folder := range []string{"Genesis/", "./Genesis", "genesis//", "./x/../Genesis"} {
+		cache := &LauncherCache{}
+		cache.InitializeFromSlice([]platforms.Launcher{
+			{ID: "genesis", SystemID: "Genesis", Folders: []string{folder}},
+		})
+		assert.Equal(t, []string{folder}, foldersFor(t, cache, "Genesis"), "already declared as %s", folder)
+	}
+
+	// The same applies to a folder another system owns.
+	cache := &LauncherCache{}
+	cache.InitializeFromSlice([]platforms.Launcher{
+		{ID: "msx", SystemID: "MSX", Folders: []string{"msx1/"}},
+		{ID: "msx1", SystemID: "MSX1", Folders: []string{"other"}},
+	})
+	assert.Equal(t, []string{"other"}, foldersFor(t, cache, "MSX1"))
+}

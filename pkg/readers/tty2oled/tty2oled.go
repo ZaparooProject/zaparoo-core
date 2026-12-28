@@ -734,12 +734,17 @@ func (r *Reader) initializeDeviceOnPort(port serial.Port) error {
 		return fmt.Errorf("failed to send time command: %w", err)
 	}
 
-	// sendrotation: if rotation is enabled, send CMDROT,1 then CMDSORG
+	// sendrotation: always sent, because the device keeps its rotation for as
+	// long as it has power and would otherwise stay flipped after the setting is
+	// turned off.
+	rotate := ",0"
 	if r.rotationEnabled() {
-		if err := r.sendCommandOnPort(port, CmdRotate+",1"); err != nil {
-			return fmt.Errorf("failed to send rotation command: %w", err)
-		}
-
+		rotate = ",1"
+	}
+	if err := r.sendCommandOnPort(port, CmdRotate+rotate); err != nil {
+		return fmt.Errorf("failed to send rotation command: %w", err)
+	}
+	if r.rotationEnabled() {
 		// Send CMDSORG after rotation like bash script
 		if err := r.sendCommandOnPort(port, CmdOrgLogo); err != nil {
 			return fmt.Errorf("failed to send org logo command after rotation: %w", err)

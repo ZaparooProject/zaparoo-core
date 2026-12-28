@@ -228,13 +228,15 @@ func TestOpenSendsStartupSequenceOnce(t *testing.T) {
 	r := openFirmwareReader(t, port, nil)
 
 	lines, _, unread := port.snapshot()
-	require.Len(t, lines, 5, "each startup command is sent once: %q", lines)
+	require.Len(t, lines, 6, "each startup command is sent once: %q", lines)
 	assert.Equal(t, CmdHandshake, lines[0])
 	assert.Equal(t, fmt.Sprintf("%s,%d", CmdContrast, ContrastDefault), lines[1])
 	assert.True(t, strings.HasPrefix(lines[2], CmdSetTime+","), lines[2])
+	// Sent when rotation is off too, to clear one the device still holds.
+	assert.Equal(t, CmdRotate+",0", lines[3])
 	assert.Equal(t, fmt.Sprintf("%s,%d,%d,%d", CmdScreensaver,
-		DefaultScreensaverMode, DefaultScreensaverInterval, DefaultScreensaverStart), lines[3])
-	assert.Equal(t, CmdOrgLogo, lines[4])
+		DefaultScreensaverMode, DefaultScreensaverInterval, DefaultScreensaverStart), lines[4])
+	assert.Equal(t, CmdOrgLogo, lines[5])
 	assert.Zero(t, unread, "every ack was read")
 	assert.Equal(t, StateConnected, r.getState())
 	assert.False(t, r.acks.disabled())

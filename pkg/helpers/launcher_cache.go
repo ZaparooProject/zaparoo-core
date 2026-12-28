@@ -252,7 +252,7 @@ func applySystemIDFolders(launchers []platforms.Launcher) {
 			if folder == "" || filepath.IsAbs(folder) {
 				continue
 			}
-			key := strings.ToLower(folder)
+			key := folderKey(folder)
 			if declared[key] == nil {
 				declared[key] = make(map[string]struct{})
 			}
@@ -284,6 +284,12 @@ func applySystemIDFolders(launchers []platforms.Launcher) {
 	}
 }
 
+// folderKey reduces a root-relative folder to one spelling, so that Genesis,
+// Genesis/ and ./genesis are recognised as the same place.
+func folderKey(folder string) string {
+	return strings.ToLower(filepath.ToSlash(filepath.Clean(folder)))
+}
+
 // hasRelativeFolder reports whether any folder is resolved against the index
 // roots, as opposed to being an absolute path.
 func hasRelativeFolder(folders []string) bool {
@@ -300,11 +306,11 @@ func wantsSystemIDFolder(
 	systemID string, folders []string, declared map[string]map[string]struct{},
 ) bool {
 	for _, folder := range folders {
-		if strings.EqualFold(folder, systemID) {
+		if folderKey(folder) == folderKey(systemID) {
 			return false
 		}
 	}
-	for owner := range declared[strings.ToLower(systemID)] {
+	for owner := range declared[folderKey(systemID)] {
 		if !strings.EqualFold(owner, systemID) {
 			return false
 		}
