@@ -230,3 +230,41 @@ func TestReconcileForegroundInvalidBoundsAreRejected(t *testing.T) {
 	_, err = ReconcileForeground(2000, 3000, 1000, nil)
 	require.Error(t, err, "a supersede bound before the launch itself is invalid")
 }
+
+// Dolphin and ScummVM open through a first activity that hands over to the
+// game's own, and stops only once that one is in front.
+func TestReconcileForegroundOutlivesAFirstActivityStopping(t *testing.T) {
+	t.Parallel()
+	events := seeded(1000, true, true,
+		ForegroundEvent{Kind: TargetResumed, TimestampMs: 1100},
+		ForegroundEvent{Kind: TargetPaused, TimestampMs: 1200},
+		ForegroundEvent{Kind: TargetResumed, TimestampMs: 1300},
+		ForegroundEvent{Kind: TargetStopped, TimestampMs: 1900},
+		ForegroundEvent{Kind: TargetPaused, TimestampMs: 21000},
+		ForegroundEvent{Kind: OtherResumed, TimestampMs: 21050},
+		ForegroundEvent{Kind: TargetStopped, TimestampMs: 21600},
+	)
+	result, err := ReconcileForeground(1000, 30000, 0, events)
+	require.NoError(t, err)
+	require.Equal(t, "closed", result.Status)
+	require.Equal(t, []ForegroundSegment{{StartMs: 1100, EndMs: 21000}}, result.Segments)
+
+	// The same launch while the game is still being played.
+	result, err = ReconcileForeground(1000, 15000, 0, events[:len(events)-3])
+	require.NoError(t, err)
+	require.Equal(t, "active", result.Status)
+	require.Equal(t, int64(1100), result.OpenStartMs)
+}
+
+func TestReconcileForegroundStopAfterPauseKeepsThePauseAsTheEnd(t *testing.T) {
+	t.Parallel()
+	events := seeded(1000, true, true,
+		ForegroundEvent{Kind: TargetResumed, TimestampMs: 1000},
+		ForegroundEvent{Kind: TargetPaused, TimestampMs: 5000},
+		ForegroundEvent{Kind: TargetStopped, TimestampMs: 5500},
+	)
+	result, err := ReconcileForeground(1000, 9000, 0, events)
+	require.NoError(t, err)
+	require.Equal(t, "closed", result.Status)
+	require.Equal(t, []ForegroundSegment{{StartMs: 1000, EndMs: 5000}}, result.Segments)
+}
