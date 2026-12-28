@@ -20,6 +20,7 @@
 package audio
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -563,6 +564,128 @@ func TestLongformPlaybackManager_PlayReplacesSourceAndUsesDrainCallback(t *testi
 	assert.Equal(t, 1, drainCalls)
 	assert.Nil(t, m.primary, "drained current source must clear slot")
 	second.stopAndDeregister()
+}
+
+func TestLongformPlaybackManager_PlaysAResolvedFileAndReleasesIt(t *testing.T) {
+	oldDevice := globalDevice
+	testDevice := newSharedDevice()
+	testDevice.opening = true
+	globalDevice = testDevice
+	t.Cleanup(func() { globalDevice = oldDevice })
+
+	local := filepath.Join(t.TempDir(), "Track.wav")
+	require.NoError(t, os.WriteFile(local, validWAVHeader(), 0o600))
+	const remote = "source://root/Music/Track.wav"
+
+	m := NewLongformPlaybackManager(false)
+	var asked []string
+	var released atomic.Int32
+	m.SetFileResolver(func(_ context.Context, path string) (string, func(), error) {
+		asked = append(asked, path)
+		if path != remote {
+			return "", nil, os.ErrNotExist
+		}
+		return local, func() { released.Add(1) }, nil
+	})
+
+	require.NoError(t, m.Play(mediaslot.Primary, remote, PlaybackOptions{}))
+	src := m.primary
+	require.NotNil(t, src)
+	assert.Equal(t, remote, src.path, "the source keeps the path it was asked for")
+	assert.Equal(t, local, src.openPath())
+	assert.Equal(t, remote, m.State(mediaslot.Primary).Path)
+	assert.Zero(t, released.Load(), "the file is kept while it plays")
+
+	src.stopAndDeregister()
+	assert.Equal(t, int32(1), released.Load(), "the file is released once the decoder closes")
+
+	err := m.Play(mediaslot.Primary, "source://root/Music/Missing.wav", PlaybackOptions{})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, []string{remote, "source://root/Music/Missing.wav"}, asked)
+}
+
+// A track can take a while to copy. Stopping the slot, or playing something
+// else in it, wins over a play that is still copying.
+func TestLongformPlaybackManager_PendingPlayYieldsToStopAndNewerPlay(t *testing.T) {
+	oldDevice := globalDevice
+	testDevice := newSharedDevice()
+	testDevice.opening = true
+	globalDevice = testDevice
+	t.Cleanup(func() { globalDevice = oldDevice })
+
+	local := filepath.Join(t.TempDir(), "Track.wav")
+	require.NoError(t, os.WriteFile(local, validWAVHeader(), 0o600))
+	const slow = "source://root/Music/Slow.wav"
+
+	var supersede context.CancelFunc
+	for name, interrupt := range map[string]func(*LongformPlaybackManager) error{
+		"newer scan": func(*LongformPlaybackManager) error { supersede(); return nil },
+		"stop":       func(m *LongformPlaybackManager) error { return m.Stop(mediaslot.Background) },
+		"newer play": func(m *LongformPlaybackManager) error {
+			return m.Play(mediaslot.Background, local, PlaybackOptions{})
+		},
+	} {
+		// The first resolver ignores cancellation, as a host copy may.
+		for _, honorsCancel := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cancel=%t", name, honorsCancel), func(t *testing.T) {
+				m := NewLongformPlaybackManager(false)
+				started, finish := make(chan struct{}), make(chan struct{})
+				var released atomic.Int32
+				m.SetFileResolver(func(ctx context.Context, path string) (string, func(), error) {
+					if path != slow {
+						return path, func() {}, nil
+					}
+					close(started)
+					if honorsCancel {
+						<-ctx.Done()
+						return "", nil, ctx.Err()
+					}
+					<-finish
+					return local, func() { released.Add(1) }, nil
+				})
+
+				var launchCtx context.Context
+				launchCtx, supersede = context.WithCancel(t.Context())
+				defer supersede()
+				result := make(chan error, 1)
+				go func() {
+					result <- m.Play(mediaslot.Background, slow, PlaybackOptions{Context: launchCtx})
+				}()
+				<-started
+				require.NoError(t, interrupt(m))
+				want := m.State(mediaslot.Background).Path
+				close(finish)
+
+				require.ErrorIs(t, <-result, context.Canceled)
+				assert.Equal(t, want, m.State(mediaslot.Background).Path, "the pending play installs nothing")
+				assert.Empty(t, m.opening)
+				if !honorsCancel {
+					assert.Equal(t, int32(1), released.Load(), "its copy is released")
+				}
+				require.NoError(t, m.Stop(mediaslot.Background))
+			})
+		}
+	}
+}
+
+func TestLongformPlaybackManager_ResolvesTheFileOfASingleTrack(t *testing.T) {
+	t.Parallel()
+
+	m := NewLongformPlaybackManager(false)
+	m.SetFileResolver(func(_ context.Context, path string) (string, func(), error) {
+		if path != "source://root/Music/game.nsf" {
+			return "", nil, os.ErrNotExist
+		}
+		return "/cache/game.nsf", func() {}, nil
+	})
+
+	local, _, err := m.resolveFile(t.Context(), "source://root/Music/game.nsf/3")
+	require.NoError(t, err)
+	assert.Equal(t, "/cache/game.nsf/3", local)
+
+	local, _, err = m.resolveFile(t.Context(), "http://example.com/stream")
+	require.NoError(t, err)
+	assert.Equal(t, "http://example.com/stream", local, "streams are never resolved")
 }
 
 func TestLongformPlaybackManager_LateDrainOfReplacedSourceIsNotNatural(t *testing.T) {

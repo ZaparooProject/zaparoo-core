@@ -677,6 +677,10 @@ type ScanResult struct {
 
 // LaunchOptions contains optional parameters that can be passed to launchers.
 type LaunchOptions struct {
+	// Context ends when the launch is no longer wanted, such as when a newer
+	// scan supersedes it. A launcher that takes a while to start should give
+	// up then. Core-supplied and may be nil.
+	Context context.Context //nolint:containedctx // scoped to one launch
 	// ActiveMediaPublisher is the launch-scoped publication callback supplied
 	// by Core. Launchers must not retain or invoke it directly.
 	ActiveMediaPublisher func(*models.ActiveMedia)

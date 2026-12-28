@@ -1504,6 +1504,14 @@ func getLaunchClosure(
 				Str("source", env.Source).
 				Msg("scan to launch")
 		}
+		// LauncherCtx is left out: stopping the media playing before, which
+		// is part of this launch, ends it.
+		if stop := supersededContext(env); stop != nil {
+			if opts == nil {
+				opts = &platforms.LaunchOptions{}
+			}
+			opts.Context = stop
+		}
 		return pl.LaunchMedia(env.Cfg, target.path, launcher, env.Database, opts)
 	}
 }

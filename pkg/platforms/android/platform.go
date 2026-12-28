@@ -90,6 +90,7 @@ var (
 	_ platforms.Platform             = (*Platform)(nil)
 	_ platforms.SourceRootReader     = (*Platform)(nil)
 	_ platforms.SourceFileReader     = (*Platform)(nil)
+	_ platforms.SourceFileCopier     = (*Platform)(nil)
 	_ platforms.MediaHistoryRecorder = (*Platform)(nil)
 )
 
@@ -427,6 +428,29 @@ func (p *Platform) ReadSourceFile(ctx context.Context, path string, limit int64)
 		return nil, fmt.Errorf("read host media file: %w", err)
 	}
 	return content, nil
+}
+
+// CopySourceFile writes the whole file at path to dest, for content Core opens
+// by path itself, such as a music track played in-process.
+func (p *Platform) CopySourceFile(ctx context.Context, path, dest string) error {
+	if p.host == nil {
+		return unsupported("copy media without a host")
+	}
+	id, segments, err := platforms.SourceLocation(path)
+	if err != nil {
+		return fmt.Errorf("copy media file: %w", err)
+	}
+	if len(segments) == 0 {
+		return errNotAFile
+	}
+	reference, err := p.folderReference(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := p.host.CopyFile(ctx, reference, segments, dest); err != nil {
+		return fmt.Errorf("copy host media file: %w", err)
+	}
+	return nil
 }
 
 // folderReference returns the host reference of the source root id. A root
