@@ -1216,6 +1216,35 @@ path = "/dev/ttyUSB0"
 	check()
 }
 
+func TestReaderReceiverGain_FollowsTheEntryInUse(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := NewConfigWithFs("/config", BaseDefaults, afero.NewMemMapFs())
+	require.NoError(t, err)
+	require.NoError(t, cfg.LoadTOML(`
+[readers.drivers.pn532]
+receiver_gain = 33
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/a"
+enabled = false
+receiver_gain = 23
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/b"
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/b"
+receiver_gain = 48
+`))
+
+	assert.Equal(t, 33, cfg.ReaderReceiverGain([]string{"pn532"}, "/dev/a"), "a disabled entry opens nothing")
+	assert.Equal(t, 33, cfg.ReaderReceiverGain([]string{"pn532"}, "/dev/b"), "a second entry for a path is ignored")
+}
+
 func TestNormalizeReaderFeature(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, ReaderFeatureFeliCa, NormalizeReaderFeature(" FeliCa "))

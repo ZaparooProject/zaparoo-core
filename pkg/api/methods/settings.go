@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,6 +345,7 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 	// Reader connections are built after the reload: a connection the request
 	// sends without a name keeps the one the file gives it now.
 	var readerConnections []config.ReadersConnect
+	gainPending := false
 	if params.ReadersConnect != nil {
 		var err error
 		readerConnections, err = buildReaderConnections(*params.ReadersConnect, env.Config.Readers().Connect)
@@ -536,7 +538,10 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 
 	if params.ReadersConnect != nil {
 		log.Debug().Int("count", len(*params.ReadersConnect)).Msg("updating readers.connect")
+		before := connectedReaderGains(&env)
 		env.Config.SetReaderConnections(readerConnections)
+		// A reader takes its gain when it is opened, and stays open.
+		gainPending = !maps.Equal(before, connectedReaderGains(&env))
 	}
 
 	if params.SystemDefaults != nil {
@@ -618,6 +623,9 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 			log.Error().Err(err).Msg("error refreshing launcher dependencies after launcher defaults change")
 		}
 		env.LauncherCache.Refresh(env.Platform, env.Config)
+	}
+	if gainPending {
+		adminChanges.need("readersConnect", models.SettingNeedsRestart)
 	}
 	result := settingsUpdateResult(&params, env.Config.RestartRequired(), adminChanges.needs)
 	releaseConfig()
@@ -853,6 +861,19 @@ func existingReaderName(existing []config.ReadersConnect, driver, path string) s
 		}
 	}
 	return ""
+}
+
+// connectedReaderGains returns the receiver gain the config gives each
+// connected reader.
+func connectedReaderGains(env *requests.RequestEnv) map[string]int {
+	gains := make(map[string]int)
+	if env.State == nil {
+		return gains
+	}
+	for _, r := range env.State.ListReaders() {
+		gains[r.ReaderID()] = env.Config.ReaderReceiverGain(readers.DriverIDs(r), r.Path())
+	}
+	return gains
 }
 
 // existingReaderGain returns the receiver gain the config already gives the

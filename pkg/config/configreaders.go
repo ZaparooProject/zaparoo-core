@@ -375,8 +375,9 @@ func (c *Instance) readerFeaturesLocked(driverIDs []string, path string) []strin
 }
 
 // ReaderReceiverGain returns the receiver gain set for a connected reader, in
-// dB, or 0 to leave the reader at its own. A matching [[readers.connect]] entry
-// that sets one replaces the [readers.drivers.<id>] value.
+// dB, or 0 to leave the reader at its own. The [[readers.connect]] entry the
+// reader was opened from, the first enabled one that matches, replaces the
+// [readers.drivers.<id>] value if it sets one.
 //
 // Only the PN532 driver uses it. The chip starts at 38 dB, which a card held
 // almost against a cheap module's antenna can overload; 33 dB reads such cards
@@ -388,9 +389,13 @@ func (c *Instance) ReaderReceiverGain(driverIDs []string, path string) int {
 	defer c.mu.RUnlock()
 
 	for _, conn := range c.vals.Readers.Connect {
-		if conn.ReceiverGain != 0 && conn.Path == path && matchesAnyDriverID(driverIDs, conn.Driver) {
+		if !conn.IsEnabled() || conn.Path != path || !matchesAnyDriverID(driverIDs, conn.Driver) {
+			continue
+		}
+		if conn.ReceiverGain != 0 {
 			return conn.ReceiverGain
 		}
+		break
 	}
 	for _, id := range driverIDs {
 		normalizedID := normalizeDriverID(id)
