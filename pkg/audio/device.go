@@ -56,7 +56,7 @@ type mixSourceList []*mixSourceEntry
 
 // sharedDevice is a single on-demand malgo output device shared by all audio sources.
 // It opens when the first source registers, mixes all sources in the audio callback,
-// and releases when all sources finish or are explicitly closed.
+// and releases when no source is active, whether finished, paused or closed.
 // This prevents concurrent ALSA device opens, which crash miniaudio on MiSTer.
 //
 // Control paths serialize mutations with devMu, then publish an immutable source
@@ -131,14 +131,14 @@ func (d *sharedDevice) register(src mixSource) {
 	}
 }
 
-// deregister removes src and closes the device when no sources remain.
+// deregister removes src and closes the device when no active source remains.
 func (d *sharedDevice) deregister(src mixSource) {
 	d.devMu.Lock()
 	removed := d.removeSourceLocked(src)
-	empty := len(d.sources) == 0
+	idle := !hasActiveSource(d.sources)
 	d.devMu.Unlock()
 
-	if removed && empty {
+	if removed && idle {
 		d.closeDevice()
 	}
 }
@@ -158,18 +158,12 @@ func (d *sharedDevice) removeSourceLocked(src mixSource) bool {
 // Call after pausing a source so ALSA is freed when the user pauses background music.
 func (d *sharedDevice) releaseIfAllPaused() {
 	d.devMu.Lock()
-	if d.device == nil {
-		d.devMu.Unlock()
-		return
-	}
-	for _, entry := range d.sources {
-		if entry.source.isActive() {
-			d.devMu.Unlock()
-			return
-		}
-	}
+	inUse := d.device != nil || d.opening
+	idle := !hasActiveSource(d.sources)
 	d.devMu.Unlock()
-	d.closeDevice()
+	if inUse && idle {
+		d.closeDevice()
+	}
 }
 
 func hasActiveSource(sources []*mixSourceEntry) bool {
@@ -326,16 +320,20 @@ func (d *sharedDevice) open() {
 	if startDevice == nil {
 		startDevice = startPlaybackDevice
 	}
-	device, err := startDevice(malgoCtx.Context, cfg, callbacks)
-	for waited := time.Duration(0); errors.Is(err, malgo.ErrBusy) && waited < busyWait &&
-		ctx.Err() == nil && d.wanted(); waited += busyRetry {
-		time.Sleep(busyRetry)
-		device, err = startDevice(malgoCtx.Context, cfg, callbacks)
+	start := func() (*malgo.Device, error) {
+		return startDevice(malgoCtx.Context, cfg, callbacks)
 	}
-	if err != nil && cfg.Playback.DeviceID != nil {
+	device, err := d.startWhenFree(ctx, start)
+	if err != nil && !errors.Is(err, errNotWanted) && cfg.Playback.DeviceID != nil {
 		log.Warn().Err(err).Msg("failed to start chosen audio device, using system default")
 		cfg.Playback.DeviceID = nil
-		device, err = startDevice(malgoCtx.Context, cfg, callbacks)
+		device, err = d.startWhenFree(ctx, start)
+	}
+	if errors.Is(err, errNotWanted) {
+		cancelFn()
+		d.cleanup(done, malgoCtx, nil)
+		d.abandonOpen()
+		return
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("failed to start audio device")
@@ -362,6 +360,45 @@ const (
 	busyWait  = 3 * time.Second
 	busyRetry = 50 * time.Millisecond
 )
+
+var errNotWanted = errors.New("nothing needs the audio device any more")
+
+// startWhenFree starts a device, waiting up to busyWait for an output that
+// another program holds. It gives up with errNotWanted once ctx is cancelled
+// or no source needs the device.
+func (d *sharedDevice) startWhenFree(
+	ctx context.Context,
+	start func() (*malgo.Device, error),
+) (*malgo.Device, error) {
+	deadline := time.Now().Add(busyWait)
+	for {
+		if ctx.Err() != nil || !d.wanted() {
+			return nil, errNotWanted
+		}
+		device, err := start()
+		if !errors.Is(err, malgo.ErrBusy) || time.Now().After(deadline) {
+			return device, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(busyRetry):
+		}
+	}
+}
+
+// abandonOpen ends an open that nothing needed any more. Paused sources stay
+// registered to resume later. One that became active meanwhile saw the open
+// still running and left it to that, so it is opened for here.
+func (d *sharedDevice) abandonOpen() {
+	d.devMu.Lock()
+	d.opening = hasActiveSource(d.sources)
+	reopen := d.opening
+	d.devMu.Unlock()
+
+	if reopen {
+		go d.open()
+	}
+}
 
 // wanted reports whether any source still needs the device.
 func (d *sharedDevice) wanted() bool {
@@ -427,13 +464,14 @@ func (d *sharedDevice) choosePlaybackDevice(malgoCtx *malgo.AllocatedContext) un
 }
 
 // queuedAudio is how much sound the device can still hold when the callback
-// hands over a source's last samples.
-const queuedAudio = periodCount * periodSizeInMilliseconds * time.Millisecond
+// hands over a source's last samples: the buffer it was asked for, and one
+// period more for what the output itself holds.
+const queuedAudio = (periodCount + 1) * periodSizeInMilliseconds * time.Millisecond
 
 // manage runs while the device is open. It removes sources marked drained by
-// the callback and shuts down the device when all sources finish or ctx is cancelled.
-// Stopping a device drops what it has queued, so after the last source it stays
-// open until that has played.
+// the callback and shuts down the device when no active source is left or ctx is
+// cancelled. Paused sources stay registered. Stopping a device drops what it has
+// queued, so after the last source it stays open until that has played.
 func (d *sharedDevice) manage(
 	ctx context.Context,
 	device *malgo.Device,

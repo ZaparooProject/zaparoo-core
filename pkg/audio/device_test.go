@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,9 +296,7 @@ func TestSharedDeviceOpenWaitsForBusyOutput(t *testing.T) {
 	t.Parallel()
 
 	d := newSharedDevice()
-	d.initContext = func([]malgo.Backend, malgo.ContextConfig, malgo.LogProc) (*malgo.AllocatedContext, error) {
-		return malgo.InitContext([]malgo.Backend{malgo.BackendNull}, malgo.ContextConfig{}, nil)
-	}
+	d.initContext = nullContext
 	attempts := 0
 	d.startDevice = func(malgo.Context, malgo.DeviceConfig, malgo.DeviceCallbacks) (*malgo.Device, error) {
 		attempts++
@@ -313,4 +312,87 @@ func TestSharedDeviceOpenWaitsForBusyOutput(t *testing.T) {
 
 	assert.Equal(t, 3, attempts, "a busy output is tried again, another failure is not")
 	assert.Empty(t, d.sources)
+}
+
+// TestSharedDeviceOpenKeepsMusicPausedWhileWaiting checks that music paused for
+// the game holding the output is still there to resume.
+func TestSharedDeviceOpenKeepsMusicPausedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	music := &switchableSource{}
+	music.active.Store(true)
+	d := newSharedDevice()
+	d.initContext = nullContext
+	attempts := 0
+	d.startDevice = func(malgo.Context, malgo.DeviceConfig, malgo.DeviceCallbacks) (*malgo.Device, error) {
+		attempts++
+		music.active.Store(false)
+		return nil, malgo.ErrBusy
+	}
+	d.sources = []*mixSourceEntry{{source: music}}
+	d.opening = true
+
+	d.open()
+
+	assert.Equal(t, 1, attempts, "nothing is started once nothing needs it")
+	require.Len(t, d.sources, 1)
+	assert.False(t, d.opening, "resuming can open the device again")
+}
+
+// TestSharedDeviceAbandonedOpenStartsAgain checks a sound that registered while
+// an unwanted open was winding down is not left waiting for it.
+func TestSharedDeviceAbandonedOpenStartsAgain(t *testing.T) {
+	t.Parallel()
+
+	sound := &switchableSource{}
+	sound.active.Store(true)
+	started := make(chan struct{})
+	d := newSharedDevice()
+	d.initContext = nullContext
+	d.startDevice = func(malgo.Context, malgo.DeviceConfig, malgo.DeviceCallbacks) (*malgo.Device, error) {
+		close(started)
+		return nil, malgo.ErrNoDevice
+	}
+	d.sources = []*mixSourceEntry{{source: sound}}
+	d.opening = true
+
+	d.abandonOpen()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the device to be opened for the new sound")
+	}
+}
+
+// TestSharedDeviceDeregisterReleasesForPausedMusic checks that stopping the only
+// playing sound frees the output although paused music is registered.
+func TestSharedDeviceDeregisterReleasesForPausedMusic(t *testing.T) {
+	t.Parallel()
+
+	paused := &testMixSource{active: false}
+	sound := &testMixSource{active: true}
+	d := newSharedDevice()
+	setTestSources(d, paused, sound)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	d.cancelFn = cancel
+	d.devDone = done
+	go d.manage(ctx, nil, nil, done)
+
+	d.deregister(sound)
+
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Len(t, d.sources, 1)
+	assert.Same(t, paused, d.sources[0].source)
+}
+
+type switchableSource struct{ active atomic.Bool }
+
+func (*switchableSource) mixAdd([][2]float64, int) (written int, drained bool) { return 0, false }
+func (s *switchableSource) isActive() bool                                     { return s.active.Load() }
+
+func nullContext([]malgo.Backend, malgo.ContextConfig, malgo.LogProc) (*malgo.AllocatedContext, error) {
+	//nolint:wrapcheck // Stands in for malgo.InitContext itself.
+	return malgo.InitContext([]malgo.Backend{malgo.BackendNull}, malgo.ContextConfig{}, nil)
 }
