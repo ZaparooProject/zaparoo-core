@@ -120,12 +120,7 @@ func TestSetReaderLeavesNonConsumersAlone(t *testing.T) {
 func TestSetReaderPushesCurrentMediaToNewDisplay(t *testing.T) {
 	t.Parallel()
 
-	st, ns := state.NewState(nil, "boot")
-	// Drain notifications so the channel never fills during the test.
-	go func() {
-		for range ns { //nolint:revive // draining is the point
-		}
-	}()
+	st, _ := state.NewState(nil, "boot")
 
 	media := models.NewActiveMedia("snes", "Super Nintendo", "/games/sm.sfc", "Super Metroid", "retroarch")
 	st.SetActiveMedia(media)
@@ -159,4 +154,79 @@ func TestSetArtworkSourceReachesReadersAlreadyConnected(t *testing.T) {
 	st.SetArtworkSource(source)
 
 	assert.Same(t, source, reader.source)
+}
+
+// closingReader is a display whose Close waits for a worker that reads the state,
+// as a real one does when it is looking something up.
+type closingReader struct {
+	*displayReader
+	st *state.State
+}
+
+func (r *closingReader) Close() error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = r.st.ActiveProfile()
+	}()
+	<-done
+	return nil
+}
+
+func TestClosingAReaderDoesNotHoldTheState(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		act  func(*state.State)
+		name string
+	}{
+		{name: "removed", act: func(st *state.State) { st.RemoveReader("zapdisplay-abc") }},
+		{name: "replaced", act: func(st *state.State) { st.SetReader(newDisplayReader("zapdisplay-abc")) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st, _ := state.NewState(nil, "boot")
+			st.SetReader(&closingReader{displayReader: newDisplayReader("zapdisplay-abc"), st: st})
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tt.act(st)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the reader and the state are waiting for each other")
+			}
+		})
+	}
+}
+
+// stoppingReader ends the game while it is being registered, after the state
+// decided what to tell it.
+type stoppingReader struct {
+	*displayReader
+	st   *state.State
+	told []*models.ActiveMedia
+}
+
+func (r *stoppingReader) OnMediaChange(media *models.ActiveMedia) error {
+	if len(r.told) == 0 && media != nil {
+		r.told = append(r.told, nil)
+		r.st.SetActiveMedia(nil)
+	}
+	r.told = append(r.told, media)
+	return nil
+}
+
+func TestSetReaderDoesNotLeaveAStoppedGameOnTheDisplay(t *testing.T) {
+	t.Parallel()
+
+	st, _ := state.NewState(nil, "boot")
+	st.SetActiveMedia(models.NewActiveMedia("snes", "Super Nintendo", "/games/sm.sfc", "Super Metroid", "retroarch"))
+	reader := &stoppingReader{displayReader: newDisplayReader("zapdisplay-abc"), st: st}
+	st.SetReader(reader)
+
+	require.NotEmpty(t, reader.told)
+	assert.Nil(t, reader.told[len(reader.told)-1], "the last thing the display hears is that nothing is playing")
 }

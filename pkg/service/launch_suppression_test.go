@@ -504,3 +504,25 @@ func TestCredits_HookRunsOnlyOnceTheCardHasPaid(t *testing.T) {
 	assert.Equal(t, path, env.waitForLaunch(t))
 	assert.Len(t, env.keyboardCh, 1)
 }
+
+func TestRemoteLaunchAdmissionReportsTheLimit(t *testing.T) {
+	t.Parallel()
+	env := setupScanBehavior(t, "tap", 0)
+	env.cfg.SetPlaytimeLimitsEnabled(true)
+	require.NoError(t, env.cfg.SetDailyLimit("1h"))
+	env.userDB.On("SumMediaPlayTimeForDay", mock.Anything).Return(int64(7200), nil).Maybe()
+	st, ns := state.NewState(nil, "boot")
+	svc := &ServiceContext{Config: env.cfg, State: st, LimitsManager: env.svc.LimitsManager}
+
+	require.ErrorIs(t, remoteLaunchAdmission(svc), playtime.ErrLimitReached)
+	select {
+	case notification := <-ns:
+		assert.Equal(t, models.NotificationPlaytimeLimitReached, notification.Method)
+	default:
+		t.Fatal("a refused remote launch should say the limit was reached")
+	}
+
+	env.cfg.SetPlaytimeLimitsEnabled(false)
+	require.NoError(t, remoteLaunchAdmission(svc))
+	assert.Empty(t, ns)
+}

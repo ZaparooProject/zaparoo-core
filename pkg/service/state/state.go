@@ -541,14 +541,7 @@ func (s *State) SetReader(reader readers.Reader) {
 
 	s.mu.Lock()
 
-	existing, ok := s.readers[readerID]
-	if ok && existing != nil {
-		err := existing.Close()
-		if err != nil {
-			log.Warn().Err(err).Msg("error closing existing reader")
-		}
-	}
-
+	existing := s.readers[readerID]
 	s.readers[readerID] = reader
 
 	// Prepare payload inside lock
@@ -558,12 +551,17 @@ func (s *State) SetReader(reader readers.Reader) {
 		Path:      reader.Path(),
 	}
 	artworkSource := s.artworkSource
-	currentMedia := s.activeMedia
 
 	s.mu.Unlock()
 
-	// Everything below calls into the reader or the notification channel, so
-	// it must stay outside the lock.
+	// Everything below calls into a reader or the notification channel, so it
+	// must stay outside the lock. That includes closing the old reader: it waits
+	// for its worker, which may be waiting to read the state.
+	if existing != nil {
+		if err := existing.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing existing reader")
+		}
+	}
 	if consumer, ok := reader.(readers.ArtworkConsumer); ok && artworkSource != nil {
 		consumer.SetArtworkSource(artworkSource)
 	}
@@ -574,8 +572,13 @@ func (s *State) SetReader(reader readers.Reader) {
 	// A display connected part way through a session has no media change to
 	// react to, so hand it the current state instead of leaving it on an idle
 	// screen while a game is running.
-	if currentMedia != nil {
-		s.safeNotifyReader(reader, currentMedia)
+	//
+	// The media can change while the reader is being told about it, and the reader
+	// may hear of that change first, so go on until what it heard last is current.
+	var told *models.ActiveMedia
+	for current := s.ActiveMedia(); current != told; current = s.ActiveMedia() {
+		s.safeNotifyReader(reader, current)
+		told = current
 	}
 }
 
@@ -614,10 +617,6 @@ func (s *State) RemoveReader(readerID string) {
 	if ok && r != nil {
 		driverID = r.Metadata().ID
 		path = r.Path()
-		err := r.Close()
-		if err != nil {
-			log.Warn().Err(err).Msg("error closing reader")
-		}
 	}
 	// Read before the reader is dropped: only a reader that reports removal
 	// has its card reported.
@@ -645,6 +644,14 @@ func (s *State) RemoveReader(readerID string) {
 	}
 
 	s.mu.Unlock()
+
+	// Closing waits for the reader's worker, which may be waiting to read the
+	// state, so it must stay outside the lock.
+	if r != nil {
+		if err := r.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing reader")
+		}
+	}
 
 	// Send notification outside lock to prevent deadlock
 	notifications.ReadersRemoved(s.Notifications, payload)

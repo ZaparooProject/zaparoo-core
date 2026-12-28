@@ -1482,10 +1482,7 @@ func startServiceWithOptions(
 		IndexPauser: indexPauser, ScrapePauser: scrapePauser, BackupPauser: backupPauser,
 		Methods:     api.NewMethodMap(),
 		LibraryHint: svc.State.NotifyLibraryHint, PipeState: svc.State.SetLibraryPipeState,
-		LaunchAdmission: func() error {
-			_, err := launchAdmission(svc, false)
-			return err
-		},
+		LaunchAdmission: func() error { return remoteLaunchAdmission(svc) },
 		RunZapScript: func(
 			runCtx context.Context, token tokens.Token, plsc playlists.PlaylistController,
 			exprEnv *gozapscript.ArgExprEnv, inHookContext bool,
