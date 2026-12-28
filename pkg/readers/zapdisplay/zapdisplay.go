@@ -120,19 +120,21 @@ type Reader struct {
 	// desired is what the display should be showing; nil means idle. wake
 	// carries a single coalescing signal, so any burst of media changes
 	// collapses into one render of the newest state.
-	desired    *models.ActiveMedia
-	wake       chan struct{}
-	notices    chan notice
-	appliedKey string
-	cachedKey  string
-	cachedID   string
-	path       string
-	info       string
+	desired   *models.ActiveMedia
+	wake      chan struct{}
+	notices   chan notice
+	applied   sceneIdentity
+	cachedKey string
+	cachedID  string
+	path      string
+	info      string
 	// The cover the device was last sent, kept in case it loses it. Its size also
 	// has to be restated each time the cover is selected.
-	cached         encodedCover
-	mu             syncutil.RWMutex
-	wg             sync.WaitGroup
+	cached encodedCover
+	mu     syncutil.RWMutex
+	wg     sync.WaitGroup
+	// artworkGen counts the sources SetArtworkSource has been given.
+	artworkGen     int
 	connected      atomic.Bool
 	defaultEnabled bool
 	// recentSent records that this device has been given the covers of what was
@@ -170,6 +172,8 @@ func (r *Reader) Metadata() readers.DriverMetadata {
 		ID:                driverID,
 		DefaultEnabled:    r.defaultEnabled,
 		DefaultAutoDetect: true,
+		PathKind:          readers.PathKindSerial,
+		CanAutoDetect:     true,
 		Description:       "Zaparoo display accessory",
 	}
 }
@@ -187,8 +191,10 @@ func (*Reader) Capabilities() []readers.Capability {
 func (r *Reader) SetArtworkSource(source readers.ArtworkSource) {
 	r.mu.Lock()
 	r.artwork = source
+	r.artworkGen++
 	r.mu.Unlock()
-	// The idle screen shows covers too, and none could be sent without a source.
+	// What is showing may have been drawn without a source, and the idle screen
+	// has covers to be sent.
 	r.wakeWorker()
 }
 
@@ -364,7 +370,7 @@ func (r *Reader) Open(
 	r.info = sess.info
 	// A reconnect must not inherit the previous device's cover state: the new
 	// device holds nothing.
-	r.appliedKey = ""
+	r.applied = sceneIdentity{}
 	r.cachedKey = ""
 	r.cachedID = ""
 	r.cached = encodedCover{}
@@ -380,6 +386,16 @@ func (r *Reader) Open(
 	r.applyRotation(r.workerCtx, sess)
 
 	if err := r.renderIdle(r.workerCtx, sess); err != nil {
+		var protoErr *protocolError
+		if !errors.As(err, &protoErr) {
+			// The link is already gone. Nothing would notice until the next game,
+			// so say so now and let the service try again.
+			logFailure(err, "zapdisplay: display stopped answering while connecting")
+			if closeErr := r.Close(); closeErr != nil {
+				log.Trace().Err(closeErr).Msg("zapdisplay: error closing port after failed connect")
+			}
+			return err
+		}
 		log.Warn().Err(err).Msg("zapdisplay: failed to render idle scene")
 	}
 
@@ -529,15 +545,11 @@ func (r *Reader) applyDesired(ctx context.Context) {
 	r.mu.RLock()
 	media := r.desired
 	sess := r.session
-	applied := r.appliedKey
+	applied := r.applied
+	wanted := identifyScene(media, r.artworkGen)
 	r.mu.RUnlock()
 
-	if sess == nil {
-		return
-	}
-
-	key := mediaKey(media)
-	if key == applied {
+	if sess == nil || wanted == applied {
 		return
 	}
 
@@ -557,7 +569,7 @@ func (r *Reader) applyDesired(ctx context.Context) {
 	}
 
 	r.mu.Lock()
-	r.appliedKey = key
+	r.applied = wanted
 	r.mu.Unlock()
 }
 
@@ -566,10 +578,10 @@ func (r *Reader) applyDesired(ctx context.Context) {
 func (r *Reader) refreshScene(ctx context.Context) {
 	r.mu.RLock()
 	sess := r.session
-	applied := r.appliedKey
+	applied := r.applied
 	r.mu.RUnlock()
 
-	if sess == nil || applied == "" {
+	if sess == nil || applied.media == "" {
 		return
 	}
 	if _, err := sess.command(ctx, "SHOW", commandTimeout, "OK"); err != nil {
@@ -949,7 +961,25 @@ func (r *Reader) applyCover(
 	return true
 }
 
-// mediaKey identifies what the display is showing. Empty means idle.
+// sceneIdentity is everything that calls for the scene to be drawn again when it
+// changes. The zero value is the idle screen.
+type sceneIdentity struct {
+	media string
+	// started tells a game apart from the same game played again.
+	started int64
+	// artworkGen counts the artwork sources the reader has been given.
+	artworkGen int
+}
+
+func identifyScene(media *models.ActiveMedia, artworkGen int) sceneIdentity {
+	if media == nil {
+		return sceneIdentity{}
+	}
+	return sceneIdentity{media: mediaKey(media), started: media.Started.UnixNano(), artworkGen: artworkGen}
+}
+
+// mediaKey identifies a media item, whichever time it is being played. Empty means
+// none.
 func mediaKey(media *models.ActiveMedia) string {
 	if media == nil {
 		return ""

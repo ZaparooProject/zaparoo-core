@@ -139,3 +139,14 @@ func TestRecentMediaIsTheActiveProfilesOwn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, empty)
 }
+
+func TestDetailsOfUnknownMediaAreEmpty(t *testing.T) {
+	t.Parallel()
+
+	source, _ := newSource(t, nil)
+	for _, system := range []string{"", "no-such-system"} {
+		details, err := source.Details(t.Context(), system, "/games/missing.rom")
+		require.NoError(t, err)
+		assert.Equal(t, &readers.MediaDetails{}, details)
+	}
+}

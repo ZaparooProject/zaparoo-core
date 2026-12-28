@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -51,6 +52,12 @@ const (
 	commandTimeout = 5 * time.Second
 	// uploadTimeout covers a single asset chunk exchange.
 	uploadTimeout = 8 * time.Second
+	// writeTimeout covers one write. A device that stops reading holds a write up
+	// for as long as it stays plugged in, and nothing can interrupt it.
+	writeTimeout = 8 * time.Second
+	// writeGrace is how long a write already under way gets to finish once the
+	// reader is closing. A chunk cut short leaves the device waiting for the rest.
+	writeGrace = time.Second
 
 	// Artwork bounds, mirroring the firmware's main/ui/state.h. Artwork is not
 	// a fixed slot: box art is portrait on some systems and landscape on
@@ -90,6 +97,10 @@ const (
 	recentWidth     = 146
 	recentHeight    = 178
 )
+
+// errWriteStalled reports that the device stopped taking data. The session is of no
+// further use, because the stalled write may still be holding the port.
+var errWriteStalled = errors.New("display stopped accepting data")
 
 // errNotZapDisplay reports that a port answered, but not as a display.
 var errNotZapDisplay = errors.New("not a zapdisplay device")
@@ -226,21 +237,25 @@ type session struct {
 	info     string
 	features map[string]bool
 	buf      []byte
+	// writeLimit is writeTimeout, except in tests.
+	writeLimit time.Duration
+	// stalled is set once a write has been given up on.
+	stalled bool
 }
 
 func newSession(port serialPort) *session {
-	return &session{port: port, lines: newLineReader(port)}
+	return &session{port: port, lines: newLineReader(port), writeLimit: writeTimeout}
 }
 
 // writeLine sends one command. The device matches commands on an exact prefix
 // plus a single space, so the caller is responsible for well-formed text.
-func (s *session) writeLine(text string) error {
+func (s *session) writeLine(ctx context.Context, text string) error {
 	if strings.ContainsAny(text, "\r\n") {
 		return fmt.Errorf("command %q contains a line break", text)
 	}
 	s.buf = append(s.buf[:0], text...)
 	s.buf = append(s.buf, '\n')
-	if _, err := s.port.Write(s.buf); err != nil {
+	if err := s.write(ctx, s.buf); err != nil {
 		return fmt.Errorf("write command %q: %w", text, err)
 	}
 	return nil
@@ -248,9 +263,54 @@ func (s *session) writeLine(text string) error {
 
 // writeRaw sends payload bytes that are not a command, used for the framed
 // portion of an asset chunk.
-func (s *session) writeRaw(payload []byte) error {
-	if _, err := s.port.Write(payload); err != nil {
+func (s *session) writeRaw(ctx context.Context, payload []byte) error {
+	if err := s.write(ctx, payload); err != nil {
 		return fmt.Errorf("write payload: %w", err)
+	}
+	return nil
+}
+
+// write sends all of data, giving up if the device stops taking it.
+//
+// The write runs in its own goroutine because closing the port does not interrupt
+// one that is blocked. One that is given up on ends when the device is unplugged.
+func (s *session) write(ctx context.Context, data []byte) error {
+	if s.stalled {
+		return errWriteStalled
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- writeAll(s.port, data) }()
+
+	timer := time.NewTimer(s.writeLimit)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+	case <-ctx.Done():
+		timer.Reset(min(writeGrace, s.writeLimit))
+		select {
+		case err := <-done:
+			return err
+		case <-timer.C:
+		}
+	}
+	s.stalled = true
+	return errWriteStalled
+}
+
+// writeAll repeats short writes, which the serial backend reports without an error.
+func writeAll(port serialPort, data []byte) error {
+	for len(data) > 0 {
+		n, err := port.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // the callers say what was being written
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
 	}
 	return nil
 }
@@ -289,7 +349,7 @@ func (s *session) expect(ctx context.Context, command string, timeout time.Durat
 
 // command sends a line and waits for the matching response.
 func (s *session) command(ctx context.Context, text string, timeout time.Duration, wanted ...string) (string, error) {
-	if err := s.writeLine(text); err != nil {
+	if err := s.writeLine(ctx, text); err != nil {
 		return "", err
 	}
 	return s.expect(ctx, text, timeout, wanted...)
@@ -392,7 +452,7 @@ func (s *session) uploadRawChunks(ctx context.Context, pixels []byte) error {
 		// The device is now blocking on exactly this many bytes, so the chunk
 		// has to be treated as atomic: abandoning it here would wedge the
 		// firmware until its read deadline expires.
-		if err := s.writeRaw(chunk); err != nil {
+		if err := s.writeRaw(ctx, chunk); err != nil {
 			return err
 		}
 		want := fmt.Sprintf("OK ASSET_CHUNK %d", index)
@@ -414,7 +474,7 @@ func (s *session) uploadBase64Chunks(ctx context.Context, pixels []byte) error {
 		if _, err := s.command(ctx, header, uploadTimeout, "OK ASSET_CHUNK_DATA"); err != nil {
 			return err
 		}
-		if err := s.writeRaw(chunk); err != nil {
+		if err := s.writeRaw(ctx, chunk); err != nil {
 			return err
 		}
 		want := fmt.Sprintf("OK ASSET_CHUNK %d", index)

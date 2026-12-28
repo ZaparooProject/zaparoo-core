@@ -28,7 +28,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
-	"strings"
+	"io"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
@@ -179,50 +179,63 @@ func packCover(src image.Image, part image.Rectangle, width, height int, asJPEG 
 	return encodedCover{mime: mimeRGB565, data: out, width: width, height: height}, nil
 }
 
-// decodeImage decodes the formats Core's artwork pipeline can produce. It
-// dispatches on content type first and falls back to magic bytes, because a
-// scraped file's recorded type is not always right.
-func decodeImage(data []byte, contentType string) (image.Image, error) {
-	switch {
-	case strings.Contains(contentType, "png"):
-		return decodePNG(data)
-	case strings.Contains(contentType, "jpeg"), strings.Contains(contentType, "jpg"):
-		return decodeJPEG(data)
-	case strings.Contains(contentType, "webp"):
-		return decodeWebP(data)
-	}
+// maxSourcePixels bounds what is decoded. Core hands over a thumbnail, but falls
+// back to the original file when it cannot make one, and a small file can declare a
+// frame that would use up a MiSTer's memory.
+const maxSourcePixels = 2048 * 2048
 
-	switch {
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		return decodePNG(data)
-	case len(data) >= 2 && data[0] == 0xff && data[1] == 0xd8:
-		return decodeJPEG(data)
-	case len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
-		return decodeWebP(data)
+// imageFormat is one way artwork is stored.
+type imageFormat struct {
+	matches func([]byte) bool
+	config  func(io.Reader) (image.Config, error)
+	decode  func(io.Reader) (image.Image, error)
+	name    string
+}
+
+var imageFormats = []imageFormat{
+	{
+		name:    "PNG",
+		matches: func(data []byte) bool { return bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) },
+		config:  png.DecodeConfig,
+		decode:  png.Decode,
+	},
+	{
+		name:    "JPEG",
+		matches: func(data []byte) bool { return bytes.HasPrefix(data, []byte{0xff, 0xd8}) },
+		config:  jpeg.DecodeConfig,
+		decode:  jpeg.Decode,
+	},
+	{
+		name: "WebP",
+		matches: func(data []byte) bool {
+			return len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
+		},
+		config: webp.DecodeConfig,
+		decode: webp.Decode,
+	},
+}
+
+// decodeImage decodes the formats Core's artwork pipeline can produce. It goes by
+// what the data is rather than by contentType, because a scraped file's recorded
+// type is not always right.
+func decodeImage(data []byte, contentType string) (image.Image, error) {
+	for i := range imageFormats {
+		format := &imageFormats[i]
+		if !format.matches(data) {
+			continue
+		}
+		cfg, err := format.config(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("read %s cover size: %w", format.name, err)
+		}
+		if int64(cfg.Width)*int64(cfg.Height) > maxSourcePixels {
+			return nil, fmt.Errorf("%s cover is too large: %dx%d", format.name, cfg.Width, cfg.Height)
+		}
+		img, err := format.decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("decode %s cover: %w", format.name, err)
+		}
+		return img, nil
 	}
 	return nil, fmt.Errorf("unsupported cover image type %q", contentType)
-}
-
-func decodePNG(data []byte) (image.Image, error) {
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("decode PNG cover: %w", err)
-	}
-	return img, nil
-}
-
-func decodeJPEG(data []byte) (image.Image, error) {
-	img, err := jpeg.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("decode JPEG cover: %w", err)
-	}
-	return img, nil
-}
-
-func decodeWebP(data []byte) (image.Image, error) {
-	img, err := webp.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("decode WebP cover: %w", err)
-	}
-	return img, nil
 }

@@ -738,3 +738,75 @@ func indexOfPrefix(values []string, want string) int {
 	}
 	return -1
 }
+
+func TestArtworkSourceArrivingLateRedrawsTheGame(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r, _ := newTestReader(t, dev)
+	openTestReader(t, r)
+	require.NoError(t, r.OnMediaChange(testMedia("SNES", "Super Metroid")))
+	bare := waitForSettledScene(t, dev, func(s fakeScene) bool { return s.scene == "playing" })
+	assert.Empty(t, bare.coverID)
+
+	r.SetArtworkSource(&stubArtwork{contentType: "image/png", data: solidPNG(t, 200, 300, colorRed())})
+	waitForSettledScene(t, dev, func(s fakeScene) bool { return s.scene == "playing" && s.coverID != "" })
+}
+
+func TestRestartingTheSameGameRedrawsWithoutAnotherUpload(t *testing.T) {
+	t.Parallel()
+
+	source := &stubArtwork{contentType: "image/png", data: solidPNG(t, 200, 300, colorRed())}
+	dev := newFakeDevice()
+	r, _ := newTestReader(t, dev)
+	r.SetArtworkSource(source)
+	openTestReader(t, r)
+	first := testMedia("SNES", "Super Metroid")
+	first.Started = time.Now().Add(-time.Hour)
+	require.NoError(t, r.OnMediaChange(first))
+	waitForSettledScene(t, dev, func(s fakeScene) bool { return s.scene == "playing" })
+
+	// The stop in between was never drawn, which a quick restart can cause.
+	again := testMedia("SNES", "Super Metroid")
+	again.Started = time.Now()
+	require.NoError(t, r.OnMediaChange(again))
+	require.Eventually(t, func() bool { return countScenes(dev, "playing") == 2 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, 1, dev.countCommands("ASSET_BEGIN"))
+}
+
+// dropAfterPort loses the link once a command starting with prefix is sent.
+type dropAfterPort struct {
+	*fakeDevice
+	prefix string
+}
+
+func (p *dropAfterPort) Write(data []byte) (int, error) {
+	if strings.HasPrefix(string(data), p.prefix) {
+		return 0, errors.New("input/output error")
+	}
+	return p.fakeDevice.Write(data)
+}
+
+func TestOpenFailsWhenTheLinkDropsBeforeTheFirstScene(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r := NewReader(&config.Instance{})
+	r.clock = clockwork.NewFakeClock()
+	r.portFactory = func(string, *serial.Mode) (serialPort, error) {
+		return &dropAfterPort{fakeDevice: dev, prefix: "SCENE"}, nil
+	}
+
+	err := r.Open(config.ReadersConnect{Driver: driverID, Path: testPort}, nil, readers.OpenOpts{})
+	require.Error(t, err)
+	assert.False(t, r.Connected())
+	assert.True(t, dev.isClosed())
+}
+
+func TestMetadataDescribesASerialReader(t *testing.T) {
+	t.Parallel()
+
+	metadata := NewReader(&config.Instance{}).Metadata()
+	assert.Equal(t, readers.PathKindSerial, metadata.PathKind)
+	assert.True(t, metadata.CanAutoDetect)
+}

@@ -20,8 +20,10 @@
 package zapdisplay
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -159,8 +161,8 @@ func TestWriteLineRejectsEmbeddedNewlines(t *testing.T) {
 	t.Parallel()
 
 	sess := newSession(&stallingPort{})
-	require.Error(t, sess.writeLine("TITLE bad\ninjected"))
-	require.Error(t, sess.writeLine("TITLE bad\rinjected"))
+	require.Error(t, sess.writeLine(t.Context(), "TITLE bad\ninjected"))
+	require.Error(t, sess.writeLine(t.Context(), "TITLE bad\rinjected"))
 }
 
 func TestUploadCoverRejectsSizesTheDeviceCannotHold(t *testing.T) {
@@ -224,4 +226,65 @@ func TestMediaKeyDistinguishesIdleFromMedia(t *testing.T) {
 		mediaKey(testMedia("snes", "Super Metroid")),
 		mediaKey(testMedia("snes", "Chrono Trigger")),
 	)
+}
+
+// chunkyPort accepts only a few bytes per write, as a full serial buffer does.
+type chunkyPort struct {
+	*fakeDevice
+	limit int
+}
+
+func (p *chunkyPort) Write(data []byte) (int, error) {
+	return p.fakeDevice.Write(data[:min(p.limit, len(data))])
+}
+
+func TestShortWritesAreFinished(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	sess := newRenderSession(&chunkyPort{fakeDevice: dev, limit: 7}, "assets-raw")
+	pixels := bytes.Repeat([]byte{1, 2, 3, 4}, 100)
+	cover := encodedCover{mime: mimeRGB565, data: pixels, width: 20, height: 10}
+	require.NoError(t, sess.uploadCover(t.Context(), "cover1", cover))
+	require.NoError(t, sess.useCover(t.Context(), "cover1", 20, 10))
+	assert.Equal(t, pixels, dev.committedPayload())
+
+	stuck := newRenderSession(&chunkyPort{fakeDevice: newFakeDevice()})
+	require.ErrorIs(t, stuck.writeLine(t.Context(), "PING"), io.ErrShortWrite)
+}
+
+func TestStalledWriteIsGivenUpOn(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	release := dev.gateWrites()
+	defer release()
+	sess := newRenderSession(dev)
+	sess.writeLimit = 20 * time.Millisecond
+
+	_, err := sess.command(t.Context(), "PING", commandTimeout, "PONG")
+	require.ErrorIs(t, err, errWriteStalled)
+	// The abandoned write still holds the port, so nothing else is sent.
+	require.ErrorIs(t, sess.writeRaw(t.Context(), []byte{1}), errWriteStalled)
+}
+
+func TestCloseDoesNotWaitForAStalledWrite(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	r, _ := newTestReader(t, dev)
+	openTestReader(t, r)
+	r.session.writeLimit = 50 * time.Millisecond
+	release := dev.gateWrites()
+	defer release()
+	require.NoError(t, r.OnMediaChange(testMedia("SNES", "Super Metroid")))
+
+	done := make(chan error, 1)
+	go func() { done <- r.Close() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for a write the device never took")
+	}
 }

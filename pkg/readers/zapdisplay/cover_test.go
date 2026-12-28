@@ -21,6 +21,8 @@ package zapdisplay
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -235,8 +237,7 @@ func TestEncodeCoverRejectsCorruptImagesOfEveryFormat(t *testing.T) {
 	}{
 		{name: "webp by type", contentType: "image/webp", data: truncatedWebP, want: "WebP"},
 		{name: "webp by magic", contentType: "", data: truncatedWebP, want: "WebP"},
-		{name: "jpeg by type", contentType: "image/jpeg", data: []byte("not a jpeg"), want: "JPEG"},
-		{name: "jpg by type", contentType: "image/jpg", data: []byte("not a jpeg"), want: "JPEG"},
+		{name: "not what its type says", contentType: "image/jpeg", data: []byte("not a jpeg"), want: "unsupported"},
 		{name: "jpeg by magic", contentType: "", data: []byte{0xff, 0xd8, 0x00, 0x01}, want: "JPEG"},
 		{name: "png by magic", contentType: "", data: []byte("\x89PNG\r\n\x1a\nbroken"), want: "PNG"},
 		{name: "unknown", contentType: "image/gif", data: []byte("GIF89a"), want: "unsupported"},
@@ -284,4 +285,25 @@ func TestEncodeCoverAsJPEG(t *testing.T) {
 	assert.Greater(t, red>>8, uint32(245))
 	assert.Less(t, green>>8, uint32(10))
 	assert.Less(t, blue>>8, uint32(10))
+}
+
+func TestDecodeImageGoesByTheDataNotTheRecordedType(t *testing.T) {
+	t.Parallel()
+
+	img, err := decodeImage(solidPNG(t, 20, 30, colorRed()), "image/jpeg")
+	require.NoError(t, err)
+	assert.Equal(t, image.Rect(0, 0, 20, 30), img.Bounds())
+}
+
+func TestDecodeImageRefusesAnOversizedFrame(t *testing.T) {
+	t.Parallel()
+
+	// The header alone declares the size, so nothing this large is ever allocated.
+	data := solidPNG(t, 1, 1, colorRed())
+	binary.BigEndian.PutUint32(data[16:], 30000)
+	binary.BigEndian.PutUint32(data[20:], 30000)
+	binary.BigEndian.PutUint32(data[29:], crc32.ChecksumIEEE(data[12:29]))
+
+	_, err := decodeImage(data, "image/png")
+	require.ErrorContains(t, err, "too large")
 }
