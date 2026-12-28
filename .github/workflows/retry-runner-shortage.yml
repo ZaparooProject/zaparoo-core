@@ -45,7 +45,8 @@ jobs:
           waiting=0
           while IFS=$'\t' read -r id steps name; do
             [ -n "$id" ] || continue
-            [ "$name" != "$GATE_JOB" ] || continue
+            # With steps it ran, and only passes on what failed elsewhere.
+            [ "$name" != "$GATE_JOB" ] || [ "$steps" -eq 0 ] || continue
             unacquired=false
             if [ "$steps" -eq 0 ]; then
               unacquired="$(gh api "repos/$GH_REPO/check-runs/$id/annotations" \
@@ -65,10 +66,17 @@ jobs:
           fi
 
           # A newer push has its own run, and runners are what is short.
-          heads="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].head.sha'
-            gh api "repos/$GH_REPO/commits/main" --jq .sha)"
-          if ! grep -qxF "$SHA" <<< "$heads"; then
+          pr_heads="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].head.sha')"
+          main_head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if ! grep -qxF "$SHA" <<< "$pr_heads"$'\n'"$main_head"; then
             echo "$SHA is no longer the newest commit of main or an open pull request."
+            exit 0
+          fi
+
+          # Someone may have started another attempt since.
+          now="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.status) \(.run_attempt)"')"
+          if [ "$now" != "completed $ATTEMPT" ]; then
+            echo "The run has moved on from attempt $ATTEMPT ($now)."
             exit 0
           fi
 
