@@ -2058,8 +2058,9 @@ func launchQueuedToken(
 	t.Completion.Complete(err)
 	recordTokenHistory(svc, he)
 
+	gameHasSound := platforms.HasExclusiveAudio(svc.Platform) && svc.State.ActiveMedia() != nil
 	if held := heldScanSoundFrom(runCtx); held != nil {
-		if failed {
+		if failed || gameHasSound {
 			held.Cancel()
 		} else {
 			held.Play()
@@ -2075,7 +2076,7 @@ func launchQueuedToken(
 		if errors.Is(err, errLaunchPanicked) {
 			reportRunFailure(svc, &t, err, nil)
 		}
-	case err == nil && successSoundOnCompletion:
+	case err == nil && successSoundOnCompletion && !gameHasSound:
 		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 	}
