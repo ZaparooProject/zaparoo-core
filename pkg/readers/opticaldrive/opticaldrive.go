@@ -114,18 +114,18 @@ func (defaultDiscIdentifier) Identify(ctx context.Context, devicePath string) (d
 type FileReader struct {
 	fsChecker         FSChecker
 	discIdentifier    discIdentifier
-	gameIDProbe       func(path string) []readers.ScanProperty
 	watcher           driveWatcher
 	inspector         discInspector
 	fs                afero.Fs
+	gameIDProbe       func(path string) []readers.ScanProperty
 	cfg               *config.Instance
-	device            config.ReadersConnect
 	path              string
 	sysBlockPath      string
 	devPath           string
+	device            config.ReadersConnect
 	wg                sync.WaitGroup
-	mu                syncutil.RWMutex
 	pollInterval      time.Duration
+	mu                syncutil.RWMutex
 	defaultEnabled    bool
 	defaultAutoDetect bool
 	polling           bool

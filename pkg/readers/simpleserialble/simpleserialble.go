@@ -88,16 +88,16 @@ const (
 
 // Reader is a simple serial reader reached over BLE.
 type Reader struct {
-	cfg        *config.Instance
-	open       func(ctx context.Context) (ble.Adapter, error)
-	clock      clockwork.Clock
+	lastSeenAt time.Time
 	adapter    ble.Adapter
+	clock      clockwork.Clock
+	lastToken  *tokens.Token
 	cancel     context.CancelFunc
 	done       chan struct{}
-	lastToken  *tokens.Token
-	lastSeenAt time.Time
-	device     config.ReadersConnect
+	cfg        *config.Instance
+	open       func(ctx context.Context) (ble.Adapter, error)
 	address    string
+	device     config.ReadersConnect
 	mu         syncutil.RWMutex
 	attached   bool
 	linked     bool

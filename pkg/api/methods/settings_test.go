@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
+	corereaders "github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -828,6 +829,120 @@ func TestHandleSettingsUpdate_ReaderConnectionsWithIDSource(t *testing.T) {
 // connection's features survive a settings round trip, so a client that
 // echoes the list back does not drop them, and that unknown names are
 // rejected.
+func TestHandleSettingsUpdate_ReaderConnectionReceiverGain(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.SetupBasicMock()
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+
+	env := requests.RequestEnv{
+		Context: context.Background(), Platform: mockPlatform, Config: cfg, State: appState, IsLocal: true,
+	}
+	update := func(conn string) error {
+		request := env
+		request.Params = json.RawMessage(`{"readersConnect":[` + conn + `]}`)
+		_, updateErr := HandleSettingsUpdate(request)
+		return updateErr
+	}
+	gain := func() int { return cfg.Readers().Connect[0].ReceiverGain }
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":33}`))
+	assert.Equal(t, 33, gain())
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1"}`))
+	assert.Equal(t, 33, gain(), "a client that does not know the field keeps it")
+
+	require.Error(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":30}`))
+	assert.Equal(t, 33, gain())
+
+	result, err := HandleSettings(env)
+	require.NoError(t, err)
+	response, ok := result.(models.SettingsResponse)
+	require.True(t, ok)
+	require.NotNil(t, response.ReadersConnect[0].ReceiverGain)
+	assert.Equal(t, 33, *response.ReadersConnect[0].ReceiverGain)
+
+	require.NoError(t, update(`{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":0}`))
+	assert.Zero(t, gain())
+}
+
+// TestHandleSettingsUpdate_ReceiverGainNeedsRestart checks a client is told that
+// a connected reader does not take a new gain at once.
+func TestHandleSettingsUpdate_ReceiverGainNeedsRestart(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.SetupBasicMock()
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+	update := func(params string) map[string][]string {
+		result, updateErr := HandleSettingsUpdate(requests.RequestEnv{
+			Context: context.Background(), Platform: mockPlatform, Config: cfg, State: appState, IsLocal: true,
+			Params: json.RawMessage(params),
+		})
+		require.NoError(t, updateErr)
+		updated, ok := result.(models.UpdateSettingsResult)
+		require.True(t, ok)
+		return updated.Applied
+	}
+	const withGain = `{"readersConnect":[{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":33}]}`
+
+	assert.Empty(t, update(withGain)["readersConnect"], "a reader not yet open gets it when it opens")
+
+	reader := mocks.NewMockReader()
+	reader.On("Metadata").Return(corereaders.DriverMetadata{ID: "pn532i2c"})
+	reader.On("IDs").Return([]string{"pn532i2c"})
+	reader.On("ReaderID").Return("pn532-1")
+	reader.On("Path").Return("/dev/i2c-1")
+	reader.On("Connected").Return(true).Maybe()
+	reader.On("Info").Return("PN532").Maybe()
+	reader.On("Capabilities").Return([]corereaders.Capability{}).Maybe()
+	reader.On("Close").Return(nil).Maybe()
+	appState.SetReader(reader)
+
+	assert.Empty(t, update(withGain)["readersConnect"], "nothing changed")
+	assert.Equal(t, []string{models.SettingNeedsRestart},
+		update(`{"readersConnect":[{"driver":"pn532i2c","path":"/dev/i2c-1","receiverGain":23}]}`)["readersConnect"])
+}
+
+// TestHandleSettingsUpdate_ReaderDriversKeepOtherSettings checks that saving a
+// driver's settings keeps those the API does not carry.
+func TestHandleSettingsUpdate_ReaderDriversKeepOtherSettings(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.SetupBasicMock()
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+	features := []string{config.ReaderFeatureFeliCa}
+	cfg.SetReaderDrivers(map[string]config.DriverConfig{
+		"pn532": {ReceiverGain: 33, Features: &features, ScanMode: config.ScanModeHold},
+	})
+	require.NoError(t, cfg.Save())
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+
+	_, err = HandleSettingsUpdate(requests.RequestEnv{
+		Context: context.Background(), Platform: mockPlatform, Config: cfg, State: appState, IsLocal: true,
+		Params: json.RawMessage(`{"readersDrivers":[{"id":"pn532","enabled":true},{"id":"libnfcauto"}]}`),
+	})
+	require.NoError(t, err)
+	require.NoError(t, cfg.Load())
+
+	drivers := cfg.Readers().Drivers
+	assert.Equal(t, 33, drivers["pn532"].ReceiverGain)
+	assert.Equal(t, &features, drivers["pn532"].Features)
+	assert.Empty(t, drivers["pn532"].ScanMode, "a setting the API carries is replaced")
+	assert.Zero(t, drivers["libnfcauto"].ReceiverGain)
+}
+
 func TestHandleSettingsUpdate_ReaderConnectionFeatures(t *testing.T) {
 	t.Parallel()
 

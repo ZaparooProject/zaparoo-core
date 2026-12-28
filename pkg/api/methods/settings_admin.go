@@ -659,6 +659,16 @@ func (c *adminSettingsChanges) need(field, what string) {
 	c.needs[field] = append(c.needs[field], what)
 }
 
+// carryReaderDriverSettings keeps the settings the API does not carry, so
+// saving a driver's other settings does not drop them.
+func carryReaderDriverSettings(previous, next map[string]config.DriverConfig) {
+	for id, driver := range next {
+		driver.Features = previous[id].Features
+		driver.ReceiverGain = previous[id].ReceiverGain
+		next[id] = driver
+	}
+}
+
 // carryLauncherInstallSettings keeps the install_dir and server_url no client
 // can write. The k-th entry for a launcher takes them from the k-th entry for
 // the same launcher it replaces.
@@ -754,6 +764,7 @@ func applyAdminSettings(
 		cfg.SetScanHistory(*p.ReadersScanHistory)
 	}
 	if plan.drivers != nil {
+		carryReaderDriverSettings(cfg.Readers().Drivers, plan.drivers)
 		cfg.SetReaderDrivers(plan.drivers)
 	}
 

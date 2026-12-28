@@ -291,6 +291,7 @@ func (s *probeState) clearSessionFailure(path string) {
 type PN532Device interface {
 	Init(ctx context.Context) error
 	SetTimeout(timeout time.Duration) error
+	SetReceiverGain(ctx context.Context, gain int) error
 	Close() error
 }
 
@@ -588,6 +589,23 @@ func (*Reader) IDs() []string {
 	}
 }
 
+// applyReceiverGain sets the receiver gain the config gives this reader. The
+// reader still works at its own gain, so a failure is only logged.
+func (r *Reader) applyReceiverGain(ctx context.Context, path string) {
+	if r.cfg == nil {
+		return
+	}
+	gain := r.cfg.ReaderReceiverGain(readers.DriverIDs(r), path)
+	if gain == 0 {
+		return
+	}
+	if err := r.device.SetReceiverGain(ctx, gain); err != nil {
+		log.Warn().Err(err).Str("reader", r.name).Int("gain", gain).Msg("PN532 receiver gain not set")
+		return
+	}
+	log.Info().Str("reader", r.name).Int("gain", gain).Msg("PN532 receiver gain set")
+}
+
 func (r *Reader) Open(
 	device config.ReadersConnect, //nolint:gocritic // hugeParam
 	iq chan<- readers.Scan,
@@ -675,6 +693,8 @@ func (r *Reader) Open(
 		_ = r.device.Close()
 		return fmt.Errorf("failed to set device timeout: %w", err)
 	}
+
+	r.applyReceiverGain(initCtx, device.Path)
 
 	r.deviceInfo = device
 	r.ctx, r.cancel = context.WithCancel(context.Background())
