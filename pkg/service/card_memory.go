@@ -249,6 +249,16 @@ type heldScanSound struct {
 	once sync.Once
 }
 
+// newHeldScanSound holds play back. A script can start a game before it writes
+// the card, so whether the sound may be heard is decided when it is released.
+func newHeldScanSound(svc *ServiceContext, play func()) *heldScanSound {
+	return &heldScanSound{play: func() {
+		if !gameHasSound(svc) {
+			play()
+		}
+	}}
+}
+
 // Play plays the sound unless it has already played or been cancelled.
 func (h *heldScanSound) Play() {
 	if h == nil {
