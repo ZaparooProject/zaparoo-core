@@ -1391,6 +1391,21 @@ func TestDriverRotation(t *testing.T) {
 	assert.Equal(t, 45, cfg.DriverRotation("nonsense"))
 }
 
+func TestDriverRotationIsStableAcrossSpellings(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Instance{vals: Values{Readers: Readers{Drivers: map[string]DriverConfig{
+		"tty2oled":  {Rotation: RotationHalf},
+		"TTY2OLED":  {Enabled: boolPtr(true)},
+		"tty2_oled": {Rotation: RotationQuarter},
+	}}}}
+
+	// Map order changes from one range to the next, so one lookup proves nothing.
+	for range 50 {
+		assert.Equal(t, RotationQuarter, cfg.DriverRotation("tty2oled"))
+	}
+}
+
 func TestIsValidRotation(t *testing.T) {
 	t.Parallel()
 

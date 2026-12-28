@@ -785,12 +785,18 @@ func (c *Instance) DriverRotation(driverID string) int {
 	defer c.mu.RUnlock()
 
 	normalizedID := normalizeDriverID(driverID)
-	for key, cfg := range c.vals.Readers.Drivers {
-		if normalizeDriverID(key) == normalizedID {
-			return cfg.Rotation
+	matched, rotation := "", RotationNone
+	for key, driver := range c.vals.Readers.Drivers {
+		if driver.Rotation == RotationNone || normalizeDriverID(key) != normalizedID {
+			continue
+		}
+		// Two spellings of one driver are both kept, so the choice between them
+		// has to be the same every time.
+		if matched == "" || key < matched {
+			matched, rotation = key, driver.Rotation
 		}
 	}
-	return RotationNone
+	return rotation
 }
 
 // IsReaderEnabled centralizes reader enablement rules across platform lists,
