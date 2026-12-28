@@ -25,6 +25,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -350,7 +351,10 @@ func TestHandleLaunchers_ReturnsCachedLaunchers(t *testing.T) {
 	detected := true
 	cache := &corehelpers.LauncherCache{}
 	cache.InitializeFromSlice([]platforms.Launcher{
-		{ID: "snes9x", SystemID: "SNES", Groups: []string{"libretro"}, Detected: &detected},
+		{
+			ID: "snes9x", SystemID: "SNES", Groups: []string{"libretro"}, Detected: &detected,
+			DownloadURL: "https://example.com/snes9x",
+		},
 		{ID: "retroarch", SystemID: "Genesis"},
 		{ID: "kodi-tv", SystemID: "TV", Groups: []string{"Kodi", "KodiTV"}},
 	})
@@ -374,6 +378,13 @@ func TestHandleLaunchers_ReturnsCachedLaunchers(t *testing.T) {
 	assert.Equal(t, "snes9x", resp.Launchers[1].ID)
 	assert.Equal(t, []string{"libretro"}, resp.Launchers[1].Groups)
 	assert.Equal(t, &detected, resp.Launchers[1].Detected)
+	assert.Equal(t, "https://example.com/snes9x", resp.Launchers[1].DownloadURL)
+	assert.Empty(t, resp.Launchers[0].DownloadURL)
+
+	raw, err := json.Marshal(resp)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(raw), `"downloadUrl"`), "left out when there is no page")
+	assert.Contains(t, string(raw), `"downloadUrl":"https://example.com/snes9x"`)
 	assert.Equal(t, "TV", resp.Launchers[2].SystemID)
 	assert.Equal(t, "kodi-tv", resp.Launchers[2].ID)
 	assert.Equal(t, []string{"Kodi", "KodiTV"}, resp.Launchers[2].Groups)

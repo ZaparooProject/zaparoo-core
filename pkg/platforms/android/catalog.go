@@ -354,6 +354,21 @@ func loadAppCatalog(data []byte) ([]catalogEntry, error) {
 	return entries, nil
 }
 
+// downloadPages are the official pages for the apps the catalog launches, by
+// package. Each was checked to lead to that package: ARMSX2's Google Play
+// listing is a different one, and only its GitHub releases match. Pokeport has
+// no page.
+var downloadPages = map[string]string{
+	retroArchPackage:                 "https://www.retroarch.com/platforms.html",
+	scummVMPackage:                   "https://www.scummvm.org/downloads/",
+	gameNativePackage:                "https://gamenative.app/",
+	"com.github.stenzek.duckstation": "https://play.google.com/store/apps/details?id=com.github.stenzek.duckstation",
+	"org.ppsspp.ppsspp":              "https://www.ppsspp.org/download/",
+	"org.dolphinemu.dolphinemu":      "https://dolphin-emu.org/download/",
+	"com.seleuco.mame4d2024":         "https://play.google.com/store/apps/details?id=com.seleuco.mame4d2024",
+	"com.armsx2":                     "https://github.com/ARMSX2/ARMSX2/releases/latest",
+}
+
 func standaloneGroup(packageName string) string {
 	switch packageName {
 	case "com.github.stenzek.duckstation":
