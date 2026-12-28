@@ -167,7 +167,9 @@ func TestNativeAudioFoldersOverlapAPlatformScanner(t *testing.T) {
 	testLauncherCacheMutex.Lock()
 	previous := helpers.GlobalLauncherCache
 	cache := &helpers.LauncherCache{}
-	cache.InitializeFromSlice(append(launchers, platforms.NativeAudioLauncher(nil, nil, nil, nil)))
+	cache.InitializeFromSlice([]platforms.Launcher{
+		launchers[0], platforms.NativeAudioLauncher(nil, nil, nil, nil),
+	})
 	helpers.GlobalLauncherCache = cache
 	t.Cleanup(func() {
 		helpers.GlobalLauncherCache = previous
