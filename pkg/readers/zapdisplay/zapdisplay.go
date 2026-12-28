@@ -112,6 +112,7 @@ type Reader struct {
 	clock        clockwork.Clock
 	vendorIDs    vendorLookup
 	interfaces   interfaceLookup
+	listPorts    func() ([]string, error)
 	artwork      readers.ArtworkSource
 	session      *session
 	workerCtx    context.Context
@@ -159,6 +160,7 @@ func NewReaderWithDefaults(cfg *config.Instance, defaultEnabled bool) *Reader {
 		clock:          clockwork.NewRealClock(),
 		vendorIDs:      helpers.SerialDeviceVIDPID,
 		interfaces:     helpers.SerialDeviceInterface,
+		listPorts:      helpers.GetUSBCDCDeviceList,
 		wake:           make(chan struct{}, 1),
 		notices:        make(chan notice, maxPendingNotices),
 		defaultEnabled: defaultEnabled,
@@ -231,9 +233,11 @@ func (*Reader) CancelWrite() {
 	// No-op: this reader cannot write tokens.
 }
 
-// Detect looks for a display on a serial port no other driver has claimed.
-func (r *Reader) Detect(connected []string) string {
-	ports, err := helpers.GetUSBCDCDeviceList()
+// Detect looks for a display on a serial port no reader has open. That includes
+// one of its own: Core runs as root on MiSTer, where nothing stops a port being
+// opened twice, and a handshake in the middle of an upload ruins both.
+func (r *Reader) Detect(ignorePaths []string) string {
+	ports, err := r.listPorts()
 	if err != nil {
 		log.Warn().Err(err).Msg("zapdisplay: failed to list serial ports")
 		return ""
@@ -243,7 +247,7 @@ func (r *Reader) Detect(connected []string) string {
 	now := r.clock.Now()
 
 	for _, path := range ports {
-		if pathClaimed(connected, path) {
+		if helpers.Contains(ignorePaths, path) {
 			continue
 		}
 		if probeFailedRecently(path, now) {
@@ -276,18 +280,6 @@ func (r *Reader) couldBeDisplay(path string) bool {
 		return true
 	}
 	return vid == espressifVID && r.interfaces(path) != helpers.DisplayReaderPortInterface
-}
-
-// pathClaimed reports whether any connected reader already owns this port.
-// Connection strings are "driver:path", so the driver prefix is dropped first.
-func pathClaimed(connected []string, path string) bool {
-	for _, entry := range connected {
-		parts := strings.SplitN(entry, ":", 2)
-		if len(parts) == 2 && parts[1] == path {
-			return true
-		}
-	}
-	return false
 }
 
 // probe opens a port and runs the handshake, then closes it again. Open

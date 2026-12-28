@@ -643,16 +643,6 @@ func TestReaderIDIsStableForAPath(t *testing.T) {
 	assert.Contains(t, first, driverID)
 }
 
-func TestPathClaimedIgnoresOtherDriversPorts(t *testing.T) {
-	t.Parallel()
-
-	connected := []string{"pn532:/dev/ttyACM0", "zapdisplay:/dev/ttyACM1"}
-
-	assert.True(t, pathClaimed(connected, "/dev/ttyACM0"), "another driver already owns this port")
-	assert.True(t, pathClaimed(connected, "/dev/ttyACM1"))
-	assert.False(t, pathClaimed(connected, "/dev/ttyACM2"))
-}
-
 func indexOf(values []string, want string) int {
 	for i, v := range values {
 		if v == want {

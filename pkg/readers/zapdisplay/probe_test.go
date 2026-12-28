@@ -21,12 +21,15 @@ package zapdisplay
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,6 +91,7 @@ func newProbeReader(factory *countingFactory, vid string) *Reader {
 	r.clock = clockwork.NewFakeClock()
 	r.portFactory = factory.factory
 	r.vendorIDs = func(string) (string, string, bool) { return vid, "1001", true }
+	r.listPorts = detectPorts
 	return r
 }
 
@@ -192,11 +196,11 @@ func TestSessionCloseReportsPortFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "close display port")
 }
 
-// The Detect tests read the machine's real serial port list, which cannot be
-// injected. The port factory is always a fake, so no real device is ever
-// opened, and each test asserts something that holds whatever ports exist.
-// They share the package-level failed-probe cache, so they do not run in
-// parallel.
+// detectPorts is the serial port list the Detect tests see. They share the
+// package-level failed-probe cache, so they do not run in parallel.
+func detectPorts() ([]string, error) {
+	return []string{"/dev/zap-test0", "/dev/zap-test1"}, nil
+}
 
 func TestDetectNeverOpensPortsFromOtherVendors(t *testing.T) {
 	resetProbeState(t)
@@ -209,49 +213,37 @@ func TestDetectNeverOpensPortsFromOtherVendors(t *testing.T) {
 	assert.Empty(t, factory.opened())
 }
 
-func TestDetectSkipsPortsClaimedByOtherReaders(t *testing.T) {
+func TestDetectLeavesOpenPortsAlone(t *testing.T) {
 	resetProbeState(t)
-
-	ports, err := helpers.GetUSBCDCDeviceList()
-	require.NoError(t, err)
-	connected := make([]string, 0, len(ports))
-	for _, path := range ports {
-		connected = append(connected, "pn532:"+path)
-	}
 
 	factory := &countingFactory{open: func(string) (serialPort, error) { return newFakeDevice(), nil }}
 	r := newProbeReader(factory, espressifVID)
 
-	// Writing a handshake to a port another driver owns would corrupt its
-	// stream, so a claimed port is never opened.
-	assert.Empty(t, r.Detect(connected))
+	// Writing a handshake to a port a reader has open would corrupt its stream.
+	// Core passes the paths of connected readers as they report them, including
+	// a display this driver is already running.
+	running, _ := newTestReader(t, newFakeDevice())
+	require.NoError(t, running.Open(
+		config.ReadersConnect{Driver: driverID, Path: "/dev/zap-test0"}, nil, readers.OpenOpts{}))
+	assert.Empty(t, r.Detect([]string{running.Path(), "/dev/zap-test1"}))
 	assert.Empty(t, factory.opened())
+
+	assert.Equal(t, driverID+":/dev/zap-test1", r.Detect([]string{running.Path()}), "a second display is still found")
+	assert.Equal(t, []string{"/dev/zap-test1"}, factory.opened())
 }
 
 func TestDetectReturnsTheFirstPortThatAnswers(t *testing.T) {
 	resetProbeState(t)
 
-	ports, err := helpers.GetUSBCDCDeviceList()
-	require.NoError(t, err)
-	if len(ports) == 0 {
-		t.Skip("no USB CDC ports on this machine to detect against")
-	}
-
 	factory := &countingFactory{open: func(string) (serialPort, error) { return newFakeDevice(), nil }}
 	r := newProbeReader(factory, espressifVID)
 
-	assert.Equal(t, driverID+":"+ports[0], r.Detect(nil))
-	assert.Equal(t, []string{ports[0]}, factory.opened(), "detection stops at the first display")
+	assert.Equal(t, driverID+":/dev/zap-test0", r.Detect(nil))
+	assert.Equal(t, []string{"/dev/zap-test0"}, factory.opened(), "detection stops at the first display")
 }
 
 func TestDetectDoesNotReprobeAPortThatFailed(t *testing.T) {
 	resetProbeState(t)
-
-	ports, err := helpers.GetUSBCDCDeviceList()
-	require.NoError(t, err)
-	if len(ports) == 0 {
-		t.Skip("no USB CDC ports on this machine to detect against")
-	}
 
 	factory := &countingFactory{open: func(string) (serialPort, error) {
 		dev := newFakeDevice()
@@ -259,6 +251,10 @@ func TestDetectDoesNotReprobeAPortThatFailed(t *testing.T) {
 		return dev, nil
 	}}
 	r := newProbeReader(factory, espressifVID)
+	// A failure is forgotten once the device node goes away, so this one exists.
+	node := filepath.Join(t.TempDir(), "ttyACM0")
+	require.NoError(t, os.WriteFile(node, nil, 0o600))
+	r.listPorts = func() ([]string, error) { return []string{node}, nil }
 
 	assert.Empty(t, r.Detect(nil))
 	first := len(factory.opened())
