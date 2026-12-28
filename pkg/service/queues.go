@@ -1900,7 +1900,7 @@ func handleQueuedToken(
 			helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 		}
 		if parseErr == nil && scriptUsesCardMemory(&policy) {
-			heldSound = &heldScanSound{play: playSuccess}
+			heldSound = newHeldScanSound(svc, playSuccess)
 		} else {
 			playSuccess()
 		}
@@ -2075,10 +2075,20 @@ func launchQueuedToken(
 		if errors.Is(err, errLaunchPanicked) {
 			reportRunFailure(svc, &t, err, nil)
 		}
-	case err == nil && successSoundOnCompletion:
+	case err == nil && successSoundOnCompletion && !gameHasSound(svc):
 		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 	}
+}
+
+// gameHasSound reports whether a game is running that a sound from Core could
+// leave silent. Core's own music shares its output with the sounds.
+func gameHasSound(svc *ServiceContext) bool {
+	if !platforms.HasExclusiveAudio(svc.Platform) {
+		return false
+	}
+	media := svc.State.ActiveMedia()
+	return media != nil && media.LauncherID != platforms.NativeAudioLauncherID
 }
 
 // newTokenHistoryEntry starts the history entry for a run of t; its outcome is

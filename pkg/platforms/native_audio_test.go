@@ -39,6 +39,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type exclusiveAudioPlatform struct {
+	Platform
+	exclusive bool
+}
+
+func (p exclusiveAudioPlatform) ExclusiveAudio() bool { return p.exclusive }
+
+func TestHasExclusiveAudio(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, HasExclusiveAudio(struct{ Platform }{}), "a platform that does not say")
+	assert.False(t, HasExclusiveAudio(exclusiveAudioPlatform{}))
+	assert.True(t, HasExclusiveAudio(exclusiveAudioPlatform{exclusive: true}))
+}
+
 // fakePlayback is a hand-rolled test double for audio.PlaybackManager.
 // It records the last call made and returns configurable errors per method.
 type fakePlayback struct {

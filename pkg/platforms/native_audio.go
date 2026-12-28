@@ -46,6 +46,20 @@ import (
 
 const NativeAudioLauncherID = "native-audio"
 
+// ExclusiveAudioHost is implemented by a platform whose sound output only one
+// program can hold at a time. A sound Core plays as a game starts would leave
+// that game silent.
+type ExclusiveAudioHost interface {
+	ExclusiveAudio() bool
+}
+
+// HasExclusiveAudio reports whether Core and games compete for pl's sound
+// output.
+func HasExclusiveAudio(pl Platform) bool {
+	host, ok := pl.(ExclusiveAudioHost)
+	return ok && host.ExclusiveAudio()
+}
+
 // NativeAudioLauncher returns the launcher that plays audio files in-process via the
 // shared malgo output device. Playback and the media state hooks are injected so the
 // launcher carries no package-level globals. stopPrimaryMedia wraps an explicit stop

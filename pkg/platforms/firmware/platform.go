@@ -39,7 +39,10 @@ func NewPlatform() *Platform {
 	return &Platform{Base: linuxbase.NewBase(platformids.Firmware)}
 }
 
-var _ platforms.KioskHost = (*Platform)(nil)
+var (
+	_ platforms.KioskHost          = (*Platform)(nil)
+	_ platforms.ExclusiveAudioHost = (*Platform)(nil)
+)
 
 // KioskUnsealed implements platforms.KioskHost. The appliance boots straight
 // into the frontend from a read-only image, with no shell, desktop or host
@@ -76,6 +79,11 @@ func (*Platform) RootDirs(cfg *config.Instance) []string {
 func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 	return linuxbase.SupportedReaders(cfg, p)
 }
+
+// ExclusiveAudio implements platforms.ExclusiveAudioHost. HDMI audio has no
+// mixer, so whoever opens it first keeps everyone else out. The runtime pack's
+// RetroArch waits for a scan sound that is still playing.
+func (*Platform) ExclusiveAudio() bool { return true }
 
 // ReturnToMenu stops the running game. The frontend is always running behind
 // it and takes the screen back once nothing is active.

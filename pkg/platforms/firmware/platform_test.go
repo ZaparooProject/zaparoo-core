@@ -32,6 +32,7 @@ func TestNewPlatform(t *testing.T) {
 
 	require.NotNil(t, platform.Base)
 	assert.Equal(t, platformids.Firmware, platform.ID())
+	assert.True(t, platforms.HasExclusiveAudio(platform))
 }
 
 func TestPlatformStartPreDoesNotRequireEmulators(t *testing.T) {
