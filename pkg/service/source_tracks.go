@@ -65,7 +65,8 @@ func sourceTrackResolver(
 		// The copy ends with the service or once the track is not wanted.
 		copyCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		defer context.AfterFunc(playCtx, cancel)()
+		stopWatch := context.AfterFunc(playCtx, cancel)
+		defer stopWatch()
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", nil, fmt.Errorf("create source track dir: %w", err)
 		}
