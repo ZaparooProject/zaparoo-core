@@ -8,8 +8,10 @@
 package firmware
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -82,6 +84,20 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 // mixer, so whoever opens it first keeps everyone else out. The runtime pack's
 // RetroArch waits for a scan sound that is still playing.
 func (*Platform) ExclusiveAudio() bool { return true }
+
+// ReturnToMenu stops the running game. The frontend is always running behind
+// it and takes the screen back once nothing is active.
+func (p *Platform) ReturnToMenu() error {
+	return p.StopActiveLauncher(platforms.StopForMenu) //nolint:wrapcheck // Pass-through to base implementation.
+}
+
+// LaunchSystem returns to the frontend for the menu system.
+func (p *Platform) LaunchSystem(_ *config.Instance, systemID string) error {
+	if strings.EqualFold(systemID, platforms.SystemMenu) {
+		return p.ReturnToMenu()
+	}
+	return errors.New("launching systems is not supported")
+}
 
 // LaunchMedia launches media through the shared Linux implementation.
 func (p *Platform) LaunchMedia(

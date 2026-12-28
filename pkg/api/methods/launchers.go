@@ -140,6 +140,7 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 			Groups:             groups,
 			Available:          l.Available,
 			AvailabilityReason: l.AvailabilityReason,
+			DownloadURL:        l.DownloadURL,
 			Detected:           l.Detected,
 			Default:            isDefaultLauncher(env.Config, &l),
 		}

@@ -809,11 +809,14 @@ type Launcher struct {
 	ID                   string
 	// BaseID and LoadPath are set on a custom launcher derived from another:
 	// the launcher it copies, and the implementation file it loads instead.
-	BaseID                string
-	LoadPath              string
-	SystemID              string
-	UsesRunningInstance   string
-	AvailabilityReason    string
+	BaseID              string
+	LoadPath            string
+	SystemID            string
+	UsesRunningInstance string
+	AvailabilityReason  string
+	// DownloadURL is the official page to get the launcher's app from, when
+	// the user installs it themselves. Empty when there is none to offer.
+	DownloadURL           string
 	Detected              *bool
 	Folders               []string
 	Groups                []string

@@ -9,7 +9,9 @@ package firmware
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -155,4 +157,35 @@ func TestAppliancePSXCommand(t *testing.T) {
 		"HOME=" + userdataPath("home"),
 		"LD_LIBRARY_PATH=" + filepath.Join(pack, "lib"),
 	}, spec.Env)
+}
+
+func TestReturnToMenuStopsRunningGame(t *testing.T) {
+	t.Parallel()
+
+	for name, stop := range map[string]func(*Platform) error{
+		"return to menu": (*Platform).ReturnToMenu,
+		"menu system": func(p *Platform) error {
+			return p.LaunchSystem(nil, platforms.SystemMenu)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			//nolint:noctx // The platform reaps it, so a context's watcher would never end.
+			cmd := exec.Command("sleep", "60")
+			require.NoError(t, cmd.Start())
+			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			platform := NewPlatform()
+			platform.SetTrackedProcess(cmd.Process)
+
+			require.NoError(t, stop(platform))
+			require.ErrorIs(t, cmd.Process.Signal(syscall.Signal(0)), os.ErrProcessDone)
+		})
+	}
+}
+
+func TestLaunchSystemRejectsOtherSystems(t *testing.T) {
+	t.Parallel()
+
+	require.Error(t, NewPlatform().LaunchSystem(nil, "SNES"))
 }
