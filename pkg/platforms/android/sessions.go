@@ -42,8 +42,10 @@ import (
 // No database, or a UserDB that does not implement ExternalSessionStore,
 // dispatches exactly as if this file did not exist.
 func (p *Platform) track(
-	ctx context.Context, definition *LaunchDefinition, launcherID, path string, dispatch func() error,
+	ctx context.Context, definition *LaunchDefinition, launcherID, path string, start func() error,
 ) error {
+	var elapsedMs int64
+	dispatch := func() error { return p.leaveMenu(elapsedMs, start) }
 	db := p.database()
 	if db == nil {
 		return dispatch()
@@ -64,6 +66,7 @@ func (p *Platform) track(
 		log.Warn().Msg("Android foreground state invalid; launch cannot be timed")
 		return dispatch()
 	}
+	elapsedMs = state.ElapsedMs
 	session := p.sessionForLaunch(ctx, db.MediaDB, definition, launcherID, path, state)
 	if beginErr := store.BeginExternalSession(ctx, session); beginErr != nil {
 		// Same policy as every other reason tracking is unavailable: a
@@ -95,6 +98,40 @@ func (p *Platform) track(
 		notify()
 	}
 	return nil
+}
+
+// departure is a launch that took the user out of Zaparoo.
+type departure struct {
+	// elapsedMs is the host's monotonic clock just before the launch, or 0
+	// when the host could not say. The wall clock can be corrected while a
+	// game runs, so it cannot order a return against the launch.
+	elapsedMs int64
+}
+
+// leaveMenu runs dispatch and notes that the user is away in the app it
+// starts, unless the host gave a definite reason nothing started.
+func (p *Platform) leaveMenu(elapsedMs int64, dispatch func() error) error {
+	left := &departure{elapsedMs: elapsedMs}
+	previous := p.away.Swap(left)
+	err := dispatch()
+	if err != nil && definitelyFailed(err) {
+		p.away.CompareAndSwap(left, previous)
+	}
+	return err
+}
+
+// returnedToMenu runs the menu hook when the host saw its own UI come back
+// after the last launch. Android never reports that a launched app ended, so
+// this is what lets music paused for it play again. A return from before the
+// launch, delivered late, is not one from it.
+func (p *Platform) returnedToMenu(observed HostReturn) {
+	left := p.away.Load()
+	if left == nil || observed.ReturnedElapsedMs <= left.elapsedMs {
+		return
+	}
+	if p.away.CompareAndSwap(left, nil) {
+		p.ReturnedToMenu()
+	}
 }
 
 // definitelyFailed reports whether the host gave a definite reason the target
@@ -190,10 +227,11 @@ type HostReturn struct {
 	ReturnedElapsedMs int64
 }
 
-// ReconcileSessions runs after the frontend returns: it closes approximate
-// launches from the observed return, then queries foreground evidence once
-// it has settled.
+// ReconcileSessions runs after the frontend returns: it reports the return to
+// the menu hook, closes approximate launches from the observed return, then
+// queries foreground evidence once it has settled.
 func (p *Platform) ReconcileSessions(ctx context.Context, observed HostReturn) error {
+	p.returnedToMenu(observed)
 	lifecycleErr := p.reconcileHostReturnSessions(ctx, observed)
 	select {
 	case <-ctx.Done():
