@@ -50,21 +50,41 @@ func testMedia(systemID, name string) *models.ActiveMedia {
 
 // stubArtwork stands in for Core's media image pipeline.
 type stubArtwork struct {
-	err         error
-	clock       *clockwork.FakeClock
-	details     readers.MediaDetails
+	err     error
+	clock   *clockwork.FakeClock
+	stats   *readers.PlayStats
+	details readers.MediaDetails
+	recent  []readers.MediaRef
+	// onArtwork, when set, runs at the start of every artwork lookup.
+	onArtwork   func(path string)
 	contentType string
 	data        []byte
 	resolveFor  time.Duration
 	calls       atomic.Int32
+	recentCalls atomic.Int32
 }
 
 func (s *stubArtwork) Details(context.Context, string, string) (*readers.MediaDetails, error) {
 	return &s.details, nil
 }
 
-func (s *stubArtwork) Artwork(_ context.Context, _, _ string, _ int) (*readers.MediaArtwork, error) {
+func (s *stubArtwork) PlayStats(context.Context, string, string, time.Time) (*readers.PlayStats, error) {
+	if s.stats == nil {
+		return nil, errors.New("no history")
+	}
+	return s.stats, nil
+}
+
+func (s *stubArtwork) RecentMedia(_ context.Context, limit int) ([]readers.MediaRef, error) {
+	s.recentCalls.Add(1)
+	return s.recent[:min(limit, len(s.recent))], nil
+}
+
+func (s *stubArtwork) Artwork(_ context.Context, _, path string, _ int) (*readers.MediaArtwork, error) {
 	s.calls.Add(1)
+	if s.onArtwork != nil {
+		s.onArtwork(path)
+	}
 	if s.clock != nil && s.resolveFor > 0 {
 		s.clock.Advance(s.resolveFor)
 	}
@@ -475,6 +495,14 @@ type panicArtwork struct{}
 
 func (panicArtwork) Details(context.Context, string, string) (*readers.MediaDetails, error) {
 	return &readers.MediaDetails{}, nil
+}
+
+func (panicArtwork) PlayStats(context.Context, string, string, time.Time) (*readers.PlayStats, error) {
+	return &readers.PlayStats{}, nil
+}
+
+func (panicArtwork) RecentMedia(context.Context, int) ([]readers.MediaRef, error) {
+	return nil, nil
 }
 
 func (panicArtwork) Artwork(_ context.Context, _, _ string, _ int) (*readers.MediaArtwork, error) {

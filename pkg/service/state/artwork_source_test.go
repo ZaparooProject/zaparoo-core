@@ -22,6 +22,7 @@ package state_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
@@ -36,6 +37,14 @@ type stubSource struct{}
 
 func (*stubSource) Details(context.Context, string, string) (*readers.MediaDetails, error) {
 	return &readers.MediaDetails{}, nil
+}
+
+func (*stubSource) PlayStats(context.Context, string, string, time.Time) (*readers.PlayStats, error) {
+	return &readers.PlayStats{}, nil
+}
+
+func (*stubSource) RecentMedia(context.Context, int) ([]readers.MediaRef, error) {
+	return nil, nil
 }
 
 func (*stubSource) Artwork(context.Context, string, string, int) (*readers.MediaArtwork, error) {

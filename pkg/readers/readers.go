@@ -184,6 +184,28 @@ type ArtworkSource interface {
 	// Details returns what is known about the same media item. Any field may be
 	// empty, and all of them are for media that was never scraped.
 	Details(ctx context.Context, systemID, path string) (*MediaDetails, error)
+	// PlayStats returns the active profile's play of a media item that has been
+	// running since started.
+	PlayStats(ctx context.Context, systemID, path string, started time.Time) (*PlayStats, error)
+	// RecentMedia returns what the active profile played last, newest first.
+	RecentMedia(ctx context.Context, limit int) ([]MediaRef, error)
+}
+
+// MediaRef addresses a media item the way ArtworkSource looks it up.
+type MediaRef struct {
+	SystemID string
+	Path     string
+}
+
+// PlayStats is what a player's history says about the media they are playing.
+type PlayStats struct {
+	// Today is the time played today across all media, including the running
+	// session. It is nil when the clock cannot be trusted to know what today is.
+	Today *time.Duration
+	// Player is the active profile's name, empty when there is none.
+	Player string
+	// PlayCount is how many times this media has been played, counting now.
+	PlayCount int
 }
 
 // MediaDetails is catalogue information about a media item, ready to show.

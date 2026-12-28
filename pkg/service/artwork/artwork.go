@@ -58,12 +58,16 @@ type Source struct {
 	platform platforms.Platform
 	cfg      *config.Instance
 	db       *database.Database
+	// profile returns the active profile, or nil when there is none.
+	profile func() *models.ActiveProfile
 }
 
 // New returns a Source. It is safe to call before any media exists; artwork is
-// resolved per request.
-func New(pl platforms.Platform, cfg *config.Instance, db *database.Database) *Source {
-	return &Source{platform: pl, cfg: cfg, db: db}
+// resolved per request. The profile lookup decides whose play history is shown.
+func New(
+	pl platforms.Platform, cfg *config.Instance, db *database.Database, profile func() *models.ActiveProfile,
+) *Source {
+	return &Source{platform: pl, cfg: cfg, db: db, profile: profile}
 }
 
 // Artwork implements readers.ArtworkSource.

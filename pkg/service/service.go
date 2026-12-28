@@ -789,7 +789,7 @@ func startServiceWithOptions(
 
 	// Display readers render cover art from Core's own media metadata, so give
 	// them a way to reach it now the database is open.
-	st.SetArtworkSource(artwork.New(pl, cfg, db))
+	st.SetArtworkSource(artwork.New(pl, cfg, db, st.ActiveProfile))
 
 	if mediaDBReset != nil {
 		notifyMediaDBSchemaReset(st, mediaDBReset.userDataLost, mediaDBReset.corrupt)

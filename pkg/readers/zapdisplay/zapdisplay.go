@@ -136,6 +136,9 @@ type Reader struct {
 	wg             sync.WaitGroup
 	connected      atomic.Bool
 	defaultEnabled bool
+	// recentSent records that this device has been given the covers of what was
+	// played before it was connected. Only the worker touches it after Open.
+	recentSent bool
 }
 
 // NewReader allocates a driver instance. It performs no I/O and starts no
@@ -183,8 +186,10 @@ func (*Reader) Capabilities() []readers.Capability {
 // reader is registered; the driver renders title and system only until then.
 func (r *Reader) SetArtworkSource(source readers.ArtworkSource) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.artwork = source
+	r.mu.Unlock()
+	// The idle screen shows covers too, and none could be sent without a source.
+	r.wakeWorker()
 }
 
 func (r *Reader) Path() string {
@@ -373,6 +378,7 @@ func (r *Reader) Open(
 	r.cachedKey = ""
 	r.cachedID = ""
 	r.cachedPix = nil
+	r.recentSent = false
 	// Always a fresh context so re-opening after Close works.
 	r.workerCtx, r.workerCancel = context.WithCancel(context.Background())
 	r.mu.Unlock()
@@ -461,13 +467,17 @@ func (r *Reader) OnMediaChange(media *models.ActiveMedia) error {
 	r.desired = media
 	r.mu.Unlock()
 
+	r.wakeWorker()
+	return nil
+}
+
+func (r *Reader) wakeWorker() {
 	select {
 	case r.wake <- struct{}{}:
 	default:
 		// A wake is already pending and the worker re-reads desired, so the
 		// newest state is what gets rendered either way.
 	}
-	return nil
 }
 
 func (r *Reader) worker() {
@@ -485,7 +495,10 @@ func (r *Reader) worker() {
 		case <-ctx.Done():
 			return
 		case <-r.wake:
-			r.guard("apply", func() { r.applyDesired(ctx) })
+			r.guard("apply", func() {
+				r.applyDesired(ctx)
+				r.sendRecentCovers(ctx)
+			})
 		case n := <-r.notices:
 			r.guard("notice", func() { r.sendNotice(ctx, n) })
 		case <-ticker.Chan():
@@ -678,6 +691,9 @@ func (r *Reader) renderPlaying(
 	if err := r.sendDetails(ctx, sess, media); err != nil {
 		return err
 	}
+	if err := r.sendPlayStats(ctx, sess, media); err != nil {
+		return err
+	}
 	// Core knows when the session began, so the device is told once and counts
 	// on from there. Sending a duration every minute would be the only reason
 	// left to talk to it during a long session.
@@ -728,6 +744,117 @@ func (r *Reader) sendDetails(ctx context.Context, sess *session, media *models.A
 		}
 	}
 	return nil
+}
+
+// sendPlayStats adds the player's own numbers, which the device keeps score with.
+func (r *Reader) sendPlayStats(ctx context.Context, sess *session, media *models.ActiveMedia) error {
+	r.mu.RLock()
+	source := r.artwork
+	r.mu.RUnlock()
+	if source == nil || !sess.features["stats"] {
+		return nil
+	}
+
+	stats, err := source.PlayStats(ctx, media.SystemID, media.Path, media.Started)
+	if err != nil {
+		log.Debug().Err(err).Str("media", media.Name).Msg("zapdisplay: could not resolve play stats")
+		return nil
+	}
+	commands := make([]string, 0, 3)
+	if player := displayField(stats.Player, maxPlayerLen, ""); player != "" {
+		commands = append(commands, "PLAYER "+player)
+	}
+	if stats.PlayCount > 0 {
+		commands = append(commands, fmt.Sprintf("PLAYED %d", stats.PlayCount))
+	}
+	if stats.Today != nil {
+		commands = append(commands, fmt.Sprintf("TODAY %d", int(stats.Today.Seconds())))
+	}
+	for _, text := range commands {
+		if _, err := sess.command(ctx, text, commandTimeout, "OK"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendRecentCovers gives a newly connected device the covers of what was played
+// last. It adds every cover it shows after that by itself, so this runs once per
+// connection, while nothing is playing. A game starting takes over between two
+// covers, and the whole set is sent again when it ends: the device recognizes
+// the ones it has and puts them back in order.
+func (r *Reader) sendRecentCovers(ctx context.Context) {
+	r.mu.RLock()
+	source := r.artwork
+	sess := r.session
+	r.mu.RUnlock()
+	if source == nil || sess == nil || r.recentSent || !r.connected.Load() || !r.wantsIdle() {
+		return
+	}
+	if !sess.features["recent"] {
+		r.recentSent = true
+		return
+	}
+
+	// Some of what was played has no artwork, so look further back than the
+	// device has room for.
+	played, err := source.RecentMedia(ctx, maxRecentCovers*2)
+	if err != nil {
+		log.Debug().Err(err).Msg("zapdisplay: could not resolve recent media")
+	}
+	type recentCover struct {
+		id      string
+		encoded encodedCover
+	}
+	covers := make([]recentCover, 0, maxRecentCovers)
+	for _, media := range played {
+		if len(covers) == maxRecentCovers {
+			break
+		}
+		if !r.wantsIdle() || ctx.Err() != nil {
+			return
+		}
+		art, artErr := source.Artwork(ctx, media.SystemID, media.Path, artworkMaxSize)
+		if artErr != nil {
+			continue
+		}
+		encoded, encodeErr := encodeRecentCover(art.Data, art.ContentType)
+		if encodeErr != nil {
+			log.Debug().Err(encodeErr).Str("path", media.Path).Msg("zapdisplay: could not encode recent cover")
+			continue
+		}
+		covers = append(covers, recentCover{id: coverAssetID(media.SystemID, media.Path, art.Data), encoded: encoded})
+	}
+
+	// Oldest first, because the device treats the last one it gets as the newest.
+	for i := len(covers) - 1; i >= 0; i-- {
+		if !r.wantsIdle() {
+			return
+		}
+		cover := covers[i]
+		if err := sess.uploadCover(ctx, cover.id, cover.encoded.pixels); err != nil {
+			r.handleRenderError(err)
+			return
+		}
+		if err := sess.addRecentCover(ctx, cover.id, cover.encoded.width, cover.encoded.height); err != nil {
+			r.handleRenderError(err)
+			return
+		}
+	}
+	r.recentSent = true
+	if len(covers) == 0 {
+		return
+	}
+	if _, err := sess.command(ctx, "SHOW", commandTimeout, "OK"); err != nil {
+		r.handleRenderError(err)
+	}
+}
+
+// wantsIdle reports whether nothing is meant to be playing.
+func (r *Reader) wantsIdle() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.desired == nil
 }
 
 // ShowNotice implements readers.NoticeConsumer. The message is handed to the
@@ -791,7 +918,7 @@ func (r *Reader) applyCover(
 		pixels = encoded.pixels
 		width = encoded.width
 		height = encoded.height
-		assetID = coverAssetID(media.SystemID, media.Path, pixels)
+		assetID = coverAssetID(media.SystemID, media.Path, art.Data)
 
 		// Resolving artwork is the variable part of a media change: a database
 		// miss or a large image decode is what makes one slow. Once that has

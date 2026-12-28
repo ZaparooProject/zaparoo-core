@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +75,8 @@ type fakeDevice struct {
 	// committedData is the payload of the cover the device is holding.
 	committedData []byte
 	partial       []byte
+	// recent holds the IDs of the attract screen's covers, newest first.
+	recent []string
 	// commands records every complete command line received, in order.
 	commands []string
 	scenes   []fakeScene
@@ -256,7 +259,8 @@ func (f *fakeDevice) handleLineLocked(line string) {
 	case strings.HasPrefix(line, "SET "):
 		f.handleSetLocked(strings.TrimPrefix(line, "SET "))
 	case strings.HasPrefix(line, "YEAR "), strings.HasPrefix(line, "DEVELOPER "),
-		strings.HasPrefix(line, "GENRE "), strings.HasPrefix(line, "PLAYERS "), strings.HasPrefix(line, "TOAST "):
+		strings.HasPrefix(line, "GENRE "), strings.HasPrefix(line, "PLAYERS "), strings.HasPrefix(line, "TOAST "),
+		strings.HasPrefix(line, "PLAYER "), strings.HasPrefix(line, "PLAYED "), strings.HasPrefix(line, "TODAY "):
 		f.replyLocked("OK")
 	case strings.HasPrefix(line, "ELAPSED"), strings.HasPrefix(line, "TIME "):
 		f.replyLocked("OK")
@@ -410,11 +414,12 @@ func (f *fakeDevice) handleAssetEndLocked(id string) {
 
 func (f *fakeDevice) handleAssetUseLocked(args string) {
 	parts := strings.Fields(args)
-	if len(parts) != 5 || parts[0] != "cover" || parts[4] != "rgb565" {
+	if len(parts) != 5 || (parts[0] != "cover" && parts[0] != "recent") || parts[4] != "rgb565" {
 		f.replyLocked("ERR bad-asset-use")
 		return
 	}
 	id := parts[1]
+	recent := parts[0] == "recent"
 	width, errW := strconv.Atoi(parts[2])
 	height, errH := strconv.Atoi(parts[3])
 	if errW != nil || errH != nil || width <= 0 || height <= 0 ||
@@ -422,8 +427,10 @@ func (f *fakeDevice) handleAssetUseLocked(args string) {
 		f.replyLocked("ERR bad-asset-size")
 		return
 	}
-	f.committedW = width
-	f.committedH = height
+	if !recent {
+		f.committedW = width
+		f.committedH = height
+	}
 
 	if f.failNextAssetUse != "" {
 		reason := f.failNextAssetUse
@@ -433,7 +440,7 @@ func (f *fakeDevice) handleAssetUseLocked(args string) {
 	}
 
 	// Already committed: re-selectable without another upload.
-	if f.committedID != "" && f.committedID == id {
+	if !recent && f.committedID != "" && f.committedID == id {
 		f.pending.coverID = id
 		f.replyLocked("OK")
 		return
@@ -450,6 +457,12 @@ func (f *fakeDevice) handleAssetUseLocked(args string) {
 	// what the payload has to match, not a fixed slot.
 	if len(f.stagingData) != width*height*2 {
 		f.replyLocked("ERR bad-asset-size")
+		return
+	}
+	if recent {
+		f.recent = append([]string{id}, slices.DeleteFunc(f.recent, func(held string) bool { return held == id })...)
+		f.stagingDone = false
+		f.replyLocked("OK")
 		return
 	}
 	f.committedID = id
@@ -567,6 +580,13 @@ func (f *fakeDevice) rejectCommand(prefix string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rejectPrefix = prefix
+}
+
+// recentCovers returns the attract screen's covers, newest first.
+func (f *fakeDevice) recentCovers() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.recent)
 }
 
 // isClosed reports whether the driver has released the port.

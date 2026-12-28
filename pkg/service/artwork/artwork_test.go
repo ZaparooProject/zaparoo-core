@@ -78,7 +78,7 @@ func newSource(t *testing.T, titleProps []database.MediaProperty) (*artwork.Sour
 	cfg, err := testhelpers.NewTestConfig(nil, t.TempDir())
 	require.NoError(t, err)
 
-	return artwork.New(pl, cfg, &database.Database{MediaDB: mockDB}), row
+	return artwork.New(pl, cfg, &database.Database{MediaDB: mockDB}, nil), row
 }
 
 func TestArtworkReturnsStoredCover(t *testing.T) {
@@ -121,7 +121,7 @@ func TestArtworkReportsNoArtworkForUnknownSystem(t *testing.T) {
 func TestArtworkWithoutDatabaseReportsNoArtwork(t *testing.T) {
 	t.Parallel()
 
-	source := artwork.New(nil, nil, nil)
+	source := artwork.New(nil, nil, nil, nil)
 	_, err := source.Artwork(context.Background(), "any-system", "any/path.rom", 256)
 	require.ErrorIs(t, err, readers.ErrNoArtwork)
 }

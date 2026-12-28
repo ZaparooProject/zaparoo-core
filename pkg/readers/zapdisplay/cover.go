@@ -37,10 +37,12 @@ import (
 // coverAssetID derives a stable, device-legal identifier for a cover.
 //
 // The checksum is part of the ID so that re-scraped artwork for the same media
-// produces a different ID and is uploaded rather than silently re-selected.
-func coverAssetID(systemID, path string, pixels []byte) string {
+// produces a different ID and is uploaded rather than silently re-selected. It is
+// taken over the source image, so the full cover and the small one made from the
+// same artwork share an ID and the device can tell they are one game.
+func coverAssetID(systemID, path string, art []byte) string {
 	digest := sha256.Sum256([]byte(systemID + "\x00" + path))
-	id := fmt.Sprintf("c%s-%08x", hex.EncodeToString(digest[:6]), crc32.ChecksumIEEE(pixels))
+	id := fmt.Sprintf("c%s-%08x", hex.EncodeToString(digest[:6]), crc32.ChecksumIEEE(art))
 	if len(id) > 47 {
 		id = id[:47]
 	}
@@ -98,8 +100,43 @@ func encodeCover(data []byte, contentType string) (encodedCover, error) {
 		return encodedCover{}, fmt.Errorf("cover has no pixels: %dx%d", src.Bounds().Dx(), src.Bounds().Dy())
 	}
 
+	return packRGB565(src, src.Bounds(), width, height)
+}
+
+// encodeRecentCover makes the small cover the attract screen uses. It is cropped
+// to the slot around its middle, as the device would do, so only the pixels that
+// end up on the panel are sent.
+func encodeRecentCover(data []byte, contentType string) (encodedCover, error) {
+	src, err := decodeImage(data, contentType)
+	if err != nil {
+		return encodedCover{}, err
+	}
+	crop := centerCrop(src.Bounds(), recentWidth, recentHeight)
+	if crop.Empty() {
+		return encodedCover{}, fmt.Errorf("cover has no pixels: %v", src.Bounds())
+	}
+	return packRGB565(src, crop, recentWidth, recentHeight)
+}
+
+// centerCrop returns the largest part of bounds with the aspect of width by
+// height, taken from the middle.
+func centerCrop(bounds image.Rectangle, width, height int) image.Rectangle {
+	cropW, cropH := bounds.Dx(), bounds.Dy()
+	if cropW*height > cropH*width {
+		cropW = cropH * width / height
+	} else {
+		cropH = cropW * height / width
+	}
+	left := bounds.Min.X + (bounds.Dx()-cropW)/2
+	top := bounds.Min.Y + (bounds.Dy()-cropH)/2
+	return image.Rect(left, top, left+cropW, top+cropH)
+}
+
+// packRGB565 scales part of an image to width by height and packs it the way the
+// device stores pixels.
+func packRGB565(src image.Image, part image.Rectangle, width, height int) (encodedCover, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
+	draw.CatmullRom.Scale(dst, dst.Bounds(), src, part, draw.Src, nil)
 
 	out := make([]byte, 0, width*height*2)
 	for y := range height {

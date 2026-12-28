@@ -82,6 +82,13 @@ const (
 	maxGenreLen     = 31
 	maxPlayersLen   = 15
 	maxNoticeLen    = 63
+	maxPlayerLen    = 23
+
+	// The device keeps this many small covers for its attract screen, each cropped
+	// to fill this size.
+	maxRecentCovers = 6
+	recentWidth     = 146
+	recentHeight    = 178
 )
 
 // errNotZapDisplay reports that a port answered, but not as a display.
@@ -422,6 +429,14 @@ func (s *session) uploadBase64Chunks(ctx context.Context, pixels []byte) error {
 // part of the command because the device stores whatever aspect it was sent.
 func (s *session) useCover(ctx context.Context, assetID string, width, height int) error {
 	text := fmt.Sprintf("ASSET_USE cover %s %d %d rgb565", assetID, width, height)
+	_, err := s.command(ctx, text, commandTimeout, "OK")
+	return err
+}
+
+// addRecentCover gives the device an already-uploaded cover for its attract
+// screen, as the newest one it holds.
+func (s *session) addRecentCover(ctx context.Context, assetID string, width, height int) error {
+	text := fmt.Sprintf("ASSET_USE recent %s %d %d rgb565", assetID, width, height)
 	_, err := s.command(ctx, text, commandTimeout, "OK")
 	return err
 }
