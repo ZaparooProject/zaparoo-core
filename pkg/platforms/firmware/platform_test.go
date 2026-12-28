@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxemu"
@@ -29,6 +30,7 @@ func TestNewPlatform(t *testing.T) {
 
 	require.NotNil(t, platform.Base)
 	assert.Equal(t, platformids.Firmware, platform.ID())
+	assert.True(t, platforms.HasExclusiveAudio(platform))
 }
 
 func TestPlatformStartPreDoesNotRequireEmulators(t *testing.T) {
