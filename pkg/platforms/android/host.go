@@ -117,6 +117,10 @@ type Host interface {
 	// used only at launch, to read the small amount of a media file's own
 	// content a launch needs; indexing never reads a file's content.
 	ReadFile(ctx context.Context, reference string, segments []string, limit int64) ([]byte, error)
+	// CopyFile writes the whole file at segments below the folder named by
+	// reference to dest, a file in a directory this app owns, replacing
+	// anything there. It is used to play a music file in-process.
+	CopyFile(ctx context.Context, reference string, segments []string, dest string) error
 	// Dispatch starts a validated definition for the file at segments below
 	// the folder named by reference. Cancelling ctx abandons a dispatch in
 	// flight. A *HostError says why the host refused.

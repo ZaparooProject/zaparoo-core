@@ -666,8 +666,9 @@ func TestLaunchNativeAudio_PrimaryResumesWherePlaybackGot(t *testing.T) {
 		return 90 * time.Second, time.Hour
 	}
 
-	_, err := launchNativeAudio(fp, nil, resumeAt, nil, nil, path, nil)
+	_, err := launchNativeAudio(fp, nil, resumeAt, nil, nil, path, &LaunchOptions{Context: t.Context()})
 	require.NoError(t, err)
+	assert.Equal(t, t.Context(), fp.lastOpts.Context, "the play ends with the launch that asked for it")
 	assert.Equal(t, path, asked)
 	assert.Equal(t, 90*time.Second, fp.lastOpts.StartAt)
 	assert.Equal(t, time.Hour, fp.lastOpts.StartAtDuration)
@@ -747,4 +748,21 @@ func TestAudioDisplayName_CDAudio(t *testing.T) {
 	assert.Equal(t, "Audio CD - 4", audioDisplayName("cdaudio://sr99/4"))
 	assert.Equal(t, "cdaudio://bad", audioDisplayName("cdaudio://bad"))
 	assert.Equal(t, "Album - 2", audioDisplayName("roms/Audio/Album.cue/2"))
+}
+
+// A source root file is not on disk to look into, so its tracks are vouched
+// for by the shape of their path.
+func TestNativeAudioTrackExists_SourceRoot(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, nativeAudioTrackExists("source://root/Music/game.nsf/3"))
+	assert.True(t, nativeAudioTrackExists("source://root/Music/My%20Disc.cue/12"))
+	for _, path := range []string{
+		"source://root/Music/game.nsf",
+		"source://root/Music/game.nsf/0",
+		"source://root/Music/game.mp3/3",
+		"source://root",
+	} {
+		assert.False(t, nativeAudioTrackExists(path), path)
+	}
 }

@@ -25,7 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -269,13 +271,8 @@ func queuePlaylistUpdate(env *platforms.CmdEnv, pls *playlists.Playlist) error {
 	}
 }
 
-// readPlsFile reads the entries of a pls playlist in FileN order.
-func readPlsFile(path string) ([]playlistEntry, error) {
-	content, err := readBoundedFile(path)
-	if err != nil {
-		return nil, err
-	}
-
+// parsePls reads the entries of the pls playlist at path in FileN order.
+func parsePls(path string, content []byte) ([]playlistEntry, error) {
 	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	lines := strings.Split(string(content), "\n")
 	filteredLines := make([]string, 0, len(lines))
@@ -581,7 +578,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		return pls, nil
 	}
 
-	path, err := findFile(afero.NewOsFs(), pl, env.Cfg, env.Launchers, env.Cmd.Args[0], env.PathRoot)
+	path, err := playlistPath(pl, &env, env.Cmd.Args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -606,8 +603,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		}
 	}
 
-	name := filepath.Base(path)
-	name = strings.TrimSuffix(name, filepath.Ext(name))
+	name := playlistName(path)
 
 	if zapscript.IsModeShuffle(args.Mode) {
 		log.Info().Msgf("shuffling playlist: %s", env.Cmd.Args[0])
@@ -624,6 +620,31 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		return nil, err
 	}
 	return pls, nil
+}
+
+// playlistPath resolves a playlist argument to the file or folder it names.
+// A source root path has no file to look up: its folder is read from the
+// index as it is.
+func playlistPath(pl platforms.Platform, env *platforms.CmdEnv, arg string) (string, error) {
+	if platforms.IsSourcePath(arg) {
+		return strings.TrimSuffix(arg, "/"), nil
+	}
+	return findFile(afero.NewOsFs(), pl, env.Cfg, env.Launchers, arg, env.PathRoot)
+}
+
+// playlistName names a playlist after its file or folder, without the
+// extension. A source root path's segments are stored percent-escaped and are
+// decoded for display.
+func playlistName(path string) string {
+	if platforms.IsSourcePath(path) {
+		base := path[strings.LastIndex(path, "/")+1:]
+		if decoded, err := url.PathUnescape(base); err == nil {
+			base = decoded
+		}
+		return strings.TrimSuffix(base, pathpkg.Ext(base))
+	}
+	name := filepath.Base(path)
+	return strings.TrimSuffix(name, filepath.Ext(name))
 }
 
 // collectionPlaylist makes a playlist from the items of a deck or launcher

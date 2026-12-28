@@ -574,6 +574,11 @@ func startServiceWithOptions(
 	ns := make(chan models.Notification, state.NotificationQueueSize) // notification queue (source)
 	st := state.NewStateWithNotifications(pl, bootUUID, ns)           // global state
 	st.SetTokenRedactor(zapscript.RedactToken)
+	if copier, ok := pl.(platforms.SourceFileCopier); ok {
+		playbackManager.SetFileResolver(sourceTrackResolver(
+			st.GetContext(), copier, filepath.Join(platformSettings.TempDir, sourceTracksDir),
+		))
+	}
 	if opts != nil {
 		stopParentWatch := context.AfterFunc(opts.Context, st.StopService)
 		go func() {

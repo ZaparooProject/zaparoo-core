@@ -299,8 +299,12 @@ func (p *Platform) LaunchMedia(
 	// Only a definition this platform built may reach the host. The launcher
 	// is rebuilt here from the catalog, or from what the host reports, so a
 	// custom launcher with a colliding ID can substitute neither a command nor
-	// an intent.
+	// an intent. Launchers Core builds itself, such as native audio, run in
+	// Core and never reach the host; they are taken from Core's own set.
 	owned, registered := p.ownedLauncher(launcher.ID, p.hostSnapshot())
+	if !registered {
+		owned, registered = helpers.GlobalLauncherCache.CoreLauncher(launcher.ID)
+	}
 	if !registered {
 		return fmt.Errorf("launcher %s is not in the Android catalog: %w", launcher.ID, platforms.ErrNotSupported)
 	}
