@@ -41,9 +41,9 @@ type Reader struct {
 	cfg           *config.Instance
 	scanCh        chan<- readers.Scan
 	clientFactory ClientFactory
-	device        config.ReadersConnect
 	broker        string
 	topic         string
+	device        config.ReadersConnect
 }
 
 func NewReader(cfg *config.Instance) *Reader {
