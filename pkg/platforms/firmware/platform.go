@@ -8,8 +8,10 @@
 package firmware
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -37,7 +39,10 @@ func NewPlatform() *Platform {
 	return &Platform{Base: linuxbase.NewBase(platformids.Firmware)}
 }
 
-var _ platforms.KioskHost = (*Platform)(nil)
+var (
+	_ platforms.KioskHost          = (*Platform)(nil)
+	_ platforms.ExclusiveAudioHost = (*Platform)(nil)
+)
 
 // KioskUnsealed implements platforms.KioskHost. The appliance boots straight
 // into the frontend from a read-only image, with no shell, desktop or host
@@ -73,6 +78,25 @@ func (*Platform) RootDirs(cfg *config.Instance) []string {
 // SupportedReaders returns the standard Linux reader set.
 func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 	return linuxbase.SupportedReaders(cfg, p)
+}
+
+// ExclusiveAudio implements platforms.ExclusiveAudioHost. HDMI audio has no
+// mixer, so whoever opens it first keeps everyone else out. The runtime pack's
+// RetroArch waits for a scan sound that is still playing.
+func (*Platform) ExclusiveAudio() bool { return true }
+
+// ReturnToMenu stops the running game. The frontend is always running behind
+// it and takes the screen back once nothing is active.
+func (p *Platform) ReturnToMenu() error {
+	return p.StopActiveLauncher(platforms.StopForMenu) //nolint:wrapcheck // Pass-through to base implementation.
+}
+
+// LaunchSystem returns to the frontend for the menu system.
+func (p *Platform) LaunchSystem(_ *config.Instance, systemID string) error {
+	if strings.EqualFold(systemID, platforms.SystemMenu) {
+		return p.ReturnToMenu()
+	}
+	return errors.New("launching systems is not supported")
 }
 
 // LaunchMedia launches media through the shared Linux implementation.

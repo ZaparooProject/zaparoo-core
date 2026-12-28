@@ -33,7 +33,8 @@ import (
 // Launch commands are not listed here. They run the hook from inside the launch
 // path instead, once the target and launcher have been resolved, so a launch
 // that is rejected cannot fire it. **mister.mgl is the exception: it forwards
-// to the platform and never reaches that point.
+// to the platform and never reaches that point. Neither does returning to the
+// menu, which launches nothing.
 //
 // Playlist navigation commands are deliberately excluded: they queue a playlist
 // update whose resulting launch command comes back through the launch path, so
@@ -45,7 +46,7 @@ func shouldRunBeforeExitHook(inHookContext bool, cmd zapscript.Command) bool {
 		return false
 	}
 	return cmd.Name == zapscript.ZapScriptCmdMisterMGL ||
-		commandStopsPrimaryMedia(cmd)
+		commandStopsPrimaryMedia(cmd) || launchesMenu(cmd)
 }
 
 // beforeExitCallback returns the hook the launch path invokes once it knows a

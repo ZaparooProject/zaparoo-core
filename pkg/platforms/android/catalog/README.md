@@ -45,6 +45,14 @@ Tests require all 236 artifacts to be included or explicitly excluded.
 Artifact presence proves filename and ABI availability, not gameplay quality,
 BIOS availability, or installation on a device.
 
+## Download pages
+
+`downloadPages` in `catalog.go` names the official page for each app, which a
+client can offer when the app is not installed. Checked 2026-12-28 against the
+projects' own sites and repositories. A page must lead to the exact package the
+catalog launches. Google Play's ARMSX2 is `come.nanodata.armsx2`, so ARMSX2
+points at its GitHub releases, whose APK is `com.armsx2`.
+
 ## Standalone content-URI profiles
 
 `standalone-content-uri-v2.json` adds version 2 profiles reviewed against the
