@@ -20,11 +20,13 @@
 package tui
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 )
 
 // ScanState represents the current state of the scanning area.
@@ -142,19 +144,25 @@ func (sa *ScanningArea) Draw(screen tcell.Screen) {
 	readerY := y
 	drawReaderStatus(screen, x, readerY, width, readerInfo, t)
 
-	// Footer message at bottom
-	footerMsg := "Media won't launch when TUI is open"
+	// Footer message at bottom, wrapped because translations can be wider
+	// than the panel.
+	footerLines := tview.WordWrap(i18n.T("Media won't launch when TUI is open"), width)
 	if height >= 2 {
-		footerY := y + height - 1
+		footerLines = footerLines[:min(len(footerLines), height-1)]
+		footerY := y + height - len(footerLines)
 		footerStyle := tcell.StyleDefault.
 			Foreground(t.SecondaryTextColor).
 			Background(t.PrimitiveBackgroundColor)
-		drawCenteredText(screen, x, footerY, width, footerMsg, footerStyle)
+		for i, line := range footerLines {
+			drawCenteredText(screen, x, footerY+i, width, strings.TrimSpace(line), footerStyle)
+		}
+	} else {
+		footerLines = nil
 	}
 
 	// Content area (between reader status and footer)
-	contentY := y + 2           // After reader status + blank line
-	contentHeight := height - 4 // Remove reader status, blank, footer, blank
+	contentY := y + 2                              // After reader status + blank line
+	contentHeight := height - 3 - len(footerLines) // Remove reader status, blank, footer, blank
 
 	switch state {
 	case ScanStateNoReader:
@@ -179,20 +187,17 @@ func drawReaderStatus(
 	switch info.Count {
 	case 0:
 		dotColor = t.SecondaryTextColor
-		status = "No readers"
+		status = i18n.T("No readers")
 	case 1:
 		dotColor = t.SuccessColor
-		status = fmt.Sprintf("1 reader (%s)", info.Driver)
+		status = i18n.Tf("1 reader (%s)", info.Driver)
 	default:
 		dotColor = t.SuccessColor
-		status = fmt.Sprintf("%d readers", info.Count)
+		status = i18n.Tn("%d reader", "%d readers", info.Count, info.Count)
 	}
 
 	// Truncate if too long (accounting for dot + space)
-	maxStatusLen := width - 3
-	if len(status) > maxStatusLen && maxStatusLen > 3 {
-		status = status[:maxStatusLen-3] + "..."
-	}
+	status = truncateToWidth(status, width-3)
 
 	dotStyle := tcell.StyleDefault.
 		Foreground(dotColor).
@@ -205,11 +210,7 @@ func drawReaderStatus(
 	screen.SetContent(x+1, y, ' ', nil, textStyle)
 
 	// Draw status text
-	for i, r := range status {
-		if x+2+i < x+width {
-			screen.SetContent(x+2+i, y, r, nil, textStyle)
-		}
-	}
+	drawRunes(screen, x+2, y, x+width, status, textStyle)
 }
 
 // drawNoReader renders the "no reader connected" state.
@@ -222,7 +223,7 @@ func drawNoReader(
 		return
 	}
 
-	msg := "No reader connected"
+	msg := i18n.T("No reader connected")
 	centerY := y + height/2
 	style := tcell.StyleDefault.
 		Foreground(t.SecondaryTextColor).
@@ -250,7 +251,7 @@ func drawWaiting(
 	textStyle := tcell.StyleDefault.
 		Foreground(t.PrimaryTextColor).
 		Background(t.PrimitiveBackgroundColor)
-	drawCenteredText(screen, x, centerY+2, width, "Place token on reader", textStyle)
+	drawCenteredText(screen, x, centerY+2, width, i18n.T("Place token on reader"), textStyle)
 }
 
 // drawWaitingIndicator draws a static wave pattern with diamond center.
@@ -313,23 +314,31 @@ func drawScanned(
 		Foreground(t.BorderColor).
 		Background(t.PrimitiveBackgroundColor)
 
-	const labelWidth = 7 // "Value: " is longest at 7 chars
+	timeLabel, uidLabel, valueLabel := i18n.T("Time"), i18n.T("UID"), i18n.T("Value")
+	// Labels are padded to the widest one plus ": ", which is 7 columns in
+	// English ("Value: ").
+	labelWidth := 0
+	for _, label := range []string{timeLabel, uidLabel, valueLabel} {
+		labelWidth = max(labelWidth, textWidth(label)+2)
+	}
+	// A label wider than a narrow panel is cut at its edge.
+	labelWidth = min(labelWidth, width)
 	maxValueWidth := width - labelWidth
 
 	// Draw Time
 	currentY := y
-	drawTokenLine(screen, x, currentY, "Time", info.Time, labelWidth, maxValueWidth, labelStyle, valueStyle)
+	drawTokenLine(screen, x, currentY, timeLabel, info.Time, labelWidth, maxValueWidth, labelStyle, valueStyle)
 	currentY++
 
 	// Draw UID
 	if currentY < y+height {
-		drawTokenLine(screen, x, currentY, "UID", info.UID, labelWidth, maxValueWidth, labelStyle, valueStyle)
+		drawTokenLine(screen, x, currentY, uidLabel, info.UID, labelWidth, maxValueWidth, labelStyle, valueStyle)
 		currentY++
 	}
 
 	// Draw Value with word wrapping
 	if currentY < y+height {
-		drawLabel(screen, x, currentY, "Value", labelWidth, labelStyle)
+		drawLabel(screen, x, currentY, valueLabel, labelWidth, labelStyle)
 		// Wrap the value text
 		wrapped := wrapText(info.Value, maxValueWidth)
 		for i, line := range wrapped {
@@ -354,62 +363,116 @@ func drawTokenLine(
 
 // drawLabel draws a right-padded label with colon.
 func drawLabel(screen tcell.Screen, x, y int, label string, labelWidth int, style tcell.Style) {
-	padded := label + ":"
-	for len(padded) < labelWidth {
+	padded := i18n.Tf("%s:", label)
+	for textWidth(padded) < labelWidth {
 		padded += " "
 	}
-	for i, r := range padded {
-		screen.SetContent(x+i, y, r, nil, style)
-	}
+	drawRunes(screen, x, y, x+labelWidth, padded, style)
 }
 
 // drawValue draws a value, truncating if needed.
 func drawValue(screen tcell.Screen, x, y int, value string, maxWidth int, style tcell.Style) {
-	display := value
-	if len(display) > maxWidth && maxWidth > 3 {
-		display = display[:maxWidth-3] + "..."
+	drawRunes(screen, x, y, x+maxWidth, truncateToWidth(value, maxWidth), style)
+}
+
+// textWidth is how many screen columns text takes: two for wide (CJK)
+// characters, none for combining marks, so translated text lines up.
+func textWidth(text string) int {
+	return uniseg.StringWidth(text)
+}
+
+// nextCluster splits the first grapheme cluster (a character and any
+// combining marks) off text, with the screen columns it takes. state carries
+// the segmenter state between calls and starts at -1.
+func nextCluster(text string, state *int) (cluster, rest string, width int) {
+	cluster, rest, boundaries, newState := uniseg.StepString(text, *state)
+	*state = newState
+	return cluster, rest, boundaries >> uniseg.ShiftWidth
+}
+
+// truncateToWidth shortens text to fit maxWidth columns, ending it with
+// "..." when it is cut. Text is left alone when maxWidth is too small to
+// hold anything but the ellipsis.
+func truncateToWidth(text string, maxWidth int) string {
+	if textWidth(text) <= maxWidth || maxWidth <= 3 {
+		return text
 	}
-	for i, r := range display {
-		if i < maxWidth {
-			screen.SetContent(x+i, y, r, nil, style)
+	rest, width, state := text, 0, -1
+	for rest != "" {
+		next := state
+		_, after, w := nextCluster(rest, &next)
+		if width+w > maxWidth-3 {
+			break
 		}
+		rest, width, state = after, width+w, next
+	}
+	return text[:len(text)-len(rest)] + "..."
+}
+
+// drawRunes draws text from column x, stopping before column maxX. Each
+// grapheme cluster takes one cell, with its combining marks kept.
+func drawRunes(screen tcell.Screen, x, y, maxX int, text string, style tcell.Style) {
+	col, state := x, -1
+	for text != "" {
+		var cluster string
+		var w int
+		cluster, text, w = nextCluster(text, &state)
+		if w == 0 {
+			continue
+		}
+		if col+w > maxX {
+			return
+		}
+		runes := []rune(cluster)
+		screen.SetContent(col, y, runes[0], runes[1:], style)
+		col += w
 	}
 }
 
-// wrapText wraps text to fit within maxWidth, breaking on spaces when possible.
+// wrapText wraps text to fit within maxWidth columns, breaking on spaces
+// when possible and never inside a character.
 func wrapText(text string, maxWidth int) []string {
 	if maxWidth <= 0 {
 		return nil
 	}
-	if len(text) <= maxWidth {
+	if textWidth(text) <= maxWidth {
 		return []string{text}
 	}
 
-	// Estimate number of lines needed
-	lines := make([]string, 0, (len(text)/maxWidth)+1)
-	remaining := text
-
-	for remaining != "" {
-		if len(remaining) <= maxWidth {
-			lines = append(lines, remaining)
+	var lines []string
+	for text != "" {
+		if textWidth(text) <= maxWidth {
+			lines = append(lines, text)
 			break
 		}
 
-		// Find a good break point (last space within maxWidth)
-		breakAt := maxWidth
-		for i := maxWidth - 1; i > 0; i-- {
-			if remaining[i] == ' ' {
-				breakAt = i
+		// Take as many clusters as fit, remembering the last space among
+		// them as the preferred break point.
+		rest, width, state, lastSpace := text, 0, -1, 0
+		for rest != "" {
+			next := state
+			cluster, after, w := nextCluster(rest, &next)
+			if width+w > maxWidth {
 				break
 			}
+			if cluster == " " && len(rest) < len(text) {
+				lastSpace = len(text) - len(rest)
+			}
+			rest, width, state = after, width+w, next
+		}
+		breakAt := len(text) - len(rest)
+		if lastSpace > 0 {
+			breakAt = lastSpace
+		}
+		if breakAt == 0 {
+			// One cluster wider than the line still has to go somewhere.
+			state := -1
+			_, after, _ := nextCluster(text, &state)
+			breakAt = len(text) - len(after)
 		}
 
-		lines = append(lines, remaining[:breakAt])
-		remaining = remaining[breakAt:]
-		// Skip leading space on next line
-		for remaining != "" && remaining[0] == ' ' {
-			remaining = remaining[1:]
-		}
+		lines = append(lines, text[:breakAt])
+		text = strings.TrimLeft(text[breakAt:], " ")
 	}
 
 	return lines
@@ -417,14 +480,9 @@ func wrapText(text string, maxWidth int) []string {
 
 // drawCenteredText draws text centered horizontally within the given bounds.
 func drawCenteredText(screen tcell.Screen, x, y, width int, text string, style tcell.Style) {
-	textLen := len(text)
-	startX := x + (width-textLen)/2
+	startX := x + (width-textWidth(text))/2
 	if startX < x {
 		startX = x
 	}
-	for i, r := range text {
-		if startX+i < x+width {
-			screen.SetContent(startX+i, y, r, nil, style)
-		}
-	}
+	drawRunes(screen, startX, y, x+width, text, style)
 }

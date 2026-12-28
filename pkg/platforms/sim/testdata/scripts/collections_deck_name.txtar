@@ -1,4 +1,4 @@
-# A deck is reached by its name wherever deck:// is read: **add puts the
+# A deck is reached by its name wherever deck:// is read: **collection.add puts the
 # running game in it and launch.random rolls from it.
 
 sim-start
@@ -13,7 +13,7 @@ tap -uid 01 -for 200 $ROMS/snes/Alpha.sfc
 notification media.started systemId=SNES mediaName=Alpha
 launch-idle
 
-tap -uid 02 -for 200 **add:deck://My Deck
+tap -uid 02 -for 200 **collection.add:deck://My Deck
 notification tokens.added uid=02
 notification decks.changed
 api decks

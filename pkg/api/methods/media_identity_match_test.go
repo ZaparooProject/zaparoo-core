@@ -197,7 +197,7 @@ func TestHandleMediaHistoryTop_UnindexedPlayResolvesByIdentity(t *testing.T) {
 	mockMediaDB := helpers.NewMockMediaDBI()
 	dumpPath := operatorDumpPath("SECRET OF MANA.sfc")
 
-	mockUserDB.On("GetMediaHistoryTop", mock.Anything, mock.Anything, mock.Anything).
+	mockUserDB.On("GetMediaHistoryTop", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]database.MediaHistoryTopEntry{
 			{
 				SystemID: "SNES", MediaName: "SECRET OF MANA", MediaPath: dumpPath, LastPlayedAt: time.Now(),

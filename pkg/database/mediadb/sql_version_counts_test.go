@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -288,4 +289,38 @@ func TestGetStoredVersionCounts_HiddenVersionsAreRecounted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[int64]int{ikari: 1}, got.Counts)
 	assert.ElementsMatch(t, []int64{aso, alpha, rygar}, got.Recount)
+}
+
+// Counts are written several hundred titles per statement; a recount larger
+// than one statement's worth sets and clears every title's count.
+func TestRecomputeVersionCounts_ManyTitles(t *testing.T) {
+	t.Parallel()
+	db, cleanup := setupTempMediaDB(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	titles := 2*versionCountUpdateChunk + 100
+	stage := func(copies int) {
+		files := make([]database.ScanStagedMedia, 0, titles*copies)
+		for i := range titles {
+			name := fmt.Sprintf("Game %04d", i)
+			for c := range copies {
+				path := arcadeLinkPath(fmt.Sprintf("%s (%d).mra", name, c))
+				files = append(files, stagedLinkTestMedia(path, name, ""))
+			}
+		}
+		indexLinkTestMedia(t, db, database.ScanReconcileOpts{}, files...)
+		require.NoError(t, db.RecomputeVersionGroups(ctx, []string{systemdefs.SystemArcade}))
+	}
+	countWith := func(where string) int {
+		var n int
+		require.NoError(t, db.sql.Load().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM MediaTitles WHERE `+where).Scan(&n))
+		return n
+	}
+
+	stage(2)
+	assert.Equal(t, titles, countWith("VersionCount = 2"), "every title holds two versions")
+
+	stage(1)
+	assert.Zero(t, countWith("VersionCount IS NOT NULL"), "a single version stores no count")
 }

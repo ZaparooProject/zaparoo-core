@@ -23,6 +23,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,4 +176,37 @@ func TestGetMediaCoverThumb_SourcePathPrecedence(t *testing.T) {
 	thumb, _, err = db.GetMediaCoverThumb(ctx, 1)
 	require.NoError(t, err)
 	assert.Empty(t, thumb.SourcePath, "a blob-backed winner has no file to check")
+}
+
+// Several records go in one transaction, each written as a single put would
+// write it, and a row that no longer exists is skipped without failing the
+// rest.
+func TestPutMediaCoverThumbsWritesBatch(t *testing.T) {
+	db, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	red, blue := uint32(0xff0000), uint32(0x0000ff)
+	require.NoError(t, db.PutMediaCoverThumbs(ctx, nil))
+	require.NoError(t, db.PutMediaCoverThumbs(ctx, []database.MediaCoverThumbRecord{
+		{MediaDBID: 1, TypeTag: "property:image-boxart", SourceKey: "f:1:2:/a.png", Color: &red},
+		{MediaDBID: 99, TypeTag: "property:image-boxart", Color: &blue},
+	}))
+	thumb, found, err := db.GetMediaCoverThumb(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "f:1:2:/a.png", thumb.SourceKey)
+	require.NotNil(t, thumb.Color)
+	assert.Equal(t, red, *thumb.Color)
+	_, found, err = db.GetMediaCoverThumb(ctx, 99)
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	// The same image again without a colour keeps it, as a single put does.
+	require.NoError(t, db.PutMediaCoverThumbs(ctx, []database.MediaCoverThumbRecord{
+		{MediaDBID: 1, TypeTag: "property:image-boxart", SourceKey: "f:1:2:/a.png"},
+	}))
+	colors, err := db.GetMediaCoverColors(ctx, []int64{1})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]uint32{1: red}, colors)
 }

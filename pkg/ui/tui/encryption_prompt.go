@@ -26,22 +26,24 @@ package tui
 // setup can never lock remote clients out.
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
 
 const (
-	encryptionPairingModalPage   = "encryption_pairing_modal"
-	encryptionPairPollInterval   = 2 * time.Second
-	encryptionPairAdminRole      = "admin"
-	encryptionSetupModalTitle    = "Secure Zaparoo"
-	encryptionSetupNotAppliedMsg = "No changes were made. You can set this up\nanytime from Settings > Clients."
+	encryptionPairingModalPage = "encryption_pairing_modal"
+	encryptionPairPollInterval = 2 * time.Second
+	encryptionPairAdminRole    = "admin"
 )
+
+func encryptionSetupModalTitle() string {
+	return i18n.T("Secure Zaparoo")
+}
 
 // shouldPromptEncryption reports whether the secure-device prompt applies:
 // the device has no paired clients. This covers both the fresh state
@@ -85,14 +87,14 @@ func startEncryptionSetup(
 	cancel()
 	if err != nil {
 		log.Warn().Err(err).Msg("failed to require encryption during secure-device setup")
-		ShowErrorModal(pages, app, "Failed to require encryption", nil)
+		ShowErrorModal(pages, app, i18n.T("Failed to require encryption"), nil)
 		return
 	}
 	ctx, cancel = tuiContext()
 	pairing, err := svc.StartClientPairing(ctx, encryptionPairAdminRole)
 	cancel()
 	if err != nil {
-		failOpenEncryptionSetup(svc, pages, app, "Failed to start pairing: "+err.Error())
+		failOpenEncryptionSetup(svc, pages, app, i18n.Tf("Failed to start pairing: %s", err.Error()))
 		return
 	}
 	showEncryptionPairingModal(svc, pages, app, pairing, encryptionPairPollInterval, markPrompted)
@@ -110,11 +112,11 @@ func failOpenEncryptionSetup(
 	if err != nil {
 		log.Error().Err(err).Msg("failed to revert encryption after incomplete secure-device setup")
 		ShowErrorModal(pages, app,
-			reason+"\n\nEncryption may still be required.\nCheck Settings > Clients.", nil)
+			reason+"\n\n"+i18n.T("Encryption may still be required.\nCheck Settings > Clients."), nil)
 		return
 	}
-	ShowInfoModal(pages, app, encryptionSetupModalTitle,
-		reason+"\n\n"+encryptionSetupNotAppliedMsg, nil)
+	ShowInfoModal(pages, app, encryptionSetupModalTitle(),
+		reason+"\n\n"+i18n.T("No changes were made. You can set this up\nanytime from Settings > Clients."), nil)
 }
 
 // showEncryptionPairingModal displays the admin pairing PIN with a countdown,
@@ -127,12 +129,11 @@ func showEncryptionPairingModal(
 	expiresAt := time.Unix(pairing.ExpiresAt, 0)
 	address := ""
 	if ip := helpers.GetLocalIP(); ip != "" {
-		address = "\nDevice address: " + ip
+		address = "\n" + i18n.Tf("Device address: %s", ip)
 	}
 	message := func(now time.Time) string {
-		return fmt.Sprintf(
-			"Pairing PIN: %s\nExpires in: %s%s\n\n"+
-				"Open the Zaparoo App and enter this PIN\nwhen it asks to pair with this device.",
+		return i18n.Tf(
+			"Pairing PIN: %s\nExpires in: %s%s\n\nOpen the Zaparoo App and enter this PIN\nwhen it asks to pair with this device.", //nolint:revive // a msgid must be a single literal
 			formatPairingPIN(pairing.PIN), formatPairingCountdown(expiresAt, now), address)
 	}
 
@@ -140,8 +141,8 @@ func showEncryptionPairingModal(
 	done := make(chan struct{})
 	dialog := NewDialog().
 		SetText(message(time.Now())).
-		SetTitle("Pair Admin Client").
-		AddButtons([]string{"Cancel"})
+		SetTitle(i18n.T("Pair Admin Client")).
+		AddButtons([]string{i18n.T("Cancel")})
 
 	// resolve funcs run only on the UI thread (modal DoneFunc or
 	// QueueUpdateDraw), so the resolved guard needs no locking.
@@ -168,21 +169,22 @@ func showEncryptionPairingModal(
 		}
 		cancelPairing()
 		markPrompted()
-		ShowInfoModal(pages, app, encryptionSetupModalTitle,
-			"Zaparoo secured.\n\nOnly approved devices can now connect to\nZaparoo. Your phone has admin access.", nil)
+		ShowInfoModal(pages, app, encryptionSetupModalTitle(),
+			i18n.T("Zaparoo secured.\n\nOnly approved devices can now connect to\nZaparoo. Your phone has admin access."), //nolint:revive // a msgid must be a single literal
+			nil)
 	}
 	resolveExpired := func() {
 		if !beginResolve() {
 			return
 		}
-		failOpenEncryptionSetup(svc, pages, app, "No phone was approved before the PIN expired.")
+		failOpenEncryptionSetup(svc, pages, app, i18n.T("No phone was approved before the PIN expired."))
 	}
 	resolveCancelled := func() {
 		if !beginResolve() {
 			return
 		}
 		cancelPairing()
-		failOpenEncryptionSetup(svc, pages, app, "Pairing cancelled.")
+		failOpenEncryptionSetup(svc, pages, app, i18n.T("Pairing cancelled."))
 	}
 
 	dialog.SetDoneFunc(func(_ int) {

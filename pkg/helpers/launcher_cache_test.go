@@ -138,6 +138,25 @@ func TestGetLauncherByID_NotFound(t *testing.T) {
 	assert.Nil(t, launcher)
 }
 
+func TestCoreLauncherOnlyReturnsCoreBuiltLaunchers(t *testing.T) {
+	t.Parallel()
+
+	cache := &LauncherCache{}
+	cache.setExtraLaunchers([]platforms.Launcher{{ID: "core-built", SystemID: "Audio"}})
+	cache.InitializeFromSlice([]platforms.Launcher{
+		{ID: "core-built", SystemID: "Audio"},
+		{ID: "configured", SystemID: "NES"},
+	})
+
+	launcher, ok := cache.CoreLauncher("core-built")
+	assert.True(t, ok)
+	assert.Equal(t, "Audio", launcher.SystemID)
+	_, ok = cache.CoreLauncher("configured")
+	assert.False(t, ok, "a launcher not built by Core is not returned")
+	_, ok = cache.CoreLauncher("CORE-BUILT")
+	assert.False(t, ok, "the ID must match exactly")
+}
+
 func TestGetLauncherByID_EmptyCache(t *testing.T) {
 	t.Parallel()
 

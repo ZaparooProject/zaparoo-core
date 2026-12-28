@@ -44,12 +44,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/audio"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/arcadenames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/filters"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediascanner"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scummvmnames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/bgpriority"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/memrelease"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/launchables"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -107,6 +111,13 @@ type indexingNotificationState struct {
 // then tag asc within each group. Long-tail types (credit, publisher, etc.)
 // are capped at limit; taxonomy types (region, year, lang, etc.) are returned
 // in full.
+func compareTagsByUse(a, b database.TagInfo) int {
+	if c := cmp.Compare(b.Count, a.Count); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Tag, b.Tag)
+}
+
 func capTagsByCategory(tagList []database.TagInfo, limit int) []database.TagInfo {
 	grouped := make(map[string][]database.TagInfo)
 	typeOrder := make([]string, 0, 8)
@@ -120,12 +131,10 @@ func capTagsByCategory(tagList []database.TagInfo, limit int) []database.TagInfo
 	result := make([]database.TagInfo, 0, len(tagList))
 	for _, typ := range typeOrder {
 		group := grouped[typ]
-		slices.SortFunc(group, func(a, b database.TagInfo) int {
-			if c := cmp.Compare(b.Count, a.Count); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.Tag, b.Tag)
-		})
+		// The cached lists arrive in this order already; checking is linear.
+		if !slices.IsSortedFunc(group, compareTagsByUse) {
+			slices.SortFunc(group, compareTagsByUse)
+		}
 		if isCappedTagType(typ) && len(group) > limit {
 			group = group[:limit]
 		}
@@ -166,7 +175,7 @@ func resolveSystems(ids []string, fuzzy bool) ([]systemdefs.System, error) {
 	for _, id := range ids {
 		sys, err := resolveSystem(id, fuzzy)
 		if err != nil {
-			return nil, models.ClientErrf("invalid system ID %s: %w", id, err)
+			return nil, models.ClientErrf(models.ErrorCategoryNotFound, "invalid system ID %s: %w", id, err)
 		}
 		if seen[sys.ID] {
 			continue
@@ -231,12 +240,12 @@ func decodeCursorData(cursor string) (*cursorData, error) {
 
 	bytes, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor format: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor format: %w", err)
 	}
 
 	var data cursorData
 	if err = json.Unmarshal(bytes, &data); err != nil {
-		return nil, models.ClientErrf("invalid cursor data: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor data: %w", err)
 	}
 	return &data, nil
 }
@@ -247,7 +256,7 @@ func decodeCursor(cursor string) (*int64, error) {
 		return nil, err
 	}
 	if data.Version != 0 || data.Sort != "" || data.SortValue != "" {
-		return nil, models.ClientErrf("cursor requires matching search sort")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "cursor requires matching search sort")
 	}
 	return &data.LastID, nil
 }
@@ -266,7 +275,8 @@ func decodeMediaSearchCursor(
 		return nil, nil, err
 	}
 	if data.Version != sortedSearchCursorVersion || data.Sort != sortOrder {
-		return nil, nil, models.ClientErrf("cursor does not match search sort %q", sortOrder)
+		return nil, nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"cursor does not match search sort %q", sortOrder)
 	}
 	return nil, &database.SearchCursor{
 		SortValue: data.SortValue,
@@ -469,6 +479,37 @@ func setScanProgress(resp *models.IndexingStatusResponse, entries int, path stri
 	resp.Scan = &models.IndexingScanResponse{Entries: entries, Path: path}
 }
 
+// runningIndexStatus is the full status of a running index: its progress and
+// whether the media database already holds usable data.
+func runningIndexStatus(
+	status indexingStatusVals, mediaDB database.MediaDBI, paused, throttled bool,
+) models.IndexingStatusResponse {
+	systemsCompleted := max(status.currentStep-1, 0)
+	systemsTotal := max(status.totalSteps-1, 0)
+	resp := models.IndexingStatusResponse{
+		Exists:             mediaDBHasUsableData(mediaDB),
+		Indexing:           true,
+		Paused:             paused,
+		Throttled:          throttled,
+		TotalSteps:         &status.totalSteps,
+		CurrentStep:        &status.currentStep,
+		CurrentStepDisplay: &status.currentDesc,
+		TotalFiles:         &status.totalFiles,
+		SystemsCompleted:   &systemsCompleted,
+		SystemsTotal:       &systemsTotal,
+	}
+	setScanProgress(&resp, status.scannedEntries, status.scanPath)
+	return resp
+}
+
+// PublishIndexPauseStatus tells clients the running index was paused,
+// throttled or resumed. Clients replace their whole status with each
+// notification, so it carries the full status, not just the pause flags.
+func PublishIndexPauseStatus(ns chan<- models.Notification, mediaDB database.MediaDBI, paused, throttled bool) {
+	resp := runningIndexStatus(statusInstance.get(), mediaDB, paused, throttled)
+	notifications.MediaIndexing(ns, &resp)
+}
+
 // indexingInbox receives messages about indexing that the user should act on.
 // The service sets it once the inbox exists; indexing runs without it in tests.
 var indexingInbox atomic.Pointer[inboxservice.Service]
@@ -562,6 +603,17 @@ func notifyMediaIndexingStopped(ns chan<- models.Notification, mediaDB database.
 		Exists:   mediaDBHasUsableData(mediaDB),
 		Indexing: false,
 	}, mediaDB))
+}
+
+// indexingFailedStatus is the final status of an indexing run that failed,
+// carrying the reason so a client can show it.
+func indexingFailedStatus(mediaDB database.MediaDBI, total int, err error) *models.IndexingStatusResponse {
+	return WithMediaCounts(&models.IndexingStatusResponse{
+		Exists:     mediaDBHasUsableData(mediaDB),
+		Indexing:   false,
+		TotalFiles: &total,
+		Error:      err.Error(),
+	}, mediaDB)
 }
 
 // WithMediaCounts adds the library size to a settled (not indexing) status.
@@ -667,6 +719,14 @@ func GenerateMediaDBWithLease(
 	return startMediaDBGeneration(ctx, pl, cfg, ns, systems, db, pauser, false, lease)
 }
 
+// releaseMediaJobMemory drops what an index or scrape run loaded for itself
+// and hands the freed memory back to the OS.
+func releaseMediaJobMemory(reason string) {
+	arcadenames.Release()
+	scummvmnames.Release()
+	memrelease.Release(reason)
+}
+
 func startPostIndexOptimization(
 	mediaDB database.MediaDBI,
 	lease *database.MediaWriteLease,
@@ -686,6 +746,10 @@ func startPostIndexOptimization(
 	mediaDB.TrackBackgroundOperation()
 	go func() {
 		defer mediaDB.BackgroundOperationDone()
+		// Runs last, on every path out. Indexing and optimizing are the
+		// largest allocations Core makes, and the name catalogs indexing
+		// loaded are not read again until the next index or scrape.
+		defer releaseMediaJobMemory("post-index optimization")
 		// An index that changed nothing leaves the optimization status at
 		// completed instead of queueing a pass: everything the pass rebuilds
 		// is still current.
@@ -779,7 +843,7 @@ func startMediaDBGeneration(
 		notifyMediaIndexingStopped(ns, db.MediaDB)
 		freeMB := freeBytes / (1024 * 1024)
 		needMB := config.MinFreeDiskBytes / (1024 * 1024)
-		return models.ClientErrf(
+		return models.ClientErrf(models.ErrorCategoryExecutionFailed,
 			"insufficient disk space for indexing: %d MB free, need at least %d MB", freeMB, needMB,
 		)
 	}
@@ -972,12 +1036,7 @@ func startMediaDBGeneration(
 				}, db.MediaDB))
 			default:
 				log.WithLevel(database.StorageFailureLevel(err)).Err(err).Msg("error generating media db")
-				// TODO: error notification to client
-				notifications.MediaIndexing(ns, WithMediaCounts(&models.IndexingStatusResponse{
-					Exists:     mediaDBHasUsableData(db.MediaDB),
-					Indexing:   false,
-					TotalFiles: &total,
-				}, db.MediaDB))
+				notifications.MediaIndexing(ns, indexingFailedStatus(db.MediaDB, total, err))
 			}
 			statusInstance.clear()
 			return
@@ -1060,20 +1119,21 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		var params models.MediaIndexParams
 		if unmarshalErr := json.Unmarshal(env.Params, &params); unmarshalErr != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		// Validate params (systems are validated by struct tags)
 		if validateErr := validation.DefaultValidator.Validate(&params); validateErr != nil {
 			log.Warn().Err(validateErr).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", validateErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", validateErr)
 		}
 
 		rebuild = params.Rebuild != nil && *params.Rebuild
 		if rebuild && params.Systems != nil {
 			// A rebuild discards the whole database; indexing only a subset
 			// afterwards would silently drop every other system's media.
-			return nil, models.ClientErrf("rebuild cannot be combined with a systems filter")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"rebuild cannot be combined with a systems filter")
 		}
 
 		fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
@@ -1109,7 +1169,8 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	// Ensure at least one resolved system is specified for selective indexing.
 	// Process-local lease ownership, not persisted optimization status, decides conflicts.
 	if isSelectiveIndexing && len(systems) == 0 {
-		return nil, models.ClientErrf("at least one system must be specified for selective indexing")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"at least one system must be specified for selective indexing")
 	}
 
 	// Reconcile with current primary-media state before reporting initial
@@ -1180,6 +1241,9 @@ func searchResultSystem(
 		if metadata.Manufacturer != "" {
 			result.Manufacturer = &metadata.Manufacturer
 		}
+		if metadata.ManufacturerID != "" {
+			result.ManufacturerID = &metadata.ManufacturerID
+		}
 		applyOrdinarySystemCategories(&result, categoryResolver, system.ID)
 		return result
 	}
@@ -1212,7 +1276,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	var params models.SearchParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	maxResults := defaultMaxResults
@@ -1228,10 +1292,11 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 
 	grouped := params.GroupBy != nil && *params.GroupBy == searchGroupByTitle
 	if grouped && params.TitleID != nil {
-		return nil, models.ClientErrf("groupBy cannot be combined with titleId")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "groupBy cannot be combined with titleId")
 	}
 	if grouped && (sortOrder == "filename-asc" || sortOrder == "filename-desc") {
-		return nil, models.ClientErrf("sort %q is not supported when grouping by title", sortOrder)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"sort %q is not supported when grouping by title", sortOrder)
 	}
 
 	// Handle cursor-based pagination. Legacy unsorted requests keep their
@@ -1250,7 +1315,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		cursor, sortCursor, err = decodeMediaSearchCursor(cursorStr, sortOrder)
 	}
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor: %w", err)
 	}
 
 	narrowedSystems, narrowErr := kioskNarrowSystems(&env, params.Systems)
@@ -1272,23 +1337,30 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 
 	// Validate and parse tags parameter - requires type:value format
 	// Supports operator prefixes: "+" (AND), "-" (NOT), "~" (OR)
+	untagged, err := untaggedFilters(params.Untagged)
+	if err != nil {
+		return nil, err
+	}
 	var tagFilters []zapscript.TagFilter
 	if tagParams != nil && len(*tagParams) > 0 {
-		var parseErr error
-		tagFilters, parseErr = filters.ParseTagFilters(*tagParams)
+		parsed, parseErr := filters.ParseTagFilters(*tagParams)
 		if parseErr != nil {
-			return nil, models.ClientErrf("failed to parse tag filters: %w", parseErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"failed to parse tag filters: %w", parseErr)
 		}
+		tagFilters = parsed
 	}
+	tagFilters = slices.Concat(tagFilters, untagged)
 
 	var addedFlag database.MediaUserFlag
 	if sortOrder == searchSortAddedDesc {
 		if grouped || params.TitleID != nil {
-			return nil, models.ClientErrf("sort %q cannot be combined with groupBy or titleId", sortOrder)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"sort %q cannot be combined with groupBy or titleId", sortOrder)
 		}
 		flag, ok := addedSortFlag(tagFilters)
 		if !ok {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"sort %q needs a user:favorite, user:liked, user:disliked or user:playlater tag", sortOrder)
 		}
 		if env.Database == nil || env.Database.UserDB == nil {
@@ -1507,18 +1579,33 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
 	log.Info().Msg("received media tags request")
 
-	var params models.SearchParams
+	var params models.MediaTagsParams
 	if len(env.Params) > 0 {
 		err := json.Unmarshal(env.Params, &params)
 		if err != nil {
-			return nil, models.ClientErr(validation.ErrInvalidParams)
+			return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 		}
 
 		// Validate params (systems are validated by struct tags)
 		if err := validation.DefaultValidator.Validate(&params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
+	}
+
+	var types []string
+	if params.Types != nil {
+		if err := validateTagTypes("types", *params.Types); err != nil {
+			return nil, err
+		}
+		types = *params.Types
+	}
+	scoped := (params.Tags != nil && len(*params.Tags) > 0) || (params.Untagged != nil && len(*params.Untagged) > 0)
+	if scoped {
+		return scopedMediaTags(&env, &params, types)
+	}
+	if params.Rollup {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "rollup needs tags or untagged")
 	}
 
 	ctx := env.Context
@@ -1561,10 +1648,90 @@ func HandleMediaTags(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 	if err != nil {
 		return nil, fmt.Errorf("error getting tags: %w", err)
 	}
+	if len(types) > 0 {
+		tagList = slices.DeleteFunc(tagList, func(t database.TagInfo) bool {
+			return !slices.Contains(types, t.Type)
+		})
+	}
 
 	return models.TagsResponse{
 		Tags: capTagsByCategory(tagList, tagsPerCategoryLimit),
 	}, nil
+}
+
+// scopedMediaTags lists the tags of the media a filter matches, each counted
+// once per media, and per requested type how many carry none. The set is
+// bounded by the filter, so it is not capped per type. Hidden media and a
+// locked device's systems are left out as a search with the same filter
+// leaves them out.
+func scopedMediaTags(
+	env *requests.RequestEnv, params *models.MediaTagsParams, types []string,
+) (any, error) {
+	untagged, err := untaggedFilters(params.Untagged)
+	if err != nil {
+		return nil, err
+	}
+	var tagFilters []zapscript.TagFilter
+	if params.Tags != nil && len(*params.Tags) > 0 {
+		tagFilters, err = filters.ParseTagFilters(*params.Tags)
+		if err != nil {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
+		}
+	}
+	_, kioskCapped := kioskScope(env)
+	excludeHidden := kioskCapped || !filters.IncludesHidden(tagFilters, params.IncludeHidden)
+	tagFilters = slices.Concat(tagFilters, untagged)
+
+	narrowed, err := kioskNarrowSystems(env, params.Systems)
+	if err != nil {
+		return nil, err
+	}
+	var systems []systemdefs.System
+	if narrowed != nil && len(*narrowed) > 0 {
+		fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
+		systems, err = resolveSystems(*narrowed, fuzzy)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := env.Database.MediaDB.ScopedTagCounts(env.Context, &database.ScopedTagsQuery{
+		Systems:       systems,
+		Tags:          tagFilters,
+		Types:         types,
+		ExcludeHidden: excludeHidden,
+		Rollup:        params.Rollup,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error getting scoped tags: %w", err)
+	}
+	return models.TagsResponse{Tags: result.Tags, Untagged: result.Untagged}, nil
+}
+
+// validateTagTypes refuses a tag type Core does not define.
+func validateTagTypes(param string, types []string) error {
+	for _, t := range types {
+		if !tags.IsKnownType(tags.TagType(t)) {
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s: unknown tag type %q", param, t)
+		}
+	}
+	return nil
+}
+
+// untaggedFilters is the filter list for an untagged param: one filter per
+// type, each keeping media that carry no tag of it.
+func untaggedFilters(raw *[]string) ([]zapscript.TagFilter, error) {
+	if raw == nil || len(*raw) == 0 {
+		return nil, nil
+	}
+	if err := validateTagTypes("untagged", *raw); err != nil {
+		return nil, err
+	}
+	out := make([]zapscript.TagFilter, 0, len(*raw))
+	for _, t := range *raw {
+		out = append(out, filters.Untagged(t))
+	}
+	return out, nil
 }
 
 func HandleMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use parameter in API handler
@@ -1661,19 +1828,7 @@ func HandleMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic // si
 	switch {
 	case resp.Database.Indexing:
 		// During indexing, don't show optimizing even if optimization is running
-		resp.Database.Optimizing = false
-		resp.Database.Paused = paused
-		resp.Database.Throttled = throttled
-		resp.Database.Exists = mediaDBHasUsableData(env.Database.MediaDB)
-		resp.Database.TotalSteps = &status.totalSteps
-		resp.Database.CurrentStep = &status.currentStep
-		resp.Database.CurrentStepDisplay = &status.currentDesc
-		resp.Database.TotalFiles = &status.totalFiles
-		systemsCompleted := max(status.currentStep-1, 0)
-		systemsTotal := max(status.totalSteps-1, 0)
-		resp.Database.SystemsCompleted = &systemsCompleted
-		resp.Database.SystemsTotal = &systemsTotal
-		setScanProgress(&resp.Database, status.scannedEntries, status.scanPath)
+		resp.Database = runningIndexStatus(status, env.Database.MediaDB, paused, throttled)
 	case persistedIndexingStatus == mediadb.IndexingStatusCorrupt || env.Database.MediaDB.IsMarkedCorrupt():
 		resp.Database.Optimizing = false
 		resp.Database.Paused = paused
@@ -1750,12 +1905,12 @@ func HandleUpdateActiveMedia(env requests.RequestEnv) (any, error) {
 	var params models.UpdateActiveMediaParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	system, err := systemdefs.LookupSystem(params.SystemID)
 	if err != nil {
-		return nil, models.ClientErrf("error looking up system: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "error looking up system: %w", err)
 	}
 
 	systemMeta, err := assets.GetSystemMetadata(system.ID)
@@ -1783,13 +1938,13 @@ func HandleActiveMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	if len(env.Params) > 0 {
 		var params models.ActiveMediaQueryParams
 		if err := json.Unmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 		if params.Slot != "" {
 			var normalizeErr error
 			slot, normalizeErr = mediaslot.Normalize(params.Slot)
 			if normalizeErr != nil {
-				return nil, models.ClientErrf("invalid slot: %w", normalizeErr)
+				return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid slot: %w", normalizeErr)
 			}
 		}
 	}

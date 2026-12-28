@@ -34,6 +34,7 @@ import (
 	backupcoordinator "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/backup/coordinator"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -129,7 +130,7 @@ func TestHandleIndexPauseNotifications_PausesOnStarted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	require.False(t, pauser.IsPaused())
 
@@ -152,7 +153,7 @@ func TestHandleIndexPauseNotifications_PausesOnInvalidSlot(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- mediaLifecycleNotification(t, models.NotificationStarted, "tertiary")
 
@@ -170,7 +171,7 @@ func TestHandleIndexPauseNotifications_PausesOnMalformedParams(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted, Params: []byte("{")}
 
@@ -188,7 +189,7 @@ func TestHandleIndexPauseNotifications_IgnoresStartedWhenNoPrimaryActive(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode, neverActive)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode, neverActive)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 
@@ -208,7 +209,7 @@ func TestHandleIndexPauseNotifications_PausesStartedWhenPrimaryActive(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode, alwaysActive)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode, alwaysActive)
 
 	ch <- mediaLifecycleNotification(t, models.NotificationStarted, "background")
 
@@ -226,7 +227,7 @@ func TestHandleIndexPauseNotifications_IgnoresStoppedWhenAlreadyUnpaused(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode, neverActive)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode, neverActive)
 
 	ch <- mediaLifecycleNotification(t, models.NotificationStopped, "background")
 
@@ -267,7 +268,7 @@ func TestHandleIndexPauseNotifications_DoesNotResumeStoppedWhilePrimaryActive(t 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode, alwaysActive)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode, alwaysActive)
 
 	ch <- mediaLifecycleNotification(t, models.NotificationStopped, "background")
 
@@ -287,7 +288,7 @@ func TestHandleIndexPauseNotifications_IgnoresBackgroundStarted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- mediaLifecycleNotification(t, models.NotificationStarted, "background")
 
@@ -307,7 +308,7 @@ func TestHandleIndexPauseNotifications_IgnoresBackgroundStoppedWhilePaused(t *te
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsPaused,
@@ -332,7 +333,7 @@ func TestHandleIndexPauseNotifications_ResumesOnStopped(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsPaused,
@@ -358,7 +359,7 @@ func TestHandleIndexPauseNotifications_PausesWhenGameAlreadyActive(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, true, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, true, alwaysActive, pauseMode)
 
 	require.Eventually(t, pauser.IsPaused,
 		500*time.Millisecond, 10*time.Millisecond)
@@ -377,7 +378,7 @@ func TestHandleIndexPauseNotifications_ResumesOnContextCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, pauseMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsPaused,
@@ -398,7 +399,7 @@ func TestHandleIndexPauseNotifications_ExitsOnChannelClose(t *testing.T) {
 	go func() {
 		defer close(done)
 		handleIndexPauseNotifications(
-			context.Background(), ch, ns, pauser, false, alwaysActive, pauseMode,
+			context.Background(), ch, ns, nil, pauser, false, alwaysActive, pauseMode,
 		)
 	}()
 
@@ -420,7 +421,7 @@ func TestHandleIndexPauseNotifications_ResumesWhenPausedAndChannelCloses(t *test
 	go func() {
 		defer close(done)
 		handleIndexPauseNotifications(
-			context.Background(), ch, ns, pauser, true, alwaysActive, pauseMode,
+			context.Background(), ch, ns, nil, pauser, true, alwaysActive, pauseMode,
 		)
 	}()
 
@@ -446,7 +447,7 @@ func TestHandleIndexPauseNotifications_NoNotificationWhenNotIndexing(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, neverActive, pauseMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, neverActive, pauseMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsPaused,
@@ -558,7 +559,10 @@ func TestHandleIndexPauseNotifications_ThrottlesOnStartedInThrottleMode(t *testi
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, throttleMode)
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("GetLastGenerated").Return(time.Now(), nil)
+
+	go handleIndexPauseNotifications(ctx, ch, ns, mockMediaDB, pauser, false, alwaysActive, throttleMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsThrottled,
@@ -571,6 +575,9 @@ func TestHandleIndexPauseNotifications_ThrottlesOnStartedInThrottleMode(t *testi
 	require.NoError(t, json.Unmarshal(notif.Params, &resp))
 	assert.False(t, resp.Paused)
 	assert.True(t, resp.Throttled)
+	// The throttle must not tell clients the existing media database is gone.
+	assert.True(t, resp.Exists)
+	assert.True(t, resp.Indexing)
 }
 
 func TestHandleIndexPauseNotifications_ResumesFromThrottleOnStopped(t *testing.T) {
@@ -581,7 +588,7 @@ func TestHandleIndexPauseNotifications_ResumesFromThrottleOnStopped(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, throttleMode)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, throttleMode)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsThrottled,
@@ -607,7 +614,7 @@ func TestHandleIndexPauseNotifications_NilRestrictModeDefaultsToThrottle(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go handleIndexPauseNotifications(ctx, ch, ns, pauser, false, alwaysActive, nil)
+	go handleIndexPauseNotifications(ctx, ch, ns, nil, pauser, false, alwaysActive, nil)
 
 	ch <- models.Notification{Method: models.NotificationStarted}
 	require.Eventually(t, pauser.IsThrottled,

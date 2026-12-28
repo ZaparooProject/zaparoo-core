@@ -687,3 +687,47 @@ func TestLedger_PrunesVanishedMounts(t *testing.T) {
 	require.Len(t, d.ledger.entries, 1, "stale entry pruned, fresh bind recorded")
 	assert.Len(t, mountsAt(m.mounts, "/media/fat/saves"), 1)
 }
+
+// exfatCaseMounter reports mount points the way mountinfo does on exFAT: with
+// the casing of the directory, not the casing the caller mounted on.
+type exfatCaseMounter struct {
+	*fakeMounter
+}
+
+func (m exfatCaseMounter) BindMount(source, target string) (mountEntry, error) {
+	entry, err := m.fakeMounter.BindMount(source, target)
+	if err != nil {
+		return mountEntry{}, err
+	}
+	entry.Mountpoint = filepath.ToSlash(filepath.Join(filepath.Dir(target), "Saves"))
+	m.mounts[len(m.mounts)-1] = entry
+	return entry, nil
+}
+
+func (m exfatCaseMounter) Unmount(target string) error {
+	for i := len(m.mounts) - 1; i >= 0; i-- {
+		if sameMountPath(m.mounts[i].Mountpoint, target) {
+			return m.fakeMounter.Unmount(m.mounts[i].Mountpoint)
+		}
+	}
+	return m.fakeMounter.Unmount(target)
+}
+
+func TestApply_DirectoryCasingDiffersFromTarget(t *testing.T) {
+	t.Parallel()
+	m := &fakeMounter{}
+	d, _ := newTestManager(m)
+	d.m = exfatCaseMounter{fakeMounter: m}
+
+	require.NoError(t, d.apply(kidA(), []string{profileDataItemSaves}))
+	require.NoError(t, d.apply(kidA(), []string{profileDataItemSaves}))
+	assert.Equal(t, 1, m.binds, "the existing bind must be recognized as ours")
+
+	require.NoError(t, d.apply(kidB(), []string{profileDataItemSaves}))
+	require.Len(t, m.mounts, 1, "the previous profile's bind must be replaced, not stacked")
+	assert.Contains(t, m.mounts[0].Root, kidB().ID)
+
+	require.NoError(t, d.apply(platforms.ProfileRef{}, []string{profileDataItemSaves}))
+	assert.Empty(t, m.mounts)
+	assert.Empty(t, d.ledger.entries)
+}

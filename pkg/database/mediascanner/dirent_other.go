@@ -28,3 +28,9 @@ package mediascanner
 func direntTypesReportSymlinks(_ string) bool {
 	return true
 }
+
+// rootFilesystemTraits keeps the cautious answers off Linux: symlinks are
+// possible and every stat is treated as able to hang.
+func rootFilesystemTraits(_ string) (noSymlinks, local bool) {
+	return false, false
+}

@@ -422,9 +422,10 @@ func (r *LinuxControllers) deviceSupplies() []controllerSupply {
 	return supplies
 }
 
-// battery reads the controller's own power supply. When the supply is there
-// but its capacity is not usable, the charge state it reports is still
-// returned, for a percentage from elsewhere.
+// battery reads the controller's own power supply. A percentage is preferred;
+// a supply with only a coarse capacity level, such as hid-nintendo's, gives a
+// battery without one. When neither is usable, the charge state the supply
+// reports is still returned, for a percentage from elsewhere.
 func (r *LinuxControllers) battery(
 	supplies []controllerSupply, realPath, uniq string,
 ) (*ControllerBattery, power.ChargeState) {
@@ -437,22 +438,43 @@ func (r *LinuxControllers) battery(
 		}
 		status, _ := readTrimmed(r.Fs, filepath.Join(supply.dir, "status"))
 		chargeState := power.SysfsChargeState(status)
-		raw, ok := readTrimmed(r.Fs, filepath.Join(supply.dir, "capacity"))
+		if raw, ok := readTrimmed(r.Fs, filepath.Join(supply.dir, "capacity")); ok {
+			percent, err := strconv.Atoi(raw)
+			if err == nil && percent >= 0 && percent <= 100 {
+				return &ControllerBattery{
+					Percent:     &percent,
+					Level:       BatteryLevel(percent),
+					ChargeState: chargeState,
+				}, chargeState
+			}
+			log.Debug().Str("supply", supply.name).Str("capacity", raw).Msg("ignoring controller battery reading")
+		}
+		raw, _ := readTrimmed(r.Fs, filepath.Join(supply.dir, "capacity_level"))
+		level, ok := batteryLevelFromSysfs(raw)
 		if !ok {
 			return nil, chargeState
 		}
-		percent, err := strconv.Atoi(raw)
-		if err != nil || percent < 0 || percent > 100 {
-			log.Debug().Str("supply", supply.name).Str("capacity", raw).Msg("ignoring controller battery reading")
-			return nil, chargeState
-		}
-		return &ControllerBattery{
-			Percent:     &percent,
-			Level:       BatteryLevel(percent),
-			ChargeState: chargeState,
-		}, chargeState
+		return &ControllerBattery{Level: level, ChargeState: chargeState}, chargeState
 	}
 	return nil, ""
+}
+
+// batteryLevelFromSysfs names the coarse level for a power supply's
+// capacity_level, which drivers such as hid-nintendo report in place of a
+// percentage. It reports false for "Unknown" and anything unrecognised.
+func batteryLevelFromSysfs(raw string) (string, bool) {
+	switch raw {
+	case "Critical":
+		return BatteryLevelEmpty, true
+	case "Low":
+		return BatteryLevelLow, true
+	case "Normal":
+		return BatteryLevelMedium, true
+	case "High", "Full":
+		return BatteryLevelFull, true
+	default:
+		return "", false
+	}
 }
 
 // LinuxSystem reads what the machine calls itself.

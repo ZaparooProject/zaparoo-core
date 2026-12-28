@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	simreader "github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/sim"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/simfixtures"
+	"github.com/gorilla/websocket"
 	"github.com/rogpeppe/go-internal/testscript"
 )
 
@@ -58,6 +59,8 @@ type scriptState struct {
 	in *Instance
 	// background is the result of the last api -bg call.
 	background chan apiResult
+	// wsClients are the WebSocket clients ws-client holds open, by name.
+	wsClients map[string]*websocket.Conn
 	// notifications is the index of the next notification wait looks at.
 	notifications int
 	// journal is the journal sequence event looks after.
@@ -102,11 +105,13 @@ func ScriptSetup(env *testscript.Env) error {
 //	                           -bg runs a blocking call such as readers.write in
 //	                           the background
 //	api-wait                   wait for the api -bg call and report it like api
-//	notification [-timeout D] METHOD [KEY=VALUE...]
+//	notification [-peek] [-timeout D] METHOD [KEY=VALUE...]
 //	                           wait for a Core notification after the cursor and
 //	                           move the cursor past it; ! notification asserts
 //	                           none arrives (testscript's own wait is for
-//	                           background commands)
+//	                           background commands); -peek leaves the cursor
+//	                           where it was, for notifications whose order is
+//	                           not fixed
 //	event [-peek] [-timeout D] KIND [KEY=VALUE...]
 //	                           the same for sim journal events (launch, stop, ...);
 //	                           -peek leaves the cursor where it was, for events
@@ -121,9 +126,30 @@ func ScriptSetup(env *testscript.Env) error {
 //	write-complete [-reader R] [UID]
 //	                           present a tag to the pending write
 //	write-fail [-reader R] MODE
-//	                           make the next write fail (error, removed, no-tag, unsupported)
+//	                           make the next write fail (error, removed, no-tag, unsupported, too-large)
 //	sounds                     print the sounds played since the last sounds, one per line
 //	status                     print the sim control status as JSON
+//	hold-owner [-timeout D]    wait until a token owns hold-mode exit; a launch
+//	                           records its owner after media.started is sent
+//	sim-restart [-wait]        start the service again on the same root, readers
+//	                           and fakes, reading config.toml and the databases
+//	                           as they were left; -wait first waits for the
+//	                           service to stop asking for a restart, as it does
+//	                           after a restore. Both cursors start over.
+//	online link                link the device to the fake account (needs
+//	                           sim-start -fakes online); Library sync is off
+//	                           afterwards, as after any link
+//	online state | decks       print the account's state rows or decks as JSON
+//	online state-put JSON      store a state row as another device's write would
+//	online deck-put JSON       store a deck the same way; "deleted": true deletes it
+//	online wait-state [-timeout D] SLUG KEY=VALUE...
+//	online wait-deck [-timeout D] ID KEY=VALUE...
+//	                           wait until the account's row for a game, or deck,
+//	                           has top-level JSON fields equal to each value
+//	backup                     create a local backup and set $BACKUP to its name
+//	api-until [-timeout D] PATTERN METHOD [JSON...]
+//	                           repeat an API call until its result matches the
+//	                           regular expression, then report it like api
 //
 // KEY=VALUE matches use dotted paths into the JSON params or event, such as
 // media.systemId=SNES or launcher=SimBlocking.
@@ -149,6 +175,16 @@ func ScriptCommands() map[string]func(ts *testscript.TestScript, neg bool, args 
 		"write-fail":     cmdWriteFail,
 		"sounds":         cmdSounds,
 		"status":         cmdStatus,
+		"hold-owner":     cmdHoldOwner,
+		"arcade-card":    cmdArcadeCard,
+		"card-file":      cmdCardFile,
+		"card-gone":      cmdCardGone,
+		"card-text":      cmdCardText,
+		"sim-restart":    cmdSimRestart,
+		"online":         cmdOnline,
+		"api-until":      cmdAPIUntil,
+		"backup":         cmdBackup,
+		"ws-client":      cmdWSClient,
 	}
 }
 
@@ -257,6 +293,7 @@ func cmdSimStop(ts *testscript.TestScript, neg bool, _ []string) {
 	noNeg(ts, neg, "sim-stop")
 	st := running(ts)
 	ts.Check(st.in.Close())
+	st.closeWSClients()
 	st.in = nil
 }
 
@@ -527,6 +564,10 @@ func waitFlags(
 
 func cmdNotification(ts *testscript.TestScript, neg bool, args []string) {
 	st := running(ts)
+	peek := len(args) > 0 && args[0] == "-peek"
+	if peek {
+		args = args[1:]
+	}
 	method, matches, timeout := waitFlags(ts, "notification", neg, args)
 	ctx, cancel := ctxFor(timeout)
 	defer cancel()
@@ -539,7 +580,9 @@ func cmdNotification(ts *testscript.TestScript, neg bool, args []string) {
 	case err != nil:
 		ts.Fatalf("%v; seen since cursor:\n%s", err, describeNotifications(st.in.Events.All(st.notifications)))
 	}
-	st.notifications = next
+	if !peek {
+		st.notifications = next
+	}
 	ts.Logf("%s %s", n.Method, n.Params)
 }
 
@@ -736,6 +779,33 @@ func cmdSounds(ts *testscript.TestScript, neg bool, args []string) {
 		_, _ = fmt.Fprintln(ts.Stdout(), s)
 	}
 	st.in.Audio.Reset()
+}
+
+func cmdHoldOwner(ts *testscript.TestScript, neg bool, args []string) {
+	noNeg(ts, neg, "hold-owner")
+	st := running(ts)
+	fs := scriptFlags(ts, "hold-owner")
+	timeout := fs.Duration("timeout", ScriptWaitTimeout, "how long to wait")
+	parse(ts, fs, args)
+	if fs.NArg() > 0 {
+		ts.Fatalf("usage: hold-owner [-timeout D]")
+	}
+	ctx, cancel := ctxFor(*timeout)
+	defer cancel()
+	for {
+		raw, err := st.in.API.Call(ctx, models.MethodReaders, nil)
+		ts.Check(err)
+		var res models.ReadersResponse
+		ts.Check(json.Unmarshal(raw, &res))
+		if res.HoldOwnerReaderID != "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			ts.Fatalf("hold-owner: no hold owner after %s", *timeout)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 func cmdStatus(ts *testscript.TestScript, neg bool, _ []string) {

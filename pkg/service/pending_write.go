@@ -22,6 +22,7 @@ package service
 import (
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/audio"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
@@ -80,7 +81,7 @@ func handlePendingWrite(svc *ServiceContext, scan *tokens.Token, player audio.Pl
 	}
 	if written != nil {
 		written.ReaderID = writer.ReaderID()
-		svc.State.SetWroteToken(written)
+		methods.RecordWrittenToken(svc.Config, svc.State, written)
 	}
 	playPendingWriteSuccessSound(svc, player)
 	log.Info().Msg("pending write completed")

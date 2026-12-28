@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -126,7 +127,8 @@ func SetupOSKInputField(
 	return field
 }
 
-// ExitDelayOption pairs a display label with its numeric value.
+// ExitDelayOption pairs an English label with its numeric value. Display
+// text is translated by exitDelayLabels.
 type ExitDelayOption struct {
 	Label string
 	Value float32
@@ -367,6 +369,19 @@ func NewSettingsList(pages *tview.Pages, previousPage string) *SettingsList {
 	})
 
 	return sl
+}
+
+// hiddenRows reports whether the last Draw left items out of view above or
+// below the list. Without dynamic help, each item takes two rows: its label
+// and its description.
+func (sl *SettingsList) hiddenRows() (above, below bool) {
+	_, _, _, height := sl.GetInnerRect()
+	rowsPerItem := 2
+	if sl.dynamicHelpMode {
+		rowsPerItem = 1
+	}
+	offset, _ := sl.GetOffset()
+	return offset > 0, offset+height/rowsPerItem < sl.GetItemCount()
 }
 
 // isSelectable reports whether the item at index can hold the selection.
@@ -738,7 +753,7 @@ func (sl *SettingsList) AddTextEdit(
 		panic("SettingsTextEditOptions.App is required")
 	}
 	if options.Title == "" {
-		options.Title = "Edit " + label
+		options.Title = i18n.Tf("Edit %s", label)
 	}
 	if options.FieldWidth <= 0 {
 		options.FieldWidth = 30
@@ -846,7 +861,7 @@ func (sl *SettingsList) showTextEditModal(
 		modalWidth = max(modalWidth, 56)
 		modalHeight += 2
 	}
-	content.AddItem(tview.NewTextView().SetText("Enter to save · Esc to cancel"), 1, 0, false)
+	content.AddItem(tview.NewTextView().SetText(i18n.T("Enter to save · Esc to cancel")), 1, 0, false)
 	content.SetBorder(true)
 	SetBoxTitle(content.Box, options.Title)
 	sl.pages.AddPage(settingsTextEditModalPage, CenterWidget(modalWidth, modalHeight, content), true, true)
@@ -912,7 +927,7 @@ func (sl *SettingsList) AddHeader(label string) *SettingsList {
 
 // AddBack adds a "Back" action item with default description.
 func (sl *SettingsList) AddBack() *SettingsList {
-	return sl.AddBackWithDesc("Return to previous menu")
+	return sl.AddBackWithDesc(i18n.T("Return to previous menu"))
 }
 
 // AddBackWithDesc adds a "Back" action item with custom description.
@@ -922,11 +937,11 @@ func (sl *SettingsList) AddBackWithDesc(description string) *SettingsList {
 
 	sl.items = append(sl.items, settingsItem{
 		itemType:    "action",
-		label:       "Back",
+		label:       i18n.T("Back"),
 		description: description,
 	})
 
-	sl.AddItem(formatAction("Back", selected), formatDesc(description), 0, func() {
+	sl.AddItem(formatAction(i18n.T("Back"), selected), formatDesc(description), 0, func() {
 		sl.goBack()
 	})
 	return sl
@@ -1680,7 +1695,7 @@ func (ss *SystemSelector) refresh() {
 
 	if ss.mode == SystemSelectorSingle {
 		if ss.includeAll {
-			ss.list.AddItem(ss.formatSingleItem(0, "All"), "", 0, func() {
+			ss.list.AddItem(ss.formatSingleItem(0, i18n.T("All")), "", 0, func() {
 				ss.selectSingle(-1)
 			})
 		}
@@ -1724,7 +1739,7 @@ func (ss *SystemSelector) selectSingle(itemIndex int) {
 
 	// Refresh all items to update radio button display
 	if ss.includeAll {
-		ss.list.SetItemText(0, ss.formatSingleItem(0, "All"), "")
+		ss.list.SetItemText(0, ss.formatSingleItem(0, i18n.T("All")), "")
 	}
 	for i, item := range ss.items {
 		displayIndex := i

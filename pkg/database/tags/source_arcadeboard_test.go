@@ -84,7 +84,7 @@ func TestLookupArcadeBoardRefusesWhatNamesNoOneBoard(t *testing.T) {
 
 func TestEveryArcadeBoardIsFoundByItsOwnSpelling(t *testing.T) {
 	t.Parallel()
-	for _, value := range CanonicalTagDefinitions[TagTypeArcadeBoard] {
+	for _, value := range CanonicalTagDefinitions()[TagTypeArcadeBoard] {
 		got, ok := LookupArcadeBoard(string(value))
 		if assert.True(t, ok, "%s", value) {
 			assert.Equal(t, value, got, "an explicit alias shadows the canonical value %s", value)
@@ -97,7 +97,7 @@ func TestEveryArcadeBoardIsFoundByItsOwnSpelling(t *testing.T) {
 func TestArcadeBoardSpellingsDoNotConflict(t *testing.T) {
 	t.Parallel()
 	seen := make(map[string]TagValue)
-	for spelling, value := range arcadeBoardSpellings {
+	for spelling, value := range arcadeBoardSpellings() {
 		assert.True(t, IsCanonicalValue(TagTypeArcadeBoard, value), "%q maps to %s", spelling, value)
 		for key := range withBoardSuffixes(map[string]TagValue{spelling: value}) {
 			if prior, dup := seen[key]; dup {

@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/updater/otameta"
 	"github.com/creativeprojects/go-selfupdate"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -327,6 +328,23 @@ func TestRun_Rollout(t *testing.T) {
 	assert.Equal(t, fullRollout, findRelease(m, "v2.16.0").Rollout)
 	assert.Len(t, entries, 2*len(expectedTargets()),
 		"halting a rollout leaves the release installable manually")
+}
+
+// A key id no client embeds would publish a manifest every device rejects.
+func TestRun_RejectsUnknownKeyID(t *testing.T) {
+	t.Parallel()
+
+	f := newPublishFixture(t, []string{"v2.16.0"}, []string{channelStable})
+	opts := f.promoteOpts("v2.16.0", channelStable)
+	opts.mode = modeRollout
+	opts.archivesDir = ""
+	opts.keyID = "k99"
+
+	_, err := run(f.fs, opts, testNow)
+	require.ErrorIs(t, err, otameta.ErrUnknownKeyID)
+	exists, err := afero.Exists(f.fs, filepath.Join(testOutDir, manifestName))
+	require.NoError(t, err)
+	assert.False(t, exists)
 }
 
 func TestRun_Withdraw(t *testing.T) {

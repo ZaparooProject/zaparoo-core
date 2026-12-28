@@ -1,0 +1,18 @@
+# When a scraper's service cannot be reached, the inbox says which service
+# failed and why. The games it could not look up are not metadata files, so
+# they must not be reported as unreadable ones.
+
+sim-start
+rom 'arcade/dinorex.zip' 'arcade/sf2.zip'
+index Arcade
+notification -timeout 60s media.scraping scraperId=mame done=true
+idle
+
+# ArcadeDB has no fake, so its server is unreachable.
+api media.scrape {"scraperId":"arcadedb","systems":["Arcade"]}
+notification -timeout 60s media.scraping scraperId=arcadedb state=completed done=true
+api-until 'ArcadeDB could not scrape some items' inbox
+stdout 'ArcadeDB could not finish 2 items because a lookup or download failed'
+stdout 'connection refused \(2 items\)'
+stdout 'arcade/dinorex\.zip'
+! stdout 'metadata files'

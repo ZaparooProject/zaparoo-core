@@ -67,6 +67,7 @@ import (
 // MockUserDBI is a mock implementation of the UserDBI interface using testify/mock
 type MockUserDBI struct {
 	mock.Mock
+	libraryStateGeneration atomic.Uint64
 }
 
 // GenericDBI methods
@@ -296,6 +297,26 @@ func (m *MockUserDBI) DeleteMediaUserData(systemID, path string) error {
 		return fmt.Errorf("mock UserDBI delete media user data failed: %w", err)
 	}
 	return nil
+}
+
+func (m *MockUserDBI) ListHiddenMediaUserData() ([]database.MediaUserData, error) {
+	args := m.Called()
+	data, ok := args.Get(0).([]database.MediaUserData)
+	if !ok {
+		data = nil
+	}
+	if err := args.Error(1); err != nil {
+		return data, fmt.Errorf("mock UserDBI list hidden media user data failed: %w", err)
+	}
+	return data, nil
+}
+
+func (m *MockUserDBI) HasMediaUserData() (bool, error) {
+	args := m.Called()
+	if err := args.Error(1); err != nil {
+		return args.Bool(0), fmt.Errorf("mock UserDBI has media user data failed: %w", err)
+	}
+	return args.Bool(0), nil
 }
 
 func (m *MockUserDBI) ListMediaUserData() ([]database.MediaUserData, error) {
@@ -556,6 +577,14 @@ func (m *MockUserDBI) AddMediaHistory(entry *database.MediaHistoryEntry) (int64,
 	return dbid, nil
 }
 
+func (m *MockUserDBI) CloseHangingMediaHistoryWithHeartbeat(hb database.MediaHistoryHeartbeat) (bool, error) {
+	args := m.Called(hb)
+	if err := args.Error(1); err != nil {
+		return false, fmt.Errorf("mock UserDBI close hanging media history with heartbeat failed: %w", err)
+	}
+	return args.Bool(0), nil
+}
+
 func (m *MockUserDBI) UpdateMediaHistoryTime(dbid int64, playTime int) error {
 	args := m.Called(dbid, playTime)
 	if err := args.Error(0); err != nil {
@@ -634,9 +663,9 @@ func (m *MockUserDBI) GetLatestMediaHistory() (database.MediaHistoryEntry, bool,
 }
 
 func (m *MockUserDBI) GetMediaHistoryTop(
-	systemIDs []string, since *time.Time, limit int,
+	systemIDs []string, since *time.Time, limit int, live *database.LiveMediaSession,
 ) ([]database.MediaHistoryTopEntry, error) {
-	args := m.Called(systemIDs, since, limit)
+	args := m.Called(systemIDs, since, limit, live)
 	entries, ok := args.Get(0).([]database.MediaHistoryTopEntry)
 	if !ok {
 		entries = []database.MediaHistoryTopEntry{}
@@ -790,6 +819,85 @@ func (m *MockUserDBI) SumMediaPlayTimeForDay(dayStart time.Time) (int64, error) 
 		return total, fmt.Errorf("mock UserDBI sum media play time for day failed: %w", err)
 	}
 	return total, nil
+}
+
+func (m *MockUserDBI) CountMediaLaunchesForDay(dayStart time.Time, profileID *string) (int, error) {
+	args := m.Called(dayStart, profileID)
+	count, ok := args.Get(0).(int)
+	if !ok {
+		count = 0
+	}
+	if err := args.Error(1); err != nil {
+		return count, fmt.Errorf("mock UserDBI count media launches for day failed: %w", err)
+	}
+	return count, nil
+}
+
+func (m *MockUserDBI) SumBankPlayAfter(
+	afterDBID int64, profileID *string, freeFrom, freeUntil int64,
+) (database.BankPlay, error) {
+	args := m.Called(afterDBID, profileID, freeFrom, freeUntil)
+	play, ok := args.Get(0).(database.BankPlay)
+	if !ok {
+		play = database.BankPlay{LastDBID: afterDBID}
+	}
+	if err := args.Error(1); err != nil {
+		return play, fmt.Errorf("mock UserDBI sum bank play after failed: %w", err)
+	}
+	return play, nil
+}
+
+func (m *MockUserDBI) LastFinishedMediaHistoryDBID() (int64, error) {
+	args := m.Called()
+	dbid, ok := args.Get(0).(int64)
+	if !ok {
+		dbid = 0
+	}
+	if err := args.Error(1); err != nil {
+		return dbid, fmt.Errorf("mock UserDBI max media history dbid failed: %w", err)
+	}
+	return dbid, nil
+}
+
+func (m *MockUserDBI) GetPlaytimeBank(profileID string) (database.PlaytimeBank, bool, error) {
+	args := m.Called(profileID)
+	bank, ok := args.Get(0).(database.PlaytimeBank)
+	if !ok {
+		bank = database.PlaytimeBank{}
+	}
+	found := args.Bool(1)
+	if err := args.Error(2); err != nil {
+		return bank, found, fmt.Errorf("mock UserDBI get playtime bank failed: %w", err)
+	}
+	return bank, found, nil
+}
+
+func (m *MockUserDBI) ListPlaytimeBanks() ([]database.PlaytimeBank, error) {
+	args := m.Called()
+	banks, ok := args.Get(0).([]database.PlaytimeBank)
+	if !ok {
+		banks = nil
+	}
+	if err := args.Error(1); err != nil {
+		return banks, fmt.Errorf("mock UserDBI list playtime banks failed: %w", err)
+	}
+	return banks, nil
+}
+
+func (m *MockUserDBI) SavePlaytimeGrant(bank *database.PlaytimeBank, key string, value *string) error {
+	args := m.Called(bank, key, value)
+	if err := args.Error(0); err != nil {
+		return fmt.Errorf("mock UserDBI save playtime grant failed: %w", err)
+	}
+	return nil
+}
+
+func (m *MockUserDBI) SavePlaytimeBank(bank *database.PlaytimeBank) error {
+	args := m.Called(bank)
+	if err := args.Error(0); err != nil {
+		return fmt.Errorf("mock UserDBI save playtime bank failed: %w", err)
+	}
+	return nil
 }
 
 func (m *MockUserDBI) SumMediaPlayTimeForDayByProfile(dayStart time.Time, profileID string) (int64, error) {
@@ -1023,6 +1131,25 @@ func (m *MockUserDBI) ListDeckSync() ([]database.DeckSyncRow, error) {
 	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+func (m *MockUserDBI) GetArcadeCard(key string) (database.ArcadeCard, bool, error) {
+	args := m.Called(key)
+	c, ok := args.Get(0).(database.ArcadeCard)
+	if !ok {
+		c = database.ArcadeCard{}
+	}
+	return c, args.Bool(1), args.Error(2) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockUserDBI) SetArcadeCard(card *database.ArcadeCard) error {
+	args := m.Called(card)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockUserDBI) ArcadeCardHashInUse(hash string) (bool, error) {
+	args := m.Called(hash)
+	return args.Bool(0), args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockUserDBI) GetDeckSync(deckID string) (database.DeckSyncRow, bool, error) {
 	args := m.Called(deckID)
 	row, ok := args.Get(0).(database.DeckSyncRow)
@@ -1045,6 +1172,25 @@ func (m *MockUserDBI) DeleteDeckSync(deckIDs []string) error {
 func (m *MockUserDBI) ClearDeckSync() error {
 	args := m.Called()
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockUserDBI) ReplaceLibrarySyncBookkeeping(bookkeeping *database.LibrarySyncBookkeeping) error {
+	args := m.Called(bookkeeping)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+// LibraryStateGeneration returns the stubbed value when a test sets one.
+// Otherwise it changes on every call, since a mock cannot tell when its
+// rows change, so a state pass never keeps what it read from one.
+func (m *MockUserDBI) LibraryStateGeneration() uint64 {
+	if m.hasExpectedCall("LibraryStateGeneration") {
+		args := m.Called()
+		if generation, ok := args.Get(0).(uint64); ok {
+			return generation
+		}
+		return 0
+	}
+	return m.libraryStateGeneration.Add(1)
 }
 
 func (m *MockUserDBI) ListLibraryStateSync() ([]database.LibraryStateSyncRow, error) {
@@ -1328,15 +1474,16 @@ func (m *MockUserDBI) RecoverFromCorruption() (database.RestoreInfo, error) {
 // MockMediaDBI is a mock implementation of the MediaDBI interface using testify/mock
 type MockMediaDBI struct {
 	mock.Mock
-	mediaWriteArbiter     atomic.Pointer[database.MediaWriteArbiter]
-	ScrapeImageSystems    []string
-	browseListings        database.BrowseListingCache
-	TransactionCount      int
-	OperationsOutsideTxn  int
-	ActiveTransaction     bool
-	Optimizing            bool
-	BrowseCacheRebuilding bool
-	ScrapeImageChangesAll bool
+	mediaWriteArbiter       atomic.Pointer[database.MediaWriteArbiter]
+	ScrapeImageSystems      []string
+	browseListings          database.BrowseListingCache
+	unstubbedMetadataWrites atomic.Uint64
+	TransactionCount        int
+	OperationsOutsideTxn    int
+	ActiveTransaction       bool
+	Optimizing              bool
+	BrowseCacheRebuilding   bool
+	ScrapeImageChangesAll   bool
 }
 
 // trackDatabaseOperation tracks whether operations happen inside or outside transactions
@@ -1838,6 +1985,30 @@ func (m *MockMediaDBI) HasMediaPropertyForPath(ctx context.Context, systemID, pa
 	return args.Bool(0), nil
 }
 
+func (m *MockMediaDBI) MediaPathsWithProperty(
+	ctx context.Context, systemID, property string,
+) (map[string]struct{}, error) {
+	args := m.Called(ctx, systemID, property)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if paths, ok := args.Get(0).(map[string]struct{}); ok {
+		return paths, nil
+	}
+	return map[string]struct{}{}, nil
+}
+
+func (m *MockMediaDBI) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	args := m.Called(ctx, prefix)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if texts, ok := args.Get(0).([]string); ok {
+		return texts, nil
+	}
+	return nil, nil
+}
+
 func (m *MockMediaDBI) GetTags(
 	ctx context.Context,
 	systems []systemdefs.System,
@@ -1914,20 +2085,6 @@ func (m *MockMediaDBI) InvalidateSystemTagsCache(
 	return nil
 }
 
-func (m *MockMediaDBI) SearchMediaPathGlob(systems []systemdefs.System, query string) ([]database.SearchResult, error) {
-	args := m.Called(systems, query)
-	if results, ok := args.Get(0).([]database.SearchResult); ok {
-		if err := args.Error(1); err != nil {
-			return results, fmt.Errorf("mock operation failed: %w", err)
-		}
-		return results, nil
-	}
-	if err := args.Error(1); err != nil {
-		return nil, fmt.Errorf("mock operation failed: %w", err)
-	}
-	return nil, nil
-}
-
 func (m *MockMediaDBI) IndexedSystems() ([]string, error) {
 	args := m.Called()
 	if systems, ok := args.Get(0).([]string); ok {
@@ -1940,6 +2097,21 @@ func (m *MockMediaDBI) IndexedSystems() ([]string, error) {
 		return nil, fmt.Errorf("mock operation failed: %w", err)
 	}
 	return nil, nil
+}
+
+func (m *MockMediaDBI) ScopedTagCounts(
+	ctx context.Context,
+	query *database.ScopedTagsQuery,
+) (database.ScopedTags, error) {
+	args := m.Called(ctx, query)
+	tags, ok := args.Get(0).(database.ScopedTags)
+	if !ok {
+		tags = database.ScopedTags{}
+	}
+	if err := args.Error(1); err != nil {
+		return tags, fmt.Errorf("mock operation failed: %w", err)
+	}
+	return tags, nil
 }
 
 func (m *MockMediaDBI) SystemMediaCounts(
@@ -2951,6 +3123,33 @@ func (m *MockMediaDBI) RecomputeVersionGroups(ctx context.Context, systemIDs []s
 	return nil
 }
 
+func (m *MockMediaDBI) RecomputeVersionCounts(ctx context.Context, systemIDs []string) error {
+	if !m.hasExpectedCall("RecomputeVersionCounts") {
+		return nil
+	}
+	if err := m.Called(ctx, systemIDs).Error(0); err != nil {
+		return fmt.Errorf("mock RecomputeVersionCounts failed: %w", err)
+	}
+	return nil
+}
+
+// MetadataWrites reads a new count on every call when unstubbed, so code that
+// skips work when nothing was written still does it against the mock. A stub
+// may return a uint64 or a func() uint64 read at each call.
+func (m *MockMediaDBI) MetadataWrites() uint64 {
+	if !m.hasExpectedCall("MetadataWrites") {
+		return m.unstubbedMetadataWrites.Add(1)
+	}
+	switch count := m.Called().Get(0).(type) {
+	case uint64:
+		return count
+	case func() uint64:
+		return count()
+	default:
+		return 0
+	}
+}
+
 // GetTitleVersionGroups answers every title as its own group when unstubbed,
 // which is what a library with no linked titles returns.
 func (m *MockMediaDBI) GetTitleFacetTags(
@@ -3000,6 +3199,40 @@ func (m *MockMediaDBI) FindTitlesSharingTags(
 		return nil, fmt.Errorf("mock FindTitlesSharingTags failed: %w", err)
 	}
 	return candidates, nil
+}
+
+func (m *MockMediaDBI) GetMediaTagsOfType(
+	ctx context.Context, mediaDBIDs []int64, tagType string,
+) (map[int64][]database.TagInfo, error) {
+	if !m.hasExpectedCall("GetMediaTagsOfType") {
+		return map[int64][]database.TagInfo{}, nil
+	}
+	args := m.Called(ctx, mediaDBIDs, tagType)
+	tagged, ok := args.Get(0).(map[int64][]database.TagInfo)
+	if !ok && args.Get(0) != nil {
+		return nil, fmt.Errorf("mock GetMediaTagsOfType returned %T, want map[int64][]database.TagInfo", args.Get(0))
+	}
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock GetMediaTagsOfType failed: %w", err)
+	}
+	return tagged, nil
+}
+
+func (m *MockMediaDBI) GetMediaUserTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	if !m.hasExpectedCall("GetMediaUserTags") {
+		return map[int64][]database.TagInfo{}, nil
+	}
+	args := m.Called(ctx, mediaDBIDs)
+	tagged, ok := args.Get(0).(map[int64][]database.TagInfo)
+	if !ok && args.Get(0) != nil {
+		return nil, fmt.Errorf("mock GetMediaUserTags returned %T, want map[int64][]database.TagInfo", args.Get(0))
+	}
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock GetMediaUserTags failed: %w", err)
+	}
+	return tagged, nil
 }
 
 func (m *MockMediaDBI) GetUserTagMedia(ctx context.Context) ([]database.UserTagMedia, error) {
@@ -3364,6 +3597,16 @@ func (m *MockMediaDBI) LibraryMediaPage(
 	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
+func (m *MockMediaDBI) LibraryMediaIdentityTags(
+	ctx context.Context, mediaDBIDs []int64,
+) (map[int64][]database.TagInfo, error) {
+	args := m.Called(ctx, mediaDBIDs)
+	if tags, ok := args.Get(0).(map[int64][]database.TagInfo); ok {
+		return tags, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+	}
+	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
 func (m *MockMediaDBI) GetLibraryOrdinals(
 	ctx context.Context, fingerprints []string,
 ) (map[string]database.LibraryOrdinal, error) {
@@ -3449,6 +3692,21 @@ func (m *MockMediaDBI) GetCachedSlugResolution(
 		return resolution, args.Bool(1)
 	}
 	return database.SlugResolution{}, false
+}
+
+func (m *MockMediaDBI) GetCachedSlugResolutionMedia(
+	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+) (database.SlugResolution, database.SearchResultWithCursor, bool) {
+	args := m.Called(ctx, systemID, slug, tagFilters)
+	resolution, ok := args.Get(0).(database.SlugResolution)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	media, ok := args.Get(1).(database.SearchResultWithCursor)
+	if !ok {
+		return database.SlugResolution{}, database.SearchResultWithCursor{}, false
+	}
+	return resolution, media, args.Bool(2)
 }
 
 func (m *MockMediaDBI) SetCachedSlugResolution(
@@ -3612,6 +3870,8 @@ func NewMockUserDBI() *MockUserDBI {
 	// projection. Default to an empty list so tests exercising NewNamesIndex
 	// don't each need to stub it; tests can override with their own expectation.
 	m.On("ListMediaUserData").Return([]database.MediaUserData{}, nil).Maybe()
+	m.On("ListHiddenMediaUserData").Return([]database.MediaUserData{}, nil).Maybe()
+	m.On("HasMediaUserData").Return(false, nil).Maybe()
 	m.On("ListMediaUserFlagTimes", mock.Anything).Return([]database.MediaUserFlagTime{}, nil).Maybe()
 	m.On("ListMediaUserFields").Return([]database.MediaUserField{}, nil).Maybe()
 	m.On("GetMediaUserDataForPaths", mock.Anything).
@@ -3884,6 +4144,15 @@ func (m *MockMediaDBI) PutMediaCoverThumb(
 		return nil
 	}
 	args := m.Called(ctx, mediaDBID, typeTag, sourceKey, color)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+// PutMediaCoverThumbs succeeds silently unless a test sets an expectation.
+func (m *MockMediaDBI) PutMediaCoverThumbs(ctx context.Context, records []database.MediaCoverThumbRecord) error {
+	if !m.hasExpectedCall("PutMediaCoverThumbs") {
+		return nil
+	}
+	args := m.Called(ctx, records)
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 
@@ -4189,6 +4458,17 @@ func (m *MockMediaDBI) AttachSearchTags(ctx context.Context, results []database.
 		return nil
 	}
 	args := m.Called(ctx, results)
+	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+// AttachSearchTagsOfTypes succeeds silently unless a test sets an expectation.
+func (m *MockMediaDBI) AttachSearchTagsOfTypes(
+	ctx context.Context, results []database.SearchResultWithCursor, types []string,
+) error {
+	if !m.hasExpectedCall("AttachSearchTagsOfTypes") {
+		return nil
+	}
+	args := m.Called(ctx, results, types)
 	return args.Error(0) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 }
 

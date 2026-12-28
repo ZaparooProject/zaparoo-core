@@ -21,6 +21,7 @@ package updater
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,7 @@ const (
 // actually fetched so conditional-GET behaviour is observable.
 type manifestServer struct {
 	*httptest.Server
+	sign         func([]byte) []byte
 	body         atomic.Pointer[[]byte]
 	etag         atomic.Pointer[string]
 	lastModified atomic.Pointer[string]
@@ -60,11 +62,21 @@ type manifestServer struct {
 
 func newManifestServer(t *testing.T, body string) *manifestServer {
 	t.Helper()
+	return newSignedManifestServer(t, body, nil)
+}
+
+// newSignedManifestServer serves signatures from sign instead of the server's
+// own ed25519 key. The signer is fixed before the server starts.
+func newSignedManifestServer(t *testing.T, body string, sign func([]byte) []byte) *manifestServer {
+	t.Helper()
 
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 
-	ms := &manifestServer{pub: pub, priv: priv}
+	ms := &manifestServer{pub: pub, priv: priv, sign: sign}
+	if ms.sign == nil {
+		ms.sign = func(data []byte) []byte { return ed25519.Sign(priv, data) }
+	}
 	ms.setBody(body, `"v1"`)
 	ms.setLastModified(testLastModified)
 
@@ -79,7 +91,7 @@ func newManifestServer(t *testing.T, body string) *manifestServer {
 				w.WriteHeader(int(status))
 				return
 			}
-			_, _ = w.Write(ed25519.Sign(ms.priv, data))
+			_, _ = w.Write(ms.sign(data))
 		case testRepoPath + "/" + manifestFileName:
 			ms.manifestGets.Add(1)
 			etag := *ms.etag.Load()
@@ -339,6 +351,37 @@ func TestVerifiedSource_RejectsBadSignature(t *testing.T) {
 
 	err = src.load(t.Context(), updateOwner, updateRepo)
 	require.ErrorIs(t, err, otameta.ErrBadSignature)
+}
+
+// An ML-DSA-65 signature is 3309 bytes. The signature fetch used to be capped
+// at the 64 bytes of an ed25519 signature, which would have refused every
+// manifest signed with a post-quantum key before verification ever ran.
+func TestVerifiedSource_AcceptsMLDSASignature(t *testing.T) {
+	t.Parallel()
+
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	ms := newSignedManifestServer(t, twoReleaseManifest(412), func(data []byte) []byte {
+		sig, signErr := priv.Sign(nil, data, nil)
+		if signErr != nil {
+			panic(signErr)
+		}
+		return sig
+	})
+
+	src := ms.source(t.TempDir(), "linux", "amd64")
+	var gotSig []byte
+	src.verify = func(data, sig []byte) (*otameta.Manifest, error) {
+		gotSig = sig
+		if verifyErr := mldsa.Verify(priv.PublicKey(), data, sig, nil); verifyErr != nil {
+			return nil, otameta.ErrBadSignature
+		}
+		return otameta.Parse(data)
+	}
+
+	require.NoError(t, src.load(t.Context(), updateOwner, updateRepo))
+	assert.Len(t, gotSig, mldsa.MLDSA65SignatureSize)
+	assertOffersNewest(t, src)
 }
 
 func TestVerifiedSource_AdvancesWatermark(t *testing.T) {

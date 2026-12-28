@@ -122,8 +122,8 @@ func TestFormatDBMenuLabel(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		db       models.IndexingStatusResponse
 		expected string
+		db       models.IndexingStatusResponse
 	}{
 		{
 			name: "no database exists",

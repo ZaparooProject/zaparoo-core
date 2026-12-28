@@ -90,7 +90,7 @@ func uploadResponse(info uploads.Info) models.UploadResponse {
 // a paired client, never a stranger on the network.
 func uploadEnv(env *requests.RequestEnv) error {
 	if env.Platform == nil {
-		return models.ClientErrf("uploads are not available")
+		return models.ClientErrf(models.ErrorCategoryUnavailable, "uploads are not available")
 	}
 	return requireAuthenticated(env)
 }
@@ -117,15 +117,17 @@ func HandleUploadsBegin(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	}
 	var params models.UploadsBeginParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	manager := uploadManager(&env)
 	purpose, ok := manager.Purpose(params.Purpose)
 	if !ok {
-		return nil, models.ClientErrf("%w: %q", uploads.ErrUnknownPurpose, params.Purpose)
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "%w: %q", uploads.ErrUnknownPurpose, params.Purpose,
+		)
 	}
 	if purpose.AdminOnly && !isLocalOrAdmin(&env) {
-		return nil, models.ClientErrf("%w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	info, err := manager.Begin(params.Purpose, uploadOwner(&env), params.Size, params.SHA256)
 	if err != nil {
@@ -141,14 +143,14 @@ func HandleUploadsChunk(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	}
 	var params models.UploadsChunkParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if base64.StdEncoding.DecodedLen(len(params.Data)) > uploads.ChunkBytes+2 {
-		return nil, models.ClientErr(uploads.ErrChunkTooLarge)
+		return nil, models.ClientErr(models.ErrorCategoryTooLarge, uploads.ErrChunkTooLarge)
 	}
 	data, err := base64.StdEncoding.DecodeString(params.Data)
 	if err != nil {
-		return nil, models.ClientErrf("invalid params: data is not base64: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: data is not base64: %w", err)
 	}
 	info, err := uploadManager(&env).Chunk(params.UploadID, uploadOwner(&env), *params.Offset, data)
 	if err != nil {
@@ -180,7 +182,7 @@ func HandleUploadsCancel(env requests.RequestEnv) (any, error) { //nolint:gocrit
 	}
 	var params models.UploadsIDParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := uploadManager(&env).Cancel(params.UploadID, uploadOwner(&env)); err != nil {
 		return nil, uploadClientError(err)
@@ -196,7 +198,7 @@ func handleUploadByID(
 	}
 	var params models.UploadsIDParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	info, err := call(uploadManager(env), params.UploadID)
 	if err != nil {

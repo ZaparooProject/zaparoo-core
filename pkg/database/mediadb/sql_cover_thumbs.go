@@ -155,16 +155,20 @@ func mediaCoverPropertyTypes(
 func (db *MediaDB) PutMediaCoverThumb(
 	ctx context.Context, mediaDBID int64, typeTag, sourceKey string, color *uint32,
 ) error {
-	var colorValue any
-	if color != nil {
-		colorValue = int64(*color & 0xffffff)
+	return db.PutMediaCoverThumbs(ctx, []database.MediaCoverThumbRecord{
+		{MediaDBID: mediaDBID, TypeTag: typeTag, SourceKey: sourceKey, Color: color},
+	})
+}
+
+// PutMediaCoverThumbs writes cover records in one transaction. On a MiSTer's
+// sync-mounted card a commit costs tens of milliseconds whatever it holds, and
+// a screen of new covers records a few dozen.
+func (db *MediaDB) PutMediaCoverThumbs(ctx context.Context, records []database.MediaCoverThumbRecord) error {
+	if len(records) == 0 {
+		return nil
 	}
-	var sourceKeyValue any
-	if sourceKey != "" {
-		sourceKeyValue = sourceKey
-	}
-	return db.libraryCacheWrite(ctx, "put media cover thumb", func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
+	return db.libraryCacheWrite(ctx, "put media cover thumbs", func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `
 			INSERT INTO MediaCoverThumbs (MediaDBID, TypeTag, SourceKey, Color)
 			SELECT DBID, ?, ?, ? FROM Media WHERE DBID = ?
 			ON CONFLICT (MediaDBID) DO UPDATE SET
@@ -175,10 +179,24 @@ func (db *MediaDB) PutMediaCoverThumb(
 					ELSE NULL
 				END,
 				TypeTag = excluded.TypeTag,
-				SourceKey = excluded.SourceKey`,
-			typeTag, sourceKeyValue, colorValue, mediaDBID,
-		); err != nil {
-			return fmt.Errorf("upsert media cover thumb: %w", err)
+				SourceKey = excluded.SourceKey`)
+		if err != nil {
+			return fmt.Errorf("prepare media cover thumb upsert: %w", err)
+		}
+		defer func() { _ = stmt.Close() }()
+		for i := range records {
+			rec := &records[i]
+			var colorValue any
+			if rec.Color != nil {
+				colorValue = int64(*rec.Color & 0xffffff)
+			}
+			var sourceKeyValue any
+			if rec.SourceKey != "" {
+				sourceKeyValue = rec.SourceKey
+			}
+			if _, err := stmt.ExecContext(ctx, rec.TypeTag, sourceKeyValue, colorValue, rec.MediaDBID); err != nil {
+				return fmt.Errorf("upsert media cover thumb: %w", err)
+			}
 		}
 		return nil
 	})

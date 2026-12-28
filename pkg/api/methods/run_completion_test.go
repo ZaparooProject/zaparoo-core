@@ -49,7 +49,7 @@ const runTestTimeout = 2 * time.Second
 // the case requires.
 type runTestEnv struct {
 	st      *state.State
-	queue   chan tokens.Token
+	queue   chan *tokens.Token
 	notifCh <-chan models.Notification
 }
 
@@ -70,7 +70,7 @@ func newRunTestEnv(t *testing.T) *runTestEnv {
 		}
 	})
 
-	return &runTestEnv{st: st, queue: make(chan tokens.Token), notifCh: notifCh}
+	return &runTestEnv{st: st, queue: make(chan *tokens.Token), notifCh: notifCh}
 }
 
 func (e *runTestEnv) requestEnv(ctx context.Context, text string) requests.RequestEnv {
@@ -112,9 +112,10 @@ func (e *runTestEnv) receiveToken(t *testing.T) tokens.Token {
 
 	select {
 	case tok := <-e.queue:
+		require.NotNil(t, tok)
 		require.Equal(t, tokens.SourceAPI, tok.Source)
 		require.NotNil(t, tok.Completion, "API tokens must carry a completion")
-		return tok
+		return *tok
 	case <-time.After(runTestTimeout):
 		t.Fatal("run handler did not queue a token")
 		return tokens.Token{}

@@ -969,6 +969,38 @@ func TestGetScrapeRunMediaIDs(t *testing.T) {
 	assert.Equal(t, 1, remainingRunTags, "only the unrelated run marker should remain")
 }
 
+// Clearing a run's markers removes only scrape run tags, which the canonical
+// vocabulary never holds, so the vocabulary's seeding stamp survives and the
+// next index does not seed and prune the whole vocabulary again.
+func TestClearScrapeRunMarkers_KeepsVocabularyStamp(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.NoError(t, mediaDB.SeedCanonicalTagDefinitions(ctx))
+	stamp := func() int {
+		var count int
+		require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM DBConfig WHERE Name = ?", DBConfigCanonicalTagVocabHash).Scan(&count))
+		return count
+	}
+	require.Equal(t, 1, stamp(), "seeding records the vocabulary stamp")
+
+	require.NoError(t, mediaDB.UpsertMediaTags(ctx, 1, []database.TagInfo{{
+		Type: string(tags.ScraperRunType("test")),
+		Tag:  "run-1",
+	}}))
+	require.NoError(t, mediaDB.ClearScrapeRunMarkers(ctx, "test", "run-1"))
+
+	var markers int
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM Tags t JOIN TagTypes tt ON t.TypeDBID = tt.DBID
+		WHERE tt.Type = 'scraper-run.test'`).Scan(&markers))
+	assert.Zero(t, markers, "the run marker tag is gone")
+	assert.Equal(t, 1, stamp(), "the vocabulary stamp is kept")
+}
+
 func TestScrapeRunMarkers_EmptyRunIDIsNoop(t *testing.T) {
 	t.Parallel()
 	mediaDB, cleanup := setupScraperTestDB(t)
@@ -3430,6 +3462,57 @@ func TestApplyScrapeFillMissingPadsNumericTagValues(t *testing.T) {
 	}
 }
 
+// TestApplyScrapeFillMissingKeepsOneValuePerSingleValueFamily covers a title
+// two sources describe differently: one says the screen turns clockwise and has
+// two buttons, the next anticlockwise with three. A fill-missing write keeps the
+// first source's rotation and button count, and still adds values outside those
+// families. Within one batch the first offer wins.
+func TestApplyScrapeFillMissingKeepsOneValuePerSingleValueFamily(t *testing.T) {
+	t.Parallel()
+	sentinel := database.TagInfo{Type: "scraper.test", Tag: "scraped"}
+	first := &database.ScrapeWrite{
+		FillMissing: true, Sentinel: sentinel,
+		TitleTags: []database.TagInfo{
+			{Type: "search", Tag: "tate:cw"},
+			{Type: "input", Tag: "buttons:2"},
+		},
+	}
+	second := &database.ScrapeWrite{
+		FillMissing: true, Sentinel: sentinel,
+		TitleTags: []database.TagInfo{
+			{Type: "search", Tag: "tate:ccw"},
+			{Type: "search", Tag: "franchise:19xx"},
+			{Type: "input", Tag: "buttons:3"},
+			{Type: "input", Tag: "joystick:8"},
+		},
+	}
+	want := []string{"tate:cw", "franchise:19xx", "buttons:0002", "joystick:0008"}
+	for _, mode := range []string{"single", "batch", "one-batch"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			db, cleanup := setupScraperTestDB(t)
+			defer cleanup()
+			switch mode {
+			case "single":
+				require.NoError(t, db.ApplyScrapeResult(t.Context(), 1, 1, first))
+				require.NoError(t, db.ApplyScrapeResult(t.Context(), 1, 1, second))
+			case "batch":
+				for _, write := range []*database.ScrapeWrite{first, second} {
+					require.NoError(t, db.ApplyScrapeResults(t.Context(), []database.ScrapeWriteTarget{
+						{MediaDBID: 1, MediaTitleDBID: 1, Write: write},
+					}))
+				}
+			default:
+				require.NoError(t, db.ApplyScrapeResults(t.Context(), []database.ScrapeWriteTarget{
+					{MediaDBID: 1, MediaTitleDBID: 1, Write: first},
+					{MediaDBID: 1, MediaTitleDBID: 1, Write: second},
+				}))
+			}
+			assert.ElementsMatch(t, want, storedTagValues(t, db, "MediaTitleTags", "MediaTitleDBID", 1))
+		})
+	}
+}
+
 // storedTagValues reads the raw stored Tag strings linked to one entity.
 func storedTagValues(t *testing.T, db *MediaDB, table, column string, id int64) []string {
 	t.Helper()
@@ -3645,4 +3728,110 @@ func TestPurgeAppleDoublePropertiesMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, otherMedia, 1)
 	assert.Equal(t, "A plumber._ saves a princess", otherMedia[0].Text)
+}
+
+// A release that adds a canonical property type must not fail scrape writes
+// on a media.db seeded by an older release: seeding only runs at index start.
+func TestApplyScrapeResults_CreatesUnseededCanonicalProperty(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupScraperTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	idTag := tags.PropertyTypeTag(tags.TagPropertyScreenScraperID)
+	_, err := resolvePropertyTypeTag(ctx, mediaDB.sql.Load(), idTag)
+	require.ErrorIs(t, err, errPropertyTypeTagNotFound)
+
+	found, err := mediaDB.SearchMediaByProperty(ctx, "NES", string(tags.TagPropertyScreenScraperID), "1234")
+	require.NoError(t, err)
+	assert.Empty(t, found)
+	has, err := mediaDB.HasMediaPropertyForPath(
+		ctx, "NES", "roms/mario.nes", string(tags.TagPropertyScreenScraperID))
+	require.NoError(t, err)
+	assert.False(t, has)
+
+	write := func(mediaProps, titleProps []database.MediaProperty) error {
+		return mediaDB.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{{
+			MediaDBID: 1, MediaTitleDBID: 1,
+			Write: &database.ScrapeWrite{
+				Sentinel:   database.TagInfo{Type: "scraper.test", Tag: "scraped"},
+				MediaProps: mediaProps,
+				TitleProps: titleProps,
+			},
+		}})
+	}
+	require.NoError(t, write(
+		[]database.MediaProperty{{TypeTag: idTag, Text: "1234"}},
+		[]database.MediaProperty{{TypeTag: tags.PropertyTypeTag(tags.TagPropertyHashCRC32), Text: "ABCD1234"}},
+	))
+
+	found, err = mediaDB.SearchMediaByProperty(ctx, "NES", string(tags.TagPropertyScreenScraperID), "1234")
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, int64(1), found[0].MediaID)
+	has, err = mediaDB.HasMediaPropertyForPath(
+		ctx, "NES", "roms/mario.nes", string(tags.TagPropertyScreenScraperID))
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	var rows int
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM Tags t JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+		WHERE tt.Type = 'property' AND t.Tag = ?`, string(tags.TagPropertyScreenScraperID)).Scan(&rows))
+	assert.Equal(t, 1, rows)
+
+	err = write([]database.MediaProperty{{TypeTag: "property:not-a-real-property", Text: "x"}}, nil)
+	require.ErrorIs(t, err, errPropertyTypeTagNotFound)
+}
+
+// A candidate with more files than aliasStreamMinFiles is read on its own:
+// one that is a single game (a cue sheet and its many tracks) still resolves,
+// and one that is a collection stops being read once its rows rule it out.
+func TestResolveSingletonContainerAliases_LargeCandidates(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	db := mediaDB.sql.Load()
+
+	parent := filepath.ToSlash(filepath.Join("roms", "PSX"))
+	tracksDir := aliasTestDir(parent, "Tracks")
+	demosDir := aliasTestDir(parent, "Demos")
+	const files = aliasStreamMinFiles + 8
+	id := int64(0)
+	insert := func(dir, name string, title int64) {
+		t.Helper()
+		id++
+		_, err := db.ExecContext(ctx, `INSERT INTO Media (DBID, MediaTitleDBID, SystemDBID, Path, ParentDir)
+			VALUES (?, ?, 2, ?, ?)`, id, title, dir+name, dir)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (1, 2, 'game', 'Game')`)
+	require.NoError(t, err)
+	insert(tracksDir, "Game.cue", 1)
+	for i := range files - 1 {
+		insert(tracksDir, fmt.Sprintf("Game (Track %02d).bin", i+1), 1)
+	}
+	for i := range files {
+		title := int64(100 + i)
+		_, err = db.ExecContext(ctx, `INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name) VALUES (?, 2, ?, ?)`,
+			title, fmt.Sprintf("demo-%d", i), fmt.Sprintf("Demo %d", i))
+		require.NoError(t, err)
+		insert(demosDir, fmt.Sprintf("Demo %d.d64", i), title)
+	}
+
+	aliases, err := mediaDB.ResolveSingletonContainerAliases(ctx, 2, []database.SingletonAliasCandidate{
+		{ChildDir: tracksDir, FileCount: files},
+		{ChildDir: demosDir, FileCount: files},
+	})
+	require.NoError(t, err)
+	require.Len(t, aliases, 1)
+	assert.Equal(t, tracksDir, aliases[0].ChildDir)
+	assert.Equal(t, tracksDir+"Game.cue", aliases[0].Row.Path)
+
+	rows, read, err := mediaDB.scanLargeContainerDir(ctx, 2, demosDir)
+	require.NoError(t, err)
+	assert.Nil(t, rows)
+	assert.Equal(t, 2, read, "two demos of different titles settle it")
 }

@@ -207,6 +207,7 @@ func TestScrapeWritesMetadataAndArtwork(t *testing.T) {
 	require.NotNil(t, rich.Write)
 	assert.Equal(t, int64(1), rich.MediaTitleDBID)
 	assert.Equal(t, scraper.SentinelTagInfo(scraperID), rich.Write.Sentinel)
+	assert.Equal(t, scraperID, rich.Write.TagSource)
 	assert.Empty(t, rich.Write.MediaTags, "no run tag without a run ID")
 	assert.Equal(t, []string{"1989"}, tagValue(rich.Write, tags.TagTypeYear))
 	developer := tags.NormalizeTagValue(string(tags.TagTypeDeveloper), "Test Developer")

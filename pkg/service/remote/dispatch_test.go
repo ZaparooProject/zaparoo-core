@@ -197,8 +197,10 @@ func TestClassifyHandlerError(t *testing.T) {
 		{err: methods.ErrForbidden, wantStatus: "failed", wantCode: "forbidden"},
 		{err: context.DeadlineExceeded, wantStatus: "failed", wantCode: "timeout"},
 		{err: context.Canceled, wantStatus: "failed", wantCode: "timeout"},
-		{err: models.ClientErrf("bad input"), wantStatus: "failed", wantCode: "bad_params"},
-		{err: models.QuietClientErrf("bad input"), wantStatus: "failed", wantCode: "bad_params"},
+		{err: models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"bad input"), wantStatus: "failed", wantCode: "bad_params"},
+		{err: models.QuietClientErrf(models.ErrorCategoryInvalidParams,
+			"bad input"), wantStatus: "failed", wantCode: "bad_params"},
 		{err: errors.New("boom"), wantStatus: "failed", wantCode: "query_failed"},
 	}
 	for _, tt := range tests {

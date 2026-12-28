@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 
@@ -290,6 +291,48 @@ func TestRecomputeVersionGroups_UnknownSystemIsANoOp(t *testing.T) {
 	// Every system at once reaches the same answer.
 	require.NoError(t, lib.db.RecomputeVersionGroups(context.Background(), nil))
 	assert.Equal(t, grouped, lib.groups(t, "ASO", "Alpha Mission"))
+}
+
+// A list that names some systems reads only those; a list that names every
+// system is read like no list at all. Both reach the groups a regroup of
+// every system does.
+func TestRecomputeVersionGroups_ScopedAndFullListsAgree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	lib := newVersionTestLibrary(t, "ASO", "Alpha Mission", "Contra", "Gryzor")
+	lib.scrape(t, "ASO", setNameWrite("aso", ""))
+	lib.scrape(t, "Alpha Mission", setNameWrite("alphamis", "aso"))
+	gameID := &database.ScrapeWrite{TitleProps: []database.MediaProperty{{
+		TypeTag: tags.PropertyTypeTag(tags.TagPropertyGameDatabaseID), Text: "contra",
+	}}}
+	lib.scrape(t, "Contra", gameID)
+	lib.scrape(t, "Gryzor", gameID)
+	names := []string{"ASO", "Alpha Mission", "Contra", "Gryzor"}
+
+	require.NoError(t, lib.db.RecomputeVersionGroups(ctx, nil))
+	want := lib.groups(t, names...)
+	contra := min(lib.titles["Contra"], lib.titles["Gryzor"])
+	require.Equal(t, map[string]int64{"Contra": contra, "Gryzor": contra},
+		map[string]int64{"Contra": want["Contra"], "Gryzor": want["Gryzor"]}, "the game ID joins the two titles")
+
+	// Arcade is the only system, so naming it names every system.
+	reset := func() {
+		_, err := lib.db.sql.Load().ExecContext(ctx, `UPDATE MediaTitles SET VersionGroup = NULL`)
+		require.NoError(t, err)
+	}
+	reset()
+	require.NoError(t, lib.db.RecomputeVersionGroups(ctx, []string{systemdefs.SystemArcade}))
+	assert.Equal(t, want, lib.groups(t, names...))
+
+	// With a second system, naming only Arcade is a scoped read.
+	_, err := lib.db.InsertSystem(database.System{SystemID: systemdefs.SystemNES, Name: "NES"})
+	require.NoError(t, err)
+	reset()
+	require.NoError(t, lib.db.RecomputeVersionGroups(ctx, []string{systemdefs.SystemArcade}))
+	assert.Equal(t, want, lib.groups(t, names...))
+	reset()
+	require.NoError(t, lib.db.RecomputeVersionGroups(ctx, []string{systemdefs.SystemArcade, systemdefs.SystemNES}))
+	assert.Equal(t, want, lib.groups(t, names...))
 }
 
 func TestRecomputeVersionGroups_StoredKeysAndUngrouping(t *testing.T) {
@@ -664,4 +707,128 @@ func TestVersionKeysMigration(t *testing.T) {
 		stagedLinkTestMedia(arcadeLinkPath("ASO.mra"), "ASO", ""))
 	lib.regroup(t)
 	assert.Zero(t, indexed(), "a regroup with nothing to write builds nothing")
+}
+
+// A scrape that wrote nothing skips its regroup on the strength of this
+// counter, so every write a regroup reads has to move it, and a call that
+// changed nothing, as most linked-media syncs do, must not.
+func TestMetadataWrites_CountsWritesARegroupReads(t *testing.T) {
+	t.Parallel()
+	lib := newVersionTestLibrary(t, "ASO", "Alpha Mission")
+	ctx := context.Background()
+	db := lib.db
+	moved := func(name string, write func()) {
+		t.Helper()
+		before := db.MetadataWrites()
+		write()
+		assert.Greater(t, db.MetadataWrites(), before, name)
+	}
+	still := func(name string, read func()) {
+		t.Helper()
+		before := db.MetadataWrites()
+		read()
+		assert.Equal(t, before, db.MetadataWrites(), name)
+	}
+
+	aso, alpha := lib.media["ASO"], lib.media["Alpha Mission"]
+	moved("scrape result", func() { lib.scrape(t, "ASO", setNameWrite("aso", "")) })
+	moved("scrape batch", func() {
+		require.NoError(t, db.ApplyScrapeResults(ctx, []database.ScrapeWriteTarget{{
+			MediaDBID: alpha.DBID, MediaTitleDBID: alpha.MediaTitleDBID, Write: setNameWrite("alphamis", "aso"),
+		}}))
+	})
+	setName := tags.PropertyTypeTag(tags.TagPropertyMAMESetName)
+	moved("media property upsert", func() {
+		require.NoError(t, db.UpsertMediaProperties(ctx, aso.DBID, []database.MediaProperty{{
+			TypeTag: setName, Text: "aso",
+		}}))
+	})
+	moved("title property upsert", func() {
+		require.NoError(t, db.UpsertMediaTitleProperties(ctx, aso.MediaTitleDBID, []database.MediaProperty{{
+			TypeTag: tags.PropertyTypeTag(tags.TagPropertyGameDatabaseID), Text: "aso",
+		}}))
+	})
+	moved("media tag upsert", func() {
+		require.NoError(t, db.UpsertMediaTags(ctx, aso.DBID, []database.TagInfo{{
+			Type: string(tags.TagTypeMameParent), Tag: "aso",
+		}}))
+	})
+	moved("title tag upsert", func() {
+		require.NoError(t, db.UpsertMediaTitleTags(ctx, aso.MediaTitleDBID, []database.TagInfo{{
+			Type: string(tags.TagTypeGenre), Tag: "shooter",
+		}}))
+	})
+	typeTagDBID, err := resolvePropertyTypeTag(ctx, db.sql.Load(), setName)
+	require.NoError(t, err)
+	moved("media property delete", func() { require.NoError(t, db.DeleteMediaProperty(ctx, aso.DBID, typeTagDBID)) })
+	moved("title property delete", func() {
+		require.NoError(t, db.DeleteMediaTitleProperty(ctx, aso.MediaTitleDBID, typeTagDBID))
+	})
+
+	moved("MAME parent tag edit", func() {
+		require.NoError(t, db.UpdateMediaTags(ctx, alpha.DBID, nil, []database.MediaTagRef{{
+			Type: string(tags.TagTypeMameParent), Tag: "aso",
+		}}))
+	})
+	still("user tag edit", func() {
+		require.NoError(t, db.UpdateMediaTags(ctx, alpha.DBID, nil, []database.MediaTagRef{{
+			Type: string(tags.TagTypeUser), Tag: "favorite",
+		}}))
+	})
+	still("deck tag membership", func() {
+		_, err := db.SetMediaTagMembership(ctx, database.MediaTagRef{
+			Type: string(tags.TagTypeUser), Tag: string(tags.DeckTag("0123456789ab")),
+		}, []int64{aso.DBID})
+		require.NoError(t, err)
+	})
+	still("regroup", func() { lib.regroup(t) })
+	still("recount", func() {
+		require.NoError(t, db.RecomputeVersionCounts(ctx, []string{systemdefs.SystemArcade}))
+	})
+	still("linked-media sync with no links", func() {
+		require.NoError(t, db.SyncLinkedMedia(ctx, []string{systemdefs.SystemArcade}, nil))
+	})
+	still("reads", func() {
+		_, err := db.GetVersionKeysByTitleDBIDs(ctx, []int64{aso.MediaTitleDBID})
+		require.NoError(t, err)
+		_ = lib.groups(t, "ASO", "Alpha Mission")
+	})
+}
+
+// A recount without a regroup counts the systems whose counts are stale and
+// leaves the groups alone.
+func TestRecomputeVersionCounts_CountsStaleSystemsOnly(t *testing.T) {
+	t.Parallel()
+	lib := newVersionTestLibrary(t, "ASO", "Alpha Mission")
+	ctx := context.Background()
+	lib.scrape(t, "ASO", setNameWrite("aso", ""))
+	lib.scrape(t, "Alpha Mission", setNameWrite("alphamis", "aso"))
+	state := func() int {
+		var s int
+		require.NoError(t, lib.db.sql.Load().QueryRowContext(ctx,
+			`SELECT VersionCountsState FROM Systems WHERE SystemID = ?`, systemdefs.SystemArcade).Scan(&s))
+		return s
+	}
+	versionCount := func(name string) sql.NullInt64 {
+		var n sql.NullInt64
+		require.NoError(t, lib.db.sql.Load().QueryRowContext(ctx,
+			`SELECT VersionCount FROM MediaTitles WHERE DBID = ?`, lib.titles[name]).Scan(&n))
+		return n
+	}
+
+	require.NoError(t, lib.db.RecomputeVersionCounts(ctx, []string{systemdefs.SystemArcade}))
+	assert.Equal(t, 1, state(), "a recount marks the counts current")
+	groups := lib.groups(t, "ASO", "Alpha Mission")
+	assert.NotEqual(t, groups["ASO"], groups["Alpha Mission"], "a recount does not regroup")
+	assert.False(t, versionCount("ASO").Valid)
+
+	lib.regroup(t)
+	assert.Equal(t, int64(2), versionCount("ASO").Int64, "the regroup counts the new group")
+	_, err := lib.db.sql.Load().ExecContext(ctx,
+		`UPDATE MediaTitles SET VersionCount = NULL; UPDATE Systems SET VersionCountsState = 2`)
+	require.NoError(t, err)
+	require.NoError(t, lib.db.RecomputeVersionCounts(ctx, []string{systemdefs.SystemArcade}))
+	assert.Equal(t, int64(2), versionCount("ASO").Int64, "stale counts are worked out again")
+	assert.Equal(t, 1, state())
+	require.NoError(t, lib.db.RecomputeVersionCounts(ctx, []string{"NotIndexed"}))
 }

@@ -153,7 +153,7 @@ func TestMapToDB_UnmappedValuesDroppedAndNoted(t *testing.T) {
 		Lang:             "Klingon",
 		ArcadeSystemName: "Imaginary Board 9000",
 		Family:           "No Such Series",
-		Players:          "1-32",
+		Players:          "1-128",
 		ReleaseDate:      "18990101T000000",
 		Rating:           "1.5",
 		Developer:        "Some Studio",

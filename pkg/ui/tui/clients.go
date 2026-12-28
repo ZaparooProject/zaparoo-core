@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
@@ -39,10 +40,28 @@ func formatPairingPIN(pin string) string {
 }
 
 func formatPairingRole(role string) string {
-	if role == "" {
+	switch role {
+	case "":
 		return ""
+	case "admin":
+		return i18n.T("Admin")
+	case "member":
+		return i18n.T("Member")
+	default:
+		return strings.ToUpper(role[:1]) + role[1:]
 	}
-	return strings.ToUpper(role[:1]) + role[1:]
+}
+
+// pairedRoleText is a paired client's role as shown in its list entry.
+func pairedRoleText(role string) string {
+	switch role {
+	case "admin":
+		return i18n.T("admin")
+	case "member":
+		return i18n.T("member")
+	default:
+		return role
+	}
 }
 
 func formatPairingCountdown(expiresAt, now time.Time) string {
@@ -63,12 +82,12 @@ func showClientPairingModal(
 ) {
 	expiresAt := time.Unix(pairing.ExpiresAt, 0)
 	message := func(now time.Time) string {
-		return fmt.Sprintf("Pairing PIN: %s\nRole: %s\nExpires in: %s\n\nEnter this PIN in the client app.",
+		return i18n.Tf("Pairing PIN: %s\nRole: %s\nExpires in: %s\n\nEnter this PIN in the client app.",
 			formatPairingPIN(pairing.PIN), formatPairingRole(role), formatPairingCountdown(expiresAt, now))
 	}
 
 	done := make(chan struct{})
-	modal := ShowInfoModal(pages, app, "Pair Client", message(time.Now()), func() {
+	modal := ShowInfoModal(pages, app, i18n.T("Pair Client"), message(time.Now()), func() {
 		close(done)
 		if onDone != nil {
 			onDone()
@@ -105,7 +124,7 @@ func startClientPairing(
 	pairing, err := svc.StartClientPairing(ctx, role)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to start pairing: "+err.Error(), onDone)
+		ShowErrorModal(pages, app, i18n.Tf("Failed to start pairing: %s", err.Error()), onDone)
 		return
 	}
 	showClientPairingModal(pages, app, pairing, role, onDone)
@@ -128,11 +147,11 @@ func showClientRolePicker(
 		onDone()
 	})
 	menu.SetDynamicHelpMode(true)
-	menu.AddAction("Member", "Day-to-day access without management permissions", func() {
+	menu.AddAction(i18n.T("Member"), i18n.T("Day-to-day access without management permissions"), func() {
 		cleanup()
 		startClientPairing(svc, pages, app, "member", onDone)
 	})
-	menu.AddAction("Admin", "Full settings and profile management access", func() {
+	menu.AddAction(i18n.T("Admin"), i18n.T("Full settings and profile management access"), func() {
 		promptProfileManagement(svc, pages, app, profiles, func() {
 			cleanup()
 			startClientPairing(svc, pages, app, "admin", onDone)
@@ -141,7 +160,7 @@ func showClientRolePicker(
 		})
 	})
 	menu.SetBorder(true)
-	SetBoxTitle(menu.Box, "Client Role")
+	SetBoxTitle(menu.Box, i18n.T("Client Role"))
 	pages.AddPage(clientRoleModalPage, CenterWidget(42, 4, menu.List), true, true)
 	app.SetFocus(menu.List)
 }
@@ -152,7 +171,7 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 	clientsResp, err := svc.GetClients(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load paired clients", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load paired clients"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -161,7 +180,7 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 	settings, err := svc.GetSettings(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load encryption setting", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load encryption setting"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
@@ -173,7 +192,7 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		profilesResp = &models.ProfilesResponse{}
 	}
 
-	frame := NewPageFrame(app).SetTitle("Settings", "Clients")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Clients"))
 	goBack := func() { pages.SwitchToPage(PageSettingsMain) }
 	frame.SetOnEscape(goBack)
 
@@ -185,23 +204,22 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 
 	rebuild := func() { BuildClientsPage(svc, pages, app) }
 	encryption := settings.Encryption
-	menu.AddToggle("Require encryption",
-		"Require paired encryption remotely; local connections remain allowed",
+	menu.AddToggle(i18n.T("Require encryption"),
+		i18n.T("Require paired encryption remotely; local connections remain allowed"),
 		&encryption, func(value bool) {
 			currentIdx := menu.GetCurrentItem()
 			if value {
 				encryption = false
 				menu.refreshAllItems(currentIdx)
 				ShowConfirmModal(pages, app,
-					"Require encrypted remote connections?\n\n"+
-						"Unpaired remote clients will disconnect. Local connections remain available.",
+					i18n.T("Require encrypted remote connections?\n\nUnpaired remote clients will disconnect. Local connections remain available."), //nolint:revive // a msgid must be a single literal
 					func() {
 						enabled := true
 						ctx, cancel := tuiContext()
 						err := svc.UpdateSettings(ctx, &models.UpdateSettingsParams{Encryption: &enabled})
 						cancel()
 						if err != nil {
-							ShowErrorModal(pages, app, "Failed to require encryption", func() {
+							ShowErrorModal(pages, app, i18n.T("Failed to require encryption"), func() {
 								app.SetFocus(menu.List)
 							})
 							return
@@ -221,7 +239,7 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 			if err != nil {
 				encryption = true
 				menu.refreshAllItems(currentIdx)
-				ShowErrorModal(pages, app, "Failed to allow plaintext connections", func() {
+				ShowErrorModal(pages, app, i18n.T("Failed to allow plaintext connections"), func() {
 					app.SetFocus(menu.List)
 				})
 			}
@@ -229,14 +247,15 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 
 	for i := range clientsResp.Clients {
 		paired := clientsResp.Clients[i]
-		menu.AddAction(paired.ClientName+" ("+paired.Role+")", "Revoke this paired client", func() {
+		label := i18n.Tf("%s (%s)", paired.ClientName, pairedRoleText(paired.Role))
+		menu.AddAction(label, i18n.T("Revoke this paired client"), func() {
 			promptProfileManagement(svc, pages, app, profilesResp.Profiles, func() {
-				ShowConfirmModal(pages, app, "Revoke "+paired.ClientName+"?", func() {
+				ShowConfirmModal(pages, app, i18n.Tf("Revoke %s?", paired.ClientName), func() {
 					ctx, cancel := tuiContext()
 					err := svc.DeleteClient(ctx, paired.ClientID)
 					cancel()
 					if err != nil {
-						ShowErrorModal(pages, app, "Failed to revoke client: "+err.Error(), nil)
+						ShowErrorModal(pages, app, i18n.Tf("Failed to revoke client: %s", err.Error()), nil)
 						return
 					}
 					rebuild()
@@ -247,14 +266,14 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		})
 	}
 	if len(clientsResp.Clients) == 0 {
-		menu.AddAction("(no paired clients)", "First paired client will be administrator", func() {})
+		menu.AddAction(i18n.T("(no paired clients)"), i18n.T("First paired client will be administrator"), func() {})
 	}
 
 	buttonBar := NewButtonBar(app)
-	buttonBar.AddButtonWithHelp("Pair", "Approve a new client pairing", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Pair"), i18n.T("Approve a new client pairing"), func() {
 		if len(clientsResp.Clients) == 0 {
 			ShowConfirmModal(pages, app,
-				"The first paired client receives administrator access. Continue?",
+				i18n.T("The first paired client receives administrator access. Continue?"),
 				func() {
 					startClientPairing(svc, pages, app, "admin", rebuild)
 				}, nil)
@@ -262,17 +281,17 @@ func BuildClientsPage(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		}
 		showClientRolePicker(svc, pages, app, profilesResp.Profiles, rebuild)
 	})
-	buttonBar.AddButtonWithHelp("Cancel Pair", "Cancel any active pairing approval", func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Cancel Pair"), i18n.T("Cancel any active pairing approval"), func() {
 		ctx, cancel := tuiContext()
 		err := svc.CancelClientPairing(ctx)
 		cancel()
 		if err != nil {
-			ShowErrorModal(pages, app, "Failed to cancel pairing", nil)
+			ShowErrorModal(pages, app, i18n.T("Failed to cancel pairing"), nil)
 			return
 		}
-		ShowInfoModal(pages, app, "Pairing", "Pairing approval cancelled.", rebuild)
+		ShowInfoModal(pages, app, i18n.T("Pairing"), i18n.T("Pairing approval cancelled."), rebuild)
 	})
-	buttonBar.AddButtonWithHelp("Back", "Return to settings", goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Back"), i18n.T("Return to settings"), goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(text string) {
 		frame.SetHelpText(text)

@@ -26,6 +26,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	backupsvc "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/backup"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 )
@@ -35,7 +36,7 @@ func requireBackupAccess(env *requests.RequestEnv) error {
 		return errors.New("database is not available")
 	}
 	if !isLocalOrAdmin(env) {
-		return models.ClientErrf("backup actions require a local or admin client")
+		return models.ClientErrf(models.ErrorCategoryForbidden, "backup actions require a local or admin client")
 	}
 	if env.Config == nil || env.Platform == nil {
 		return errors.New("backup runtime is not available")
@@ -52,31 +53,62 @@ func requireBackupRuntime(env *requests.RequestEnv) error {
 
 func backupMethodError(action string, err error) error {
 	if errors.Is(err, backupsvc.ErrRestoreMediaActive) {
-		return models.ClientErrf("cannot restore backup while media is active")
+		return models.ClientErrf(models.ErrorCategoryBusy, "cannot restore backup while media is active")
 	}
 	// These two arrive wrapped in ErrRestoreLaunchInProgress and used to share
 	// one message, which told a user their media was launching when in fact
 	// the previous restore was waiting on a restart, or something unrelated
 	// was mid-request. Report the condition that actually fired.
 	if errors.Is(err, state.ErrRestoreRestartRequired) {
-		return models.ClientErrf("cannot restore backup until Zaparoo restarts to finish the previous restore")
+		return models.CategorizedDetailErr(
+			models.ErrorCategoryUnavailable,
+			"cannot restore backup until Zaparoo restarts to finish the previous restore",
+			models.ErrorReasonRestartRequired, nil, err,
+		)
 	}
 	if errors.Is(err, state.ErrRestoreGateBusy) {
-		return models.ClientErrf("cannot restore backup while Zaparoo is busy with another request or a media launch")
+		return models.ClientErrf(
+			models.ErrorCategoryBusy,
+			"cannot restore backup while Zaparoo is busy with another request or a media launch",
+		)
 	}
 	if errors.Is(err, backupsvc.ErrRestoreLaunchInProgress) {
-		return models.ClientErrf("cannot restore backup while media is launching or restart is pending")
+		return models.ClientErrf(
+			models.ErrorCategoryBusy, "cannot restore backup while media is launching or restart is pending",
+		)
 	}
 	var busy *backupsvc.BusyError
 	if errors.As(err, &busy) {
-		return models.ClientErrf("backup is busy with %s", busy.Kind)
+		return models.ClientErrf(models.ErrorCategoryBusy, "backup is busy with %s", busy.Kind)
 	}
 	// A name the client sent that is malformed, or names a backup that has
 	// since been deleted, is the client's request, not a backup failure.
-	if errors.Is(err, backupsvc.ErrInvalidBackupName) || errors.Is(err, backupsvc.ErrBackupNotFound) {
-		return models.ClientErrf("failed to %s: %w", action, err)
+	if errors.Is(err, backupsvc.ErrInvalidBackupName) {
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to %s: %w", action, err)
+	}
+	if errors.Is(err, backupsvc.ErrBackupNotFound) {
+		return models.ClientErrf(models.ErrorCategoryNotFound, "failed to %s: %w", action, err)
+	}
+	// The account, the server or the backup refused: nothing failed in Core.
+	if category := remoteBackupCategory(err); category != "" {
+		return models.ClientErrf(category, "failed to %s: %w", action, err)
 	}
 	return fmt.Errorf("failed to %s: %w", action, err)
+}
+
+func remoteBackupCategory(err error) string {
+	switch {
+	case errors.Is(err, backupsvc.ErrRemoteNewerSchema):
+		return models.ErrorCategoryUnsupported
+	case errors.Is(err, backupsvc.ErrRemoteNotAvailable), errors.Is(err, backupsvc.ErrRemoteUnlinked):
+		return models.ErrorCategoryUnavailable
+	case errors.Is(err, backupsvc.ErrRemoteQuotaExceeded):
+		return models.ErrorCategoryTooLarge
+	case errors.Is(err, backupsvc.ErrRemoteRateLimited):
+		return models.ErrorCategoryBusy
+	default:
+		return ""
+	}
 }
 
 func backupRestoreResponse(env *requests.RequestEnv, result any) any {
@@ -139,16 +171,57 @@ func HandleBackupInspect(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupNameParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
-	backup, err := newBackupManager(&env).Inspect(env.Context, params.Name)
+	mgr := newBackupManager(&env)
+	backup, err := mgr.Inspect(env.Context, params.Name)
 	if err != nil {
 		return nil, backupMethodError("inspect backup", err)
 	}
+	mgr.PreviewLibrarySync(env.Context, &backup)
 	return backup, nil
+}
+
+// HandleBackupRemoteInspect returns one remote backup with how much the
+// account's library has changed since it was taken, so a client can show what
+// restoring it would have to settle before asking which side should win.
+//
+//nolint:gocritic // API dispatch requires RequestEnv by value.
+func HandleBackupRemoteInspect(env requests.RequestEnv) (any, error) {
+	if err := requireBackupAccess(&env); err != nil {
+		return nil, err
+	}
+	var params models.BackupRemoteInspectParams
+	if err := json.Unmarshal(env.Params, &params); err != nil {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
+	}
+	if params.ID == "" {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is required")
+	}
+	backup, err := newBackupManager(&env).InspectRemote(env.Context, params.ID)
+	if err != nil {
+		return nil, backupMethodError("inspect remote backup", err)
+	}
+	return backup, nil
+}
+
+// libraryRestoreMode reads the side a restore settles account-owned library
+// data in favor of. A value this Core does not know is refused rather than
+// read as the default: a client asking for something else must not be told
+// its restore went the way it wanted.
+func libraryRestoreMode(raw string) (string, error) {
+	if raw == "" {
+		return database.LibraryRestoreModeAccount, nil
+	}
+	if !database.ValidLibraryRestoreMode(raw) {
+		return "", models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: librarySync must be %q or %q",
+			database.LibraryRestoreModeAccount, database.LibraryRestoreModeBackup)
+	}
+	return raw, nil
 }
 
 //nolint:gocritic // API dispatch requires RequestEnv by value.
@@ -158,10 +231,10 @@ func HandleBackupDelete(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupNameParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
 	if err := newBackupManager(&env).Delete(env.Context, params.Name); err != nil {
 		return nil, backupMethodError("delete backup", err)
@@ -205,14 +278,18 @@ func HandleBackupRestore(env requests.RequestEnv) (any, error) {
 	if err := requireBackupAccess(&env); err != nil {
 		return nil, err
 	}
-	var params models.BackupNameParams
+	var params models.BackupRestoreParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
-	restore, err := newBackupManager(&env).Restore(env.Context, params.Name)
+	mode, err := libraryRestoreMode(params.LibrarySync)
+	if err != nil {
+		return nil, err
+	}
+	restore, err := newBackupManager(&env).WithLibraryRestoreMode(mode).Restore(env.Context, params.Name)
 	if err != nil {
 		return nil, backupMethodError("restore backup", err)
 	}
@@ -233,6 +310,9 @@ func HandleBackupRemoteRun(env requests.RequestEnv) (any, error) {
 	// stale pause state left by non-primary media events (same as indexing).
 	if env.State != nil {
 		syncMediaWorkPauserWithActiveMedia(env.Config, env.State.ActiveMedia(), env.BackupPauser)
+		// Sync play history first, as a scheduled run does, so the history
+		// it marks as synced is already in this snapshot.
+		env.State.BackupCoordinator().BeforeRemoteBackup(env.Context)
 	}
 	mgr := newBackupManager(&env)
 	backup, err := mgr.RunRemote(env.Context, backupsvc.RemoteBackupTypeManual)
@@ -249,7 +329,7 @@ func HandleBackupRemoteList(env requests.RequestEnv) (any, error) {
 	}
 	backups, err := newBackupManager(&env).ListRemote(env.Context)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list remote backups: %w", err)
+		return nil, backupMethodError("list remote backups", err)
 	}
 	return backups, nil
 }
@@ -261,12 +341,16 @@ func HandleBackupRemoteRestore(env requests.RequestEnv) (any, error) {
 	}
 	var params models.BackupRemoteRestoreParams
 	if err := json.Unmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.ID == "" {
-		return nil, models.ClientErrf("invalid params: id is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: id is required")
 	}
-	restore, err := newBackupManager(&env).RestoreRemote(env.Context, params.ID)
+	mode, err := libraryRestoreMode(params.LibrarySync)
+	if err != nil {
+		return nil, err
+	}
+	restore, err := newBackupManager(&env).WithLibraryRestoreMode(mode).RestoreRemote(env.Context, params.ID)
 	if err != nil {
 		return nil, backupMethodError("restore remote backup", err)
 	}

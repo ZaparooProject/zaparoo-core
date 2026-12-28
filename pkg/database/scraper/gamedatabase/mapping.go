@@ -193,7 +193,7 @@ type writeBuilder struct {
 
 func newWriteBuilder(runID string, unmapped *scraper.UnmappedValues) *writeBuilder {
 	b := &writeBuilder{
-		write:    &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID)},
+		write:    &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID), TagSource: scraperID},
 		seen:     make(map[typedValue]struct{}),
 		unmapped: unmapped,
 	}
@@ -246,7 +246,7 @@ func (b *writeBuilder) addTitle(row *gdb.Row, parsed *rowTags) {
 	board := false
 	for i := range parsed.values {
 		value := parsed.values[i]
-		if _, written := titleTypes[value.Type]; !written {
+		if _, written := titleTypes()[value.Type]; !written {
 			continue
 		}
 		// A title holds one board. Upstream names the manufacturer and its

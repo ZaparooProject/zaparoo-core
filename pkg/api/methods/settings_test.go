@@ -158,6 +158,48 @@ func TestHandlePlaytimeLimitsUpdate_ReEnableWithActiveMedia(t *testing.T) {
 
 // TestHandlePlaytimeLimitsUpdate_ReEnableWithNoActiveMedia tests that re-enabling
 // playtime limits when no game is running leaves the session in "reset" state.
+func TestHandlePlaytimeLimitsUpdate_BankAndLaunches(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	paramsJSON := json.RawMessage(`{"launches":3,"bank":true,"bankDeposit":"30m","bankMax":"5h"}`)
+	env := requests.RequestEnv{
+		Context: context.Background(),
+		Config:  cfg,
+		Params:  paramsJSON,
+		IsLocal: true,
+	}
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.NoError(t, err)
+
+	result, err := HandlePlaytimeLimits(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.PlaytimeLimitsResponse)
+	require.True(t, ok)
+	assert.True(t, resp.Bank)
+	require.NotNil(t, resp.BankDeposit)
+	assert.Equal(t, "30m0s", *resp.BankDeposit)
+	require.NotNil(t, resp.BankMax)
+	assert.Equal(t, "5h0m0s", *resp.BankMax)
+	require.NotNil(t, resp.Launches)
+	assert.Equal(t, 3, *resp.Launches)
+
+	// A rejected field leaves every other field of the request unapplied.
+	env.Params = json.RawMessage(`{"enabled":true,"bank":false,"launches":9,"bankDeposit":"-30m"}`)
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.Error(t, err, "a negative deposit is refused")
+	assert.True(t, cfg.PlaytimeBankEnabled())
+	assert.Equal(t, 3, cfg.LaunchLimit())
+	assert.False(t, cfg.PlaytimeLimitsEnabled())
+
+	env.Params = json.RawMessage(`{"bankMax":"-1h"}`)
+	_, err = HandlePlaytimeLimitsUpdate(env)
+	require.Error(t, err, "a negative maximum is refused")
+	assert.Equal(t, 5*time.Hour, cfg.BankMax())
+}
+
 func TestHandlePlaytimeLimitsUpdate_ReEnableWithNoActiveMedia(t *testing.T) {
 	t.Parallel()
 
@@ -2244,7 +2286,7 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 		Readers: config.Readers{
 			Connect: []config.ReadersConnect{
 				{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeHold},
-				{Driver: "libnfc", Path: "/dev/ttyUSB1"},
+				{Driver: "libnfc", Path: "/dev/ttyUSB1", ScanMode: config.ScanModeTrack, Name: "slot2"},
 			},
 		},
 	})
@@ -2267,7 +2309,10 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, resp.ReadersConnect, 2)
 	assert.Equal(t, config.ScanModeHold, resp.ReadersConnect[0].ScanMode)
-	assert.Empty(t, resp.ReadersConnect[1].ScanMode)
+	assert.Nil(t, resp.ReadersConnect[0].Name)
+	assert.Equal(t, config.ScanModeTrack, resp.ReadersConnect[1].ScanMode)
+	require.NotNil(t, resp.ReadersConnect[1].Name)
+	assert.Equal(t, "slot2", *resp.ReadersConnect[1].Name)
 
 	// Write the response straight back, as a client editing any other setting
 	// on the same screen would.
@@ -2289,7 +2334,8 @@ func TestHandleSettings_ReaderConnectionScanModeRoundTrip(t *testing.T) {
 	stored := cfg.Readers().Connect
 	require.Len(t, stored, 2)
 	assert.Equal(t, config.ScanModeHold, stored[0].ScanMode)
-	assert.Empty(t, stored[1].ScanMode)
+	assert.Equal(t, config.ScanModeTrack, stored[1].ScanMode)
+	assert.Equal(t, "slot2", stored[1].Name)
 	assert.Equal(t, config.ScanModeHold, cfg.ScanModeForReader([]string{"pn532"}, "/dev/ttyUSB0"))
 }
 
@@ -2397,6 +2443,115 @@ func TestHandleSettingsUpdate_ReaderConnectionScanModeValidation(t *testing.T) {
 		require.Len(t, stored, 1)
 		assert.Empty(t, stored[0].ScanMode)
 	})
+
+	t.Run("accepts track and names", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		slot := "slot1"
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: "Track", Name: &slot},
+		}))
+		stored := cfg.Readers().Connect
+		require.Len(t, stored, 1)
+		assert.Equal(t, config.ScanModeTrack, stored[0].ScanMode)
+		assert.Equal(t, "slot1", stored[0].Name)
+	})
+
+	// A client that predates names sends none; the names in the file stay.
+	t.Run("a missing name keeps the stored one and an empty name clears it", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		slot := "slot1"
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &slot},
+		}))
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeTrack},
+		}))
+		assert.Equal(t, "slot1", cfg.Readers().Connect[0].Name)
+
+		cleared := ""
+		require.NoError(t, update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &cleared},
+		}))
+		assert.Empty(t, cfg.Readers().Connect[0].Name)
+	})
+
+	t.Run("rejects an invalid name", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		bad := "slot,1"
+		err := update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &bad},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "slot,1")
+		assert.Equal(t, models.ErrorCategoryInvalidParams, models.ErrorCategoryOf(err))
+		assert.Empty(t, cfg.Readers().Connect)
+	})
+
+	// A readers playlist finds a slot by name, so two slots cannot share one.
+	t.Run("rejects a name used twice", func(t *testing.T) {
+		t.Parallel()
+		cfg, env := newEnv(t)
+		a, b := "slot1", "SLOT1"
+		err := update(t, env, []models.ReaderConnection{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: &a},
+			{Driver: "pn532", Path: "/dev/ttyUSB1", Name: &b},
+		})
+		require.Error(t, err)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, models.ErrorCategoryOf(err))
+		assert.Empty(t, cfg.Readers().Connect)
+	})
+}
+
+// A connection sent without a name keeps the name the config file gives it,
+// as the file holds it when the update is saved: one renamed by hand since
+// the last load, or written with another spelling of its driver.
+func TestHandleSettingsUpdate_ReaderNameComesFromTheFileOnDisk(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test-platform").Maybe()
+	mockPlatform.On("ManagedByPackageManager").Return(false).Maybe()
+
+	tmpDir := t.TempDir()
+	cfg, err := config.NewConfig(tmpDir, config.Values{
+		Readers: config.Readers{Connect: []config.ReadersConnect{
+			{Driver: "pn532", Path: "/dev/ttyUSB0", Name: "slot1"},
+		}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cfg.Save())
+
+	cfgPath := filepath.Join(tmpDir, config.CfgFile)
+	data, err := os.ReadFile(cfgPath) //nolint:gosec // test path from t.TempDir()
+	require.NoError(t, err)
+	edited := strings.Replace(string(data), "name = 'slot1'", "name = 'left'", 1)
+	edited = strings.Replace(edited, "driver = 'pn532'", "driver = 'PN_532'", 1)
+	require.NotEqual(t, string(data), edited)
+	require.NoError(t, os.WriteFile(cfgPath, []byte(edited), 0o600)) //nolint:gosec // test path from t.TempDir()
+
+	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(func() { drainCh(ns) })
+	conns := []models.ReaderConnection{{Driver: "pn532", Path: "/dev/ttyUSB0", ScanMode: config.ScanModeTrack}}
+	paramsJSON, err := json.Marshal(models.UpdateSettingsParams{ReadersConnect: &conns})
+	require.NoError(t, err)
+
+	_, err = HandleSettingsUpdate(requests.RequestEnv{
+		Context:  context.Background(),
+		Platform: mockPlatform,
+		Config:   cfg,
+		State:    appState,
+		Params:   paramsJSON,
+		IsLocal:  true,
+	})
+	require.NoError(t, err)
+
+	stored := cfg.Readers().Connect
+	require.Len(t, stored, 1)
+	assert.Equal(t, "left", stored[0].Name)
+	assert.Equal(t, config.ScanModeTrack, stored[0].ScanMode)
 }
 
 func TestHandleSettingsUpdate_RefusesToOverwriteUnloadableConfig(t *testing.T) {
@@ -2433,6 +2588,7 @@ func TestHandleSettingsUpdate_RefusesToOverwriteUnloadableConfig(t *testing.T) {
 	// back to them with the parse position and stays out of error reports.
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryExecutionFailed, clientErr.Category)
 	require.ErrorIs(t, err, config.ErrInvalidConfigFile)
 
 	onDisk, err := os.ReadFile(cfgPath) //nolint:gosec // test path from t.TempDir()
@@ -2460,6 +2616,7 @@ func TestHandleSettingsReload_UnparseableConfigIsClientError(t *testing.T) {
 	})
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryExecutionFailed, clientErr.Category)
 	require.ErrorIs(t, err, config.ErrInvalidConfigFile)
 }
 

@@ -104,6 +104,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.EqualError(t, err, "failed to select writer: no readers with write capability connected")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryNotFound, quietErr.Category)
 	})
 
 	t.Run("strict mode - reader not found", func(t *testing.T) {
@@ -118,6 +119,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "not found")
+		requireReaderErrCategory(t, err, models.ErrorCategoryNotFound)
 		var quietErr *models.QuietClientError
 		assert.NotErrorAs(t, err, &quietErr)
 	})
@@ -136,6 +138,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "not connected")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnavailable)
 	})
 
 	t.Run("strict mode - reader lacks write capability", func(t *testing.T) {
@@ -153,6 +156,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select writer")
 		assert.Contains(t, err.Error(), "write capability")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnsupported)
 	})
 
 	t.Run("strict mode - success", func(t *testing.T) {
@@ -300,6 +304,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryExecutionFailed, quietErr.Category)
 		assert.Equal(t, []bool{true, false}, writeActivity)
 		m.AssertExpectations(t)
 	})
@@ -318,6 +323,7 @@ func TestHandleReaderWrite(t *testing.T) {
 		assert.Contains(t, err.Error(), "error writing to reader")
 		var quietErr *models.QuietClientError
 		require.ErrorAs(t, err, &quietErr)
+		assert.Equal(t, models.ErrorCategoryCancelled, quietErr.Category)
 		m.AssertExpectations(t)
 	})
 
@@ -408,6 +414,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to select reader")
+		requireReaderErrCategory(t, err, models.ErrorCategoryNotFound)
 	})
 
 	t.Run("strict mode - reader not connected", func(t *testing.T) {
@@ -423,6 +430,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not connected")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnavailable)
 	})
 
 	t.Run("strict mode - reader lacks write capability", func(t *testing.T) {
@@ -439,6 +447,7 @@ func TestHandleReaderWriteCancel(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "write capability")
+		requireReaderErrCategory(t, err, models.ErrorCategoryUnsupported)
 	})
 
 	t.Run("strict mode - cancels specific reader", func(t *testing.T) {
@@ -738,6 +747,77 @@ scan_mode = "hold"
 		assert.Equal(t, config.ScanModeHold, resp.Readers[2].ScanMode)
 	})
 
+	t.Run("reports a track reader's mode, name and card", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, st := readersEnv(t, `
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+name = "slot1"
+`)
+		empty := newReader("pn532", "/dev/ttyUSB0", "pn532-aaaaaaaa")
+		slot := newReader("pn532", "/dev/ttyUSB1", "pn532-bbbbbbbb")
+		st.SetReader(empty)
+		st.SetReader(slot)
+		st.SetReaderToken("pn532-bbbbbbbb", &tokens.Token{
+			UID:      "cart-uid",
+			Text:     "**launch:/games/mslug.zip",
+			ReaderID: "pn532-bbbbbbbb",
+		}, time.Now())
+
+		result, err := methods.HandleReaders(cfg, st, []readers.Reader{empty, slot})
+		require.NoError(t, err)
+		resp, ok := result.(models.ReadersResponse)
+		require.True(t, ok)
+		require.Len(t, resp.Readers, 2)
+
+		assert.Empty(t, resp.Readers[0].Name)
+		assert.Nil(t, resp.Readers[0].Token)
+
+		assert.Equal(t, config.ScanModeTrack, resp.Readers[1].ScanMode)
+		assert.Equal(t, "slot1", resp.Readers[1].Name)
+		require.NotNil(t, resp.Readers[1].Token)
+		assert.Equal(t, "cart-uid", resp.Readers[1].Token.UID)
+		assert.Equal(t, "pn532-bbbbbbbb", resp.Readers[1].Token.ReaderID)
+		assert.Equal(t, "**launch:/games/mslug.zip", resp.Readers[1].Token.Text)
+	})
+
+	t.Run("a write on a track reader records the card's new contents", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, st := readersEnv(t, `
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+`)
+		plain := newReader("pn532", "/dev/ttyUSB0", "pn532-aaaaaaaa")
+		slot := newReader("pn532", "/dev/ttyUSB1", "pn532-bbbbbbbb")
+		st.SetReader(plain)
+		st.SetReader(slot)
+		for _, id := range []string{"pn532-aaaaaaaa", "pn532-bbbbbbbb"} {
+			st.SetReaderToken(id, &tokens.Token{
+				UID: id + "-uid", Text: "**launch:/games/old.zip", ReaderID: id,
+			}, time.Now())
+		}
+
+		for _, id := range []string{"pn532-aaaaaaaa", "pn532-bbbbbbbb"} {
+			methods.RecordWrittenToken(cfg, st, &tokens.Token{
+				UID: id + "-uid", Text: "**launch:/games/new.zip", ReaderID: id,
+			})
+			assert.Equal(t, "**launch:/games/new.zip", st.GetWroteToken(id).Text)
+		}
+
+		got, ok := st.ReaderToken("pn532-bbbbbbbb")
+		require.True(t, ok)
+		assert.Equal(t, "**launch:/games/new.zip", got.Text, "a slot follows what was written to its card")
+		got, ok = st.ReaderToken("pn532-aaaaaaaa")
+		require.True(t, ok)
+		assert.Equal(t, "**launch:/games/old.zip", got.Text, "other modes keep the card as it was scanned")
+	})
+
 	t.Run("no hold owner", func(t *testing.T) {
 		t.Parallel()
 
@@ -860,4 +940,11 @@ scan_mode = "hold"
 		assert.Equal(t, config.ScanModeTap, resp.HoldScanMode,
 			"the owner's own override outranks its reader's configured mode")
 	})
+}
+
+func requireReaderErrCategory(t *testing.T, err error, category string) {
+	t.Helper()
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, category, clientErr.Category)
 }

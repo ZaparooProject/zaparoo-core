@@ -239,7 +239,7 @@ func (m *PairingManager) StartPairing(role string) (pin string, expiresAt time.T
 	defer m.mu.Unlock()
 
 	if m.pin != "" && time.Now().Before(m.pinExpiresAt) {
-		return "", time.Time{}, errPairingInProgress
+		return "", time.Time{}, models.ClientErr(models.ErrorCategoryBusy, errPairingInProgress)
 	}
 
 	// Fail fast if full (re-checked in finishSession as defense in depth).
@@ -248,7 +248,7 @@ func (m *PairingManager) StartPairing(role string) (pin string, expiresAt time.T
 		return "", time.Time{}, fmt.Errorf("count clients: %w", countErr)
 	}
 	if count >= m.maxClients {
-		return "", time.Time{}, errTooManyClients
+		return "", time.Time{}, models.ClientErr(models.ErrorCategoryTooLarge, errTooManyClients)
 	}
 
 	pin, err = generatePIN()

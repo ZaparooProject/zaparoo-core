@@ -28,11 +28,22 @@ A connected reader was disconnected from the server.
 | driver    | string  | Yes      | Driver type for the reader.          |
 | path      | string  | Yes      | System path or identifier of reader. |
 
+### readers.tokens
+
+The card resting on a reader changed: a card was placed on it, swapped for another or lifted off, or the reader was disconnected with a card on it. Sent for readers that report removal, in every scan mode, including [track](../scan-behavior.md#track-mode) readers whose cards never become the active token. Reading the same card again sends nothing. Use the `readers` method for the card on each reader now.
+
+#### Response
+
+| Key      | Type   | Required | Description                                                                 |
+| :------- | :----- | :------- | :-------------------------------------------------------------------------- |
+| readerId | string | Yes      | ID of the reader.                                                           |
+| token    | object | No       | The card now on the reader, in the shape of `tokens.added`. Absent when the reader is empty. Token contents are redacted as in the `tokens` method. |
+
 ## Tokens
 
 ### tokens.added
 
-A token was detected by a connected reader.
+A token was detected by a connected reader. Token contents are redacted as in the `tokens` method.
 
 #### Response
 
@@ -44,6 +55,7 @@ A token was detected by a connected reader.
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
 | readerId | string | No       | ID of the reader that scanned the token.       |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.staged
 
@@ -58,6 +70,7 @@ A token was staged by the launch guard and is waiting for confirmation. Sent whe
 | text     | string | No       | Text data associated with the token.           |
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.staged.ready
 
@@ -72,14 +85,60 @@ A staged token's delay period has expired and is now ready for confirmation. Sen
 | text     | string | No       | Text data associated with the token.           |
 | data     | string | No       | Raw binary data of the token (base64 encoded). |
 | scanTime | string | Yes      | ISO 8601 timestamp when token was scanned.     |
+| traits   | object | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
 
 ### tokens.removed
 
-A token was removed from a connected reader.
+The active token, the last one scanned, was removed from its reader, or that reader failed. Lifting a card off a different reader does not send it: the active token is still resting on its own reader. Use the `tokens` method for every card on a reader. A card on a [track](../scan-behavior.md#track-mode) reader is never the active token, so placing or lifting one sends `readers.tokens` instead.
 
 #### Response
 
-Returns `null`.
+The token that was active, in the shape of `tokens.added`, including the `readerId` of the reader it was on. Older versions sent `null`.
+
+### cards.arcade
+
+An arcade card stored on a Zaparoo card changed state. An emulated arcade game, such as
+Initial D, saves the player's card while it is played. Core writes it straight back
+when the Zaparoo card is still on the reader, and otherwise keeps it until that card is
+tapped again.
+
+| State     | Meaning                                                                                       |
+| :-------- | :-------------------------------------------------------------------------------------------- |
+| `pending` | The game saved the card and the Zaparoo card is not on the reader. The next tap writes it.    |
+| `saved`   | The card was written to the Zaparoo card.                                                     |
+| `failed`  | The card could not be loaded, inserted or written. `message` says why.                        |
+
+#### Response
+
+| Key      | Type   | Required | Description                                                |
+| :------- | :----- | :------- | :--------------------------------------------------------- |
+| state    | string | Yes      | `pending`, `saved` or `failed`.                            |
+| game     | string | No       | The games the card belongs to, such as `Initial D`.        |
+| readerId | string | No       | ID of the reader the Zaparoo card was scanned on.          |
+| message  | string | No       | Why a `failed` card failed; never holds a path or card data. |
+
+#### Example
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "cards.arcade",
+  "params": {
+    "state": "pending",
+    "game": "Initial D"
+  }
+}
+```
+
+### tokens.modifiers
+
+The set of active launch modifiers changed: one was armed, applied, expired or lifted, or its reader disconnected. Carries the full current list, so clients can replace their copy.
+
+#### Response
+
+| Key       | Type   | Required | Description |
+| :-------- | :----- | :------- | :---------- |
+| modifiers | object[] | Yes    | Every active modifier, empty when none remain. Each entry is a [launch modifier object](./methods.md#launch-modifier-object). |
 
 ## UI
 
@@ -149,6 +208,41 @@ Event and resolution fields are defined under [`ui`](./methods.md#ui-event-objec
         "choiceId": "ce99379a-b803-4489-9da4-e752e96471e9"
       }
     ]
+  }
+}
+```
+
+### ui.updated
+
+The work behind the active UI event made progress, such as a download behind a loader. Carries the whole event as it now stands, with its [`progress`](./methods.md#ui-progress-object) and, when the text changed with it, its new `message`, `messageKey` and `params`.
+
+Progress is not a state transition: `ui.updated` does not change the `revision`, and no `ui.changed` is sent for it. A [`ui`](./methods.md#ui) query returns the latest progress. Apply an update only to an event with the same `id` in the current snapshot, and ignore one for any other event: it may arrive after the event closed.
+
+Core sends at most one a second for an event, and only when the whole percent changed, or for a download of unknown size, when at least another megabyte arrived. `ui.updated` is latest-wins coalescible, and a backed-up Bluetooth link may skip it. An update already on its way when a client queries `ui` can arrive after that answer, so progress may briefly step back until the next update.
+
+#### Parameters
+
+| Key   | Type   | Required | Description |
+| :---- | :----- | :------- | :---------- |
+| event | object | Yes      | The active [UI event](./methods.md#ui-event-object). |
+
+#### Download progress
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "ui.updated",
+  "params": {
+    "event": {
+      "id": "0b6e3f43-3a52-4f5e-9bb7-2f1f2f4c8a10",
+      "kind": "loader",
+      "message": "Downloading Super Metroid... 45% (12.3 / 27.0 MB)",
+      "messageKey": "installer.downloading.progress",
+      "params": {"name": "Super Metroid", "percent": "45", "done": "12.3", "total": "27.0"},
+      "dismissible": true,
+      "createdAt": "2026-07-16T12:00:00Z",
+      "progress": {"stage": "download", "bytesDone": 12897485, "bytesTotal": 28311552, "percent": 45}
+    }
   }
 }
 ```
@@ -234,7 +328,7 @@ Media has stopped on server.
 | launcherId | string | Yes      | ID of the launcher.                            |
 | elapsed    | number | Yes      | Duration of the media session in seconds.      |
 | slot       | string | No       | Media slot: `primary`, or `background` for background audio. |
-| reason     | string | No       | Why the media stopped: `finished` (it reached its natural end), `exited` (it ended without Core asking, such as a player quitting a game), `stopped` (Core stopped it on request) or `replaced` (other media took its place). Omitted by Core versions that do not report it, so treat a missing value as unknown. |
+| reason     | string | No       | Why the media stopped: `finished` (it reached its natural end), `exited` (it ended without Core asking, such as a player quitting a game), `stopped` (Core stopped it on request), `idle` (kiosk mode's idle reset stopped it on a locked device left untouched) or `replaced` (other media took its place). Omitted by Core versions that do not report it, so treat a missing value as unknown. |
 
 #### Example
 
@@ -377,6 +471,12 @@ Sent during media database generation to indicate indexing progress and completi
 | totalFiles         | number  | No       | Total number of media files discovered during indexing.                                          |
 | totalMedia         | number  | No       | Total number of media entries in the database. Only included when database exists and is ready.  |
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
+| paused             | boolean | Yes      | True if indexing is paused.                                                                      |
+| throttled          | boolean | No       | True if indexing is running at reduced speed while media plays.                                  |
+| missingMedia       | number  | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove.        |
+| systemsCompleted   | number  | No       | Number of systems indexed so far, so clients can serve partial results during a scan.            |
+| systemsTotal       | number  | No       | Number of systems the current scan covers.                                                       |
+| error              | string  | No       | Why indexing failed. Only included on the final notification of a failed run.                    |
 
 **Indexing Progress:** Track using `currentStep` out of `totalSteps` systems processed. A system's folder scan can run for many minutes on a large library; while it does, `scan` updates every few seconds.
 
@@ -536,7 +636,7 @@ The first notification for a scraper run identifies the scraper and sets `scrapi
 A ZapScript run ended in failure. It is sent once for every run, whatever started it:
 a reader scan, the `run` method, a playlist item, a hook, a launcher control, or a
 remote operation. That includes a run refused before it started, such as one over the
-length limit, one blocked by a profile or playtime limit, or an invalid next action.
+length limit, one blocked by a profile or playtime limit, or an invalid launch modifier or next-card write.
 A `run` call that fails gets the same category and message in its error response too.
 A run refused because ZapScript execution is disabled is not a failure and sends
 nothing, and neither does a run cut short by the service shutting down.
@@ -582,13 +682,13 @@ as `busy` and leaves the playlist where it is.
 
 ### playtime.limit.reached
 
-Sent when a playtime limit (session or daily) has been reached and enforced by the system. The currently playing game will be stopped when this notification is sent.
+Sent when a playtime limit has been reached and enforced by the system: a running game is stopped, or a launch is refused before it starts. A client must expect reasons it does not know yet.
 
 #### Parameters
 
-| Key    | Type   | Required | Description                                                       |
-| :----- | :----- | :------- | :---------------------------------------------------------------- |
-| reason | string | Yes      | The type of limit that was reached: `"session"` or `"daily"`.     |
+| Key    | Type   | Required | Description                                                                                       |
+| :----- | :----- | :------- | :------------------------------------------------------------------------------------------------ |
+| reason | string | Yes      | The limit that was reached: `"session"`, `"daily"`, `"launches"` (today's launches are used up) or `"bank"` (the time bank is empty). |
 
 #### Examples
 
@@ -620,7 +720,7 @@ Sent when a playtime limit (session or daily) has been reached and enforced by t
 
 Sent at configured time intervals to warn that a playtime limit is approaching. These notifications are sent based on the `warnings` configuration (e.g., at 5 minutes, 2 minutes, and 1 minute before limit).
 
-The warning applies to whichever limit will be reached first (session or daily).
+The warning applies to whichever time limit will be reached first (session, daily or the time bank).
 
 #### Parameters
 
@@ -646,7 +746,7 @@ The warning applies to whichever limit will be reached first (session or daily).
 
 ### playtime.extended
 
-Sent when extra playtime was granted to the session currently being limited, either through the [`playtime.extend`](./methods.md#playtimeextend) method or by scanning a physical extension card. Warning thresholds are re-armed by a grant, so they fire again against the newly granted time.
+Sent when extra playtime or launches were granted to whoever playtime is limiting, either through the [`playtime.extend`](./methods.md#playtimeextend) method or by scanning a physical extension card. Warning thresholds are re-armed by a grant, so they fire again against the newly granted time.
 
 Profiles are identified by ID only. The switch ID authorizing a card grant is a bearer credential and is never published.
 
@@ -656,10 +756,13 @@ A repeated request that granted no additional time emits no notification.
 
 | Key              | Type   | Required | Description                                                                    |
 | :--------------- | :----- | :------- | :------------------------------------------------------------------------------- |
-| mode             | string | Yes      | `"duration"` when time was added, `"today"` when the session limit was waived.  |
-| duration         | string | No       | Time this grant added (Go duration format). Omitted for `"today"`.              |
-| expires          | string | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted for `"duration"`.     |
+| mode             | string | Yes      | `"duration"` when time was added, `"launches"` when only launches were added, `"today"` when the session limit, launch limit and time bank were lifted for the day. |
+| duration         | string | No       | Time this grant added (Go duration format). Omitted for `"today"` and `"launches"`. |
+| expires          | string | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.           |
 | sessionExtension | string | No       | The session's accumulated extension after this grant.                          |
+| dailyExtension   | string | No       | Time granted on top of today's daily limit after this grant.                   |
+| bankBalance      | string | No       | What is left in the time bank after this grant, when its time went into the bank. |
+| launches         | number | No       | Launches this grant added for today.                                           |
 | profileId        | string | No       | Recipient profile. Omitted for the shared profile.                             |
 | grantedBy        | string | No       | Profile that authorized the grant. Omitted when authorized by an admin client rather than a profile credential. |
 
@@ -673,6 +776,7 @@ A repeated request that granted no additional time emits no notification.
     "mode": "duration",
     "duration": "15m0s",
     "sessionExtension": "15m0s",
+    "dailyExtension": "15m0s",
     "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
     "grantedBy": "0194e2a1-9f8e-7c65-b432-1a0f9e8d7c6b"
   }
@@ -726,7 +830,7 @@ Sent when the device's active profile changes, including deactivation.
 | :------ | :----- | :------- | :------------------------------------------------------------------ |
 | profile | object \| null | Yes | The new active profile, or null when the device deactivated.       |
 
-The profile object contains `profileId`, `name`, `hasPin` and any playtime limit overrides (`limitsEnabled`, `dailyLimit`, `sessionLimit`).
+The profile object contains `profileId`, `name`, `hasPin` and any playtime limit overrides (`limitsEnabled`, `dailyLimit`, `sessionLimit`, `launchLimit`, `bankEnabled`, `bankDeposit`, `bankMax`).
 
 #### Example
 

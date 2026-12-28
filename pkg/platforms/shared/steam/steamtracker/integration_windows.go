@@ -22,7 +22,6 @@
 package steamtracker
 
 import (
-	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -33,6 +32,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/afero"
 )
 
 // Process search tuning. A game can take a while to appear behind a launcher
@@ -56,6 +56,7 @@ type WindowsPlatformIntegration struct {
 	activeMedia     func() *models.ActiveMedia
 	setActiveMedia  func(*models.ActiveMedia)
 	steamRoot       func() string
+	shortcuts       *steam.ShortcutLookup
 	tracked         map[int]trackedLaunch
 	done            chan struct{}
 	// active is the run that owns ActiveMedia and the tracked process. mu is
@@ -91,6 +92,7 @@ func NewWindowsPlatformIntegration(
 		activeMedia:     activeMedia,
 		setActiveMedia:  setActiveMedia,
 		steamRoot:       steamRoot,
+		shortcuts:       steam.NewShortcutLookup(afero.NewOsFs()),
 		tracked:         make(map[int]trackedLaunch),
 		done:            make(chan struct{}),
 	}
@@ -157,15 +159,10 @@ func (pi *WindowsPlatformIntegration) ownsLaunch(appID, lifecycleID int) bool {
 func (pi *WindowsPlatformIntegration) onGameStart(appID, lifecycleID int, _ string) {
 	pi.claimLaunch(appID, lifecycleID)
 
-	alreadyTracked := false
 	current := pi.activeMedia()
-	if current != nil {
-		if existingAppID, ok := steam.ExtractAppIDFromPath(current.Path); ok {
-			if existingAppID == appID {
-				log.Debug().Int("appID", appID).Msg("game already tracked via Zaparoo launch")
-				alreadyTracked = true
-			}
-		}
+	alreadyTracked := mediaIsApp(current, appID)
+	if alreadyTracked {
+		log.Debug().Int("appID", appID).Msg("game already tracked via Zaparoo launch")
 	}
 
 	// Find and track the actual game process so it can be stopped later.
@@ -175,18 +172,7 @@ func (pi *WindowsPlatformIntegration) onGameStart(appID, lifecycleID int, _ stri
 		return
 	}
 
-	gameName, found := steam.LookupAppNameInSteamDir(pi.resolveSteamRoot(), appID)
-	if !found {
-		gameName, found = steam.FindAppNameByAppID(appID)
-	}
-	// A named app is reported under the path the library scan indexes it
-	// by. An app with no manifest is not in the index under any path.
-	mediaPath := fmt.Sprintf("steam://%d", appID)
-	if found {
-		mediaPath = steam.MediaPath(appID, gameName)
-	} else {
-		gameName = steam.FormatGameName(appID, "")
-	}
+	gameName, mediaPath := lookupGame(pi.resolveSteamRoot(), pi.shortcuts, appID)
 
 	log.Info().
 		Int("appID", appID).
@@ -205,7 +191,7 @@ func (pi *WindowsPlatformIntegration) onGameStart(appID, lifecycleID int, _ stri
 		gameName,
 		"Steam",
 	)
-	if !pi.publishActiveMediaIfActive(appID, lifecycleID, activeMedia) {
+	if !pi.publishActiveMediaIfActive(appID, lifecycleID, current, activeMedia) {
 		log.Debug().Int("appID", appID).Int("lifecycleID", lifecycleID).
 			Msg("discarding stale Steam game start")
 	} else if publishDeclined(pi.activeMedia()) {
@@ -230,16 +216,20 @@ func (pi *WindowsPlatformIntegration) startProcessSearch(appID, lifecycleID int)
 }
 
 // publishActiveMediaIfActive publishes only while this run is still the
-// active one. The check and the publish happen under one hold of the lock so
-// a slow name lookup cannot land its media after a game that started in the
-// meantime has already published its own.
+// active one and no other media started since seen was read. The check and
+// the publish happen under one hold of the lock so a slow name lookup cannot
+// land its media after a game that started in the meantime has already
+// published its own.
 func (pi *WindowsPlatformIntegration) publishActiveMediaIfActive(
 	appID, lifecycleID int,
-	activeMedia *models.ActiveMedia,
+	seen, activeMedia *models.ActiveMedia,
 ) bool {
 	pi.mu.Lock()
 	defer pi.mu.Unlock()
 	if pi.active != (launchKey{appID: appID, lifecycleID: lifecycleID}) {
+		return false
+	}
+	if mediaChangedSince(seen, pi.activeMedia()) {
 		return false
 	}
 	pi.setActiveMedia(activeMedia)

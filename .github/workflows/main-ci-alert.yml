@@ -1,10 +1,11 @@
 name: Main CI Alert
 
-# Pull requests run the full suite on Linux only, so macOS and Windows
-# failures first appear on main. A failed push run on main opens an issue
-# assigned to whoever pushed, or comments on the one already open; the next
-# green run closes it. This lives outside Lint and Test so the release build,
-# which calls that workflow, does not have to grant issue access.
+# Pull requests run the full suite on Linux only and skip Deadlock Detection,
+# so macOS, Windows and lock-order failures first appear on main. A failed
+# push run on main opens an issue assigned to whoever pushed, or comments on
+# the one already open; the next green run closes it. This lives outside Lint
+# and Test so the release build, which calls that workflow, does not have to
+# grant issue access.
 on:
   workflow_run:
     workflows: ["Lint and Test"]

@@ -166,3 +166,27 @@ func TestDiagLimiter(t *testing.T) {
 	clock.Advance(time.Millisecond)
 	assert.True(t, l.allow("xinput"))
 }
+
+func TestHIDInputActive(t *testing.T) {
+	t.Parallel()
+	clock := clockwork.NewFakeClock()
+	every := time.Second
+
+	tracker := NewIdleTracker(clock)
+	assert.False(t, hidInputActive(tracker, 10*time.Second, every, clock.Now(), time.Time{}), "baseline")
+	clock.Advance(every)
+	assert.False(t, hidInputActive(tracker, 11*time.Second, every, clock.Now(), time.Time{}), "still idle")
+
+	// A person pressed a key 200ms ago.
+	clock.Advance(every)
+	assert.True(t, hidInputActive(tracker, 200*time.Millisecond, every, clock.Now(), time.Time{}))
+
+	// Core posted a key 200ms ago and that is the only input.
+	clock.Advance(every)
+	injected := clock.Now().Add(-200 * time.Millisecond)
+	assert.False(t, hidInputActive(tracker, 200*time.Millisecond, every, clock.Now(), injected))
+
+	// A person pressed a key well after Core's injection.
+	clock.Advance(every)
+	assert.True(t, hidInputActive(tracker, 100*time.Millisecond, every, clock.Now(), injected))
+}

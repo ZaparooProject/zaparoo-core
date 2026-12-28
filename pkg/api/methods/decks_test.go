@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -184,8 +185,17 @@ func TestHandleDecks_CreateGetListDelete(t *testing.T) {
 		"deleting a deck removes its membership tags")
 	_, err := HandleDecksGet(withParams(&e.env, fmt.Sprintf(`{"deckId":%q}`, created.DeckID)))
 	require.ErrorIs(t, err, database.ErrDeckNotFound)
+	assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
 	_, err = HandleDecksDelete(withParams(&e.env, fmt.Sprintf(`{"deckId":%q}`, created.DeckID)))
 	require.ErrorIs(t, err, database.ErrDeckNotFound)
+	assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
+}
+
+func assertClientErrCategory(t *testing.T, err error, category string) {
+	t.Helper()
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, category, clientErr.Category)
 }
 
 func TestHandleDecksUpdate(t *testing.T) {
@@ -233,6 +243,7 @@ func TestHandleDecksUpdate(t *testing.T) {
 	_, err = HandleDecksUpdate(withParams(&e.env, fmt.Sprintf(
 		`{"deckId":%q, "addItems": [{"kind": "media", "mediaId": 999999}]}`, created.DeckID)))
 	require.Error(t, err, "an unknown media id is rejected")
+	assertClientErrCategory(t, err, models.ErrorCategoryMediaNotFound)
 }
 
 func (e *decksTestEnv) expectNoNotification(t *testing.T) {
@@ -405,27 +416,40 @@ func TestHandleDecksUpdate_ItemReferences(t *testing.T) {
 	assert.Equal(t, []int64{idA, idMetroid}, deckItemIDs(trimmed.Items))
 
 	for _, tc := range []struct {
-		target error
-		params string
+		target   error
+		params   string
+		category string
 	}{
 		{
 			database.ErrDeckItemNotFound,
 			fmt.Sprintf(`{"deckId":"0123456789ab", "name": "No", "items": [{"id": %d}]}`, idGone),
+			models.ErrorCategoryNotFound,
 		},
 		{
 			database.ErrDeckItemRepeated,
 			fmt.Sprintf(`{"deckId":"0123456789ab", "items": [{"id": %d}, {"id": %d}]}`, idA, idA),
+			models.ErrorCategoryInvalidParams,
 		},
-		{nil, fmt.Sprintf(`{"deckId":"0123456789ab", "addItems": [{"id": %d}]}`, idA)},
-		{nil, fmt.Sprintf(`{"deckId":"0123456789ab", "items": [{"id": %d, "name": "Renamed"}]}`, idA)},
-		{nil, fmt.Sprintf(`{"deckId":"0123456789ab", "items": [{"id": %d, "kind": "script"}]}`, idA)},
-		{nil, `{"deckId":"0123456789ab", "items": [{"name": "No kind"}]}`},
+		{
+			nil, fmt.Sprintf(`{"deckId":"0123456789ab", "addItems": [{"id": %d}]}`, idA),
+			models.ErrorCategoryInvalidParams,
+		},
+		{
+			nil, fmt.Sprintf(`{"deckId":"0123456789ab", "items": [{"id": %d, "name": "Renamed"}]}`, idA),
+			models.ErrorCategoryInvalidParams,
+		},
+		{
+			nil, fmt.Sprintf(`{"deckId":"0123456789ab", "items": [{"id": %d, "kind": "script"}]}`, idA),
+			models.ErrorCategoryInvalidParams,
+		},
+		{nil, `{"deckId":"0123456789ab", "items": [{"name": "No kind"}]}`, models.ErrorCategoryInvalidParams},
 	} {
 		_, err := HandleDecksUpdate(withParams(&e.env, tc.params))
 		require.Error(t, err, tc.params)
 		if tc.target != nil {
 			require.ErrorIs(t, err, tc.target, tc.params)
 		}
+		assertClientErrCategory(t, err, tc.category)
 	}
 	_, err := HandleDecksNew(withParams(&e.env, fmt.Sprintf(`{"name": "Copy", "items": [{"id": %d}]}`, idA)))
 	require.Error(t, err, "decks.new cannot name an existing item")
@@ -515,6 +539,7 @@ func TestHandleDecksUpdate_CachedDeckIsReadOnly(t *testing.T) {
 
 	_, err = HandleDecksUpdate(withParams(&e.env, `{"deckId":"0123456789ab", "name": "Mine now"}`))
 	require.ErrorIs(t, err, database.ErrDeckReadOnly)
+	assertClientErrCategory(t, err, models.ErrorCategoryForbidden)
 
 	_, err = HandleDecksUpdate(withParams(&e.env, `{"deckId":"0123456789ab", "removeItemIds": [1]}`))
 	require.ErrorIs(t, err, database.ErrDeckReadOnly)
@@ -792,4 +817,54 @@ func TestHandleDecks_SavedDeckFields(t *testing.T) {
 		assert.JSONEq(t, `"sam"`, string(fields["ownedBy"]))
 		assert.JSONEq(t, `"`+link+`"`, string(fields["sourceUrl"]))
 	}
+}
+
+func TestDeckCoverErrorsCarryCategories(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unknown cover kind", func(t *testing.T) {
+		t.Parallel()
+		err := checkDeckCoverFields(&models.DeckCoverInput{Kind: "bogus"})
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover kind with no image", func(t *testing.T) {
+		t.Parallel()
+		_, err := deckCoverBytes(&requests.RequestEnv{}, &models.DeckCoverInput{Kind: models.DeckCoverKindNone})
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover file over the size limit", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "cover.png")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		require.NoError(t, os.Truncate(path, decks.CoverMaxBytes+1))
+		env := &requests.RequestEnv{Context: context.Background(), IsLocal: true}
+		_, err := deckCoverBytes(env, &models.DeckCoverInput{Kind: models.DeckCoverKindFile, Path: path})
+		assertClientErrCategory(t, err, models.ErrorCategoryTooLarge)
+	})
+
+	t.Run("cover bytes over the size limit", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage(make([]byte, decks.CoverMaxBytes+1))
+		assertClientErrCategory(t, err, models.ErrorCategoryTooLarge)
+	})
+
+	t.Run("cover bytes that are not an image", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage([]byte("not an image"))
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("cover bytes that do not decode", func(t *testing.T) {
+		t.Parallel()
+		_, err := validCoverImage([]byte("\x89PNG\r\n\x1a\ntruncated"))
+		assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+	})
+
+	t.Run("remote image URL that is not https", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := fetchRemoteImage(context.Background(), nil, "http://example.com/cover.png")
+		assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
+	})
 }

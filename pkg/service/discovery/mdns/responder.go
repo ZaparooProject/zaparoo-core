@@ -619,15 +619,17 @@ func equalName(a, b string) bool {
 }
 
 // buildLinks turns interfaces into links, dropping any with no address worth
-// advertising.
+// advertising. Each interface's addresses are read once: on Windows every
+// read is a GetAdaptersAddresses call covering all adapters.
 func buildLinks(ifaces []net.Interface) []link {
 	links := make([]link, 0, len(ifaces))
 	for i := range ifaces {
 		iface := ifaces[i]
-		v4, v6, err := InterfaceAddrs(&iface)
+		ifaceAddrs, err := iface.Addrs()
 		if err != nil {
 			continue
 		}
+		v4, v6 := selectAddrs(ifaceAddrs)
 		addrs := linkAddrs{v4: v4, v6: v6}
 		if addrs.empty() {
 			continue
@@ -637,17 +639,13 @@ func buildLinks(ifaces []net.Interface) []link {
 			name:     iface.Name,
 			iface:    iface,
 			addrs:    addrs,
-			prefixes: interfacePrefixes(&iface),
+			prefixes: addrPrefixes(ifaceAddrs),
 		})
 	}
 	return links
 }
 
-func interfacePrefixes(iface *net.Interface) []*net.IPNet {
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return nil
-	}
+func addrPrefixes(addrs []net.Addr) []*net.IPNet {
 	prefixes := make([]*net.IPNet, 0, len(addrs))
 	for _, addr := range addrs {
 		if ipNet, ok := addr.(*net.IPNet); ok {

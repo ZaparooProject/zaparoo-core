@@ -25,10 +25,16 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/standalone"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/afero"
 )
 
 type standaloneDef struct {
-	args             standalone.ArgsFunc
+	args standalone.ArgsFunc
+	// cards builds the launcher's arcade card hook. Nil, or a nil result,
+	// means no card support.
+	cards func(options *Options, installation standaloneInstallation, systemID string) func(
+		*config.Instance, string,
+	) (platforms.ArcadeCardTarget, bool, error)
 	id               string
 	systemID         string
 	flatpakID        string
@@ -108,6 +114,12 @@ var nativeStandaloneDefs = []standaloneDef{
 		folder:      "wii", scan: true, args: standalone.Batch("-b", "-f", "-e"),
 	},
 	{
+		id: "DolphinTriforce", systemID: systemdefs.SystemTriforce, flatpakID: standalone.DolphinFlatpakID,
+		executables: []string{"dolphin-emu", "dolphin-emu-qt"},
+		folder:      "triforce", scan: true, args: standalone.Batch("-b", "-f", "-e"),
+		cards: dolphinTriforceCards,
+	},
+	{
 		id: "MelonDS", systemID: systemdefs.SystemNDS, flatpakID: "net.kuribo64.melonDS",
 		executables: []string{"melonDS"}, appImagePrefixes: []string{"melonDS"},
 		folder: "nds", scan: true, args: standalone.Batch("--fullscreen"),
@@ -129,12 +141,12 @@ var nativeStandaloneDefs = []standaloneDef{
 	{
 		id: "GroovyMAME", systemID: systemdefs.SystemArcade,
 		executables: []string{"groovymame"}, folder: "arcade", extraFolders: []string{"mame"},
-		scan: true, mameConfig: true, args: standalone.MAMEArgs,
+		scan: true, mameConfig: true, args: standalone.MAMEArgs, cards: mameCards,
 	},
 	{
 		id: "MAME", systemID: systemdefs.SystemArcade, flatpakID: "org.mamedev.MAME",
 		executables: []string{"mame", "mame64"}, folder: "arcade", extraFolders: []string{"mame"},
-		scan: true, mameConfig: true, args: standalone.MAMEArgs,
+		scan: true, mameConfig: true, args: standalone.MAMEArgs, cards: mameCards,
 	},
 	{
 		id: "FlycastDreamcast", systemID: systemdefs.SystemDreamcast, flatpakID: "org.flycast.Flycast",
@@ -145,6 +157,7 @@ var nativeStandaloneDefs = []standaloneDef{
 		id: "FlycastNaomi", systemID: systemdefs.SystemNAOMI, flatpakID: "org.flycast.Flycast",
 		executables: []string{"flycast"}, appImagePrefixes: []string{"flycast"},
 		folder: "naomi", scan: true, args: standalone.Batch("-config", "window:fullscreen=yes"),
+		cards: flycastCards,
 	},
 	{
 		id: "FlycastAtomiswave", systemID: systemdefs.SystemAtomiswave, flatpakID: "org.flycast.Flycast",
@@ -187,18 +200,33 @@ func flatpakRunArgs(flatpakID, mediaPath string, emulatorArgs []string) ([]strin
 	return flatpakRunArgsWithCommand(flatpakID, "", mediaPath, emulatorArgs)
 }
 
-func flatpakRunArgsWithCommand(flatpakID, command, mediaPath string, emulatorArgs []string) ([]string, error) {
+// flatpakRunArgsWithCommand runs flatpakID with the media folder exposed
+// read-only and each writable folder exposed read-write.
+func flatpakRunArgsWithCommand(
+	flatpakID, command, mediaPath string, emulatorArgs []string, writable ...string,
+) ([]string, error) {
 	mediaDir := filepath.Dir(mediaPath)
-	if !filepath.IsAbs(mediaDir) || mediaDir == string(filepath.Separator) || strings.Contains(mediaDir, ":") {
+	if !flatpakExposable(mediaDir) {
 		return nil, errors.New("media path cannot be exposed safely to Flatpak")
 	}
-	args := make([]string, 0, 5+len(emulatorArgs))
-	args = append(args, "run", "--filesystem="+mediaDir+":ro", "--die-with-parent")
+	args := make([]string, 0, 5+len(writable)+len(emulatorArgs))
+	args = append(args, "run", "--filesystem="+mediaDir+":ro")
+	for _, dir := range writable {
+		if !flatpakExposable(dir) {
+			return nil, errors.New("folder cannot be exposed safely to Flatpak")
+		}
+		args = append(args, "--filesystem="+dir)
+	}
+	args = append(args, "--die-with-parent")
 	if command != "" {
 		args = append(args, "--command="+command)
 	}
 	args = append(args, flatpakID)
 	return append(args, emulatorArgs...), nil
+}
+
+func flatpakExposable(dir string) bool {
+	return filepath.IsAbs(dir) && dir != string(filepath.Separator) && !strings.Contains(dir, ":")
 }
 
 const maxStandaloneAppImages = 1024
@@ -317,8 +345,12 @@ func buildStandaloneLaunchCommandForInstallation(
 	if err := standalone.ValidateMediaFile(path); err != nil {
 		return nil, fmt.Errorf("launch %s: %w", def.id, err)
 	}
-	ctx := &standalone.Context{Path: path}
+	ctx := &standalone.Context{Path: path, CardsDir: options.CardsDir}
+	var writable []string
 	if def.mameConfig {
+		if _, card, ok := standalone.MAMECardFile(options.CardsDir, path); ok {
+			writable = append(writable, filepath.Dir(card))
+		}
 		ctx.MAMEConfig = func() ([]byte, error) {
 			command, err := mameShowConfigCommand(options, def, installation, path)
 			if err != nil {
@@ -337,7 +369,7 @@ func buildStandaloneLaunchCommandForInstallation(
 	commandArgs := args
 	if installation.flatpakID != "" {
 		commandArgs, err = flatpakRunArgsWithCommand(
-			installation.flatpakID, def.flatpakCommand, path, args,
+			installation.flatpakID, def.flatpakCommand, path, args, writable...,
 		)
 		if err != nil {
 			return nil, err
@@ -409,11 +441,58 @@ func newNativeStandaloneLauncher(
 				launcher.Extensions = []string{".ps3"}
 			case "MAME", "GroovyMAME":
 				launcher.Extensions = []string{".zip", ".7z"}
+			case "DolphinTriforce":
+				launcher.Extensions = append(launcher.Extensions, ".gcm", ".rvz")
 			}
 		}
 	}
+	if def.cards != nil {
+		launcher.ArcadeCards = def.cards(options, installation, def.systemID)
+	}
 	wrapGameMode(options, &launcher)
 	return launcher
+}
+
+func flycastCards(options *Options, installation standaloneInstallation, systemID string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	if options.HomeDir == "" {
+		return nil
+	}
+	dirs := standalone.FlycastXDGDirs(options.HomeDir, options.Getenv)
+	if installation.flatpakID != "" {
+		dirs = standalone.FlycastFlatpakDirs(options.HomeDir)
+	}
+	return standalone.FlycastArcadeCards(afero.NewOsFs(), systemID, func() (standalone.FlycastDirs, bool) {
+		return dirs, true
+	})
+}
+
+func dolphinTriforceCards(options *Options, installation standaloneInstallation, systemID string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	if options.HomeDir == "" {
+		return nil
+	}
+	fs := afero.NewOsFs()
+	userDir := func() (string, bool) {
+		if installation.flatpakID != "" {
+			return standalone.DolphinFlatpakUserDir(options.HomeDir), true
+		}
+		return standalone.DolphinLinuxUserDir(
+			fs, filepath.Dir(installation.executable), options.HomeDir, options.Getenv,
+		), true
+	}
+	return standalone.DolphinTriforceArcadeCards(fs, systemID, userDir)
+}
+
+func mameCards(options *Options, _ standaloneInstallation, _ string) func(
+	*config.Instance, string,
+) (platforms.ArcadeCardTarget, bool, error) {
+	if options.CardsDir == "" {
+		return nil
+	}
+	return standalone.MAMEArcadeCards(options.CardsDir)
 }
 
 // mameShowConfigCommand returns the command that prints the configuration of

@@ -20,17 +20,17 @@
 package helpers
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"go.bug.st/serial"
+	"go.bug.st/serial/enumerator"
 )
 
 type serialDevice struct {
@@ -66,16 +66,127 @@ var ignoreDevices = []serialDevice{
 	{Vid: "1209", Pid: "4d69"},
 }
 
+// serialSysTTYDir is where sysfs describes each tty, including the USB
+// device behind a USB serial port.
+const serialSysTTYDir = "/sys/class/tty"
+
+// ignoreSerialDevice reports whether the serial port at path should be left
+// out of the list: it no longer exists, or its USB device is on the ignore
+// list. The IDs come from sysfs, which holds the same vendor and product IDs
+// udev reports, without starting a udevadm process per port on every
+// auto-detect pass, and on systems such as MiSTer that have no udevadm.
 func ignoreSerialDevice(path string) bool {
+	return ignoreSerialDeviceIn(serialSysTTYDir, path)
+}
+
+func ignoreSerialDeviceIn(sysTTY, path string) bool {
 	if _, err := os.Stat(path); err != nil { //nolint:gosec // G703: device path from OS
 		return true
 	}
-
-	vid, pid, ok := SerialDeviceVIDPID(path)
-	if !ok {
+	vid, pid := usbSerialIDs(filepath.Join(sysTTY, filepath.Base(path), "device"))
+	if vid == "" || pid == "" {
 		return false
 	}
+	return ignoredSerialIDs(vid, pid)
+}
 
+// usbSerialIDs reads the vendor and product ID of the USB device a tty
+// belongs to. The tty's device link points at a USB interface, or at a port
+// below one, so the IDs are a level or two further up.
+func usbSerialIDs(sysDevice string) (vid, pid string) {
+	dir, err := filepath.EvalSymlinks(sysDevice)
+	if err != nil {
+		return "", ""
+	}
+	for range 4 {
+		vidRaw, vidErr := os.ReadFile(filepath.Join(dir, "idVendor"))  //nolint:gosec // sysfs path
+		pidRaw, pidErr := os.ReadFile(filepath.Join(dir, "idProduct")) //nolint:gosec // sysfs path
+		if vidErr == nil && pidErr == nil {
+			return strings.TrimSpace(string(vidRaw)), strings.TrimSpace(string(pidRaw))
+		}
+		dir = filepath.Dir(dir)
+	}
+	return "", ""
+}
+
+// SerialDeviceVIDPID returns the USB vendor and product IDs of a serial port,
+// lowercased.
+//
+// ok is false when they cannot be determined, which is the case for a port that
+// is not on USB and on every system but Linux. A caller deciding whether to
+// probe a port should treat that as "cannot rule out" rather than as a mismatch.
+func SerialDeviceVIDPID(path string) (vid, pid string, ok bool) {
+	vid, pid = usbSerialIDs(filepath.Join(serialSysTTYDir, filepath.Base(path), "device"))
+	return strings.ToLower(vid), strings.ToLower(pid), vid != "" && pid != ""
+}
+
+// serialLister lists the USB serial ports in a device directory. Reader
+// auto-detection asks on every pass, so the answer is kept until the
+// directory changes, which it does whenever a node is added or removed.
+type serialLister struct {
+	modTime time.Time
+	dev     string
+	sysTTY  string
+	devices []string
+	mu      syncutil.Mutex
+	listed  bool
+}
+
+var linuxSerialLister = &serialLister{dev: "/dev", sysTTY: serialSysTTYDir}
+
+func getLinuxList() ([]string, error) {
+	return linuxSerialLister.list()
+}
+
+func (l *serialLister) list() ([]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	info, err := os.Stat(l.dev)
+	if os.IsNotExist(err) {
+		l.listed = false
+		return []string{}, nil
+	}
+	if err != nil {
+		l.listed = false
+		return nil, fmt.Errorf("failed to stat %s: %w", l.dev, err)
+	}
+	if l.listed && info.ModTime().Equal(l.modTime) {
+		return slices.Clone(l.devices), nil
+	}
+
+	// ReadDir, unlike Readdir, does not lstat every entry of /dev.
+	entries, err := os.ReadDir(l.dev)
+	if err != nil {
+		l.listed = false
+		return nil, fmt.Errorf("failed to read %s directory: %w", l.dev, err)
+	}
+
+	devices := make([]string, 0, 4)
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			continue
+		}
+		if !strings.HasPrefix(name, "ttyUSB") && !strings.HasPrefix(name, "ttyACM") {
+			continue
+		}
+		path := filepath.Join(l.dev, name)
+		if ignoreSerialDeviceIn(l.sysTTY, path) {
+			continue
+		}
+		devices = append(devices, path)
+	}
+
+	l.devices, l.modTime, l.listed = devices, info.ModTime(), true
+	return slices.Clone(devices), nil
+}
+
+// ignoredSerialIDs reports whether a USB vendor and product ID pair is on the
+// ignore list.
+func ignoredSerialIDs(vid, pid string) bool {
+	vid = strings.ToLower(vid)
+	pid = strings.ToLower(pid)
 	for _, v := range ignoreDevices {
 		if vid == v.Vid && pid == v.Pid {
 			return true
@@ -84,94 +195,31 @@ func ignoreSerialDevice(path string) bool {
 	return false
 }
 
-// SerialDeviceVIDPID returns the USB vendor and product IDs for a serial
-// device, lowercased.
-//
-// The third return is false when the IDs cannot be determined: a non-USB
-// device, or a platform without udevadm. A caller deciding whether to probe a
-// port should treat unknown as "cannot rule out" rather than as a match, so a
-// device stays reachable where this cannot answer.
-func SerialDeviceVIDPID(path string) (vid, pid string, ok bool) {
-	if _, err := os.Stat("/usr/bin/udevadm"); err != nil {
-		log.Debug().Msg("udevadm not found, cannot read USB IDs")
-		return "", "", false
-	}
-
-	// Validate device path to prevent command injection
-	if !strings.HasPrefix(path, "/dev/") {
-		log.Error().Str("path", path).Msg("invalid device path")
-		return "", "", false
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	//nolint:gosec // Safe: path validated to start with /dev/, udevadm uses absolute path
-	cmd := exec.CommandContext(ctx, "/usr/bin/udevadm", "info", "--name="+path)
-	out, err := cmd.Output()
-	if err != nil {
-		// udevadm exits non-zero for a device it does not know and is killed
-		// by the timeout on a slow system. Debug rather than warn: this is
-		// called speculatively across every candidate port, where a node with
-		// no udev record is an ordinary answer rather than a fault.
-		log.Debug().Err(err).Str("path", path).Msg("udevadm failed")
-		return "", "", false
-	}
-
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if rest, found := strings.CutPrefix(line, "E: ID_VENDOR_ID="); found {
-			vid = rest
-		} else if rest, found := strings.CutPrefix(line, "E: ID_MODEL_ID="); found {
-			pid = rest
-		}
-	}
-	if vid == "" || pid == "" {
-		return "", "", false
-	}
-	return strings.ToLower(vid), strings.ToLower(pid), true
-}
-
-// listLinuxSerialDevices returns /dev nodes whose name starts with one of the
-// given prefixes, minus anything on the shared ignore list.
-//
-// The prefix set is the caller's because a driver for a native-USB device wants
-// only CDC-ACM nodes, while the general reader listing also wants USB-to-UART
-// bridges.
-func listLinuxSerialDevices(prefixes ...string) ([]string, error) {
-	const dir = "/dev"
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("failed to read /dev directory: %w", err)
-	}
-
-	devices := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !hasAnyPrefix(entry.Name(), prefixes) {
+// filterDarwinPorts keeps the USB serial ports a reader can be on. macOS names
+// them after the driver (usbserial, usbmodem, SLAB_USBtoUART, wchusbserial and
+// others), so the USB flag decides rather than the name, which also drops the
+// Bluetooth and debug console ports. The enumerator reports the /dev/cu.*
+// callout node; the matching /dev/tty.* node is returned because that is the
+// path Core has always used for these ports.
+func filterDarwinPorts(details []*enumerator.PortDetails) []string {
+	devices := make([]string, 0, len(details))
+	for _, d := range details {
+		if d == nil || !d.IsUSB {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		if ignoreSerialDevice(path) {
+		if ignoredSerialIDs(d.VID, d.PID) {
 			continue
 		}
-		devices = append(devices, path)
-	}
-	return devices, nil
-}
-
-func hasAnyPrefix(name string, prefixes []string) bool {
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(name, prefix) {
-			return true
+		name := d.Name
+		if rest, ok := strings.CutPrefix(name, "/dev/cu."); ok {
+			name = "/dev/tty." + rest
 		}
+		if !strings.HasPrefix(name, "/dev/tty.") {
+			continue
+		}
+		devices = append(devices, name)
 	}
-	return false
-}
-
-func getLinuxList() ([]string, error) {
-	return listLinuxSerialDevices("ttyUSB", "ttyACM")
+	return devices
 }
 
 func GetSerialDeviceList() ([]string, error) {
@@ -179,23 +227,11 @@ func GetSerialDeviceList() ([]string, error) {
 	case "linux":
 		return getLinuxList()
 	case "darwin":
-		devices := make([]string, 0)
-		ports, err := serial.GetPortsList()
+		details, err := enumerator.GetDetailedPortsList()
 		if err != nil {
 			return nil, fmt.Errorf("failed to get serial ports list on darwin: %w", err)
 		}
-
-		for _, v := range ports {
-			if !strings.HasPrefix(v, "/dev/tty.usbserial") {
-				continue
-			}
-
-			// TODO: check against ignore list
-
-			devices = append(devices, v)
-		}
-
-		return devices, nil
+		return filterDarwinPorts(details), nil
 	case "windows":
 		devices := make([]string, 0)
 		ports, err := serial.GetPortsList()
@@ -207,8 +243,6 @@ func GetSerialDeviceList() ([]string, error) {
 			if !strings.HasPrefix(v, "COM") {
 				continue
 			}
-
-			// TODO: check against ignore list
 
 			devices = append(devices, v)
 		}
@@ -226,8 +260,8 @@ func GetSerialDeviceList() ([]string, error) {
 // IsUSBCDCDeviceName reports whether a serial device path looks like a USB
 // CDC-ACM node for the current platform.
 //
-// Split out from the listing functions so the naming rules can be tested
-// without the host actually having such a device attached.
+// Split out from the listing function so the naming rules can be tested without
+// the host actually having such a device attached.
 func IsUSBCDCDeviceName(goos, path string) bool {
 	name := filepath.Base(path)
 	switch goos {
@@ -246,32 +280,16 @@ func IsUSBCDCDeviceName(goos, path string) bool {
 	}
 }
 
-// GetUSBCDCDeviceList returns serial device nodes that are USB CDC-ACM
-// interfaces.
-//
-// Microcontrollers with a native USB peripheral, such as the ESP32-S3,
-// enumerate as CDC-ACM rather than through a USB-to-UART bridge, so on macOS
-// they appear as tty.usbmodem and are missed entirely by GetSerialDeviceList.
-// Using the narrower list also keeps a driver's probes away from bridge-attached
-// hardware it could never be.
-//
-// On Linux the shared ignore list is applied as well, so known non-reader
-// devices such as light guns are never opened.
+// GetUSBCDCDeviceList returns the ports from GetSerialDeviceList that are USB
+// CDC-ACM interfaces, which is how a microcontroller with a native USB
+// peripheral such as the ESP32-S3 enumerates. The narrower list keeps a driver's
+// probes away from bridge-attached hardware it could never be.
 func GetUSBCDCDeviceList() ([]string, error) {
-	if runtime.GOOS == "linux" {
-		return listLinuxSerialDevices("ttyACM")
-	}
-
-	ports, err := serial.GetPortsList()
+	paths, err := GetSerialDeviceList()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get serial ports list: %w", err)
+		return nil, err
 	}
-
-	devices := make([]string, 0, len(ports))
-	for _, path := range ports {
-		if IsUSBCDCDeviceName(runtime.GOOS, path) {
-			devices = append(devices, path)
-		}
-	}
-	return devices, nil
+	return slices.DeleteFunc(paths, func(path string) bool {
+		return !IsUSBCDCDeviceName(runtime.GOOS, path)
+	}), nil
 }

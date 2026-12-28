@@ -24,7 +24,6 @@ import (
 	"database/sql"
 	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -86,11 +85,6 @@ func markSchemaAhead(ctx context.Context, t *testing.T, dataDir, dbFile string) 
 	_, err = conn.ExecContext(ctx,
 		"INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)", schemaAheadVersion)
 	require.NoError(t, err)
-
-	sidecar := filepath.Join(dataDir, config.CacheDir, dbFile+".schema_version.json")
-	if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err)
-	}
 }
 
 // dropMediaDBTable removes a table the rescue queries, standing in for a newer

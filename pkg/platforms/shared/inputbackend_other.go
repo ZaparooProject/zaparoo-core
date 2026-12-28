@@ -17,9 +17,13 @@
 // You should have received a copy of the GNU General Public License
 // along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 
-//go:build (!linux && !windows) || android
+//go:build (!linux && !windows && !darwin) || android
 
 package shared
+
+// platformHasGamepad reports whether this platform has a virtual gamepad
+// backend at all.
+const platformHasGamepad = false
 
 func newPlatformKeyboard() (KeyboardDevice, error) {
 	return nil, ErrInputUnsupported

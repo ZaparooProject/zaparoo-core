@@ -22,6 +22,8 @@
 package externaldrive
 
 import (
+	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -633,4 +635,84 @@ func TestGetDevNum(t *testing.T) {
 	}))
 	assert.Empty(t, getDevNum(map[string]dbus.Variant{}))
 	assert.Empty(t, getDevNum(map[string]dbus.Variant{"DeviceNumber": dbus.MakeVariant("8:1")}))
+}
+
+// The poll loop sleeps until the next safety rescan instead of waking every
+// second, so Stop has to wake it rather than wait the interval out.
+func TestFallbackDetector_StopWakesWaitingPoll(t *testing.T) {
+	t.Parallel()
+	detector, err := newLinuxMountDetectorFallback()
+	require.NoError(t, err)
+	d, ok := detector.(*linuxMountDetectorFallback)
+	require.True(t, ok)
+	waiting := make(chan struct{}, 1)
+	d.beforePoll = func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	}
+	require.NoError(t, detector.Start())
+	go func() {
+		for range detector.Events() { //nolint:revive // drain
+		}
+	}()
+	go func() {
+		for range detector.Unmounts() { //nolint:revive // drain
+		}
+	}()
+	// The loop has finished its first scan and is about to wait in poll().
+	<-waiting
+
+	stopped := make(chan struct{})
+	start := time.Now()
+	go func() {
+		detector.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(fallbackRescanInterval):
+		t.Fatal("Stop waited for the rescan interval")
+	}
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+// BenchmarkFallbackScanMounts is one rescan of the host's mount table, the
+// work the fallback detector does on every safety rescan.
+func BenchmarkFallbackScanMounts(b *testing.B) {
+	detector, err := newLinuxMountDetectorFallback()
+	require.NoError(b, err)
+	d, ok := detector.(*linuxMountDetectorFallback)
+	require.True(b, ok)
+	file, err := os.Open(helpers.MountInfoPath())
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = file.Close() })
+	d.mountsFile = file
+	// Drained alongside the scans: a host with more qualifying mounts than
+	// the channels hold would otherwise block a scan.
+	stop := make(chan struct{})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for {
+			select {
+			case <-d.events:
+			case <-d.unmounts:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	b.Cleanup(func() {
+		close(stop)
+		<-drained
+	})
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			b.Fatal(err)
+		}
+		d.scanMounts()
+	}
 }

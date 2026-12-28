@@ -4,6 +4,7 @@ package mistex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,11 +14,21 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	adbscraper "github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -31,6 +42,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mistermain"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/externaldrive"
@@ -46,6 +59,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
+	"gopkg.in/ini.v1"
 )
 
 // arcadeCardLaunchCache stores the last arcade game launched via card to prevent duplicate tracker notifications.
@@ -57,13 +71,18 @@ type arcadeCardLaunchCache struct {
 
 type Platform struct {
 	shared.InputManager // Embedded for keyboard/gamepad support
-	tr                  *tracker.Tracker
-	stopTr              func() error
-	activeMedia         func() *models.ActiveMedia
-	setActiveMedia      func(*models.ActiveMedia)
-	trackedProcess      *os.Process
-	arcadeCardLaunch    arcadeCardLaunchCache
-	processMu           syncutil.RWMutex
+	platforms.MenuReturn
+	tr             *tracker.Tracker
+	stopTr         func() error
+	activeMedia    func() *models.ActiveMedia
+	setActiveMedia func(*models.ActiveMedia)
+	trackedProcess *os.Process
+	// cmdPath and iniPath override Main's command interface and MiSTer.ini in
+	// tests. Empty means the real paths.
+	cmdPath          string
+	iniPath          string
+	arcadeCardLaunch arcadeCardLaunchCache
+	processMu        syncutil.RWMutex
 }
 
 func (*Platform) ID() string {
@@ -195,13 +214,14 @@ func (p *Platform) StartPost(
 }
 
 func (p *Platform) Stop() error {
+	var err error
 	if p.stopTr != nil {
-		return p.stopTr()
+		err = p.stopTr()
 	}
 
 	p.CloseDevices()
 
-	return nil
+	return err
 }
 
 func (p *Platform) SetTrackedProcess(proc *os.Process) {
@@ -249,27 +269,65 @@ func (p *Platform) BackupRestoreRoot() string {
 	return mister.BackupRestoreRoot(p.Settings())
 }
 
-func LaunchMenu() error {
-	if _, err := os.Stat(misterconfig.CmdInterface); err != nil {
-		return fmt.Errorf("command interface not accessible: %w", err)
+// menuCoreName returns the file name Main_MiSTeX knows its menu core by:
+// "menu" plus BITSTREAM_EXTENSION from MiSTer.ini.
+func (p *Platform) menuCoreName() string {
+	const defaultName = "menu.rbf"
+
+	path := p.iniPath
+	if path == "" {
+		path = filepath.Join(misterconfig.SDRootDir, misterconfig.DefaultIniFilename)
 	}
 
-	cmd, err := os.OpenFile(misterconfig.CmdInterface, os.O_RDWR, 0)
+	settings, err := ini.LoadSources(ini.LoadOptions{
+		Insensitive:             true,
+		SkipUnrecognizableLines: true,
+	}, path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn().Err(err).Msg("failed to read MiSTer.ini, assuming default menu core")
+		}
+		return defaultName
+	}
+
+	// Main limits the extension to four characters, including the dot.
+	ext := settings.Section("MiSTer").Key("BITSTREAM_EXTENSION").String()
+	if len(ext) < 2 || len(ext) > 4 || ext[0] != '.' {
+		return defaultName
+	}
+
+	return "menu" + ext
+}
+
+func (p *Platform) launchMenu() error {
+	path := p.cmdPath
+	if path == "" {
+		path = misterconfig.CmdInterface
+	}
+
+	//nolint:gosec // G304: Main's command interface, overridden only in tests
+	cmd, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open command interface: %w", err)
 	}
 	defer func() {
 		if err := cmd.Close(); err != nil {
-			log.Warn().Err(err).Msg("failed to close command")
+			log.Warn().Err(err).Msg("failed to close command interface")
 		}
 	}()
 
-	// TODO: hardcoded for xilinx variant, should read pref from mister.ini
-	if _, err := fmt.Fprintf(cmd, "load_core %s\n", filepath.Join(misterconfig.SDRootDir, "menu.bit")); err != nil {
-		log.Warn().Err(err).Msg("failed to write to command")
+	// A bare name, so Main finds the menu core on its storage device.
+	if _, err := fmt.Fprintf(cmd, "load_core %s\n", p.menuCoreName()); err != nil {
+		return fmt.Errorf("failed to write to command interface: %w", err)
 	}
 
 	return nil
+}
+
+// AtMenu reports whether the menu core is running and no core Core launched
+// is still loading.
+func (p *Platform) AtMenu() bool {
+	return p.tr == nil || p.tr.AtMenu()
 }
 
 func (p *Platform) StopActiveLauncher(_ platforms.StopIntent) error {
@@ -285,11 +343,15 @@ func (p *Platform) StopActiveLauncher(_ platforms.StopIntent) error {
 	}
 	p.processMu.Unlock()
 
-	err := LaunchMenu()
-	if err == nil {
+	if err := p.launchMenu(); err != nil {
+		// The core is still running, so callers must not treat it as stopped.
+		return fmt.Errorf("%w: %w", platforms.ErrStopFailed, err)
+	}
+	// A run dispatched before StartPost has no setter yet.
+	if p.setActiveMedia != nil {
 		p.setActiveMedia(nil)
 	}
-	return err
+	return nil
 }
 
 func (*Platform) GetActiveLauncher() string {
@@ -302,9 +364,8 @@ func (*Platform) GetActiveLauncher() string {
 	return core
 }
 
-func (*Platform) ReturnToMenu() error {
-	// No menu concept on this platform
-	return nil
+func (p *Platform) ReturnToMenu() error {
+	return p.StopActiveLauncher(platforms.StopForMenu)
 }
 
 func (p *Platform) ActiveSystem() string {
@@ -326,7 +387,7 @@ func (p *Platform) ActiveGamePath() string {
 func (p *Platform) LaunchSystem(cfg *config.Instance, id string) error {
 	// Handle menu specially - launch menu core directly
 	if strings.EqualFold(id, platforms.SystemMenu) {
-		if err := LaunchMenu(); err != nil {
+		if err := p.launchMenu(); err != nil {
 			return fmt.Errorf("failed to launch menu: %w", err)
 		}
 		return nil
@@ -392,6 +453,8 @@ func (*Platform) LookupMapping(_ *tokens.Token) (string, bool) {
 
 func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	ls := mister.CreateLaunchers(p)
+	ls = append(ls, jellyfin.Launchers()...)
+	ls = append(ls, plex.Launchers()...)
 	return helpers.CombineLaunchers(cfg, p, ls)
 }
 
@@ -405,16 +468,36 @@ func (*Platform) ManagedByPackageManager() bool {
 
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	// MiSTeX reuses MiSTer's launchers but not its granular arcade
 	// classification, so every descriptor it indexes is an Arcade row.
 	arcade := mister.NewArcadeScraper(p, []string{systemdefs.SystemArcade})
 	thumbnails := libretrothumbs.NewPlatformScraper()
+	screenScraper := screenscraper.NewPlatformScraper()
+	hasheousScraper := hasheous.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(gamedatabase.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	mameData := mame.NewPlatformScraper(mame.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	arcadeDB := adbscraper.NewPlatformScraper(adbscraper.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	launchBox := launchbox.NewPlatformScraper(launchbox.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	retroAchievements := retroachievements.NewPlatformScraper(
+		retroachievements.SetNameCache(mister.NewArcadeSetNameCache(p)))
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	return map[string]platforms.Scraper{
-		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails, catalog.ID: catalog,
-		rommServer.ID: rommServer,
+		gamelist.ID: gamelist, media.ID: media, arcade.ID: arcade, thumbnails.ID: thumbnails,
+		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper, catalog.ID: catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 }
 

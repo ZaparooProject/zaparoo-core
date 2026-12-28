@@ -46,17 +46,9 @@ const (
 	discoveryStartRetry    = 200 * time.Millisecond
 	discoveryStartAttempts = 10
 
-	// scanBuffer is how many scan results a consumer may leave unread
-	// before the oldest are dropped.
-	scanBuffer = 64
-
 	// writeResponseTimeout bounds a write that waits for the peripheral's
 	// acknowledgement.
 	writeResponseTimeout = 20 * time.Second
-
-	// notifyBuffer is how many notifications a subscriber may leave unread
-	// before the stream blocks bluetoothd's signal delivery to us.
-	notifyBuffer = 64
 )
 
 // central is the Linux Central.
@@ -71,20 +63,6 @@ func (c *central) Scan(ctx context.Context, filter ScanFilter) (<-chan ScanResul
 		// reported once it is actually heard.
 		return r.HasRSSI && advertisesAny(r.ServiceUUIDs, filter.ServiceUUIDs)
 	})
-}
-
-// advertisesAny reports whether have contains one of want; an empty want
-// accepts everything.
-func advertisesAny(have, want []string) bool {
-	if len(want) == 0 {
-		return true
-	}
-	for _, w := range want {
-		if slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, w) }) {
-			return true
-		}
-	}
-	return false
 }
 
 // discover runs one discovery session, handing bluetoothd serviceUUIDs as its
@@ -199,22 +177,6 @@ func (c *central) startDiscovery(ctx context.Context) error {
 	return err
 }
 
-// emitScanResult delivers r, making room by dropping the oldest undelivered
-// result when the consumer is behind: a newer sighting is worth more.
-func emitScanResult(out chan ScanResult, r *ScanResult) {
-	for {
-		select {
-		case out <- r.clone():
-			return
-		default:
-		}
-		select {
-		case <-out:
-		default:
-		}
-	}
-}
-
 // merge folds Device1 properties into the result.
 func (r *ScanResult) merge(props map[string]dbus.Variant) {
 	if v := stringProp(props, "Address"); v != "" {
@@ -252,20 +214,6 @@ func (r *ScanResult) merge(props map[string]dbus.Variant) {
 }
 
 // clone copies the result so the consumer never shares the scan's maps.
-func (r *ScanResult) clone() ScanResult {
-	out := *r
-	out.ServiceUUIDs = slices.Clone(r.ServiceUUIDs)
-	out.ManufacturerData = make(map[uint16][]byte, len(r.ManufacturerData))
-	for id, data := range r.ManufacturerData {
-		out.ManufacturerData[id] = slices.Clone(data)
-	}
-	out.ServiceData = make(map[string][]byte, len(r.ServiceData))
-	for uuid, data := range r.ServiceData {
-		out.ServiceData[uuid] = slices.Clone(data)
-	}
-	return out
-}
-
 // Find returns a device bluetoothd already knows without scanning, and
 // scans only for one it has never seen. A full scan reports every device in
 // range; on a MiSTer that burst of events alongside advertising corrupted the
@@ -445,8 +393,6 @@ func (d *device) connectAndResolve(ctx context.Context) error {
 		}
 	}
 }
-
-var errDisconnected = errors.New("bluetooth: device disconnected")
 
 // Disconnect asks bluetoothd to drop the link and ends the device's watch
 // whatever the answer. bluetoothd reports no change for a link that was

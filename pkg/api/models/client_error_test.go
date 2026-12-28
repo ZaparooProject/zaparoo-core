@@ -21,6 +21,7 @@ package models_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -31,42 +32,42 @@ import (
 var errSentinel = errors.New("sentinel")
 
 func TestClientErr_WrapsError(t *testing.T) {
-	wrapped := models.ClientErr(errSentinel)
+	wrapped := models.ClientErr(models.ErrorCategoryNotFound, errSentinel)
 	require.Error(t, wrapped)
 	assert.Equal(t, "sentinel", wrapped.Error())
 }
 
 func TestClientErr_UnwrapsToOriginal(t *testing.T) {
-	wrapped := models.ClientErr(errSentinel)
+	wrapped := models.ClientErr(models.ErrorCategoryNotFound, errSentinel)
 	assert.ErrorIs(t, wrapped, errSentinel)
 }
 
 func TestClientErr_DetectedByErrorsAs(t *testing.T) {
-	wrapped := models.ClientErr(errSentinel)
+	wrapped := models.ClientErr(models.ErrorCategoryNotFound, errSentinel)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, wrapped, &clientErr)
 	assert.Equal(t, errSentinel, clientErr.Err)
 }
 
 func TestClientErrf_FormatsMessage(t *testing.T) {
-	err := models.ClientErrf("bad input: %s", "foo")
+	err := models.ClientErrf(models.ErrorCategoryInvalidParams, "bad input: %s", "foo")
 	require.Error(t, err)
 	assert.Equal(t, "bad input: foo", err.Error())
 }
 
 func TestClientErrf_WrapsErrorWithIs(t *testing.T) {
-	err := models.ClientErrf("wrapped: %w", errSentinel)
+	err := models.ClientErrf(models.ErrorCategoryInvalidParams, "wrapped: %w", errSentinel)
 	assert.ErrorIs(t, err, errSentinel)
 }
 
 func TestClientErrf_DetectedByErrorsAs(t *testing.T) {
-	err := models.ClientErrf("wrapped: %w", errSentinel)
+	err := models.ClientErrf(models.ErrorCategoryInvalidParams, "wrapped: %w", errSentinel)
 	var clientErr *models.ClientError
 	assert.ErrorAs(t, err, &clientErr)
 }
 
 func TestQuietClientErr_DetectedAsQuietAndClientError(t *testing.T) {
-	err := models.QuietClientErr(errSentinel)
+	err := models.QuietClientErr(models.ErrorCategoryNotFound, errSentinel)
 
 	var quietErr *models.QuietClientError
 	require.ErrorAs(t, err, &quietErr)
@@ -78,7 +79,25 @@ func TestQuietClientErr_DetectedAsQuietAndClientError(t *testing.T) {
 }
 
 func TestQuietClientErrf_FormatsMessage(t *testing.T) {
-	err := models.QuietClientErrf("bad input: %s", "foo")
+	err := models.QuietClientErrf(models.ErrorCategoryInvalidParams, "bad input: %s", "foo")
 	require.Error(t, err)
 	assert.Equal(t, "bad input: foo", err.Error())
+}
+
+func TestQuietClientErr_KeepsCategoryAsClientError(t *testing.T) {
+	err := models.QuietClientErr(models.ErrorCategoryBusy, errSentinel)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryBusy, clientErr.Category)
+}
+
+func TestErrorCategoryOf(t *testing.T) {
+	assert.Equal(t, models.ErrorCategoryNotFound,
+		models.ErrorCategoryOf(models.ClientErr(models.ErrorCategoryNotFound, errSentinel)))
+	assert.Equal(t, models.ErrorCategoryBusy,
+		models.ErrorCategoryOf(fmt.Errorf("outer: %w", models.QuietClientErr(models.ErrorCategoryBusy, errSentinel))))
+	assert.Equal(t, models.ErrorCategoryMediaNotFound,
+		models.ErrorCategoryOf(models.CategorizedErr(models.ErrorCategoryMediaNotFound, "not found", errSentinel)))
+	assert.Equal(t, models.ErrorCategoryInternal, models.ErrorCategoryOf(errSentinel))
+	assert.Equal(t, models.ErrorCategoryInternal, models.ErrorCategoryOf(models.ClientErr("", errSentinel)))
 }

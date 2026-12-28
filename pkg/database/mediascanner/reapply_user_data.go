@@ -37,9 +37,9 @@ import (
 // (re)built. UserDB owns this data so that a wiped or rebuilt media.db can be
 // reconstructed.
 //
-// Each system's current user tags are read in one batch first, and only the
-// missing ones are written, so an incremental reindex, where the tags already
-// exist, writes nothing. Missing tags are written in one transaction when the
+// The current user tags of every flagged file are read in one batch first,
+// and only the missing ones are written, so an incremental reindex, where the
+// tags already exist, writes nothing. Missing tags are written in one transaction when the
 // database supports it; one write per file costs about 50 ms on MiSTer storage.
 //
 // Writes use the same media.db primitives as the live edit handlers, so the
@@ -78,15 +78,21 @@ func reapplyMediaUserDataCountingWrites(
 		bySystem[rows[i].SystemID] = append(bySystem[rows[i].SystemID], rows[i])
 	}
 
-	applied = 0
-	var tagUpdates []database.MediaTagUpdate
+	// Every system's files are found first, so the user tags they carry are
+	// read in one pass over the user tag links instead of one per system.
+	type systemMedia struct {
+		mediaByPath map[string]database.Media
+		items       []database.MediaUserData
+	}
+	found := make([]systemMedia, 0, len(bySystem))
+	var mediaIDs []int64
 	for systemID, items := range bySystem {
 		system, sysErr := db.FindSystemBySystemID(systemID)
 		if errors.Is(sysErr, sql.ErrNoRows) {
 			continue // system not indexed; harmless orphans
 		}
 		if sysErr != nil {
-			return applied, 0, fmt.Errorf("failed to resolve system %q: %w", systemID, sysErr)
+			return 0, 0, fmt.Errorf("failed to resolve system %q: %w", systemID, sysErr)
 		}
 
 		paths := make([]string, 0, len(items))
@@ -95,22 +101,26 @@ func reapplyMediaUserDataCountingWrites(
 		}
 		mediaByPath, mErr := db.FindMediaBySystemAndPaths(ctx, system.DBID, paths)
 		if mErr != nil {
-			return applied, 0, fmt.Errorf("failed to look up media for system %q: %w", systemID, mErr)
+			return 0, 0, fmt.Errorf("failed to look up media for system %q: %w", systemID, mErr)
 		}
-		mediaIDs := make([]int64, 0, len(mediaByPath))
 		for i := range items {
 			if media, ok := mediaByPath[items[i].Path]; ok && hasProjectedFlag(&items[i]) {
 				mediaIDs = append(mediaIDs, media.DBID)
 			}
 		}
-		existing, tErr := db.GetMediaTagsByMediaDBIDs(ctx, mediaIDs)
-		if tErr != nil {
-			return applied, 0, fmt.Errorf("failed to read user tags for system %q: %w", systemID, tErr)
-		}
+		found = append(found, systemMedia{mediaByPath: mediaByPath, items: items})
+	}
+	existing, tErr := db.GetMediaUserTags(ctx, mediaIDs)
+	if tErr != nil {
+		return 0, 0, fmt.Errorf("failed to read user tags: %w", tErr)
+	}
 
-		for i := range items {
-			item := items[i]
-			media, ok := mediaByPath[item.Path]
+	applied = 0
+	var tagUpdates []database.MediaTagUpdate
+	for _, system := range found {
+		for i := range system.items {
+			item := system.items[i]
+			media, ok := system.mediaByPath[item.Path]
 			if !ok {
 				continue // path not indexed; harmless orphan
 			}

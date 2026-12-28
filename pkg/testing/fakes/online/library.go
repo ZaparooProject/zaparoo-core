@@ -418,6 +418,78 @@ func (s *Server) handleStatePull(w http.ResponseWriter, r *http.Request, _ strin
 	})
 }
 
+// handleLibraryChanges counts what the account changed after a position,
+// without returning any of it.
+func (s *Server) handleLibraryChanges(w http.ResponseWriter, r *http.Request, _ string) {
+	since := func(name string) (int64, bool) {
+		raw := r.URL.Query().Get(name)
+		if raw == "" {
+			return 0, true
+		}
+		value, err := strconv.ParseInt(raw, 10, 64)
+		return value, err == nil && value >= 0
+	}
+	stateSince, stateOK := since("state_since")
+	decksSince, decksOK := since("decks_since")
+	if !stateOK || !decksOK {
+		writeError(w, http.StatusBadRequest, "bad_request", "since must be zero or more")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	//nolint:tagliatelle // Wire shape follows the Zaparoo Online device API.
+	var resp struct {
+		StateChanged int  `json:"state_changed"`
+		DecksChanged int  `json:"decks_changed"`
+		DecksDeleted int  `json:"decks_deleted"`
+		StateReset   bool `json:"state_reset"`
+	}
+	if stateSince > 0 && stateSince < s.state.StateFloor {
+		stateSince, resp.StateReset = 0, true
+	}
+	for _, row := range s.state.StateRows {
+		if row.Revision > stateSince {
+			resp.StateChanged++
+		}
+	}
+	for _, deck := range s.state.Decks {
+		switch {
+		case deck.Revision <= decksSince:
+		case !deck.Deleted:
+			resp.DecksChanged++
+		case decksSince > 0:
+			// A read from the start lists no deleted decks.
+			resp.DecksDeleted++
+		}
+	}
+	fakectl.WriteJSON(w, http.StatusOK, resp)
+}
+
+// PutStateRow stores a personal state row the way another device's write
+// would, under the next revision, and returns it as stored.
+func (s *Server) PutStateRow(row *StateRow) StateRow {
+	s.mu.Lock()
+	stored := *row
+	key, variants := stateKey(row.MediaType, row.SystemID, row.CoreSlug, row.VariantTags)
+	stored.VariantTags = variants
+	if stored.PreferredTags == nil {
+		stored.PreferredTags = []string{}
+	}
+	if stored.Intent == "" {
+		stored.Intent = stateNone
+	}
+	if stored.Reaction == "" {
+		stored.Reaction = stateNone
+	}
+	stored.Deleted = stored.isDefault()
+	s.state.StateRev++
+	stored.Revision = s.state.StateRev
+	s.state.StateRows[key] = &stored
+	s.mu.Unlock()
+	_ = s.save()
+	return stored
+}
+
 // StateRows returns the account's personal state rows, tombstones included.
 func (s *Server) StateRows() []StateRow {
 	s.mu.Lock()

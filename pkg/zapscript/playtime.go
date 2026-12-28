@@ -22,6 +22,7 @@ package zapscript
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,16 +42,22 @@ var (
 	// ErrExtendProfileMissing is returned when the authorizing profile
 	// argument is absent.
 	ErrExtendProfileMissing = errors.New("playtime.extend requires a profile argument")
+	// ErrExtendTodayLaunches is returned when a today card also asks for
+	// launches, which today already lifts the limit on.
+	ErrExtendTodayLaunches = errors.New("playtime.extend today already lifts the launch limit")
 )
 
-// cmdPlaytimeExtend handles **playtime.extend:<amount>?profile=<switchId>.
+// cmdPlaytimeExtend handles
+// **playtime.extend:<amount>?profile=<switchId>&launches=<n>.
 //
-// The amount is a Go duration, or "today" to waive the session limit for the
-// rest of the local day. The profile argument is the switch ID of the
-// authorizing profile — the same bearer credential the profile command takes
-// — and names who permits the grant, never who receives it. The recipient is
-// always whoever playtime is being enforced against when the card is
-// scanned, so a card cannot be aimed at a particular person.
+// The amount is a Go duration, or "today" to lift the session limit, the
+// launch limit and the time bank for the rest of the local day. launches adds
+// that many launches to today's launch limit, alone or alongside a duration;
+// with it the amount may be left out. The profile argument is the switch ID
+// of the authorizing profile — the same bearer credential the profile
+// command takes — and names who permits the grant, never who receives it.
+// The recipient is always whoever playtime is being enforced against when
+// the card is scanned, so a card cannot be aimed at a particular person.
 //
 // This layer resolves nothing and grants nothing. It validates the shape of
 // the request and hands the service layer an intent, which verifies the
@@ -58,46 +65,78 @@ var (
 //
 //nolint:gocritic // single-use parameter in command handler
 func cmdPlaytimeExtend(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
+	req, err := parsePlaytimeExtend(pl, &env)
+	if err != nil {
+		return platforms.CmdResult{}, err
+	}
+	return platforms.CmdResult{PlaytimeExtension: req}, nil
+}
+
+// parsePlaytimeExtend validates a playtime.extend command and returns the
+// grant it asks for. It has no side effects, so a card paying with credits
+// can be checked before the credit is taken.
+func parsePlaytimeExtend(pl platforms.Platform, env *platforms.CmdEnv) (*platforms.PlaytimeExtensionRequest, error) {
 	// A grant weakens somebody's limits, so it has to come from physical
 	// possession of a card. Allowing the API, hooks, playlists or remote
 	// sources here would turn any path that can run ZapScript into a way
 	// around a limit.
 	if env.Source != tokens.SourceReader {
-		return platforms.CmdResult{}, fmt.Errorf("%w: source %q", ErrExtendSourceNotReader, env.Source)
+		return nil, fmt.Errorf("%w: source %q", ErrExtendSourceNotReader, env.Source)
 	}
 
 	// Requiring the token to carry nothing else stops a combo card from
 	// ordering an extension ahead of a launch to slip past the pre-launch
 	// limit check.
 	if env.TotalCommands != 1 {
-		return platforms.CmdResult{}, ErrExtendNotAlone
+		return nil, ErrExtendNotAlone
 	}
 
-	if len(env.Cmd.Args) != 1 || env.Cmd.Args[0] == "" {
-		return platforms.CmdResult{}, ErrArgCount
+	if len(env.Cmd.Args) > 1 {
+		return nil, ErrArgCount
 	}
 
 	var args gozapscript.PlaytimeExtendArgs
-	if err := ParseAdvArgs(pl, &env, &args); err != nil {
-		return platforms.CmdResult{}, err
+	if err := ParseAdvArgs(pl, env, &args); err != nil {
+		return nil, err
 	}
 	if args.Profile == "" {
-		return platforms.CmdResult{}, ErrExtendProfileMissing
+		return nil, ErrExtendProfileMissing
 	}
 
-	req := platforms.PlaytimeExtensionRequest{
+	req := &platforms.PlaytimeExtensionRequest{
 		AuthorizerSwitchID: args.Profile,
+		Paid:               HasCredits(&env.Cmd),
 	}
 
-	amount := env.Cmd.Args[0]
-	if strings.EqualFold(amount, gozapscript.PlaytimeExtendToday) {
+	if args.Launches != "" {
+		launches, err := strconv.Atoi(strings.TrimSpace(args.Launches))
+		if err != nil || launches < 1 {
+			return nil, fmt.Errorf("%w: launches must be a whole number of 1 or more, got %q",
+				ErrInvalidArguments, args.Launches)
+		}
+		req.Launches = launches
+	}
+
+	amount := ""
+	if len(env.Cmd.Args) == 1 {
+		amount = env.Cmd.Args[0]
+	}
+	switch {
+	case amount == "" && req.Launches > 0:
+		req.Mode = models.PlaytimeExtendModeLaunches
+	case amount == "":
+		return nil, ErrArgCount
+	case strings.EqualFold(amount, gozapscript.PlaytimeExtendToday):
+		if req.Launches > 0 {
+			return nil, ErrExtendTodayLaunches
+		}
 		req.Mode = models.PlaytimeExtendModeToday
-	} else {
+	default:
 		// A Go duration always ends in a unit, so it can never be confused
 		// with the today keyword.
 		parsed, err := time.ParseDuration(amount)
 		if err != nil {
-			return platforms.CmdResult{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"invalid extension amount %q, expected a duration like 15m or %q: %w",
 				amount, gozapscript.PlaytimeExtendToday, err,
 			)
@@ -106,5 +145,5 @@ func cmdPlaytimeExtend(pl platforms.Platform, env platforms.CmdEnv) (platforms.C
 		req.Duration = parsed
 	}
 
-	return platforms.CmdResult{PlaytimeExtension: &req}, nil
+	return req, nil
 }

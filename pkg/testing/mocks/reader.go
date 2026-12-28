@@ -69,8 +69,8 @@ func (m *MockReader) Close() error {
 }
 
 // Detect attempts to search for a connected device and returns the device connection string
-func (m *MockReader) Detect(devices []string) string {
-	args := m.Called(devices)
+func (m *MockReader) Detect(ignorePaths []string) string {
+	args := m.Called(ignorePaths)
 	return args.String(0)
 }
 

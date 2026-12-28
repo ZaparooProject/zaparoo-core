@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/rs/zerolog/log"
 )
 
@@ -31,12 +32,41 @@ import (
 var criticalNotifications = map[string]bool{
 	models.NotificationTokensAdded:         true,
 	models.NotificationTokensRemoved:       true,
+	models.NotificationTokensModifiers:     true,
 	models.NotificationTokensStaged:        true,
 	models.NotificationTokensStagedReady:   true,
 	models.NotificationReadersConnected:    true,
 	models.NotificationReadersDisconnected: true,
+	models.NotificationReadersTokens:       true,
 	models.NotificationStarted:             true,
 	models.NotificationStopped:             true,
+}
+
+// IsPrimarySlot reports whether a media.started or media.stopped
+// notification is about the primary slot, where games and videos play,
+// rather than background audio. A notification without a slot, or one that
+// cannot be read, counts as primary, which was the only slot before slots
+// existed.
+func IsPrimarySlot(notif models.Notification) bool {
+	if len(notif.Params) == 0 {
+		return true
+	}
+
+	var payload struct {
+		Slot string `json:"slot"`
+	}
+	if err := json.Unmarshal(notif.Params, &payload); err != nil {
+		log.Warn().Err(err).Str("method", notif.Method).Msg("media notification has invalid payload")
+		return true
+	}
+
+	slot, err := mediaslot.Normalize(payload.Slot)
+	if err != nil {
+		log.Warn().Err(err).Str("method", notif.Method).Str("slot", payload.Slot).
+			Msg("media notification has invalid slot")
+		return true
+	}
+	return slot == mediaslot.Primary
 }
 
 func newNotification(method string, payload any) (models.Notification, bool) {
@@ -119,8 +149,22 @@ func TokensStagedReady(ns chan<- models.Notification, payload models.TokenRespon
 	sendNotification(ns, models.NotificationTokensStagedReady, payload)
 }
 
-func TokensRemoved(ns chan<- models.Notification) {
-	sendNotification(ns, models.NotificationTokensRemoved, nil)
+// TokensRemoved reports that the active card was removed. payload is the
+// card that was removed.
+//
+//nolint:gocritic // single-use parameter in notification
+func TokensRemoved(ns chan<- models.Notification, payload models.TokenResponse) {
+	sendNotification(ns, models.NotificationTokensRemoved, payload)
+}
+
+// ReadersTokens reports the card now on a reader, or that it is empty.
+func ReadersTokens(ns chan<- models.Notification, payload models.ReaderTokenParams) {
+	sendNotification(ns, models.NotificationReadersTokens, payload)
+}
+
+// TokensModifiers reports the full set of armed launch modifiers.
+func TokensModifiers(ns chan<- models.Notification, payload models.LaunchModifiersParams) {
+	sendNotification(ns, models.NotificationTokensModifiers, payload)
 }
 
 func ReadersAdded(ns chan<- models.Notification, payload models.ReaderResponse) {
@@ -143,6 +187,12 @@ func RunFailed(ns chan<- models.Notification, payload *models.RunFailedParams) {
 	sendNotification(ns, models.NotificationRunFailed, payload)
 }
 
+// ArcadeCard reports an arcade card waiting for, written to or refused by its
+// Zaparoo card.
+func ArcadeCard(ns chan<- models.Notification, payload *models.ArcadeCardParams) {
+	sendNotification(ns, models.NotificationCardsArcade, payload)
+}
+
 func PlaytimeExtended(ns chan<- models.Notification, payload *models.PlaytimeExtendedParams) {
 	sendNotification(ns, models.NotificationPlaytimeExtended, payload)
 }
@@ -162,6 +212,17 @@ func InboxAdded(ns chan<- models.Notification, payload *models.InboxMessage) {
 //nolint:gocritic // notification payload is copied before synchronous broker fan-out
 func UIChanged(publish func(models.Notification), payload models.UIStateResponse) {
 	notification, ok := newNotification(models.NotificationUIChanged, payload)
+	if !ok {
+		return
+	}
+	publish(notification)
+}
+
+// UIUpdated publishes the active UI event after a progress update. It goes to
+// the broker directly, like UIChanged, and is latest-wins: only the newest
+// progress matters.
+func UIUpdated(publish func(models.Notification), event *models.UIEvent) {
+	notification, ok := newNotification(models.NotificationUIUpdated, models.UIUpdatedParams{Event: *event})
 	if !ok {
 		return
 	}

@@ -31,18 +31,18 @@ import (
 // media the user puts there, such as a computed list or a launcher's.
 var ErrNotEditable = fmt.Errorf("%w: collection cannot be edited", ErrInvalidArguments)
 
-// cmdAdd puts the running media into a collection: a user flag list such as
+// cmdCollectionAdd puts the running media into a collection: a user flag list such as
 // favorites://, or a deck made on this device.
 //
 //nolint:gocritic // single-use parameter in command handler
-func cmdAdd(_ platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
+func cmdCollectionAdd(_ platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	return editCollection(&env, true)
 }
 
-// cmdRemove takes the running media out of a collection.
+// cmdCollectionRemove takes the running media out of a collection.
 //
 //nolint:gocritic // single-use parameter in command handler
-func cmdRemove(_ platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
+func cmdCollectionRemove(_ platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	return editCollection(&env, false)
 }
 

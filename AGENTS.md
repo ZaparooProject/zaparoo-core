@@ -17,7 +17,7 @@ Zaparoo Core is a Go daemon that turns token scans into game and media launches 
 - Nil analysis: `task nilcheck`
 - Deadlock detection: `task deadlock`
 - Fuzz targets: `task fuzz`
-- Benchmarks: `task bench`, `task bench-db`, `task bench-compare`
+- Benchmarks: `task bench`, `task bench-db`; A/B against `origin/main`: `task bench-compare`. On a device: `scripts/device-perf/device-perf.sh`
 - Sim binary: `task sim:build`, `task sim:run`
 
 Run targeted tests while iterating, then `task test` and `task lint` before finishing a Go change.
@@ -68,7 +68,7 @@ Core stores media paths with forward slashes on every OS. PR CI runs the full su
 - Preserve backward compatibility for JSON-RPC methods, notifications, API models, configuration files, mappings, launchers and persisted database data.
 - Add a new migration for schema changes. Applied migrations in `pkg/database/{userdb,mediadb}/migrations/` are immutable.
 - Give configuration schema changes migration and compatibility handling for existing installs.
-- Expose a new config key through `settings`/`settings.update`, or list it as file-only with a reason, in `configKeyAPI` (`pkg/api/methods/settings_coverage_test.go`). The test fails on an unclassified key.
+- Classify every new config key in `configKeyAPI` (`pkg/api/methods/settings_coverage_test.go`); the test fails on an unclassified key. `settings`/`settings.update` covers the settings a client should offer, not every key: niche or per-source options, such as one scraper's media list or server address, stay config-file only and are listed file-only with a reason.
 - Report which checks ran and which were skipped. Do not claim completion while a relevant check fails or the work is partial.
 
 ### Ask first
@@ -76,12 +76,13 @@ Core stores media paths with forward slashes on every OS. PR CI runs the full su
 - Breaking a public interface or persisted format.
 - Adding a dependency, platform, reader, launcher or public API surface.
 - Creating a documentation file. Update existing docs only to keep them accurate; put summaries and verification results in the response.
-- Committing, pushing, rewriting history, updating benchmark baselines or changing release state.
+- Committing, pushing, rewriting history or changing release state.
 
 ### Never
 
 - Publish OTA metadata, alter a rollout, rotate trust keys, tag a release or run deployment workflows without explicit approval.
 - Read, print or commit `.env`, API keys, private signing material, local databases, logs with user data or generated runtime state.
+- Put slow work in a database migration. Migrations run at startup and block Core until they finish, on hardware as slow as a MiSTer, and a failed one leaves the database unopenable. A migration must be instant: no `VACUUM`, no `REINDEX`, no table rebuilds, no `INSERT ... SELECT` copies, no `UPDATE` or `DELETE` backfills over existing rows. Do that work outside the migration, without blocking startup, or design it away. `TestMigrationsDoNoSlowWork` in `pkg/database/` enforces this.
 
 ## High-risk areas
 

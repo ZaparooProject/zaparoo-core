@@ -78,6 +78,16 @@ func TestFlatpakAppPath(t *testing.T) {
 	})
 }
 
+func TestFlatpakFilesPaths(t *testing.T) {
+	home := withTempHome(t)
+
+	assert.Equal(t, []string{
+		"/var/lib/flatpak/app/org.libretro.RetroArch/current/active/files",
+		filepath.Join(home, ".local", "share", "flatpak", "app", "org.libretro.RetroArch",
+			"current", "active", "files"),
+	}, FlatpakFilesPaths("org.libretro.RetroArch"))
+}
+
 func TestHasFlatpakAppData(t *testing.T) {
 	// Cannot run in parallel due to HOME env modification
 	t.Run("returns_true_when_directory_exists", func(t *testing.T) {

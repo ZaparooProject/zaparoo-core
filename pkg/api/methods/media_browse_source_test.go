@@ -136,6 +136,7 @@ func TestHandleMediaBrowseRejectsASourceRootThatIsNoLongerGranted(t *testing.T) 
 	_, err := HandleMediaBrowse(env)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no longer granted")
+	assertClientErrCategory(t, err, models.ErrorCategoryConflict)
 	mockMediaDB.AssertNotCalled(t, "BrowseDirectories", mock.Anything, mock.Anything)
 }
 
@@ -185,6 +186,8 @@ func TestResolveSourceIndexPrefix(t *testing.T) {
 	_, err = resolveSourceIndexPrefix(env, "source://revoked/NES")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no longer granted")
+	// media.browse reports the same revoked root as a conflict.
+	assertClientErrCategory(t, err, models.ErrorCategoryConflict)
 }
 
 // nesLauncherCache builds a LauncherCache with one NES launcher declaring the

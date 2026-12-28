@@ -42,8 +42,8 @@ import (
 func TestOnlineErrorClassifiers(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, IsRemoteUnlinkedError(errRemoteUnlinked))
-	assert.True(t, IsRemoteUnlinkedError(errors.Join(errors.New("wrapped"), errRemoteUnlinked)))
+	assert.True(t, IsRemoteUnlinkedError(ErrRemoteUnlinked))
+	assert.True(t, IsRemoteUnlinkedError(errors.Join(errors.New("wrapped"), ErrRemoteUnlinked)))
 	assert.False(t, IsRemoteUnlinkedError(errors.New("network failure")))
 
 	assert.True(t, IsPlaySyncDisabledError(errPlaySyncDisabled))
@@ -349,7 +349,7 @@ func TestSyncPlayHistory_Unlinked(t *testing.T) {
 	// No credential configured: sync must report unlinked, not upload.
 
 	_, err := env.Manager.SyncPlayHistory(context.Background())
-	require.ErrorIs(t, err, errRemoteUnlinked)
+	require.ErrorIs(t, err, ErrRemoteUnlinked)
 }
 
 // refusingPlaySyncServer refuses any batch containing refusedUUID, the way the

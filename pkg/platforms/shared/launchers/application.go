@@ -109,23 +109,6 @@ func buildApplicationCommand(
 	}
 }
 
-func readLimitedApplicationFile(path string, maxSize int64) ([]byte, error) {
-	//nolint:gosec // Caller supplies a discovered per-user application path.
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open application file: %w", err)
-	}
-	defer file.Close() //nolint:errcheck // Read-only file.
-	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("read application file: %w", err)
-	}
-	if int64(len(data)) > maxSize {
-		return nil, errors.New("application file exceeds size limit")
-	}
-	return data, nil
-}
-
 func outputApplicationCommand(
 	ctx context.Context,
 	command *platforms.LaunchCommand,

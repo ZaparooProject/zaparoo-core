@@ -127,3 +127,22 @@ func TestGenerateNameMapResolvesCatalogCoresToTheirSystem(t *testing.T) {
 		assert.True(t, coreMatchesSystem(core, system, nameMap), core)
 	}
 }
+
+// The ao486 core's ID is an alias of the DOS system, so its name map entry
+// recorded the alias. A DOS launch records the canonical ID, so the core no
+// longer matched its own launch and the media was retired as the core loaded.
+func TestGenerateNameMapMapsAliasCoreIDsToTheCanonicalSystem(t *testing.T) {
+	t.Parallel()
+
+	pl := mocks.NewMockPlatform()
+	pl.On("ID").Return("mock-platform").Maybe()
+	pl.On("Settings").Return(platforms.Settings{DataDir: t.TempDir()}).Maybe()
+	pl.On("Launchers", mock.Anything).Return([]platforms.Launcher{})
+
+	nameMap := generateNameMap(pl, &config.Instance{})
+	tr := &Tracker{NameMap: nameMap}
+	mapping := tr.LookupCoreName("AO486")
+	require.NotNil(t, mapping)
+	assert.Equal(t, systemdefs.SystemDOS, mapping.System)
+	assert.True(t, coreMatchesSystem("AO486", systemdefs.SystemDOS, nameMap))
+}

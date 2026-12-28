@@ -155,6 +155,7 @@ func misterScrapers() map[string]platforms.Scraper {
 	for _, s := range []platforms.Scraper{
 		orderedScraper("mister-docs", scraper.AutoOrderDocuments),
 		orderedScraper("gamedatabase", scraper.AutoOrderCatalog),
+		orderedScraper("mame", scraper.AutoOrderReference),
 		orderedScraper("mister-arcade", scraper.AutoOrderDevice),
 		orderedScraper("another-device-source", scraper.AutoOrderDevice),
 	} {
@@ -176,7 +177,8 @@ func TestScrapeJobsForSourcesRunInScraperOrderThenByID(t *testing.T) {
 	jobs := scrapeJobsForSources(misterScrapers(), []mediascanner.IndexedSource{
 		{LauncherID: systemdefs.SystemArcade, SystemID: systemdefs.SystemArcade, HasFiles: true},
 	})
-	assert.Equal(t, []string{"another-device-source", "mister-arcade", "gamedatabase", "mister-docs"}, jobIDs(jobs),
+	assert.Equal(t,
+		[]string{"another-device-source", "mister-arcade", "mame", "gamedatabase", "mister-docs"}, jobIDs(jobs),
 		"index jobs only fill what is missing, so the order decides which source keeps a shared field")
 }
 

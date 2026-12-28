@@ -529,7 +529,8 @@ func TestHandlePlaytimeExtend_RejectsBadParams(t *testing.T) {
 			// Caller fault, not server fault: these must not read as an
 			// internal error to the client.
 			var clientErr *models.ClientError
-			assert.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			require.ErrorAs(t, err, &clientErr, "expected a client error for %s", tt.name)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 		})
 	}
 }
@@ -550,7 +551,8 @@ func TestHandlePlaytimeExtend_RejectsWhenNoSession(t *testing.T) {
 	require.ErrorIs(t, err, playtime.ErrGrantNoSession)
 
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, err, &clientErr)
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryConflict, clientErr.Category)
 }
 
 func TestHandlePlaytimeExtend_NoLimitsManager(t *testing.T) {
@@ -615,3 +617,145 @@ func TestHandlePlaytime_ReportsDayWaiver(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+func TestGrantClientErrorMapsGrantFailuresToCategories(t *testing.T) {
+	t.Parallel()
+
+	for err, category := range map[error]string{
+		playtime.ErrGrantModeInvalid:     models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantDurationRange:   models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantLaunchesRange:   models.ErrorCategoryInvalidParams,
+		playtime.ErrBankBalanceRange:     models.ErrorCategoryInvalidParams,
+		playtime.ErrGrantCapExceeded:     models.ErrorCategoryTooLarge,
+		playtime.ErrGrantBankFull:        models.ErrorCategoryTooLarge,
+		playtime.ErrGrantNoSession:       models.ErrorCategoryConflict,
+		playtime.ErrGrantNothingToExtend: models.ErrorCategoryConflict,
+		playtime.ErrGrantLimitsDisabled:  models.ErrorCategoryDisabled,
+		playtime.ErrGrantClockUnreliable: models.ErrorCategoryUnavailable,
+	} {
+		mapped := grantClientError(err)
+		require.ErrorIs(t, mapped, err)
+		assertClientErrCategory(t, mapped, category)
+	}
+
+	// Storage failures are the server's problem, so they stay uncategorized.
+	var clientErr *models.ClientError
+	assert.NotErrorAs(t, grantClientError(playtime.ErrGrantUnavailable), &clientErr)
+}
+
+// newLimitsEnvWithRealDB builds a request environment over a real UserDB, so
+// launch counts and the time bank go through the actual SQL.
+func newLimitsEnvWithRealDB(t *testing.T, limits *config.PlaytimeLimits) requests.RequestEnv {
+	t.Helper()
+	userDB, cleanup := testhelpers.NewInMemoryUserDB(t)
+	t.Cleanup(cleanup)
+
+	enabled := true
+	limits.Enabled = &enabled
+	cfg := newTestConfig(t, &config.Values{Playtime: config.Playtime{Limits: *limits}})
+	db := &database.Database{UserDB: userDB}
+	tm := playtime.NewLimitsManager(
+		db, nil, cfg,
+		clockwork.NewFakeClockAt(time.Date(2026, 6, 12, 14, 0, 0, 0, time.UTC)), newNoOpMockPlayer(),
+	)
+	t.Cleanup(tm.Stop)
+
+	return requests.RequestEnv{
+		Context:       context.Background(),
+		Config:        cfg,
+		Database:      db,
+		LimitsManager: tm,
+		ClientRole:    "admin",
+		PlatformID:    "test-platform",
+	}
+}
+
+func TestHandlePlaytimeExtend_Launches(t *testing.T) {
+	t.Parallel()
+	env := newLimitsEnvWithRealDB(t, &config.PlaytimeLimits{Launches: 3})
+
+	env.Params = extendParams(t, models.ExtendPlaytimeParams{Mode: models.PlaytimeExtendModeLaunches})
+	_, err := HandlePlaytimeExtend(env)
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+
+	env.Params = extendParams(t, models.ExtendPlaytimeParams{
+		Mode: models.PlaytimeExtendModeLaunches, Launches: ptrTo(2),
+	})
+	result, err := HandlePlaytimeExtend(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.ExtendPlaytimeResponse)
+	require.True(t, ok)
+	assert.Equal(t, 2, resp.Launches)
+
+	status, err := HandlePlaytime(env)
+	require.NoError(t, err)
+	statusResp, ok := status.(models.PlaytimeStatusResponse)
+	require.True(t, ok)
+	require.NotNil(t, statusResp.LaunchLimit)
+	assert.Equal(t, 5, *statusResp.LaunchLimit)
+	require.NotNil(t, statusResp.LaunchExtension)
+	assert.Equal(t, 2, *statusResp.LaunchExtension)
+	require.NotNil(t, statusResp.LaunchesRemaining)
+	assert.Equal(t, 5, *statusResp.LaunchesRemaining)
+}
+
+// A grant that would raise nothing reports a conflict instead of a success
+// that grants nothing.
+func TestHandlePlaytimeExtend_NothingToExtend(t *testing.T) {
+	t.Parallel()
+	env := newLimitsEnvWithRealDB(t, &config.PlaytimeLimits{Daily: "2h"})
+
+	env.Params = extendParams(t, models.ExtendPlaytimeParams{Mode: models.PlaytimeExtendModeToday})
+	_, err := HandlePlaytimeExtend(env)
+	assertClientErrCategory(t, err, models.ErrorCategoryConflict)
+}
+
+func TestHandlePlaytimeExtend_DurationRaisesDailyAndBank(t *testing.T) {
+	t.Parallel()
+	bank := true
+	env := newLimitsEnvWithRealDB(t, &config.PlaytimeLimits{Daily: "1m", Bank: &bank})
+
+	env.Params = extendParams(t, models.ExtendPlaytimeParams{
+		Mode: models.PlaytimeExtendModeDuration, Duration: ptrTo("15m"),
+	})
+	result, err := HandlePlaytimeExtend(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.ExtendPlaytimeResponse)
+	require.True(t, ok)
+	assert.Equal(t, "15m0s", resp.Duration)
+	assert.Equal(t, "15m0s", resp.DailyExtension)
+	assert.Equal(t, "15m0s", resp.BankBalance)
+	assert.Empty(t, resp.SessionExtension, "no session limit is set")
+}
+
+func TestHandlePlaytimeBankSet(t *testing.T) {
+	t.Parallel()
+	bank := true
+	env := newLimitsEnvWithRealDB(t, &config.PlaytimeLimits{Bank: &bank, BankMax: "1h"})
+
+	env.Params = json.RawMessage(`{"balance":"45m"}`)
+	result, err := HandlePlaytimeBankSet(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.PlaytimeBankResponse)
+	require.True(t, ok)
+	assert.Equal(t, "45m0s", resp.Balance)
+
+	status, err := HandlePlaytime(env)
+	require.NoError(t, err)
+	statusResp, ok := status.(models.PlaytimeStatusResponse)
+	require.True(t, ok)
+	require.NotNil(t, statusResp.BankBalance)
+	assert.Equal(t, "45m0s", *statusResp.BankBalance)
+	require.NotNil(t, statusResp.BankMax)
+	assert.Equal(t, "1h0m0s", *statusResp.BankMax)
+
+	env.Params = json.RawMessage(`{"balance":"-5m"}`)
+	_, err = HandlePlaytimeBankSet(env)
+	assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+
+	// Setting a balance can give time, so a member cannot do it.
+	env.ClientRole = "member"
+	env.Params = json.RawMessage(`{"balance":"2h"}`)
+	_, err = HandlePlaytimeBankSet(env)
+	require.Error(t, err)
+}

@@ -259,6 +259,10 @@ func TestKindAndUID(t *testing.T) {
 
 	assert.Equal(t, nfctag.KindClassic1K, tags.Kind(target([2]byte{0x00, 0x04}, 0x08, 1, 2, 3, 4)))
 	assert.Equal(t, nfctag.KindClassic4K, tags.Kind(target([2]byte{0x00, 0x02}, 0x18, 1, 2, 3, 4)))
+	assert.Equal(t, nfctag.KindClassic1K, tags.Kind(target([2]byte{0x0F, 0x01}, 0x01, 1, 2, 3, 4)),
+		"a Skylanders figure is a Classic 1K")
+	assert.Equal(t, nfctag.KindClassicMini, tags.Kind(target([2]byte{0x00, 0x44}, 0x09, 1, 2, 3, 4, 5, 6, 7)),
+		"a Disney Infinity figure is a Mini")
 	assert.Equal(t, nfctag.KindUnknown, tags.Kind(target([2]byte{0x03, 0x44}, 0x20, 1, 2, 3, 4, 5, 6, 7)),
 		"a DESFire card is reported by UID alone")
 

@@ -25,7 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -269,13 +271,8 @@ func queuePlaylistUpdate(env *platforms.CmdEnv, pls *playlists.Playlist) error {
 	}
 }
 
-// readPlsFile reads the entries of a pls playlist in FileN order.
-func readPlsFile(path string) ([]playlistEntry, error) {
-	content, err := readBoundedFile(path)
-	if err != nil {
-		return nil, err
-	}
-
+// parsePls reads the entries of the pls playlist at path in FileN order.
+func parsePls(path string, content []byte) ([]playlistEntry, error) {
 	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	lines := strings.Split(string(content), "\n")
 	filteredLines := make([]string, 0, len(lines))
@@ -546,7 +543,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		return nil, fmt.Errorf("invalid advanced arguments: %w", err)
 	}
 
-	coll, isCollection, collErr := resolveCollection(pl, &env, env.Cmd.Args[0])
+	coll, isCollection, collErr := resolveCollection(pl, &env, collectionSource(env.Cmd.Args))
 	if collErr != nil {
 		return nil, collErr
 	}
@@ -581,7 +578,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		return pls, nil
 	}
 
-	path, err := findFile(afero.NewOsFs(), pl, env.Cfg, env.Launchers, env.Cmd.Args[0], env.PathRoot)
+	path, err := playlistPath(pl, &env, env.Cmd.Args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -606,8 +603,7 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 		}
 	}
 
-	name := filepath.Base(path)
-	name = strings.TrimSuffix(name, filepath.Ext(name))
+	name := playlistName(path)
 
 	if zapscript.IsModeShuffle(args.Mode) {
 		log.Info().Msgf("shuffling playlist: %s", env.Cmd.Args[0])
@@ -626,6 +622,31 @@ func loadPlaylist(pl platforms.Platform, env platforms.CmdEnv) (*playlists.Playl
 	return pls, nil
 }
 
+// playlistPath resolves a playlist argument to the file or folder it names.
+// A source root path has no file to look up: its folder is read from the
+// index as it is.
+func playlistPath(pl platforms.Platform, env *platforms.CmdEnv, arg string) (string, error) {
+	if platforms.IsSourcePath(arg) {
+		return strings.TrimSuffix(arg, "/"), nil
+	}
+	return findFile(afero.NewOsFs(), pl, env.Cfg, env.Launchers, arg, env.PathRoot)
+}
+
+// playlistName names a playlist after its file or folder, without the
+// extension. A source root path's segments are stored percent-escaped and are
+// decoded for display.
+func playlistName(path string) string {
+	if platforms.IsSourcePath(path) {
+		base := path[strings.LastIndex(path, "/")+1:]
+		if decoded, err := url.PathUnescape(base); err == nil {
+			base = decoded
+		}
+		return strings.TrimSuffix(base, pathpkg.Ext(base))
+	}
+	name := filepath.Base(path)
+	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
 // collectionPlaylist makes a playlist from the items of a deck or launcher
 // collection.
 func collectionPlaylist(
@@ -641,6 +662,7 @@ func collectionPlaylist(
 	pls.DeckID = coll.deckID
 	pls.Unsafe = coll.unsafe
 	pls.Ephemeral = coll.ephemeral
+	pls.Readers = slices.Clone(coll.readers)
 	pls.AllowedCommands = env.AllowedCommands
 	if err := applyPlaylistArgs(pl, env, pls, args); err != nil {
 		return nil, err
@@ -811,11 +833,13 @@ func applyRotation(pl platforms.Platform, pls *playlists.Playlist, r *rotationAr
 }
 
 // rotationOnlyArgs are the advanced arguments that turn launch.random into a
-// playlist.
+// playlist. Credits go with them: the scan that starts the rotation pays, and
+// the items it rolls later have no card to take a credit from.
 var rotationOnlyArgs = map[string]struct{}{
 	string(zapscript.KeyAdvance):   {},
 	string(zapscript.KeyIdle):      {},
 	string(zapscript.KeyCountdown): {},
+	string(zapscript.KeyCredits):   {},
 }
 
 // isRandomRotation reports whether cmd is a launch.random that makes a
@@ -829,7 +853,7 @@ func isRandomRotation(cmd *zapscript.Command) bool {
 // isQueuedRandom reports whether cmd is a launch.random that only queues a
 // playlist, which then launches the item.
 func isQueuedRandom(cmd *zapscript.Command) bool {
-	return isRandomRotation(cmd) || isDeckRandom(cmd)
+	return isRandomRotation(cmd) || isScriptCollectionRandom(cmd)
 }
 
 // randomItemScript is the launch.random command without its rotation, which
@@ -1109,32 +1133,19 @@ func cmdPlaylistOpen(pl platforms.Platform, env platforms.CmdEnv) (platforms.Cmd
 	if env.UI != nil {
 		media = playlistChoiceMedia(&env, pls.Items)
 	}
-	for i, m := range pls.Items {
-		var name string
-
-		// TODO: this should actually parse the script and check if a name is possible
-		if strings.TrimSpace(m.Name) == "" {
-			if !strings.HasPrefix(m.ZapScript, "**") {
-				name = filepath.Base(m.ZapScript)
-				name = strings.TrimSuffix(name, filepath.Ext(name))
-			} else {
-				name = m.ZapScript
-			}
-		} else {
-			name = m.Name
+	for i := range pls.Items {
+		var itemMedia *apimodels.UIChoiceMedia
+		if i < len(media) {
+			itemMedia = media[i]
 		}
-
 		zapscript := "**playlist.goto:" + strconv.Itoa(i+1) + "?slot=" + slot + "||**playlist.play?slot=" + slot
 
-		choice := uievents.Choice{
-			Label:   name,
+		choices = append(choices, uievents.Choice{
+			Label:   playlistItemLabel(&pls.Items[i], itemMedia),
 			Value:   zapscript,
 			Current: i == pls.Index,
-		}
-		if i < len(media) {
-			choice.Media = media[i]
-		}
-		choices = append(choices, choice)
+			Media:   itemMedia,
+		})
 	}
 
 	log.Info().Any("items", playlistItemsForLog(pls.Items)).Msgf("open playlist: %s", env.Cmd.Args)

@@ -85,6 +85,7 @@ func (s *trackedAPIInputSession) KeyboardPressSequence(
 
 func (s *trackedAPIInputSession) GamepadPressSequence(
 	_ context.Context,
+	_ platforms.GamepadTarget,
 	args []string,
 	_ time.Duration,
 ) error {

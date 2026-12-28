@@ -120,6 +120,7 @@ func startLibrarySyncScheduler(
 		},
 		Notifications: st.Notifications,
 		DeckCovers:    decks.NewCovers(pl),
+		Gate:          st.AcquireLibrarySyncPass,
 	})
 	requests := make(chan struct{}, 1)
 	stateRequests := make(chan struct{}, 1)
@@ -207,6 +208,9 @@ type libraryStateRunner interface {
 	SyncDecks(ctx context.Context) (librarysync.DecksResult, error)
 	PullDecksIfStale(ctx context.Context) error
 	HintNeedsPull(kind string, revision int64) bool
+	// RestorePending reports a restored backup still to be settled with the
+	// account.
+	RestorePending() bool
 }
 
 // passError reports the outcome of one pass over both halves. A real failure
@@ -218,6 +222,8 @@ func passError(stateErr, decksErr error) error {
 	case stateErr != nil && !librarysync.IsIdleError(stateErr):
 		return stateErr
 	case decksErr != nil && !librarysync.IsIdleError(decksErr):
+		return decksErr
+	case librarysync.IsDeferredError(decksErr) && !librarysync.IsDeferredError(stateErr):
 		return decksErr
 	case stateErr != nil:
 		return stateErr
@@ -243,7 +249,14 @@ func libraryStateLoop(
 	pipeConnected func() bool,
 	timings *libraryStateTimings,
 ) {
-	startup := time.NewTimer(timings.startup)
+	startupDelay := timings.startup
+	if runner.RestorePending() {
+		// The service has just restarted after a restore. Until this pass
+		// runs the device shows the backup's library whichever side was
+		// chosen, and the user is watching for the result.
+		startupDelay = timings.debounce
+	}
+	startup := time.NewTimer(startupDelay)
 	defer startup.Stop()
 	ticker := time.NewTicker(timings.check)
 	defer ticker.Stop()
@@ -253,6 +266,7 @@ func libraryStateLoop(
 
 	started := false
 	pending := false
+	deferred := false
 	retry := intervalState{backoff: timings.initialBackoff}
 	run := func() {
 		now := time.Now()
@@ -261,18 +275,21 @@ func libraryStateLoop(
 		err := passError(stateErr, decksErr)
 		switch {
 		case ctx.Err() != nil:
-		case errors.Is(err, librarysync.ErrNotSettled):
+		case librarysync.IsDeferredError(err):
 			// The media database is being written, so the pass deferred.
 			// Nothing synced, so recording a success would hold the device
 			// back for the whole interval once the index finishes, edit or
 			// no edit. Nothing failed either, so the failure backoff is left
-			// as it was: just ask again at the check interval.
+			// as it was: just ask again at the next check, and let an edit
+			// in the meantime try straight away.
 			pending = true
-			retry.nextAttempt = now.Add(timings.check)
+			deferred = true
 		case err == nil || librarysync.IsIdleError(err):
 			pending = false
+			deferred = false
 			retry.recordSuccess(now, timings.initialBackoff)
 		default:
+			deferred = false
 			retry.recordFailure(now, timings.initialBackoff, timings.maxBackoff)
 			log.Warn().Err(err).Dur("retry_in", retry.nextAttempt.Sub(now)).Msg("library state sync failed")
 		}
@@ -300,7 +317,7 @@ func libraryStateLoop(
 				log.Debug().Err(err).Msg("decks not pulled for a client")
 			}
 		case <-debounce.C:
-			if retry.nextAttempt.IsZero() || !time.Now().Before(retry.nextAttempt) {
+			if deferred || retry.nextAttempt.IsZero() || !time.Now().Before(retry.nextAttempt) {
 				run()
 			}
 		case <-ticker.C:
@@ -311,7 +328,7 @@ func libraryStateLoop(
 			}
 			intervalDue := (pending || started) && retry.due(now, interval)
 			retryDue := pending && !retry.nextAttempt.IsZero() && !now.Before(retry.nextAttempt)
-			if intervalDue || retryDue {
+			if intervalDue || retryDue || deferred {
 				run()
 			}
 		}
@@ -320,7 +337,8 @@ func libraryStateLoop(
 
 // librarySyncLoop runs Library sync passes: after the startup delay, when the
 // setting changes, after an index finishes, and otherwise every recheck
-// interval. Failures back off; being off, unlinked or mid-index does not.
+// interval. Failures back off; being off or unlinked does not. A pass that
+// finds the media database busy is asked again at the check interval.
 func librarySyncLoop(
 	ctx context.Context,
 	runner librarySyncRunner,
@@ -337,6 +355,7 @@ func librarySyncLoop(
 	started := false
 	requested := false
 	indexChanged := false
+	deferred := false
 	retry := intervalState{backoff: timings.initialBackoff}
 	status := newInventoryStatus()
 	for {
@@ -356,12 +375,14 @@ func librarySyncLoop(
 			continue
 		case <-ticker.C:
 		}
-		if !started && !requested {
+		// A deferred pass is retried even before the startup delay ends: it
+		// was asked for by a setting change, and is still owed.
+		if !started && !requested && !deferred {
 			continue
 		}
 		now := time.Now()
 		indexDue := indexChanged && retry.nextAttempt.IsZero()
-		if !requested && !indexDue && !retry.due(now, timings.recheck) {
+		if !requested && !indexDue && !deferred && !retry.due(now, timings.recheck) {
 			continue
 		}
 		requested = false
@@ -376,11 +397,19 @@ func librarySyncLoop(
 		switch {
 		case ctx.Err() != nil:
 			return
+		case librarysync.IsDeferredError(err):
+			// The media database was being indexed, optimized, scraped or
+			// written, so nothing was uploaded. Optimizing, scraping and a
+			// busy writer send no notification when they finish, so counting
+			// this as a success held the upload back for the whole recheck.
+			// Nothing failed either, so the backoff is left as it was and
+			// the pass is asked again at the next check.
+			deferred = true
 		case err == nil || librarysync.IsIdleError(err):
-			// An index still being written notifies again when it finishes,
-			// and the recheck covers the runs that do not.
+			deferred = false
 			retry.recordSuccess(finished, timings.initialBackoff)
 		default:
+			deferred = false
 			retry.recordFailure(finished, timings.initialBackoff, timings.maxBackoff)
 			log.Warn().Err(err).Dur("retry_in", retry.nextAttempt.Sub(finished)).Msg("library sync pass failed")
 		}

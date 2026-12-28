@@ -55,8 +55,13 @@ const (
 	TagInputButtons6              TagValue = "buttons:6"
 	TagInputButtons7              TagValue = "buttons:7"
 	TagInputButtons8              TagValue = "buttons:8"
+	TagInputButtons10             TagValue = "buttons:10"
 	TagInputButtons11             TagValue = "buttons:11"
 	TagInputButtons12             TagValue = "buttons:12"
+	TagInputButtons13             TagValue = "buttons:13"
+	TagInputButtons14             TagValue = "buttons:14"
+	TagInputButtons15             TagValue = "buttons:15"
+	TagInputButtons16             TagValue = "buttons:16"
 	TagInputButtons19             TagValue = "buttons:19"
 	TagInputButtons20             TagValue = "buttons:20"
 	TagInputButtons23             TagValue = "buttons:23"
@@ -83,6 +88,16 @@ const (
 	TagInputPuncher6              TagValue = "puncher:6"
 	TagInputPuncher7              TagValue = "puncher:7"
 	TagInputStick                 TagValue = "stick"
+	// TagInputJoystick16 is MAME's 16-way: any combination of directions,
+	// opposite ones included, as dance pads and the separate direction
+	// buttons of LCD handhelds allow.
+	TagInputJoystick16       TagValue = "joystick:16"
+	TagInputJoystick5        TagValue = "joystick:5" // half 8-way
+	TagInputJoystickTriple   TagValue = "joystick:triple"
+	TagInputMouse            TagValue = "mouse"
+	TagInputKeypad           TagValue = "keypad"
+	TagInputKeyboardHanafuda TagValue = "keyboard:hanafuda"
+	TagInputKeyboardGambling TagValue = "keyboard:gambling"
 )
 
 // Players tag values
@@ -99,12 +114,16 @@ const (
 	TagPlayers10   TagValue = "10"
 	TagPlayers12   TagValue = "12"
 	TagPlayers16   TagValue = "16"
+	TagPlayers32   TagValue = "32"
+	TagPlayers64   TagValue = "64"
 	TagPlayersMMO  TagValue = "mmo"
 	TagPlayersVS   TagValue = "vs"
 	TagPlayersCoop TagValue = "coop"
 	TagPlayersAlt  TagValue = "alt"
 	// Simultaneous play, as distinct from alternating turns
 	TagPlayersSimultaneous TagValue = "simultaneous"
+	// Several players on one screen split into views
+	TagPlayersSplitscreen TagValue = "splitscreen"
 )
 
 // Game genre tag values
@@ -118,6 +137,7 @@ const (
 	TagGameGenreActionMetroidvania      TagValue = "action:metroidvania"
 	TagGameGenreActionRoguelite         TagValue = "action:roguelite"
 	TagGameGenreAdventure               TagValue = "adventure"
+	TagGameGenreArcade                  TagValue = "arcade"
 	TagGameGenreAdventurePointClick     TagValue = "adventure:pointandclick"
 	TagGameGenreAdventureVisualNovel    TagValue = "adventure:visualnovel"
 	TagGameGenreAdventureSurvivalHorror TagValue = "adventure:survivalhorror"
@@ -171,6 +191,7 @@ const (
 	TagGameGenreShootingRail            TagValue = "shooting:rail"
 	TagGameGenreShootingFPS             TagValue = "shooting:fps"
 	TagGameGenreShootingTPS             TagValue = "shooting:tps"
+	TagGameGenreShootingBattleRoyale    TagValue = "shooting:battleroyale"
 	TagGameGenrePuzzle                  TagValue = "puzzle"
 	TagGameGenrePuzzleDrop              TagValue = "puzzle:drop"
 	TagGameGenrePuzzleMind              TagValue = "puzzle:mind"
@@ -248,6 +269,13 @@ const (
 	TagGameGenreNotAGameSound           TagValue = "notagame:sound"
 	TagGameGenreSimManagement           TagValue = "sim:management"
 	TagGameGenreSportsRoller            TagValue = "sports:roller"
+	TagGameGenreParlorCasino            TagValue = "parlor:casino"
+	TagGameGenreSimVehicle              TagValue = "sim:vehicle"
+	TagGameGenreBoardCheckers           TagValue = "board:checkers"
+	TagGameGenreBoardXiangqi            TagValue = "board:xiangqi"
+	TagGameGenreBoardRenju              TagValue = "board:renju"
+	TagGameGenreBoardBingo              TagValue = "board:bingo"
+	TagGameGenreNotAGameDemoscene       TagValue = "notagame:demoscene"
 )
 
 // Save tag values
@@ -484,6 +512,8 @@ const (
 	TagReleasePromo        TagValue = "promo"
 	TagReleaseNotForResale TagValue = "not-for-resale"
 	TagReleaseKiosk        TagValue = "kiosk"
+	TagReleaseIndie        TagValue = "indie"
+	TagReleaseEarlyAccess  TagValue = "early-access"
 )
 
 // Dump tag values
@@ -844,6 +874,13 @@ const (
 	TagProtectionDecrypted TagValue = "decrypted"
 )
 
+// MAME status tag values (MAME's driver status for a set)
+const (
+	TagMameStatusGood        TagValue = "good"
+	TagMameStatusImperfect   TagValue = "imperfect"
+	TagMameStatusPreliminary TagValue = "preliminary"
+)
+
 // Arcade board tag values
 const (
 	// CAPCOM
@@ -1081,6 +1118,12 @@ const (
 	TagBasedCartoonnetwork TagValue = "cartoonnetwork"
 	TagBasedHannabarbera   TagValue = "hannabarbera"
 	TagBasedNickelodeon    TagValue = "nickelodeon"
+	TagBasedTV             TagValue = "tv"
+	TagBasedComics         TagValue = "comics"
+	TagBasedVideoGame      TagValue = "videogame"
+	TagBasedToy            TagValue = "toy"
+	TagBasedCelebrity      TagValue = "celebrity"
+	TagBasedCartoon        TagValue = "cartoon"
 	TagBasedBased          TagValue = "based"
 )
 
@@ -1356,6 +1399,140 @@ const (
 	TagSearchKeywordBrand    TagValue = "keyword:brand"
 	TagSearchKeywordUbikey   TagValue = "keyword:ubikey"
 	TagSearchKeywordFlip     TagValue = "keyword:flip" // Cabinet screen-flip support
+
+	// Franchises from MAME series.ini (progetto-SNAPS) with three or more
+	// parent sets, which ArcadeDB and LaunchBox name
+	TagSearchFranchiseAceDriver                 TagValue = "franchise:acedriver"
+	TagSearchFranchiseAeroFighters              TagValue = "franchise:aerofighters"
+	TagSearchFranchiseArtOfFighting             TagValue = "franchise:artoffighting"
+	TagSearchFranchiseAshitaNoJoe               TagValue = "franchise:ashitanojoe"
+	TagSearchFranchiseBaseballStars             TagValue = "franchise:baseballstars"
+	TagSearchFranchiseBattleGear                TagValue = "franchise:battlegear"
+	TagSearchFranchiseBeatmania                 TagValue = "franchise:beatmania"
+	TagSearchFranchiseBigBuckHunter             TagValue = "franchise:bigbuckhunter"
+	TagSearchFranchiseBirdieKing                TagValue = "franchise:birdieking"
+	TagSearchFranchiseBishiBashi                TagValue = "franchise:bishibashi"
+	TagSearchFranchiseBlockade                  TagValue = "franchise:blockade"
+	TagSearchFranchiseBloodyRoar                TagValue = "franchise:bloodyroar"
+	TagSearchFranchiseBombJack                  TagValue = "franchise:bombjack"
+	TagSearchFranchiseBurgerTime                TagValue = "franchise:burgertime"
+	TagSearchFranchiseChaseHQ                   TagValue = "franchise:chasehq"
+	TagSearchFranchiseClubKart                  TagValue = "franchise:clubkart"
+	TagSearchFranchiseCookieBibi                TagValue = "franchise:cookiebibi"
+	TagSearchFranchiseCosmicMonsters            TagValue = "franchise:cosmicmonsters"
+	TagSearchFranchiseCrownGolf                 TagValue = "franchise:crowngolf"
+	TagSearchFranchiseCruisnUSA                 TagValue = "franchise:cruisnusa"
+	TagSearchFranchiseDanceDanceRevolution      TagValue = "franchise:dancedancerevolution"
+	TagSearchFranchiseDanceManiax               TagValue = "franchise:dancemaniax"
+	TagSearchFranchiseDarwin                    TagValue = "franchise:darwin"
+	TagSearchFranchiseDaytonaUSA                TagValue = "franchise:daytonausa"
+	TagSearchFranchiseDeadOrAlive               TagValue = "franchise:deadoralive"
+	TagSearchFranchiseDefender                  TagValue = "franchise:defender"
+	TagSearchFranchiseDenshaDeGO                TagValue = "franchise:denshadego"
+	TagSearchFranchiseDerbyOwnersClub           TagValue = "franchise:derbyownersclub"
+	TagSearchFranchiseDinosaurKing              TagValue = "franchise:dinosaurking"
+	TagSearchFranchiseDoubleDragon              TagValue = "franchise:doubledragon"
+	TagSearchFranchiseDragonBallZ               TagValue = "franchise:dragonballz"
+	TagSearchFranchiseDragonTreasure            TagValue = "franchise:dragontreasure"
+	TagSearchFranchiseDrumMania                 TagValue = "franchise:drummania"
+	TagSearchFranchiseDynamiteBaseball          TagValue = "franchise:dynamitebaseball"
+	TagSearchFranchiseESPRaDe                   TagValue = "franchise:esprade"
+	TagSearchFranchiseETouchMahjong             TagValue = "franchise:etouchmahjong"
+	TagSearchFranchiseF355Challenge             TagValue = "franchise:f355challenge"
+	TagSearchFranchiseFishermansBait            TagValue = "franchise:fishermansbait"
+	TagSearchFranchiseFlyingShark               TagValue = "franchise:flyingshark"
+	TagSearchFranchiseGallopRacer               TagValue = "franchise:gallopracer"
+	TagSearchFranchiseGalsPanic                 TagValue = "franchise:galspanic"
+	TagSearchFranchiseGeeBee                    TagValue = "franchise:geebee"
+	TagSearchFranchiseGoldenTee                 TagValue = "franchise:goldentee"
+	TagSearchFranchiseGuiltyGear                TagValue = "franchise:guiltygear"
+	TagSearchFranchiseHardDrivin                TagValue = "franchise:harddrivin"
+	TagSearchFranchiseHeadOn                    TagValue = "franchise:headon"
+	TagSearchFranchiseHiddenCatch               TagValue = "franchise:hiddencatch"
+	TagSearchFranchiseIbara                     TagValue = "franchise:ibara"
+	TagSearchFranchiseIdolJanshiSuchiPai        TagValue = "franchise:idoljanshisuchipai"
+	TagSearchFranchiseInitialD                  TagValue = "franchise:initiald"
+	TagSearchFranchiseInvinco                   TagValue = "franchise:invinco"
+	TagSearchFranchiseJanputer                  TagValue = "franchise:janputer"
+	TagSearchFranchiseJikkyouPowerfulProYakyuu  TagValue = "franchise:jikkyoupowerfulproyakyuu"
+	TagSearchFranchiseJoeMac                    TagValue = "franchise:joemac"
+	TagSearchFranchiseJurassicPark              TagValue = "franchise:jurassicpark"
+	TagSearchFranchiseKeyOfAvalon               TagValue = "franchise:keyofavalon"
+	TagSearchFranchiseKeyboardmania             TagValue = "franchise:keyboardmania"
+	TagSearchFranchiseKillerInstinct            TagValue = "franchise:killerinstinct"
+	TagSearchFranchiseKosodateQuizMyAngel       TagValue = "franchise:kosodatequizmyangel"
+	TagSearchFranchiseLaserQuiz                 TagValue = "franchise:laserquiz"
+	TagSearchFranchiseLastFortress              TagValue = "franchise:lastfortress"
+	TagSearchFranchiseLogicPro                  TagValue = "franchise:logicpro"
+	TagSearchFranchiseMagicalDrop               TagValue = "franchise:magicaldrop"
+	TagSearchFranchiseMahjongCafe               TagValue = "franchise:mahjongcafe"
+	TagSearchFranchiseMahjongHourouki           TagValue = "franchise:mahjonghourouki"
+	TagSearchFranchiseMahjongTripleWars         TagValue = "franchise:mahjongtriplewars"
+	TagSearchFranchiseMayjinsen                 TagValue = "franchise:mayjinsen"
+	TagSearchFranchiseMeltyBlood                TagValue = "franchise:meltyblood"
+	TagSearchFranchiseMidnightLanding           TagValue = "franchise:midnightlanding"
+	TagSearchFranchiseMoonCresta                TagValue = "franchise:mooncresta"
+	TagSearchFranchiseMrDriller                 TagValue = "franchise:mrdriller"
+	TagSearchFranchiseMushihimeSama             TagValue = "franchise:mushihimesama"
+	TagSearchFranchiseMushiking                 TagValue = "franchise:mushiking"
+	TagSearchFranchiseNBAJam                    TagValue = "franchise:nbajam"
+	TagSearchFranchiseNightGal                  TagValue = "franchise:nightgal"
+	TagSearchFranchiseOjankoYakata              TagValue = "franchise:ojankoyakata"
+	TagSearchFranchiseOperationWolf             TagValue = "franchise:operationwolf"
+	TagSearchFranchisePacaPacaPassion           TagValue = "franchise:pacapacapassion"
+	TagSearchFranchiseParaParaParadise          TagValue = "franchise:paraparaparadise"
+	TagSearchFranchisePointBlank                TagValue = "franchise:pointblank"
+	TagSearchFranchisePolePosition              TagValue = "franchise:poleposition"
+	TagSearchFranchisePopnMusic                 TagValue = "franchise:popnmusic"
+	TagSearchFranchisePsyvariar                 TagValue = "franchise:psyvariar"
+	TagSearchFranchisePumpItUp                  TagValue = "franchise:pumpitup"
+	TagSearchFranchisePunchOut                  TagValue = "franchise:punchout"
+	TagSearchFranchisePuzzleBobble              TagValue = "franchise:puzzlebobble"
+	TagSearchFranchisePuzzleDama                TagValue = "franchise:puzzledama"
+	TagSearchFranchiseQuarterback               TagValue = "franchise:quarterback"
+	TagSearchFranchiseQuizard                   TagValue = "franchise:quizard"
+	TagSearchFranchiseRaiden                    TagValue = "franchise:raiden"
+	TagSearchFranchiseRastan                    TagValue = "franchise:rastan"
+	TagSearchFranchiseRayforce                  TagValue = "franchise:rayforce"
+	TagSearchFranchiseRealMahjongHaihai         TagValue = "franchise:realmahjonghaihai"
+	TagSearchFranchiseRidgeRacer                TagValue = "franchise:ridgeracer"
+	TagSearchFranchiseRocknTread                TagValue = "franchise:rockntread"
+	TagSearchFranchiseSNKVsCapcom               TagValue = "franchise:snkvscapcom"
+	TagSearchFranchiseSegaNetworkTaisenMahjong  TagValue = "franchise:seganetworktaisenmahjong"
+	TagSearchFranchiseSengoku                   TagValue = "franchise:sengoku"
+	TagSearchFranchiseShakattoTambourine        TagValue = "franchise:shakattotambourine"
+	TagSearchFranchiseShimasho                  TagValue = "franchise:shimasho"
+	TagSearchFranchiseShootoutPool              TagValue = "franchise:shootoutpool"
+	TagSearchFranchiseSilentScope               TagValue = "franchise:silentscope"
+	TagSearchFranchiseSorcerStriker             TagValue = "franchise:sorcerstriker"
+	TagSearchFranchiseSoulCalibur               TagValue = "franchise:soulcalibur"
+	TagSearchFranchiseSpaceHarrier              TagValue = "franchise:spaceharrier"
+	TagSearchFranchiseSpikeout                  TagValue = "franchise:spikeout"
+	TagSearchFranchiseStarHorse                 TagValue = "franchise:starhorse"
+	TagSearchFranchiseStrikers1945              TagValue = "franchise:strikers1945"
+	TagSearchFranchiseSuperRealMahjong          TagValue = "franchise:superrealmahjong"
+	TagSearchFranchiseSuperSidekicks            TagValue = "franchise:supersidekicks"
+	TagSearchFranchiseSuperVolleyball           TagValue = "franchise:supervolleyball"
+	TagSearchFranchiseTaikoNoTatsujin           TagValue = "franchise:taikonotatsujin"
+	TagSearchFranchiseTaisenHotGimmick          TagValue = "franchise:taisenhotgimmick"
+	TagSearchFranchiseTaisenMahjongFinalRomance TagValue = "franchise:taisenmahjongfinalromance"
+	TagSearchFranchiseTank                      TagValue = "franchise:tank"
+	TagSearchFranchiseThunderLightning          TagValue = "franchise:thunderlightning"
+	TagSearchFranchiseTimeCrisis                TagValue = "franchise:timecrisis"
+	TagSearchFranchiseTornadoBaseball           TagValue = "franchise:tornadobaseball"
+	TagSearchFranchiseTrackField                TagValue = "franchise:trackfield"
+	TagSearchFranchiseTrivialPursuit            TagValue = "franchise:trivialpursuit"
+	TagSearchFranchiseVaporTrail                TagValue = "franchise:vaportrail"
+	TagSearchFranchiseVirtuaCop                 TagValue = "franchise:virtuacop"
+	TagSearchFranchiseVirtuaStriker             TagValue = "franchise:virtuastriker"
+	TagSearchFranchiseVirtualOn                 TagValue = "franchise:virtualon"
+	TagSearchFranchiseWanganMidnight            TagValue = "franchise:wanganmidnight"
+	TagSearchFranchiseWinningRun                TagValue = "franchise:winningrun"
+	TagSearchFranchiseWonderLeague              TagValue = "franchise:wonderleague"
+	TagSearchFranchiseWorldClubChampionFootball TagValue = "franchise:worldclubchampionfootball"
+	TagSearchFranchiseWorldHeroes               TagValue = "franchise:worldheroes"
+	TagSearchFranchiseWorldSeries               TagValue = "franchise:worldseries"
+	TagSearchFranchiseXevious                   TagValue = "franchise:xevious"
 )
 
 // Multigame tag values
@@ -1794,6 +1971,63 @@ const (
 
 	// Stern
 	TagArcadeBoardSternBerzerk TagValue = "stern:berzerk"
+)
+
+// Pinball machine boards, by the CPU board (MPU) a machine runs on. Stern
+// Pinball's boards are stern:; Stern Electronics, the earlier company, is
+// sternelectronics:. Atari's pinball generations are kept apart from its
+// video boards.
+const (
+	TagArcadeBoardAtariPinballGen1        TagValue = "atari:gen1"
+	TagArcadeBoardAtariPinballGen2        TagValue = "atari:gen2"
+	TagArcadeBoardAtariPinballGen3        TagValue = "atari:gen3"
+	TagArcadeBoardBallyAS251717           TagValue = "bally:as2518-17"
+	TagArcadeBoardBallyAS251735           TagValue = "bally:as2518-35"
+	TagArcadeBoardBallyAS2518133          TagValue = "bally:as2518-133"
+	TagArcadeBoardBally6803               TagValue = "bally:6803"
+	TagArcadeBoardCapcomA0015405          TagValue = "capcom:a0015405"
+	TagArcadeBoardDataEastVersion1        TagValue = "dataeast:version1"
+	TagArcadeBoardDataEastVersion2        TagValue = "dataeast:version2"
+	TagArcadeBoardDataEastVersion3        TagValue = "dataeast:version3"
+	TagArcadeBoardDataEastVersion3B       TagValue = "dataeast:version3b"
+	TagArcadeBoardGamePlanMPU2            TagValue = "gameplan:mpu2"
+	TagArcadeBoardGottliebSystem1         TagValue = "gottlieb:system1"
+	TagArcadeBoardGottliebSystem80        TagValue = "gottlieb:system80"
+	TagArcadeBoardGottliebSystem80A       TagValue = "gottlieb:system80a"
+	TagArcadeBoardGottliebSystem80B       TagValue = "gottlieb:system80b"
+	TagArcadeBoardGottliebSystem3         TagValue = "gottlieb:system3"
+	TagArcadeBoardMultimorphicP3ROC       TagValue = "multimorphic:p3roc"
+	TagArcadeBoardPinheckSystem           TagValue = "pinheck:system"
+	TagArcadeBoardPlaymaticMPU4           TagValue = "playmatic:mpu4"
+	TagArcadeBoardPlaymaticMPU5           TagValue = "playmatic:mpu5"
+	TagArcadeBoardRecelSystem3            TagValue = "recel:system3"
+	TagArcadeBoardSegaWhitestar           TagValue = "sega:whitestar"
+	TagArcadeBoardSternSAM                TagValue = "stern:sam"
+	TagArcadeBoardSternSPIKE              TagValue = "stern:spike"
+	TagArcadeBoardSternSPIKE2             TagValue = "stern:spike2"
+	TagArcadeBoardSternWhitestar          TagValue = "stern:whitestar"
+	TagArcadeBoardSternElectronicsM100    TagValue = "sternelectronics:m100"
+	TagArcadeBoardSternElectronicsM200    TagValue = "sternelectronics:m200"
+	TagArcadeBoardWilliamsSystem3         TagValue = "williams:system3"
+	TagArcadeBoardWilliamsSystem4         TagValue = "williams:system4"
+	TagArcadeBoardWilliamsSystem6         TagValue = "williams:system6"
+	TagArcadeBoardWilliamsSystem6A        TagValue = "williams:system6a"
+	TagArcadeBoardWilliamsSystem7         TagValue = "williams:system7"
+	TagArcadeBoardWilliamsSystem8         TagValue = "williams:system8"
+	TagArcadeBoardWilliamsSystem9         TagValue = "williams:system9"
+	TagArcadeBoardWilliamsSystem11        TagValue = "williams:system11"
+	TagArcadeBoardWilliamsSystem11A       TagValue = "williams:system11a"
+	TagArcadeBoardWilliamsSystem11B       TagValue = "williams:system11b"
+	TagArcadeBoardWilliamsSystem11C       TagValue = "williams:system11c"
+	TagArcadeBoardWilliamsWPCAlpha        TagValue = "williams:wpcalphanumeric"
+	TagArcadeBoardWilliamsWPCDotMatrix    TagValue = "williams:wpcdotmatrix"
+	TagArcadeBoardWilliamsWPCFliptronics1 TagValue = "williams:wpcfliptronics1"
+	TagArcadeBoardWilliamsWPCFliptronics2 TagValue = "williams:wpcfliptronics2"
+	TagArcadeBoardWilliamsWPCDCS          TagValue = "williams:wpcdcs"
+	TagArcadeBoardWilliamsWPCS            TagValue = "williams:wpcs"
+	TagArcadeBoardWilliamsWPC95           TagValue = "williams:wpc95"
+	TagArcadeBoardZaccariaGen1            TagValue = "zaccaria:gen1"
+	TagArcadeBoardZaccariaGen2            TagValue = "zaccaria:gen2"
 
 	// Sun Electronics
 	TagArcadeBoardSunElectronicsArabian  TagValue = "sunelectronics:arabian"
@@ -2021,6 +2255,9 @@ const (
 	TagPerspectiveFixedcamera          TagValue = "fixedcamera"
 	TagPerspectiveSidescrollHorizontal TagValue = "sidescroll:horizontal"
 	TagPerspectiveSidescrollVertical   TagValue = "sidescroll:vertical"
+	TagPerspectiveSideview             TagValue = "sideview"
+	TagPerspectiveText                 TagValue = "text"
+	TagPerspectiveAudio                TagValue = "audio"
 )
 
 // Art style tag values
@@ -2035,6 +2272,9 @@ const (
 	TagArtVector    TagValue = "vector"
 	TagArtDigitized TagValue = "digitized"
 	TagArtHanddrawn TagValue = "handdrawn"
+
+	// Artwork themes
+	TagArtPsychedelic TagValue = "psychedelic"
 )
 
 // Accessibility tag values
@@ -2134,6 +2374,35 @@ const (
 	TagPropertyGameID           TagValue = "hash-gameid"       // go-gameid disc identity
 	TagPropertyLauncherOverride TagValue = "launcher-override" // Per-media launcher override (launcher ID)
 	TagPropertyMAMESetName      TagValue = "mame-setname"      // MAME/MRA romset identity
+	TagPropertyImageBezel       TagValue = "image-bezel"       // Bezel overlay framing the screen (filesystem path)
+	TagPropertyImageMix         TagValue = "image-mix"         // Box, screenshot and logo composite (filesystem path)
+	TagPropertyImagePhysical    TagValue = "image-physical"    // Cartridge, disc or tape label art (filesystem path)
+	TagPropertyImageFlyer       TagValue = "image-flyer"       // Promotional flyer (filesystem path)
+	TagPropertyImageCabinet     TagValue = "image-cabinet"     // Arcade cabinet photo or artwork (filesystem path)
+	TagPropertyImagePoster      TagValue = "image-poster"      // Film, show or season poster (filesystem path)
+	TagPropertyImageBanner      TagValue = "image-banner"      // Wide banner (filesystem path)
+	TagPropertyImageClearart    TagValue = "image-clearart"    // Transparent character art (filesystem path)
+	TagPropertyImageSquare      TagValue = "image-square"      // Square art for square tiles (filesystem path)
+	TagPropertyImageIcon        TagValue = "image-icon"        // Small square icon (filesystem path)
+	TagPropertyImageLandscape   TagValue = "image-landscape"   // Wide art with the title on it (filesystem path)
+	TagPropertyTagline          TagValue = "tagline"           // One-line tagline of a film or show
+	TagPropertyRuntime          TagValue = "runtime"           // Running time in whole minutes
+	TagPropertyCast             TagValue = "cast"              // Full billed cast, one name per line
+	// File hashes, lowercase hex, computed during a scrape that matches by
+	// hash. TagPropertyHashStat records the file size and modification time
+	// they were computed for ("size:unixnano"), so an unchanged file is not
+	// hashed again.
+	TagPropertyHashCRC32 TagValue = "hash-crc32"
+	TagPropertyHashMD5   TagValue = "hash-md5"
+	TagPropertyHashSHA1  TagValue = "hash-sha1"
+	TagPropertyHashStat  TagValue = "hash-stat"
+	// TagPropertyHashRetroAchievements is the hash RetroAchievements
+	// identifies a file by, computed with its per-system rules.
+	// TagPropertyHashRetroAchievementsStat records the "size:unixnano" it was
+	// computed for. It is separate from TagPropertyHashStat, which other
+	// scrapers rewrite whenever they hash the file.
+	TagPropertyHashRetroAchievements     TagValue = "hash-retroachievements"
+	TagPropertyHashRetroAchievementsStat TagValue = "hash-retroachievements-stat"
 	// TagPropertyUserFields records, on a title or a file, which of its
 	// fields hold a value the user edited (JSON). Internal: never a client's
 	// property.
@@ -2144,6 +2413,33 @@ const (
 const (
 	TagPropertyGameDatabaseID       TagValue = "gamedatabase-id"       // GameDataBase title identity
 	TagPropertyGameDatabaseContains TagValue = "gamedatabase-contains" // JSON array of raw compilation member IDs
+	TagPropertyScreenScraperID      TagValue = "screenscraper-id"      // ScreenScraper game ID
+	TagPropertyHasheousID           TagValue = "hasheous-id"           // Hasheous game ID
+	TagPropertyIGDBID               TagValue = "igdb-id"               // IGDB game ID
+	TagPropertyRetroAchievementsID  TagValue = "retroachievements-id"  // RetroAchievements game ID
+	// RetroAchievements set size: how many achievements it has and their
+	// total points, decimal. Never a player's own progress.
+	TagPropertyRetroAchievementsCount  TagValue = "retroachievements-count"
+	TagPropertyRetroAchievementsPoints TagValue = "retroachievements-points"
+	TagPropertySteamGridDBID           TagValue = "steamgriddb-id" // SteamGridDB game ID
+	TagPropertyVPSID                   TagValue = "vps-id"         // Virtual Pinball Spreadsheet game ID
+	TagPropertyIPDBID                  TagValue = "ipdb-id"        // Internet Pinball Database machine ID
+	TagPropertyLaunchBoxID             TagValue = "launchbox-id"   // LaunchBox Games Database ID
+	TagPropertyTheGamesDBID            TagValue = "thegamesdb-id"  // TheGamesDB game ID
+	TagPropertyGiantBombID             TagValue = "giantbomb-id"   // Giant Bomb game ID
+	TagPropertyMobyGamesID             TagValue = "mobygames-id"   // MobyGames game ID
+	TagPropertySteamID                 TagValue = "steam-id"       // Steam app ID
+	TagPropertyGOGID                   TagValue = "gog-id"         // GOG product ID
+	TagPropertyEpicID                  TagValue = "epic-id"        // Epic Games Store ID
+	TagPropertyWikipedia               TagValue = "wikipedia"      // Wikipedia article URL
+	TagPropertyTMDBID                  TagValue = "tmdb-id"        // TMDB film or show ID
+	TagPropertyIMDBID                  TagValue = "imdb-id"        // IMDb title ID (tt...)
+	TagPropertyTVDBID                  TagValue = "tvdb-id"        // TheTVDB show or episode ID
+	TagPropertyAniDBID                 TagValue = "anidb-id"       // AniDB anime ID
+	TagPropertyTVmazeID                TagValue = "tvmaze-id"      // TVmaze show or episode ID
+	TagPropertyOriginalTitle           TagValue = "original-title" // Title in its original language
+	TagPropertyTrailer                 TagValue = "trailer"        // Trailer web address (https)
+	TagPropertyMusicBrainzID           TagValue = "musicbrainz-id" // MusicBrainz recording, release or artist ID
 )
 
 // Patch labels, the canonical names for the patch families ROM-hack
@@ -2229,6 +2525,7 @@ const (
 	TagSearchFranchiseMarvelVsCapcom        TagValue = "franchise:marvelvscapcom"
 	TagSearchFranchiseMetalGear             TagValue = "franchise:metalgear"
 	TagSearchFranchiseMetalSlug             TagValue = "franchise:metalslug"
+	TagSearchFranchiseMetroid               TagValue = "franchise:metroid"
 	TagSearchFranchiseMicroMachines         TagValue = "franchise:micromachines"
 	TagSearchFranchiseGundam                TagValue = "franchise:gundam"
 	TagSearchFranchiseMonacoGP              TagValue = "franchise:monacogp"
@@ -2254,15 +2551,19 @@ const (
 	TagSearchFranchiseSSX                   TagValue = "franchise:ssx"
 	TagSearchFranchiseSaintsRow             TagValue = "franchise:saintsrow"
 	TagSearchFranchiseSambaDeAmigo          TagValue = "franchise:sambadeamigo"
+	TagSearchFranchiseSamuraiShodown        TagValue = "franchise:samuraishodown"
 	TagSearchFranchiseScoobyDoo             TagValue = "franchise:scoobydoo"
 	TagSearchFranchiseSegaRally             TagValue = "franchise:segarally"
 	TagSearchFranchiseSegaWorldwideSoccer   TagValue = "franchise:segaworldwidesoccer"
+	TagSearchFranchiseShining               TagValue = "franchise:shining"
 	TagSearchFranchiseSonic                 TagValue = "franchise:sonic"
 	TagSearchFranchiseSouthPark             TagValue = "franchise:southpark"
 	TagSearchFranchiseSpectralSouls         TagValue = "franchise:spectralsouls"
 	TagSearchFranchiseSpiderMan             TagValue = "franchise:spiderman"
 	TagSearchFranchiseStarWars              TagValue = "franchise:starwars"
+	TagSearchFranchiseStreetsOfRage         TagValue = "franchise:streetsofrage"
 	TagSearchFranchiseSuperSmashBros        TagValue = "franchise:supersmashbros"
+	TagSearchFranchiseTales                 TagValue = "franchise:tales"
 	TagSearchFranchiseTekken                TagValue = "franchise:tekken"
 	TagSearchFranchiseTenchu                TagValue = "franchise:tenchu"
 	TagSearchFranchiseTestDrive             TagValue = "franchise:testdrive"
@@ -2298,4 +2599,48 @@ const (
 	TagSearchSoftwareSofdec                 TagValue = "software:sofdec"
 	TagSearchSoftwareTruemotion             TagValue = "software:truemotion"
 	TagSearchTate                           TagValue = "tate"
+)
+
+// TagAchievementsRetroAchievements marks a file RetroAchievements has an
+// achievement set for.
+const TagAchievementsRetroAchievements TagValue = "retroachievements"
+
+// Pinball machine types. A machine has one, apart from flipperless, which is
+// written beside it.
+const (
+	TagPinballElectromechanical TagValue = "electromechanical"
+	TagPinballSolidState        TagValue = "solidstate"
+	TagPinballMechanical        TagValue = "mechanical"
+	TagPinballDigitalOnly       TagValue = "digitalonly"
+	TagPinballFlipperless       TagValue = "flipperless"
+)
+
+// Show status values: whether a TV show is still being made.
+const (
+	TagShowStatusContinuing TagValue = "continuing"
+	TagShowStatusEnded      TagValue = "ended"
+	TagShowStatusCancelled  TagValue = "cancelled"
+	TagShowStatusUpcoming   TagValue = "upcoming"
+)
+
+// Album type values: MusicBrainz's release group types, primary and
+// secondary.
+const (
+	TagAlbumTypeAlbum          TagValue = "album"
+	TagAlbumTypeSingle         TagValue = "single"
+	TagAlbumTypeEP             TagValue = "ep"
+	TagAlbumTypeBroadcast      TagValue = "broadcast"
+	TagAlbumTypeOther          TagValue = "other"
+	TagAlbumTypeCompilation    TagValue = "compilation"
+	TagAlbumTypeSoundtrack     TagValue = "soundtrack"
+	TagAlbumTypeSpokenWord     TagValue = "spokenword"
+	TagAlbumTypeInterview      TagValue = "interview"
+	TagAlbumTypeAudiobook      TagValue = "audiobook"
+	TagAlbumTypeAudioDrama     TagValue = "audio-drama"
+	TagAlbumTypeLive           TagValue = "live"
+	TagAlbumTypeRemix          TagValue = "remix"
+	TagAlbumTypeDJMix          TagValue = "dj-mix"
+	TagAlbumTypeMixtape        TagValue = "mixtape"
+	TagAlbumTypeDemo           TagValue = "demo"
+	TagAlbumTypeFieldRecording TagValue = "field-recording"
 )

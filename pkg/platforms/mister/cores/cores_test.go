@@ -31,6 +31,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -146,7 +147,7 @@ func TestHookAmiga_WritesBootFileToActiveInstall(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(stalePath, "listings", "games.txt", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(stalePath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -186,14 +187,14 @@ func TestHookAmiga_LeavesMatchingBootFileAlone(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	override, err := hookAmiga(cfg, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
+	override, err := hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 	assert.Equal(t, "\t<setname>Amiga</setname>\n", override)
 	info, err := os.Stat(bootPath)
 	require.NoError(t, err)
 	assert.True(t, info.ModTime().Equal(old), "an unchanged boot file must not be rewritten")
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "listings", "games.txt", "Valid Game"))
 	require.NoError(t, err)
 }
 
@@ -211,7 +212,7 @@ func TestHookAmiga_WritesBootFileForVirtualBrowsePath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "Games", "Valid Game"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "Games", "Valid Game"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -234,7 +235,7 @@ func TestHookAmiga_WritesBootFileForDemosVirtualBrowsePath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = hookAmiga(cfg, nil, filepath.Join(validPath, "Demos", "Valid Demo"))
+	_, err = hookAmiga(cfg, misterRoots{}, nil, filepath.Join(validPath, "Demos", "Valid Demo"))
 	require.NoError(t, err)
 
 	bootFile, err := os.ReadFile(filepath.Join(validPath, "shared", "ags_boot")) //nolint:gosec // Test temp path
@@ -255,7 +256,7 @@ func TestHookAmiga_IgnoresNonAmigaVisionVirtualPath(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	override, err := hookAmiga(cfg, nil, path)
+	override, err := hookAmiga(cfg, misterRoots{}, nil, path)
 	require.NoError(t, err)
 	assert.Empty(t, override)
 	assert.NoFileExists(t, filepath.Join(root, "games", "Amiga", "shared", "ags_boot"))
@@ -276,32 +277,32 @@ func TestPathToMGLDef(t *testing.T) {
 			name:     "Exact extension match",
 			systemID: "Atari5200",
 			path:     "shooter_game.a52",
-			wantMgl:  Systems["Atari5200"].Slots[0].Mgl,
+			wantMgl:  Systems()["Atari5200"].Slots[0].Mgl,
 		},
 		{
 			name:     "Case-insensitive path",
 			systemID: "NES",
 			path:     "PLATFORMER_GAME.NES",
-			wantMgl:  Systems["NES"].Slots[0].Mgl,
+			wantMgl:  Systems()["NES"].Slots[0].Mgl,
 		},
 		// Regression test: N64 .v64 extension support
 		{
 			name:     "N64 .v64 extension (byte-swapped ROM format)",
 			systemID: "Nintendo64",
 			path:     "mario64.v64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "N64 .n64 extension (standard)",
 			systemID: "Nintendo64",
 			path:     "zelda.n64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "N64 .z64 extension (big-endian)",
 			systemID: "Nintendo64",
 			path:     "goldeneye.z64",
-			wantMgl:  Systems["Nintendo64"].Slots[0].Mgl,
+			wantMgl:  Systems()["Nintendo64"].Slots[0].Mgl,
 		},
 		{
 			name:     "3DO CHD disk slot",
@@ -325,73 +326,73 @@ func TestPathToMGLDef(t *testing.T) {
 			name:     "Multiple extensions - first match wins",
 			systemID: "Atari7800",
 			path:     "game.bin",
-			wantMgl:  Systems["Atari7800"].Slots[0].Mgl,
+			wantMgl:  Systems()["Atari7800"].Slots[0].Mgl,
 		},
 		{
 			name:     "PSX CD format",
 			systemID: "PSX",
 			path:     "rpg_game.cue",
-			wantMgl:  Systems["PSX"].Slots[0].Mgl,
+			wantMgl:  Systems()["PSX"].Slots[0].Mgl,
 		},
 		{
 			name:     "PSX executable format",
 			systemID: "PSX",
 			path:     "homebrew.exe",
-			wantMgl:  Systems["PSX"].Slots[1].Mgl,
+			wantMgl:  Systems()["PSX"].Slots[1].Mgl,
 		},
 		{
 			name:     "Intellivision ROM",
 			systemID: "Intellivision",
 			path:     "Homebrew.ROM",
-			wantMgl:  Systems["Intellivision"].Slots[0].Mgl,
+			wantMgl:  Systems()["Intellivision"].Slots[0].Mgl,
 		},
 		{
 			name:     "PICO-8 PNG cart",
 			systemID: "Pico8",
 			path:     "celeste.p8.png",
-			wantMgl:  Systems["Pico8"].Slots[0].Mgl,
+			wantMgl:  Systems()["Pico8"].Slots[0].Mgl,
 		},
 		{
 			name:     "OpenBOR PAK",
 			systemID: "OpenBOR",
 			path:     "Avengers.pak",
-			wantMgl:  Systems["OpenBOR"].Slots[0].Mgl,
+			wantMgl:  Systems()["OpenBOR"].Slots[0].Mgl,
 		},
 		{
 			name:     "Apple IIGS hard disk",
 			systemID: "AppleIIGS",
 			path:     "GSOS.2mg",
-			wantMgl:  Systems["AppleIIGS"].Slots[0].Mgl,
+			wantMgl:  Systems()["AppleIIGS"].Slots[0].Mgl,
 		},
 		{
 			name:     "Apple IIGS 5.25-inch floppy",
 			systemID: "AppleIIGS",
 			path:     "game.dsk",
-			wantMgl:  Systems["AppleIIGS"].Slots[2].Mgl,
+			wantMgl:  Systems()["AppleIIGS"].Slots[2].Mgl,
 		},
 		{
 			name:     "Apple Lisa hard disk",
 			systemID: "AppleLisa",
 			path:     "profile.vhd",
-			wantMgl:  Systems["AppleLisa"].Slots[0].Mgl,
+			wantMgl:  Systems()["AppleLisa"].Slots[0].Mgl,
 		},
 		{
 			name:     "MegaVGMDrive track",
 			systemID: "MegaVGMDrive",
 			path:     "Streets of Rage.vgm",
-			wantMgl:  Systems["MegaVGMDrive"].Slots[0].Mgl,
+			wantMgl:  Systems()["MegaVGMDrive"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo .neo ROM set",
 			systemID: "NeoGeo",
 			path:     "mslug.neo",
-			wantMgl:  Systems["NeoGeo"].Slots[0].Mgl,
+			wantMgl:  Systems()["NeoGeo"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo uppercase .NEO ROM set",
 			systemID: "NeoGeo",
 			path:     "MSLUG.NEO",
-			wantMgl:  Systems["NeoGeo"].Slots[0].Mgl,
+			wantMgl:  Systems()["NeoGeo"].Slots[0].Mgl,
 		},
 		{
 			name:     "NeoGeo .zip has no slot (system hook supplies the file tag)",
@@ -417,7 +418,7 @@ func TestPathToMGLDef(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			sys := Systems[tc.systemID] // Safe copy; map holds value not pointer.
+			sys := Systems()[tc.systemID] // Safe copy; map holds value not pointer.
 			got, err := PathToMGLDef(&sys, tc.path)
 
 			if tc.wantDirect {
@@ -538,22 +539,22 @@ func TestGetGroup(t *testing.T) {
 		{
 			name:      "Two-system group (Atari7800)",
 			groupID:   "Atari7800",
-			wantSlots: len(Systems["Atari7800"].Slots) + len(Systems["Atari2600"].Slots),
+			wantSlots: len(Systems()["Atari7800"].Slots) + len(Systems()["Atari2600"].Slots),
 		},
 		{
 			name:      "Two-system group (Gameboy)",
 			groupID:   "Gameboy",
-			wantSlots: len(Systems["Gameboy"].Slots) + len(Systems["GameboyColor"].Slots),
+			wantSlots: len(Systems()["Gameboy"].Slots) + len(Systems()["GameboyColor"].Slots),
 		},
 		{
 			name:      "Three-system group (NES)",
 			groupID:   "NES",
-			wantSlots: len(Systems["NES"].Slots) + len(Systems["NESMusic"].Slots) + len(Systems["FDS"].Slots),
+			wantSlots: len(Systems()["NES"].Slots) + len(Systems()["NESMusic"].Slots) + len(Systems()["FDS"].Slots),
 		},
 		{
 			name:      "Two-system group (SNES)",
 			groupID:   "SNES",
-			wantSlots: len(Systems["SNES"].Slots) + len(Systems["SNESMusic"].Slots),
+			wantSlots: len(Systems()["SNES"].Slots) + len(Systems()["SNESMusic"].Slots),
 		},
 		{
 			name:    "Unknown group id",
@@ -650,12 +651,12 @@ func TestLookupCore(t *testing.T) {
 			if tc.expectGroup {
 				// For group result we expect the merged group behavior
 				// Check that we have a valid group result
-				if _, ok := CoreGroups[got.ID]; !ok {
+				if _, ok := CoreGroups()[got.ID]; !ok {
 					t.Fatalf("expected a group core, got %+v", got)
 				}
 			} else {
 				// For system result, verify it's a known system
-				if _, ok := Systems[got.ID]; !ok {
+				if _, ok := Systems()[got.ID]; !ok {
 					t.Fatalf("expected a system core, got %+v", got)
 				}
 			}
@@ -706,7 +707,7 @@ func TestHookNeoGeo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := hookNeoGeo(nil, nil, tt.path)
+			got, err := hookNeoGeo(nil, nil, nil, tt.path)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -727,14 +728,60 @@ func TestHookFDSCopiesBiosOnlyForOwnSetNameFolder(t *testing.T) {
 	require.NoError(t, err)
 
 	// Without same_dir, Main loads the BIOS from games/<set name>.
-	_, err = hookFDS(cfg, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
+	_, err = hookFDS(cfg, misterRoots{}, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
 	require.NoError(t, err)
 	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
 	require.NoError(t, err)
 	assert.Equal(t, []byte("bios"), copied)
 
 	// With same_dir, Main stays in games/NES, so no folder is created.
-	_, err = hookFDS(cfg, &Core{ID: systemdefs.SystemFDS, SetName: "RA_FDS", SetNameSameDir: true}, "")
+	_, err = hookFDS(cfg, misterRoots{}, &Core{ID: systemdefs.SystemFDS, SetName: "RA_FDS", SetNameSameDir: true}, "")
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(root, "RA_FDS"))
+}
+
+// misterRoots lists root dirs the way the MiSTer platform does.
+type misterRoots struct{}
+
+func (misterRoots) RootDirs(cfg *config.Instance) []string {
+	return misterconfig.RootDirs(cfg)
+}
+
+// staticRoots is a fixed root dir list.
+type staticRoots []string
+
+func (r staticRoots) RootDirs(*config.Instance) []string {
+	return r
+}
+
+func TestHookFDSSearchesThePlatformRootDirs(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	nesDir := filepath.Join(root, "NES")
+	require.NoError(t, os.MkdirAll(nesDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(nesDir, "boot0.rom"), []byte("bios"), 0o600))
+
+	_, err := RunSystemHook(nil, staticRoots{root}, &Core{ID: systemdefs.SystemFDS, SetName: "FDS"}, "")
+	require.NoError(t, err)
+	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bios"), copied)
+}
+
+// A core whose games folder is not named after it still finds its BIOS.
+func TestCopySetnameBiosUsesTheCoreFolders(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "Famicom")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "boot0.rom"), []byte("bios"), 0o600))
+
+	orig := &Core{ID: "NESCore", Folders: []string{"NES", "Famicom"}}
+	err := copySetnameBios(nil, staticRoots{root}, orig, &Core{ID: "FDS", SetName: "FDS"}, "boot0.rom")
+	require.NoError(t, err)
+	copied, err := os.ReadFile(filepath.Join(root, "FDS", "boot0.rom")) //nolint:gosec // test temp dir
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bios"), copied)
 }

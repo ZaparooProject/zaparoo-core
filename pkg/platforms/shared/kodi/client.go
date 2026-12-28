@@ -688,7 +688,7 @@ func (c *Client) APIRequest(ctx context.Context, method APIMethod, params any) (
 	client := &http.Client{Transport: useragent.Transport(nil)}
 	resp, err := client.Do(kodiReq) //nolint:gosec // G704: URL from user config, Kodi client's purpose
 	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w: %w", platforms.ErrScannerSourceUnreachable, err)
+		return nil, fmt.Errorf("failed to send request: %w: %w", platforms.ErrScannerSourceUnreachable, stripURL(err))
 	}
 	defer func() {
 		_ = resp.Body.Close() // Ignore close error in defer
@@ -701,7 +701,7 @@ func (c *Client) APIRequest(ctx context.Context, method APIMethod, params any) (
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, fmt.Errorf("failed to read response body: %w", stripURL(err))
 	}
 	if len(body) > maxAPIResponseBytes {
 		return nil, fmt.Errorf("kodi api response exceeds %d bytes", maxAPIResponseBytes)

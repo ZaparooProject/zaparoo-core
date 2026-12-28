@@ -24,19 +24,21 @@ along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 package cores
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	slashpath "path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
-	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -48,7 +50,13 @@ type amigaVisionLaunchTarget struct {
 	Virtual     bool
 }
 
-func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string) error {
+// RootDirLister lists the folders games are kept in. The platform provides
+// it, so hooks search the same folders the platform indexes.
+type RootDirLister interface {
+	RootDirs(cfg *config.Instance) []string
+}
+
+func copySetnameBios(cfg *config.Instance, roots RootDirLister, origCore, newCore *Core, name string) error {
 	// With same_dir, Main keeps the original core's folder, which already
 	// holds the BIOS.
 	if newCore.SetName == "" || newCore.SetNameSameDir {
@@ -57,14 +65,20 @@ func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string)
 
 	var biosPath string
 
-	// TODO: this will not work on 100% of cores anymore because some core IDs
-	// don't match to the name of their games folder. will need to be fixed later
-	// with a way to reverse lookup a core back to a system (which has the folder)
-	for _, folder := range misterconfig.RootDirs(cfg) {
-		checkPath := filepath.Join(folder, origCore.ID, name)
-		if _, err := os.Stat(checkPath); err == nil {
-			biosPath = checkPath
-			break
+	// The BIOS sits in the original core's games folder, which is not always
+	// named after the core: the catalog lists each core's folders.
+	folders := origCore.Folders
+	if len(folders) == 0 {
+		folders = []string{origCore.ID}
+	}
+search:
+	for _, root := range roots.RootDirs(cfg) {
+		for _, folder := range folders {
+			checkPath := filepath.Join(root, folder, name)
+			if _, err := os.Stat(checkPath); err == nil {
+				biosPath = checkPath
+				break search
+			}
 		}
 	}
 
@@ -91,30 +105,34 @@ func copySetnameBios(cfg *config.Instance, origCore, newCore *Core, name string)
 	return nil
 }
 
-func hookFDS(cfg *config.Instance, system *Core, _ string) (string, error) {
+func hookFDS(cfg *config.Instance, roots RootDirLister, system *Core, _ string) (string, error) {
 	nesSystem, err := GetCore("NES")
 	if err != nil {
 		return "", err
 	}
 
-	return "", copySetnameBios(cfg, nesSystem, system, "boot0.rom")
+	return "", copySetnameBios(cfg, roots, nesSystem, system, "boot0.rom")
 }
 
-func hookWSC(cfg *config.Instance, system *Core, _ string) (string, error) {
+func hookWSC(cfg *config.Instance, roots RootDirLister, system *Core, _ string) (string, error) {
 	wsSystem, err := GetCore("WonderSwan")
 	if err != nil {
 		return "", err
 	}
 
-	err = copySetnameBios(cfg, wsSystem, system, "boot.rom")
+	err = copySetnameBios(cfg, roots, wsSystem, system, "boot.rom")
 	if err != nil {
 		return "", err
 	}
 
-	return "", copySetnameBios(cfg, wsSystem, system, "boot1.rom")
+	return "", copySetnameBios(cfg, roots, wsSystem, system, "boot1.rom")
 }
 
-func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
+func hookAo486(_ *config.Instance, _ RootDirLister, system *Core, path string) (string, error) {
+	return hookAo486WithFS(afero.NewOsFs(), system, path)
+}
+
+func hookAo486WithFS(fs afero.Fs, system *Core, path string) (string, error) {
 	mglDef, err := PathToMGLDef(system, path)
 	if err != nil {
 		return "", err
@@ -127,7 +145,6 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 	}
 
 	dir := filepath.Dir(path)
-	filename := filepath.Base(path)
 
 	// exception for Top 300 pack which uses 2 disks
 	if strings.HasSuffix(path, "IDE 0-1 Top 300 DOS Games.vhd") {
@@ -152,25 +169,18 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 		return mgl, nil
 	}
 
-	files, err := os.ReadDir(dir)
+	// if there's a CD image in the same folder, mount it too
+	cdPath, err := ao486SiblingCD(fs, path)
 	if err != nil {
-		return "", fmt.Errorf("failed to read directory: %w", err)
+		return "", err
 	}
-
-	// if there's an iso in the same folder, mount it too
-	var isoMgl strings.Builder
-	for _, file := range files {
-		fileName := strings.ToLower(file.Name())
-		if (strings.HasSuffix(fileName, ".iso") || strings.HasSuffix(fileName, ".chd")) && file.Name() != filename {
-			_, _ = fmt.Fprintf(&isoMgl, "\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
-				mglDef.Delay,
-				mglDef.Method,
-				4,
-				"../../../../.."+filepath.Join(dir, file.Name()))
-			break
-		}
+	if cdPath != "" {
+		mgl += fmt.Sprintf("\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
+			mglDef.Delay,
+			mglDef.Method,
+			4,
+			"../../../../.."+cdPath)
 	}
-	mgl += isoMgl.String()
 
 	mgl += fmt.Sprintf(
 		"\t<file delay=\"%d\" type=%q index=\"%d\" path=%q/>\n",
@@ -183,6 +193,71 @@ func hookAo486(_ *config.Instance, system *Core, path string) (string, error) {
 	mgl += "\t<reset delay=\"1\"/>\n"
 
 	return mgl, nil
+}
+
+// ao486SiblingCD returns the first .iso or .chd beside an ao486 disk image,
+// or "" when there is none. A disk image inside a zip is looked for among
+// the zip's entries, since MiSTer Main mounts images from inside a zip.
+func ao486SiblingCD(fs afero.Fs, diskPath string) (string, error) {
+	isCD := func(name string) bool {
+		ext := strings.ToLower(slashpath.Ext(name))
+		return ext == ".iso" || ext == ".chd"
+	}
+
+	if zipPath, inner, ok := helpers.SplitZipPath(diskPath); ok {
+		names, err := zipEntryNames(fs, zipPath)
+		if err != nil {
+			return "", err
+		}
+		innerDir := slashpath.Dir(inner)
+		for _, name := range names {
+			if slashpath.Dir(name) == innerDir && name != inner && isCD(name) {
+				return zipPath + "/" + name, nil
+			}
+		}
+		return "", nil
+	}
+
+	dir := filepath.Dir(diskPath)
+	files, err := afero.ReadDir(fs, dir)
+	if err != nil {
+		return "", fmt.Errorf("failed to read directory: %w", err)
+	}
+	for _, file := range files {
+		if !file.IsDir() && file.Name() != filepath.Base(diskPath) && isCD(file.Name()) {
+			return filepath.Join(dir, file.Name()), nil
+		}
+	}
+	return "", nil
+}
+
+// zipEntryNames returns the names of the files in a zip, sorted.
+func zipEntryNames(fs afero.Fs, zipPath string) ([]string, error) {
+	file, err := fs.Open(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open zip: %w", err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			log.Debug().Err(closeErr).Str("path", zipPath).Msg("failed to close zip")
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat zip: %w", err)
+	}
+	reader, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read zip: %w", err)
+	}
+	names := make([]string, 0, len(reader.File))
+	for _, f := range reader.File {
+		if !f.FileInfo().IsDir() {
+			names = append(names, f.Name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func amigaVisionLaunchParts(path string) (amigaVisionLaunchTarget, bool) {
@@ -216,7 +291,7 @@ func amigaVisionLaunchParts(path string) (amigaVisionLaunchTarget, bool) {
 	}
 }
 
-func hookAmiga(cfg *config.Instance, _ *Core, path string) (string, error) {
+func hookAmiga(cfg *config.Instance, roots RootDirLister, _ *Core, path string) (string, error) {
 	target, ok := amigaVisionLaunchParts(path)
 	if !ok {
 		return "", nil
@@ -235,7 +310,7 @@ func hookAmiga(cfg *config.Instance, _ *Core, path string) (string, error) {
 		Bool("candidate_has_boot_image", bootImageFound).
 		Msg("AmigaVision launch hook detected listing entry")
 	if !bootImageFound {
-		activeInstallPath := findAmigaVisionInstallPath(cfg, listingName, gameName)
+		activeInstallPath := findAmigaVisionInstallPath(cfg, roots, listingName, gameName)
 		switch {
 		case activeInstallPath != "":
 			log.Debug().
@@ -311,7 +386,7 @@ func amigaVisionBootImagePath(path string) string {
 	return ""
 }
 
-func findAmigaVisionInstallPath(cfg *config.Instance, listingName, gameName string) string {
+func findAmigaVisionInstallPath(cfg *config.Instance, roots RootDirLister, listingName, gameName string) string {
 	if cfg == nil {
 		log.Debug().Msg("AmigaVision install search skipped: config is nil")
 		return ""
@@ -319,13 +394,13 @@ func findAmigaVisionInstallPath(cfg *config.Instance, listingName, gameName stri
 
 	var preferred []string
 	var other []string
-	roots := misterconfig.RootDirs(cfg)
+	rootDirs := roots.RootDirs(cfg)
 	log.Debug().
-		Strs("roots", roots).
+		Strs("roots", rootDirs).
 		Str("listing", listingName).
 		Str("game", gameName).
 		Msg("searching for AmigaVision install path")
-	for _, root := range roots {
+	for _, root := range rootDirs {
 		candidate := filepath.Join(root, "Amiga")
 		bootImagePath := amigaVisionBootImagePath(candidate)
 		hasBootImage := bootImagePath != ""
@@ -389,7 +464,7 @@ func amigaListingContains(installPath, listingName, gameName string) bool {
 	return false
 }
 
-func hookNeoGeo(_ *config.Instance, _ *Core, path string) (string, error) {
+func hookNeoGeo(_ *config.Instance, _ RootDirLister, _ *Core, path string) (string, error) {
 	// neogeo core allows launching zips and folders
 	if strings.HasSuffix(strings.ToLower(path), ".zip") || filepath.Ext(path) == "" {
 		return fmt.Sprintf(
@@ -404,7 +479,7 @@ func hookNeoGeo(_ *config.Instance, _ *Core, path string) (string, error) {
 	return "", nil
 }
 
-func hookAmigaCD32(_ *config.Instance, _ *Core, path string) (string, error) {
+func hookAmigaCD32(_ *config.Instance, _ RootDirLister, _ *Core, path string) (string, error) {
 	return patchAmigaCD32(afero.NewOsFs(), "/media/fat/config/AmigaCD32.cfg", path)
 }
 
@@ -467,7 +542,7 @@ func patchAmigaCD32(fs afero.Fs, configPath, path string) (string, error) {
 	return "\t<setname>AmigaCD32</setname>\n", nil
 }
 
-var systemHooks = map[string]func(*config.Instance, *Core, string) (string, error){
+var systemHooks = map[string]func(*config.Instance, RootDirLister, *Core, string) (string, error){
 	"FDS":             hookFDS,
 	"WonderSwanColor": hookWSC,
 	"ao486":           hookAo486,
@@ -478,9 +553,11 @@ var systemHooks = map[string]func(*config.Instance, *Core, string) (string, erro
 	"NeoGeo":          hookNeoGeo,
 }
 
-func RunSystemHook(cfg *config.Instance, system *Core, path string) (string, error) {
+// RunSystemHook runs the launch hook of system, if it has one. roots is
+// only asked for its folders by hooks that search them.
+func RunSystemHook(cfg *config.Instance, roots RootDirLister, system *Core, path string) (string, error) {
 	if hook, ok := systemHooks[system.ID]; ok {
-		return hook(cfg, system, path)
+		return hook(cfg, roots, system, path)
 	}
 
 	return "", nil

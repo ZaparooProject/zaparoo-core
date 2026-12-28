@@ -27,12 +27,14 @@ import (
 const (
 	NotificationReadersConnected     = "readers.added"
 	NotificationReadersDisconnected  = "readers.removed"
+	NotificationReadersTokens        = "readers.tokens" //nolint:gosec // not a credential
 	NotificationRunning              = "running"
 	NotificationTokensAdded          = "tokens.added"
 	NotificationTokensRemoved        = "tokens.removed"
+	NotificationTokensModifiers      = "tokens.modifiers" //nolint:gosec // not a credential
 	NotificationStopped              = "media.stopped"
 	NotificationStarted              = "media.started"
-	NotificationMediaIndexing        = "media.indexing" // TODO: rename to generating
+	NotificationMediaIndexing        = "media.indexing"
 	NotificationMediaScraping        = "media.scraping"
 	NotificationMediaVisibility      = "media.visibility"
 	NotificationMediaHistoryChanged  = "media.history.changed"
@@ -48,6 +50,7 @@ const (
 	NotificationProfilesData         = "profiles.data"
 	NotificationDecksChanged         = "decks.changed"
 	NotificationUIChanged            = "ui.changed"
+	NotificationUIUpdated            = "ui.updated"
 	NotificationAuthLinkStatus       = "auth.link.status"
 	NotificationBackupState          = "backup.state"
 	NotificationUpdateState          = "update.state"
@@ -57,6 +60,19 @@ const (
 	NotificationPlaylistsChanged     = "playlists.changed"
 	NotificationMediaPlayback        = "media.playback"
 	NotificationMediaLevels          = "media.levels"
+	NotificationCardsArcade          = "cards.arcade"
+)
+
+// Arcade card states reported by the cards.arcade notification.
+const (
+	// ArcadeCardPending is a saved arcade card waiting for its Zaparoo card
+	// to be tapped so it can be written.
+	ArcadeCardPending = "pending"
+	// ArcadeCardSaved is an arcade card written to its Zaparoo card.
+	ArcadeCardSaved = "saved"
+	// ArcadeCardFailed is an arcade card that could not be loaded, inserted
+	// or saved.
+	ArcadeCardFailed = "failed"
 )
 
 // Profile data swap statuses reported by the profiles.data notification.
@@ -70,11 +86,19 @@ const (
 const (
 	PlaytimeLimitReasonSession = "session"
 	PlaytimeLimitReasonDaily   = "daily"
+	// PlaytimeLimitReasonLaunches is the daily launch limit.
+	PlaytimeLimitReasonLaunches = "launches"
+	// PlaytimeLimitReasonBank is an empty time bank.
+	PlaytimeLimitReasonBank = "bank"
 
-	// PlaytimeExtendModeDuration adds time to the current session.
+	// PlaytimeExtendModeDuration adds time to every time limit that is set:
+	// the current session, today's daily limit and the time bank.
 	PlaytimeExtendModeDuration = "duration"
-	// PlaytimeExtendModeToday waives the session limit until midnight.
+	// PlaytimeExtendModeToday lifts the session limit, the launch limit and
+	// the time bank until midnight. The daily limit still applies.
 	PlaytimeExtendModeToday = "today"
+	// PlaytimeExtendModeLaunches adds launches for today and no time.
+	PlaytimeExtendModeLaunches = "launches"
 )
 
 type UIEventKind string
@@ -84,6 +108,14 @@ const (
 	UIEventKindLoader  UIEventKind = "loader"
 	UIEventKindPicker  UIEventKind = "picker"
 	UIEventKindConfirm UIEventKind = "confirm"
+)
+
+// UI progress stages reported in a UI event's progress.
+const (
+	// UIProgressStageDownload is a file being fetched onto the device.
+	UIProgressStageDownload = "download"
+	// UIProgressStageExtract is a downloaded archive being unpacked.
+	UIProgressStageExtract = "extract"
 )
 
 type UIResponseAction string
@@ -171,11 +203,13 @@ const (
 	MethodSettingsBackupStatus        = "settings.backup.status"
 	MethodSettingsBackupRemoteRun     = "settings.backup.remote.run"
 	MethodSettingsBackupRemoteList    = "settings.backup.remote.list"
+	MethodSettingsBackupRemoteInspect = "settings.backup.remote.inspect"
 	MethodSettingsBackupRemoteRestore = "settings.backup.remote.restore"
 	MethodPlaytimeLimits              = "settings.playtime.limits"
 	MethodPlaytimeLimitsUpdate        = "settings.playtime.limits.update"
 	MethodPlaytime                    = "playtime"
 	MethodPlaytimeExtend              = "playtime.extend"
+	MethodPlaytimeBankSet             = "playtime.bank.set"
 	MethodClients                     = "clients"
 	MethodClientsCurrent              = "clients.current"
 	MethodClientsDelete               = "clients.delete"
@@ -223,6 +257,7 @@ const (
 	MethodSettingsAuthLink            = "settings.auth.link"
 	MethodSettingsAuthLinkStatus      = "settings.auth.link.status"
 	MethodSettingsAuthLinkCancel      = "settings.auth.link.cancel"
+	MethodSettingsAuthLogin           = "settings.auth.login"
 	MethodUpdateCheck                 = "update.check"
 	MethodUpdateStatus                = "update.status"
 	MethodUpdateApply                 = "update.apply"

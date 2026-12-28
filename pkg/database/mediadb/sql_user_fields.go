@@ -61,6 +61,7 @@ type userFieldsSync struct {
 func (db *MediaDB) SyncMediaUserFields(
 	ctx context.Context, want *database.MediaUserTitleFields,
 ) (database.MediaUserFieldsSync, error) {
+	defer db.noteMetadataWrite()
 	result, err := db.syncMediaUserFieldsTx(ctx, want)
 	if err != nil {
 		return database.MediaUserFieldsSync{}, err
@@ -69,6 +70,9 @@ func (db *MediaDB) SyncMediaUserFields(
 		return result, nil
 	}
 	db.browseListings.Clear()
+	if result.NameChanged {
+		db.invalidateTitleOrder()
+	}
 	if result.TagsChanged {
 		db.addScrapeTagSystems([]string{result.SystemID})
 	}
@@ -278,7 +282,19 @@ func (s *userFieldsSync) syncDescription(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.result.Changed = s.result.Changed || changed
+	// The user's description is the user's: no scraper may withdraw it.
+	released, err := s.tx.ExecContext(ctx,
+		`DELETE FROM MediaTitlePropertyWriters WHERE MediaTitleDBID = ? AND TypeTagDBID = ?`,
+		s.want.TitleDBID, typeTagDBID,
+	)
+	if err != nil {
+		return fmt.Errorf("release scraper claims on the user description: %w", err)
+	}
+	n, err := released.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count released claims on the user description: %w", err)
+	}
+	s.result.Changed = s.result.Changed || changed || n > 0
 	return nil
 }
 
@@ -318,6 +334,23 @@ func (s *userFieldsSync) syncTags(ctx context.Context) error {
 			if !slices.Contains(wantIDs, tagDBID) {
 				wantIDs = append(wantIDs, tagDBID)
 			}
+		}
+		if owned {
+			// The user's values are the user's: no scraper may withdraw them.
+			released, execErr := s.tx.ExecContext(ctx, `
+				DELETE FROM MediaTitleTagWriters
+				WHERE MediaTitleDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`,
+				s.want.TitleDBID, typeDBID,
+			)
+			if execErr != nil {
+				return fmt.Errorf("release scraper claims on user %s tags: %w", tagType, execErr)
+			}
+			n, rowsErr := released.RowsAffected()
+			if rowsErr != nil {
+				return fmt.Errorf("count released claims on user %s tags: %w", tagType, rowsErr)
+			}
+			// A release with nothing else to change still has to commit.
+			s.result.Changed = s.result.Changed || n > 0
 		}
 		haveIDs, err := s.titleTagIDs(ctx, typeDBID)
 		if err != nil {

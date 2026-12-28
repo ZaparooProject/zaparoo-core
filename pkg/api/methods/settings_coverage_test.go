@@ -59,12 +59,13 @@ const (
 		"opening them remotely is close to running code"
 	reasonExecDir         = "Core runs programs found in this folder"
 	reasonDriverFeatures  = "a driver-wide default; clients set features per reader through readersConnect"
-	reasonDisplayRotation = "display accessories only; set in the config file until a client offers it"
 	reasonLogins          = "saved logins are sent to this server"
 	reasonRoots           = "widens what media.asset, browse and launch accept"
 	reasonWrites          = "Core writes files into this folder"
 	reasonHost            = "scans would be sent to a host the caller picks; shown, never written"
 	reasonCustom          = "custom launcher commands run on the host; launchers.custom shows them read-only"
+	reasonScraperSource   = "a per-source scraper option; clients offer the general scraper settings"
+	reasonDisplayRotation = "display accessories only; set in the config file until a client offers it"
 )
 
 // configKeyAPI classifies every config.toml key. A new key fails
@@ -104,6 +105,7 @@ var configKeyAPI = map[string]any{
 	"launchers.before_exit":                     adminField("launchersBeforeExit"),
 	"launchers.before_media_start":              adminField("launchersBeforeMediaStart"),
 	"launchers.custom.backend":                  fileOnly(reasonCustom),
+	"launchers.custom.base":                     fileOnly(reasonCustom),
 	"launchers.custom.categories":               fileOnly(reasonCustom),
 	"launchers.custom.category":                 fileOnly(reasonCustom),
 	"launchers.custom.controls":                 fileOnly(reasonCustom),
@@ -142,8 +144,12 @@ var configKeyAPI = map[string]any{
 	"media.filename_tags":                       adminField("mediaFilenameTags"),
 	"media.image_dir":                           settingsField("mediaImageDir"),
 	"media.thumb_cache_max_mb":                  settingsField("mediaThumbCacheMaxMb"),
+	"playtime.limits.bank":                      otherMethod(models.MethodPlaytimeLimitsUpdate),
+	"playtime.limits.bank_deposit":              otherMethod(models.MethodPlaytimeLimitsUpdate),
+	"playtime.limits.bank_max":                  otherMethod(models.MethodPlaytimeLimitsUpdate),
 	"playtime.limits.daily":                     otherMethod(models.MethodPlaytimeLimitsUpdate),
 	"playtime.limits.enabled":                   otherMethod(models.MethodPlaytimeLimitsUpdate),
+	"playtime.limits.launches":                  otherMethod(models.MethodPlaytimeLimitsUpdate),
 	"playtime.limits.session":                   otherMethod(models.MethodPlaytimeLimitsUpdate),
 	"playtime.limits.session_reset":             otherMethod(models.MethodPlaytimeLimitsUpdate),
 	"playtime.limits.warnings":                  otherMethod(models.MethodPlaytimeLimitsUpdate),
@@ -156,6 +162,7 @@ var configKeyAPI = map[string]any{
 	"readers.connect.enabled":                   settingsField("readersConnect"),
 	"readers.connect.features":                  settingsField("readersConnect"),
 	"readers.connect.id_source":                 settingsField("readersConnect"),
+	"readers.connect.name":                      settingsField("readersConnect"),
 	"readers.connect.path":                      settingsField("readersConnect"),
 	"readers.connect.scan_mode":                 settingsField("readersConnect"),
 	"readers.drivers.audio_cd_launcher":         adminField("readersDrivers"),
@@ -179,8 +186,31 @@ var configKeyAPI = map[string]any{
 	"readers.scan.on_scan":                      adminField("readersScanOnScan"),
 	"readers.scan_history":                      adminField("readersScanHistory"),
 
+	"scraper.arcadedb.base_url":            fileOnly(reasonScraperSource),
+	"scraper.arcadedb.media":               fileOnly(reasonScraperSource),
+	"scraper.launchbox.base_url":           fileOnly(reasonScraperSource),
+	"scraper.launchbox.images_url":         fileOnly(reasonScraperSource),
+	"scraper.launchbox.media":              fileOnly(reasonScraperSource),
+	"scraper.retroachievements.base_url":   fileOnly(reasonScraperSource),
+	"scraper.retroachievements.images_url": fileOnly(reasonScraperSource),
+	"scraper.retroachievements.media":      fileOnly(reasonScraperSource),
+	"scraper.steamgriddb.base_url":         fileOnly(reasonScraperSource),
+	"scraper.steamgriddb.images_url":       fileOnly(reasonScraperSource),
+	"scraper.steamgriddb.media":            fileOnly(reasonScraperSource),
+	"scraper.vps.base_url":                 fileOnly(reasonScraperSource),
+	"scraper.vps.images_url":               fileOnly(reasonScraperSource),
+	"scraper.vps.media":                    fileOnly(reasonScraperSource),
 	"scraper.gamelist_xml.custom_path":     fileOnly(reasonRoots),
 	"scraper.libretro_thumbnails.base_url": fileOnly("Core fetches images from this host"),
+	"scraper.max_image_size":               settingsField("scraperMaxImageSize"),
+	"scraper.media":                        settingsField("scraperMedia"),
+	"scraper.kodi.media":                   fileOnly(reasonScraperSource),
+	"scraper.jellyfin.media":               fileOnly(reasonScraperSource),
+	"scraper.plex.media":                   fileOnly(reasonScraperSource),
+	"scraper.hasheous.base_url":            fileOnly(reasonScraperSource),
+	"scraper.hasheous.media":               fileOnly(reasonScraperSource),
+	"scraper.screenscraper.base_url":       fileOnly(reasonScraperSource),
+	"scraper.screenscraper.media":          fileOnly(reasonScraperSource),
 
 	"service.allow_run":                    fileOnly(reasonAllowList),
 	"service.allowed_ips":                  fileOnly(reasonAllowList),
@@ -196,6 +226,8 @@ var configKeyAPI = map[string]any{
 	"service.internet_check":               adminField("internetCheck"),
 	"service.on_boot":                      adminField("serviceOnBoot"),
 	"service.on_ready":                     adminField("serviceOnReady"),
+	"service.on_client_connect":            adminField("serviceOnClientConnect"),
+	"service.on_client_disconnect":         adminField("serviceOnClientDisconnect"),
 	"service.online_base_url":              readOnlyField("onlineBaseUrl"),
 	"service.publishers.mqtt.broker":       fileOnly(reasonHost),
 	"service.publishers.mqtt.enabled":      adminField("publishersMqtt"),

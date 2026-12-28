@@ -342,15 +342,17 @@ func TestFillMissingSkipsASystemWhoseCatalogAndLibraryAreUnchanged(t *testing.T)
 	run(t, &s, fs, changed, fill)
 	assert.Len(t, *rewritten, 1)
 
-	// A manual run never consults the fingerprint.
+	// A manual run never consults the fingerprint, and records none: it passes
+	// over rows it already wrote.
 	manual := newDB(remembered)
 	manual.On("GetScrapedMediaIDs", mock.Anything, scraperID, int64(7)).Return(map[int64]struct{}{}, nil)
 	manual.On("SetScrapeFingerprint", mock.Anything, scraperID, systemdefs.SystemArcade, mock.Anything).
-		Return(nil)
+		Return(nil).Maybe()
 	manualWrites := captureWrites(t, manual)
 	s = NewPlatformScraper([]string{systemdefs.SystemArcade}, fixtureCatalog(entry), nil, nil)
 	run(t, &s, fs, manual, scraper.ScrapeOptions{})
 	assert.Len(t, *manualWrites, 1)
+	manual.AssertNotCalled(t, "SetScrapeFingerprint", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestScrapeRejectsFillMissingWithForce(t *testing.T) {

@@ -21,9 +21,13 @@ package methods
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
 )
@@ -32,31 +36,35 @@ func HandleTokens(env requests.RequestEnv) (any, error) { //nolint:gocritic // s
 	log.Debug().Msg("received tokens request")
 
 	resp := models.TokensResponse{
-		Active: make([]models.TokenResponse, 0),
+		Active:    make([]models.TokenResponse, 0),
+		Modifiers: make([]models.LaunchModifierResponse, 0),
 	}
 
+	modifiers := env.State.LaunchModifiers()
+	for i := range modifiers {
+		resp.Modifiers = append(resp.Modifiers, state.LaunchModifierResponse(&modifiers[i]))
+	}
+
+	// Every card resting on a reader is active, oldest scan first. The last
+	// token scanned is listed too when it is not one of them, such as a run
+	// from the API or a scan from a reader that cannot report removal.
+	listed := env.State.ReaderTokens()
 	active := env.State.GetActiveCard()
-	if !active.ScanTime.IsZero() {
-		text, data := zapscript.RedactToken(active.Text, active.Data)
-		resp.Active = append(resp.Active, models.TokenResponse{
-			Type:     active.Type,
-			UID:      active.UID,
-			Text:     text,
-			Data:     data,
-			ScanTime: active.ScanTime,
+	if !active.ScanTime.IsZero() && !slices.ContainsFunc(listed, func(t tokens.Token) bool {
+		return t.ReaderID == active.ReaderID && helpers.TokensEqual(&t, &active)
+	}) {
+		listed = append(listed, active)
+		slices.SortStableFunc(listed, func(a, b tokens.Token) int {
+			return a.ScanTime.Compare(b.ScanTime)
 		})
 	}
+	for i := range listed {
+		resp.Active = append(resp.Active, redactedTokenResponse(&listed[i]))
+	}
 
-	last := env.State.GetLastScanned()
-	if !last.ScanTime.IsZero() {
-		text, data := zapscript.RedactToken(last.Text, last.Data)
-		resp.Last = &models.TokenResponse{
-			Type:     last.Type,
-			UID:      last.UID,
-			Text:     text,
-			Data:     data,
-			ScanTime: last.ScanTime,
-		}
+	if last := env.State.GetLastScanned(); last != nil {
+		lastResp := redactedTokenResponse(last)
+		resp.Last = &lastResp
 	}
 
 	return resp, nil
@@ -80,14 +88,33 @@ func HandleHistory(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		// earlier versions still hold credentials in the clear.
 		text, data := zapscript.RedactToken(entries[i].TokenValue, entries[i].TokenData)
 		resp.Entries[i] = models.HistoryResponseEntry{
-			Time:    entries[i].Time,
-			Type:    entries[i].Type,
-			UID:     entries[i].TokenID,
-			Text:    text,
-			Data:    data,
-			Success: entries[i].Success,
+			Time:            entries[i].Time,
+			Type:            entries[i].Type,
+			UID:             entries[i].TokenID,
+			Text:            text,
+			Data:            data,
+			Success:         entries[i].Success,
+			Source:          entries[i].Source,
+			ReaderID:        entries[i].ReaderID,
+			FailureCategory: entries[i].FailureCategory,
+			FailureMessage:  entries[i].FailureMessage,
 		}
 	}
 
 	return resp, nil
+}
+
+// redactedTokenResponse reports t to an API client with any credentials in
+// its text and data redacted.
+func redactedTokenResponse(t *tokens.Token) models.TokenResponse {
+	text, data := zapscript.RedactToken(t.Text, t.Data)
+	return models.TokenResponse{
+		Type:     t.Type,
+		UID:      t.UID,
+		Text:     text,
+		Data:     data,
+		ScanTime: t.ScanTime,
+		ReaderID: t.ReaderID,
+		Traits:   t.ReaderTraits,
+	}
 }

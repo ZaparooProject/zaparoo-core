@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -57,6 +58,9 @@ const (
 
 // PlaybackOptions configures a long-form Play call.
 type PlaybackOptions struct {
+	// Context ends when the play is no longer wanted. It only applies until
+	// the track is open; nil never ends.
+	Context context.Context //nolint:containedctx // scoped to one Play call
 	// Stream is an already probed stream URL, so playing it does not
 	// connect twice. nil probes http(s) paths itself.
 	Stream *radio.Probe
@@ -132,9 +136,12 @@ type LongformPlaybackManager struct {
 	levelDone chan struct{}
 	// metaPending is the newest tag request of each slot, metaReaders how
 	// many workers are reading them; both are guarded by metaMu.
-	metaPending     map[string]*streamingSource
-	midiSoundFont   atomic.Pointer[func() string]
-	normalize       atomic.Pointer[func() bool]
+	metaPending   map[string]*streamingSource
+	midiSoundFont atomic.Pointer[func() string]
+	normalize     atomic.Pointer[func() bool]
+	fileResolver  atomic.Pointer[FileResolver]
+	// opening is the play still opening in each slot, held under mu.
+	opening         map[string]*pendingPlay
 	resampleQuality int
 	metaMaxBytes    atomic.Int64
 	// levelRuns counts level measurements, for tests.
@@ -158,6 +165,7 @@ func NewLongformPlaybackManager(lowPowerAudio bool) *LongformPlaybackManager {
 	m := &LongformPlaybackManager{
 		drainCallbacks:   make(map[string]func(natural bool)),
 		failureCallbacks: make(map[string]func()),
+		opening:          make(map[string]*pendingPlay),
 		readMeta:         trackmeta.Read,
 		resampleQuality:  quality,
 		lowPower:         lowPowerAudio,
@@ -197,6 +205,86 @@ func (m *LongformPlaybackManager) SetNormalizeSource(fn func() bool) {
 		return
 	}
 	m.normalize.Store(&fn)
+}
+
+// FileResolver returns a local file the decoders can open for path, and a
+// release to call once it is no longer read. A path it does not handle, such
+// as a local file, comes back unchanged with a release that does nothing. ctx
+// is canceled when the track is no longer wanted.
+type FileResolver func(ctx context.Context, path string) (local string, release func(), err error)
+
+// pendingPlay is a play that has not installed its source yet.
+type pendingPlay struct {
+	cancel context.CancelFunc
+}
+
+// beginPlay makes a new play the one opening in slot key, in place of any
+// other still opening there.
+func (m *LongformPlaybackManager) beginPlay(
+	parent context.Context, key string,
+) (context.Context, *pendingPlay) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	play := &pendingPlay{cancel: cancel}
+	m.mu.Lock()
+	m.cancelPlayLocked(key)
+	m.opening[key] = play
+	m.mu.Unlock()
+	return ctx, play
+}
+
+// endPlay forgets play once it has installed its source or failed.
+func (m *LongformPlaybackManager) endPlay(key string, play *pendingPlay) {
+	play.cancel()
+	m.mu.Lock()
+	if m.opening[key] == play {
+		delete(m.opening, key)
+	}
+	m.mu.Unlock()
+}
+
+func (m *LongformPlaybackManager) cancelPlayLocked(key string) {
+	if play := m.opening[key]; play != nil {
+		play.cancel()
+		delete(m.opening, key)
+	}
+}
+
+// SetFileResolver registers fn to turn a track path into a local file before
+// it is opened, for media a platform keeps somewhere the decoders cannot open
+// by path. It is not part of the PlaybackManager interface and is called at
+// service startup.
+func (m *LongformPlaybackManager) SetFileResolver(fn FileResolver) {
+	if fn == nil {
+		m.fileResolver.Store(nil)
+		return
+	}
+	m.fileResolver.Store(&fn)
+}
+
+// resolveFile returns the local file to open for path. A single track of a
+// multi-track file, <file>/<n>, resolves its file and keeps the track.
+func (m *LongformPlaybackManager) resolveFile(
+	ctx context.Context, path string,
+) (local string, release func(), err error) {
+	fn := m.fileResolver.Load()
+	if fn == nil || IsStreamURL(path) {
+		return path, func() {}, nil
+	}
+	file, track := path, ""
+	if _, _, ok := SplitTrackPath(path); ok {
+		// Split as written: filepath.Dir would also fold the "//" of a
+		// scheme.
+		cut := strings.LastIndexAny(path, `/\`)
+		file, track = path[:cut], path[cut:]
+	}
+	local, release, err = (*fn)(ctx, file)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve track file: %w", err)
+	}
+	return local + track, release, nil
 }
 
 func (m *LongformPlaybackManager) midiSoundFontPath() string {
@@ -260,6 +348,12 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 		return err
 	}
 
+	// Opening can take a while: a track may be copied first, or a stream
+	// answer slowly. A stop, a newer play or a newer scan in the meantime
+	// wins.
+	ctx, play := m.beginPlay(opts.Context, key)
+	defer m.endPlay(key, play)
+
 	// A live stream's title changes as it plays. The source is not known
 	// until it opens, so the callback looks it up, and a title that arrives
 	// while it is still opening is held for it.
@@ -288,7 +382,14 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 			m.notifyChange(key)
 		}
 	}
-	src, err := newStreamingSource(path, opts.Volume, m.resampleQuality, decodeOptions{
+	local, release := path, func() {}
+	if opts.Stream == nil {
+		local, release, err = m.resolveFile(ctx, path)
+		if err != nil {
+			return err
+		}
+	}
+	src, err := newStreamingSource(local, opts.Volume, m.resampleQuality, decodeOptions{
 		radio:         opts.Stream,
 		onMeta:        onMeta,
 		midiSoundFont: m.midiSoundFontPath(),
@@ -296,8 +397,12 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 		openDrive:     m.openDrive,
 	})
 	if err != nil {
+		release()
 		return fmt.Errorf("open streaming source: %w", err)
 	}
+	// The source is known by the path it was asked for, and reads its local
+	// file until the prefetch goroutine releases it.
+	src.path, src.localPath, src.release = path, local, release
 	metaMu.Lock()
 	srcRef = src
 	if pendingMeta != nil {
@@ -310,6 +415,11 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 	src.levelsOn = &m.levelsOn
 
 	m.mu.Lock()
+	if m.opening[key] != play || ctx.Err() != nil {
+		m.mu.Unlock()
+		src.close()
+		return fmt.Errorf("play %s: stopped or replaced while opening: %w", path, context.Canceled)
+	}
 	old := m.getSourceLocked(key)
 	m.setSourceLocked(key, src)
 	m.mu.Unlock()
@@ -421,7 +531,7 @@ func (m *LongformPlaybackManager) loadMeta(key string, src *streamingSource) {
 	if !current {
 		return
 	}
-	meta, err := readMeta(src.path, m.metaMaxBytes.Load())
+	meta, err := readMeta(src.openPath(), m.metaMaxBytes.Load())
 	if err != nil {
 		log.Debug().Err(err).Str("path", src.path).Msg("no track metadata")
 		return
@@ -458,6 +568,7 @@ func (m *LongformPlaybackManager) Stop(slot string) error {
 		return err
 	}
 	m.mu.Lock()
+	m.cancelPlayLocked(key)
 	src := m.getSourceLocked(key)
 	m.setSourceLocked(key, nil)
 	m.mu.Unlock()
@@ -635,8 +746,12 @@ type streamingSource struct {
 	cancelFn context.CancelFunc
 	meta     atomic.Pointer[trackmeta.Meta]
 	path     string
-	ring     [][2]float64
-	chunk    [][2]float64
+	// localPath is the file the source reads when it is not path itself,
+	// and release frees it once the decoder is closed.
+	localPath string
+	release   func()
+	ring      [][2]float64
+	chunk     [][2]float64
 	// appliedVolume is the gain the last mixAdd ended on. Only mixAdd reads
 	// or writes it, on the audio thread.
 	appliedVolume float64
@@ -667,6 +782,14 @@ type streamingSource struct {
 	paused         atomic.Bool
 	// ownMeta is set when the decoder supplied the track's tags at open.
 	ownMeta bool
+}
+
+// openPath is the file the source reads.
+func (s *streamingSource) openPath() string {
+	if s.localPath != "" {
+		return s.localPath
+	}
+	return s.path
 }
 
 func streamerAtTargetSampleRate(source beep.Streamer, sourceRate beep.SampleRate, quality int) beep.Streamer {
@@ -836,21 +959,27 @@ func (s *streamingSource) startPrefetch() {
 	go s.prefetch(ctx, done)
 }
 
+// close closes the decoder and its file, and releases a resolved copy. Once
+// startPrefetch has run, only the prefetch goroutine calls it.
+func (s *streamingSource) close() {
+	if err := s.decoder.Close(); err != nil {
+		log.Warn().Err(err).Str("path", s.path).Msg("close audio decoder")
+	}
+	if s.file != nil {
+		if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
+		}
+	}
+	if s.release != nil {
+		s.release()
+	}
+}
+
 // prefetch runs in a background goroutine, filling the single-producer,
 // single-consumer ring buffer from the decoder.
 func (s *streamingSource) prefetch(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	defer func() {
-		if err := s.decoder.Close(); err != nil {
-			log.Warn().Err(err).Str("path", s.path).Msg("close audio decoder")
-		}
-		if s.file == nil {
-			return
-		}
-		if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
-		}
-	}()
+	defer s.close()
 
 	interval := s.tickInterval
 	if interval <= 0 {

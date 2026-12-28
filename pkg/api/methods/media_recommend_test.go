@@ -401,3 +401,70 @@ func TestHandleMediaRecommended_RejectsBadRequests(t *testing.T) {
 		})
 	}
 }
+
+// Versions are read without tags, a title with a choice to make gets only the
+// tag types the choice reads, and only the version picked gets its full tags.
+func TestHandleMediaSimilar_ReadsSelectionTagsOnlyForChoices(t *testing.T) {
+	t.Parallel()
+	mediaDB := helpers.NewMockMediaDBI()
+	mediaDB.On("GetMediaWithTitleAndSystemByIDs", mock.Anything, []int64{11}).
+		Return(map[int64]database.MediaFullRow{11: mediaFullRow(11, 1, "")}, nil)
+	expectSimilarReads(mediaDB, 2, 4)
+
+	japan := suggestionRow(2, "Gradius II (Japan)")
+	usa := suggestionRow(2, "Gradius II (USA)")
+	usa.MediaID = 22
+	mediaDB.On("SearchMediaWithFilters", mock.Anything,
+		mock.MatchedBy(func(filters *database.SearchFilters) bool { return filters.SkipTags })).
+		Return([]database.SearchResultWithCursor{japan, usa, suggestionRow(4, "Salamander")}, nil)
+	mediaDB.On("AttachSearchTagsOfTypes", mock.Anything,
+		mock.MatchedBy(func(rows []database.SearchResultWithCursor) bool {
+			return len(rows) == 2 && rows[0].MediaID == japan.MediaID && rows[1].MediaID == usa.MediaID
+		}), versionSelectionTagTypes).
+		Run(func(args mock.Arguments) {
+			rows, ok := args.Get(1).([]database.SearchResultWithCursor)
+			require.True(t, ok)
+			rows[0].Tags = []database.TagInfo{{Type: "region", Tag: "jp"}}
+			rows[1].Tags = []database.TagInfo{{Type: "region", Tag: "us"}}
+		}).Return(nil).Once()
+	mediaDB.On("AttachSearchTags", mock.Anything,
+		mock.MatchedBy(func(rows []database.SearchResultWithCursor) bool {
+			return len(rows) == 2 && rows[0].MediaID == usa.MediaID && rows[1].MediaID == 41
+		})).Return(nil).Once()
+
+	mediaID := int64(11)
+	result, err := HandleMediaSimilar(versionsEnv(t, mediaDB, models.MediaSimilarParams{MediaID: &mediaID}))
+	require.NoError(t, err)
+	response, ok := result.(models.MediaSimilarResponse)
+	require.True(t, ok)
+	require.Len(t, response.Results, 2)
+	assert.Equal(t, usa.MediaID, response.Results[0].MediaID, "the configured region's version is picked")
+	mediaDB.AssertNumberOfCalls(t, "AttachSearchTagsOfTypes", 1)
+	mediaDB.AssertNumberOfCalls(t, "AttachSearchTags", 1)
+}
+
+func TestHandleMediaSimilar_TagReadErrors(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{"AttachSearchTagsOfTypes", "AttachSearchTags"} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			mediaDB := helpers.NewMockMediaDBI()
+			mediaDB.On("GetMediaWithTitleAndSystemByIDs", mock.Anything, []int64{11}).
+				Return(map[int64]database.MediaFullRow{11: mediaFullRow(11, 1, "")}, nil)
+			expectSimilarReads(mediaDB, 2)
+			second := suggestionRow(2, "Gradius II (USA)")
+			second.MediaID = 22
+			mediaDB.On("SearchMediaWithFilters", mock.Anything, mock.Anything).
+				Return([]database.SearchResultWithCursor{suggestionRow(2, "Gradius II"), second}, nil)
+			if method == "AttachSearchTagsOfTypes" {
+				mediaDB.On(method, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
+			} else {
+				mediaDB.On(method, mock.Anything, mock.Anything).Return(assert.AnError)
+			}
+
+			mediaID := int64(11)
+			_, err := HandleMediaSimilar(versionsEnv(t, mediaDB, models.MediaSimilarParams{MediaID: &mediaID}))
+			require.ErrorIs(t, err, assert.AnError)
+		})
+	}
+}

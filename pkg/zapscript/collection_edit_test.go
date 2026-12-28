@@ -52,7 +52,7 @@ func editEnv(
 
 func TestCmdAdd_IsRegistered(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{zapscript.ZapScriptCmdAdd, zapscript.ZapScriptCmdRemove} {
+	for _, name := range []string{zapscript.ZapScriptCmdCollectionAdd, zapscript.ZapScriptCmdCollectionRemove} {
 		assert.True(t, IsValidCommand(name), name)
 		assert.False(t, IsMediaLaunchingCommand(name), name)
 		assert.False(t, IsMediaDisruptingCommand(name), name)
@@ -66,8 +66,8 @@ func TestCmdAdd_FlagsTheRunningMedia(t *testing.T) {
 		"favorites://": "favorite", "liked://": "liked", "disliked://": "disliked",
 		"PlayLater://": "playlater", "hidden://": "hidden",
 	} {
-		env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, link)
-		result, err := cmdAdd(newPlaylistTestPlatform(), env)
+		env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, link)
+		result, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 		require.NoError(t, err, link)
 		assert.False(t, result.MediaChanged, link)
 		require.NotEmpty(t, library.flags)
@@ -82,8 +82,8 @@ func TestCmdAdd_FlagsTheRunningMedia(t *testing.T) {
 func TestCmdRemove_UnflagsTheRunningMedia(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{}
-	env, _ := editEnv(t, library, zapscript.ZapScriptCmdRemove, "favorites://")
-	_, err := cmdRemove(newPlaylistTestPlatform(), env)
+	env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionRemove, "favorites://")
+	_, err := cmdCollectionRemove(newPlaylistTestPlatform(), env)
 	require.NoError(t, err)
 	require.Len(t, library.flags, 1)
 	assert.Equal(t, "favorite", library.flags[0].flag)
@@ -93,9 +93,9 @@ func TestCmdRemove_UnflagsTheRunningMedia(t *testing.T) {
 func TestCmdAdd_NothingRunning(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{}
-	env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, "favorites://")
+	env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "favorites://")
 	runningMedia(&env, nil)
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, ErrNoActiveMedia)
 	assert.True(t, IsExpectedRunError(err))
 	assert.Empty(t, library.flags)
@@ -108,8 +108,8 @@ func TestCmdAdd_ComputedListsCannotBeEdited(t *testing.T) {
 		"favorites://extra",
 	} {
 		library := &fakeLibrary{}
-		env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, link)
-		_, err := cmdAdd(newPlaylistTestPlatform(), env)
+		env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, link)
+		_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 		require.ErrorIs(t, err, ErrInvalidArguments, link)
 		assert.Empty(t, library.flags, link)
 		assert.Empty(t, library.deckEdits, link)
@@ -119,8 +119,8 @@ func TestCmdAdd_ComputedListsCannotBeEdited(t *testing.T) {
 func TestCmdAdd_LibraryRefusalIsExpected(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{err: platforms.ErrLibraryRefused}
-	env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, "favorites://")
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "favorites://")
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, platforms.ErrLibraryRefused)
 	assert.True(t, IsExpectedRunError(err))
 }
@@ -129,11 +129,11 @@ func TestCmdAdd_DeckByIDOrName(t *testing.T) {
 	t.Parallel()
 	for _, link := range []string{"deck://0123456789AB", "deck://weekend games", "DECK:// Weekend Games "} {
 		library := &fakeLibrary{}
-		env, db := editEnv(t, library, zapscript.ZapScriptCmdAdd, link)
+		env, db := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, link)
 		require.NoError(t, db.UserDB.CreateDeck(&database.Deck{
 			DeckID: "0123456789ab", Name: "Weekend Games", Owned: true,
 		}))
-		_, err := cmdAdd(newPlaylistTestPlatform(), env)
+		_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 		require.NoError(t, err, link)
 		require.Len(t, library.deckEdits, 1, link)
 		assert.Equal(t, deckCall{
@@ -146,9 +146,9 @@ func TestCmdAdd_DeckByIDOrName(t *testing.T) {
 func TestCmdRemove_DeckAlreadyWithoutTheMediaSucceeds(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{unchanged: true}
-	env, db := editEnv(t, library, zapscript.ZapScriptCmdRemove, "deck://Weekend")
+	env, db := editEnv(t, library, zapscript.ZapScriptCmdCollectionRemove, "deck://Weekend")
 	require.NoError(t, db.UserDB.CreateDeck(&database.Deck{DeckID: "0123456789ab", Name: "Weekend", Owned: true}))
-	_, err := cmdRemove(newPlaylistTestPlatform(), env)
+	_, err := cmdCollectionRemove(newPlaylistTestPlatform(), env)
 	require.NoError(t, err)
 	require.Len(t, library.deckEdits, 1)
 	assert.False(t, library.deckEdits[0].add)
@@ -157,10 +157,10 @@ func TestCmdRemove_DeckAlreadyWithoutTheMediaSucceeds(t *testing.T) {
 func TestCmdAdd_DeckNameSharedByTwoDecks(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{}
-	env, db := editEnv(t, library, zapscript.ZapScriptCmdAdd, "deck://Weekend")
+	env, db := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "deck://Weekend")
 	require.NoError(t, db.UserDB.CreateDeck(&database.Deck{DeckID: "0123456789ab", Name: "Weekend", Owned: true}))
 	require.NoError(t, db.UserDB.CreateDeck(&database.Deck{DeckID: "0123456789ac", Name: "weekend", Owned: true}))
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, decks.ErrAmbiguousDeckName)
 	require.ErrorIs(t, err, ErrInvalidArguments)
 	assert.Empty(t, library.deckEdits)
@@ -169,8 +169,8 @@ func TestCmdAdd_DeckNameSharedByTwoDecks(t *testing.T) {
 func TestCmdAdd_NoSuchDeck(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{}
-	env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, "deck://Nothing Here")
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "deck://Nothing Here")
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, ErrDeckNotFound)
 	assert.True(t, IsExpectedRunError(err))
 	assert.Empty(t, library.deckEdits)
@@ -212,30 +212,30 @@ func TestCmdPlaylistLoad_DeckIDBeatsName(t *testing.T) {
 func TestCmdAdd_NeedsOneCollection(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{}
-	env, _ := editEnv(t, library, zapscript.ZapScriptCmdAdd, "")
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	env, _ := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "")
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, ErrRequiredArgs)
 
 	env.Cmd.Args = []string{"favorites://", "liked://"}
-	_, err = cmdAdd(newPlaylistTestPlatform(), env)
+	_, err = cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, ErrArgCount)
 	assert.Empty(t, library.flags)
 }
 
 func TestCmdAdd_NeedsTheLibrary(t *testing.T) {
 	t.Parallel()
-	env, _ := editEnv(t, nil, zapscript.ZapScriptCmdAdd, "favorites://")
+	env, _ := editEnv(t, nil, zapscript.ZapScriptCmdCollectionAdd, "favorites://")
 	env.Library = nil
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, ErrNoMediaLibrary)
 }
 
 func TestCmdAdd_DeckEditFailureIsReported(t *testing.T) {
 	t.Parallel()
 	library := &fakeLibrary{err: platforms.ErrLibraryRefused}
-	env, db := editEnv(t, library, zapscript.ZapScriptCmdAdd, "deck://Weekend")
+	env, db := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, "deck://Weekend")
 	require.NoError(t, db.UserDB.CreateDeck(&database.Deck{DeckID: "0123456789ab", Name: "Weekend", Owned: true}))
-	_, err := cmdAdd(newPlaylistTestPlatform(), env)
+	_, err := cmdCollectionAdd(newPlaylistTestPlatform(), env)
 	require.ErrorIs(t, err, platforms.ErrLibraryRefused)
 	assert.Contains(t, err.Error(), "Weekend")
 }
@@ -247,13 +247,13 @@ func TestCmdAdd_UntrustedScriptIsRefused(t *testing.T) {
 		name string
 		link string
 	}{
-		{name: "add favorite", run: cmdAdd, link: "favorites://"},
-		{name: "remove favorite", run: cmdRemove, link: "favorites://"},
-		{name: "add to deck", run: cmdAdd, link: "deck://Weekend"},
-		{name: "remove from deck", run: cmdRemove, link: "deck://Weekend"},
+		{name: "add favorite", run: cmdCollectionAdd, link: "favorites://"},
+		{name: "remove favorite", run: cmdCollectionRemove, link: "favorites://"},
+		{name: "add to deck", run: cmdCollectionAdd, link: "deck://Weekend"},
+		{name: "remove from deck", run: cmdCollectionRemove, link: "deck://Weekend"},
 	} {
 		library := &fakeLibrary{}
-		env, db := editEnv(t, library, zapscript.ZapScriptCmdAdd, tc.link)
+		env, db := editEnv(t, library, zapscript.ZapScriptCmdCollectionAdd, tc.link)
 		require.NoError(t, db.UserDB.CreateDeck(&database.Deck{DeckID: "0123456789ab", Name: "Weekend", Owned: true}))
 		env.Unsafe = true
 		_, err := tc.run(newPlaylistTestPlatform(), env)

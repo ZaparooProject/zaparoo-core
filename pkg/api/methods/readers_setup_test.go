@@ -133,6 +133,7 @@ func TestHandleReadersPorts(t *testing.T) {
 		_, err := methods.HandleReadersPorts(env)
 		var clientErr *models.ClientError
 		require.ErrorAs(t, err, &clientErr)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 	})
 
 	t.Run("the driver is required", func(t *testing.T) {

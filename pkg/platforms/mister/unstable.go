@@ -96,11 +96,11 @@ var unstableNightlyCores = []unstableNightlyCore{
 }
 
 // systemsByStockCore indexes every system by its stock core's RBF name,
-// lowercased. Built once: cores.Systems is a static table, and CreateLaunchers
+// lowercased. Built once: cores.Systems() is a static table, and CreateLaunchers
 // runs on every Launchers call.
 var systemsByStockCore = sync.OnceValue(func() map[string][]string {
-	index := make(map[string][]string, len(cores.Systems))
-	for systemID, core := range cores.Systems {
+	index := make(map[string][]string, len(cores.Systems()))
+	for systemID, core := range cores.Systems() {
 		if core.RBF == "" {
 			continue
 		}
@@ -118,7 +118,7 @@ var systemsByStockCore = sync.OnceValue(func() map[string][]string {
 // system. They carry no folders or extensions: like the other alt core
 // families they only ever launch media the system's stock launcher already
 // indexed, reached through launchers.preference or an explicit launcher arg.
-func createUnstableLaunchers() []platforms.Launcher {
+func createUnstableLaunchers(pl platforms.Platform) []platforms.Launcher {
 	launchers := make([]platforms.Launcher, 0, len(unstableNightlyCores))
 
 	for _, entry := range unstableNightlyCores {
@@ -142,7 +142,7 @@ func createUnstableLaunchers() []platforms.Launcher {
 				ID:       launcherID,
 				SystemID: systemID,
 				Launch: launchAltCoreCandidates(
-					launcherID, systemID, patterns[0], patterns[1:]...,
+					pl, launcherID, systemID, patterns[0], patterns[1:]...,
 				),
 			})
 		}

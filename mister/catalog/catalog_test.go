@@ -21,6 +21,7 @@ package catalog_test
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -162,6 +163,26 @@ func TestPathToMGLDefN64DDDisk(t *testing.T) {
 	}
 	if cart.Method != "f" || cart.Index != 1 {
 		t.Fatalf("z64 params: want f/1, got %#v", cart)
+	}
+}
+
+// The ao486 core takes CD images on IDE 1-0 ("S4,VHDISOCUECHD,IDE 1-0") and
+// hard disks on IDE 0-0.
+func TestPathToMGLDefAo486(t *testing.T) {
+	t.Parallel()
+
+	core, err := catalog.Get("ao486")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"Game.chd": 4, "Game.iso": 4, "Game.cue": 4, "Game.vhd": 2} {
+		def, err := catalog.PathToMGLDef(core, name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if def.Method != "s" || def.Index != want {
+			t.Fatalf("%s params: want s/%d, got %#v", name, want, def)
+		}
 	}
 }
 
@@ -319,7 +340,8 @@ func TestAddedCoreSlots(t *testing.T) {
 		{"FMTowns", "floppy.d88", "s", 1},
 		{"FMTowns", "card.icm", "s", 2},
 		{"FMTowns", "disk.vhd", "s", 4},
-		{"PCFX", "disc.chd", "s", 2},
+		{"PCFX", "disc.chd", "s", 0},
+		{"PCFX", "disc.iso", "s", 0},
 		{"MacLC", "floppy.dsk", "s", 6},
 		{"MacLC", "disk.hda", "s", 0},
 		{"MacLC", "disc.toast", "s", 4},
@@ -341,7 +363,7 @@ func TestAddedCoreSlots(t *testing.T) {
 		{"TI89", "os.89u", "f", 0},
 		{"Solarus", "quest.sol", "s", 0},
 		{"BennuGD", "game.dcb", "s", 0},
-		{"SBC7", "program.h7x", "f", 1},
+		{"SBC7", "program.h7x", "f", 0},
 		{"NDS", "game.nds", "f", 3},
 		{"CommanderX16", "card.img", "s", 0},
 		{"CommanderX16", "cart.crt", "s", 2},
@@ -397,5 +419,96 @@ func TestAquariusCartridgeHasNoSlot(t *testing.T) {
 	}
 	if _, err := catalog.PathToMGLDef(core, "cart.bin"); err == nil {
 		t.Fatal("both Aquarius file entries are unnumbered, so MGL can only reach the tape")
+	}
+}
+
+// TestMGLSlotsMatchCoreMenu pins MGL slots to the F/S entry each core declares
+// in its CONF_STR. Since Main_MiSTer 20261203 an MGL whose type and index
+// match no menu entry is dropped instead of loaded, so an off-by-one index
+// leaves the core at its menu. An unnumbered entry such as "F,NES" is index 0.
+func TestMGLSlotsMatchCoreMenu(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		core   string
+		file   string
+		method string
+		index  int
+	}{
+		{"NES", "game.nes", "f", 0},          // F,NES
+		{"NESMusic", "song.nsf", "f", 0},     // F,NES
+		{"FDS", "disk.fds", "f", 0},          // F,NES
+		{"SNES", "game.sfc", "f", 1},         // FS1,SFCSMCBINBS
+		{"SNESMusic", "song.spc", "f", 4},    // FS4,SPC
+		{"GBA", "game.gba", "f", 0},          // FS,GBA
+		{"GBA2P", "game.gba", "f", 0},        // FS,GBA
+		{"Sega32X", "game.32x", "f", 0},      // FS,32X
+		{"AtariLynx", "game.lnx", "f", 0},    // FS,LNXLYX
+		{"ChannelF", "game.bin", "f", 0},     // FS,ROMBIN
+		{"Apogee", "game.rka", "f", 0},       // F,RKARKRGAM
+		{"Arcadia", "game.bin", "f", 0},      // F,BIN
+		{"Astrocade", "game.bin", "f", 0},    // F,BIN
+		{"ColecoAdam", "game.col", "f", 0},   // F,COLBINROM
+		{"Galaksija", "tape.tap", "f", 0},    // F,TAP
+		{"GameNWatch", "game.bin", "f", 0},   // F,BIN
+		{"Interact", "tape.cin", "f", 0},     // F,CINK7
+		{"Jupiter", "tape.ace", "f", 0},      // F,ACE
+		{"Orao", "tape.tap", "f", 0},         // F,TAP
+		{"VC4000", "game.bin", "f", 0},       // F,BIN
+		{"UK101", "prog.txt", "f", 0},        // D0F,TXTBASLOD
+		{"Atari5200", "game.a52", "f", 1},    // F1,CARA52BINROM
+		{"AcornAtom", "disk.vhd", "s", 0},    // SC0,VHD
+		{"CDI", "disc.chd", "s", 0},          // S0,CUECHD
+		{"MultiComp", "disk.img", "s", 0},    // S,IMG
+		{"MSX", "card.vhd", "s", 0},          // h0SC0,VHD
+		{"MSX", "game.rom", "f", 3},          // H1F3,ROM
+		{"MSX", "disk.dsk", "s", 1},          // h4S1,DSK
+		{"MSX", "tape.cas", "f", 5},          // HBF5,CAS
+		{"MSX1", "game.rom", "f", 3},         // H1F3,ROM (FC2 is the FW pack)
+		{"Jaguar", "game.jag", "f", 1},       // FS1,JAGJ64ROMBIN
+		{"MacPlus", "floppy.dsk", "s", 2},    // S2,DSK Pri Floppy
+		{"VIC20", "disk.d64", "s", 1},        // S1,D64G64 #8
+		{"AmigaCD32", "disc.chd", "s", 4},    // Minimig maps index 4 to the CD32 drive
+		{"NeoGeoPocket", "game.ngp", "f", 4}, // jtframe FS4,ngpngc
+		{"NeoGeoPocketColor", "game.ngc", "f", 4},
+	}
+
+	for i := range tests {
+		tt := tests[i]
+		t.Run(tt.core+"/"+tt.file, func(t *testing.T) {
+			t.Parallel()
+
+			core, err := catalog.Get(tt.core)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params, err := catalog.PathToMGLDef(core, tt.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if params.Method != tt.method || params.Index != tt.index {
+				t.Fatalf("want %s/%d, got %s/%d", tt.method, tt.index, params.Method, params.Index)
+			}
+		})
+	}
+}
+
+// MiSTer Floppy's Minimig also loads IPF and SCP images. Core does not index
+// them, but loads them into df0 when a custom launcher has added them.
+func TestAmigaFloppySlotLoadsCapturedDiskImages(t *testing.T) {
+	t.Parallel()
+
+	core, err := catalog.Lookup("Amiga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(core.Extensions, []string{".adf"}) {
+		t.Errorf("Amiga indexes %v, want only .adf", core.Extensions)
+	}
+	for _, path := range []string{"Disk.ADF", "Disk.ipf", "Disk.scp"} {
+		params, err := catalog.PathToMGLDef(core, path)
+		if err != nil || params.Method != "f" {
+			t.Errorf("PathToMGLDef(%q) = %v, %v, want a file mount", path, params, err)
+		}
 	}
 }

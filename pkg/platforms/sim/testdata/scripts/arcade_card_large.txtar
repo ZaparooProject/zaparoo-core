@@ -1,0 +1,22 @@
+# A save too big for the card stays on the device, and the card holds a
+# reference to it that loads the save on the next launch.
+
+sim-start -scan-mode hold
+rom naomi/initd.zip
+arcade-card BLANK initiald 207 0x00
+
+tap -uid 0a **launch:$ROMS/naomi/initd.zip||'$card="'$BLANK'"'
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x00
+
+write-fail too-large
+card-file $ROOT/emulator/cards/initd.card 207 0x42
+card-text -ref REF initiald 207 0x42
+notification cards.arcade state=saved
+
+remove
+event stop intent=menu
+card-gone $ROOT/emulator/cards/initd.card
+tap -uid 0a $REF
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x42

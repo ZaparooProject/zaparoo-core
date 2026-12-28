@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -164,7 +165,8 @@ func (s *scraperImpl) scrapeLoop(ctx context.Context, opts scraper.ScrapeOptions
 
 	// An index-triggered run ends here when Popper's library, its media
 	// folders and the indexed tables are as its last completed run left
-	// them; every run over the whole system records the state it finishes in.
+	// them; every fill-missing or forced run over the whole system records the
+	// state it finishes in.
 	sourceState := s.sourceState()
 	if opts.Scope == nil && opts.FillMissing && scraper.SystemUnchanged(
 		ctx, s.db, scraperID, systemdefs.SystemPinball, fingerprintVersion, sourceState,
@@ -237,7 +239,7 @@ func (s *scraperImpl) scrapeLoop(ctx context.Context, opts scraper.ScrapeOptions
 	}
 	// A metadata-only run leaves the system unremembered, so the next
 	// index-triggered run still looks for the images it skipped.
-	if opts.Scope == nil && !opts.SkipImages {
+	if opts.Scope == nil && !opts.SkipImages && scraper.ReadsEveryRow(opts) {
 		if rememberErr := scraper.RememberSystem(
 			ctx, s.db, scraperID, systemdefs.SystemPinball, fingerprintVersion, sourceState,
 		); rememberErr != nil {
@@ -327,7 +329,7 @@ func (s *scraperImpl) buildTargets(
 // buildWrite maps one Popper table to title tags, a description and the
 // image properties whose files exist.
 func (s *scraperImpl) buildWrite(table *pinup.Table, emu *pinup.Emulator, runID string) *database.ScrapeWrite {
-	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID)}
+	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID), TagSource: scraperID}
 	if runID != "" {
 		write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(scraperID, runID))
 	}
@@ -366,7 +368,7 @@ func (s *scraperImpl) buildWrite(table *pinup.Table, emu *pinup.Emulator, runID 
 	addTitleTag(database.TagInfo{Type: string(tags.TagTypeGenre), Tag: string(tags.TagGameGenreParlorPinball)})
 	addTitleTag(database.TagInfo{Type: string(tags.TagTypeGenre), Tag: string(tags.TagGameGenreParlor)})
 	for _, theme := range strings.FieldsFunc(table.Theme, isThemeSeparator) {
-		if feature, ok := featureByTheme[lookupKey(theme)]; ok {
+		if feature, ok := featureByTheme()[lookupKey(theme)]; ok {
 			addTitleTag(database.TagInfo{Type: string(tags.TagTypeSearch), Tag: string(feature)})
 		}
 	}
@@ -444,15 +446,15 @@ const featurePrefix = "feature:"
 
 // featureByTheme indexes the vocabulary's search features by their bare name,
 // so a Popper theme of "Spider-Man" finds feature:spiderman.
-var featureByTheme = func() map[string]tags.TagValue {
+var featureByTheme = sync.OnceValue(func() map[string]tags.TagValue {
 	byName := make(map[string]tags.TagValue)
-	for _, value := range tags.CanonicalTagDefinitions[tags.TagTypeSearch] {
+	for _, value := range tags.CanonicalTagDefinitions()[tags.TagTypeSearch] {
 		if name, ok := strings.CutPrefix(string(value), featurePrefix); ok {
 			byName[lookupKey(name)] = value
 		}
 	}
 	return byName
-}()
+})
 
 func isThemeSeparator(r rune) bool {
 	return r == ',' || r == ';' || r == '/'

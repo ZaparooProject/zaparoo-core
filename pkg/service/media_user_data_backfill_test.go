@@ -238,7 +238,7 @@ func TestBackfillMediaUserDataReportsFailedRescuedRows(t *testing.T) {
 	firstPath := filepath.Join("roms", "NES", "One.nes")
 	secondPath := filepath.Join("roms", "NES", "Two.nes")
 
-	// NewMockUserDBI already answers ListMediaUserData with no rows, which is the
+	// NewMockUserDBI already answers HasMediaUserData with no rows, which is the
 	// state the backfill runs in.
 	userDB := testhelpers.NewMockUserDBI()
 	userDB.On("UpsertMediaUserData", mock.MatchedBy(func(row *database.MediaUserData) bool {

@@ -27,6 +27,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mistermain"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker/activegame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog/log"
 )
@@ -43,6 +44,16 @@ const (
 type platformWithCoreLoadStops interface {
 	platforms.Platform
 	StopCoreLoadedAfterStop(core string) bool
+	// StopCoreReloadedAfterStop is the same for a launch that loads the core
+	// already running: its name is written again without changing.
+	StopCoreReloadedAfterStop(core string) bool
+}
+
+// platformWithMenuReturn is an optional interface for platforms told when the
+// menu core comes back, so music paused for a core with no game can resume.
+type platformWithMenuReturn interface {
+	platforms.Platform
+	ReturnedToMenu()
 }
 
 // platformWithArcadeCache is an optional interface for platforms that support arcade card launch caching.
@@ -85,8 +96,14 @@ type Tracker struct {
 	ActiveGameName   string
 	ActiveGamePath   string
 	ActiveCore       string
-	NameMap          []NameMapping
-	mu               syncutil.Mutex
+	// coreReadAt is when CORENAME last named a core.
+	coreReadAt time.Time
+	// loadSent reports when Core last sent Main a core load; nil means
+	// mgls.LastLoadSent. Tests replace it.
+	loadSent     func() time.Time
+	NameMap      []NameMapping
+	learnedCores []NameMapping
+	mu           syncutil.Mutex
 }
 
 // malformedMGLKey identifies one version of an MGL file that failed to decode.
@@ -147,10 +164,15 @@ func generateNameMap(pl platforms.Platform, cfg *config.Instance) []NameMapping 
 		}
 	}
 
-	for key := range cores.Systems {
-		system := cores.Systems[key]
-		systemID := system.ID
-		if _, err := systemdefs.LookupSystem(systemID); err != nil {
+	for key := range cores.Systems() {
+		system := cores.Systems()[key]
+		// A core ID can also be a system alias, such as ao486 for DOS. Map it to
+		// the canonical system ID that launches record, or the media a launch
+		// published is retired as soon as its core loads.
+		var systemID string
+		if def, err := systemdefs.LookupSystem(system.ID); err == nil {
+			systemID = def.ID
+		} else {
 			var ok bool
 			if systemID, ok = launcherSystems[system.ID]; !ok {
 				continue
@@ -291,12 +313,49 @@ func (tr *Tracker) ReloadNameMap() {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
-	nameMap := generateNameMap(tr.pl, tr.cfg)
+	nameMap := append(generateNameMap(tr.pl, tr.cfg), tr.learnedCores...)
 	log.Info().Int("count", len(nameMap)).Msg("reloaded name mappings")
 	tr.NameMap = nameMap
 	// Set-name to MRA-path resolutions may change along with the name map
 	// (an ArcadeDatabase.csv update can add or rename entries).
 	tr.arcadeResolved = nil
+}
+
+// platformWithCustomCores reports the system a launch just loaded a
+// user-supplied core for.
+type platformWithCustomCores interface {
+	TakeExpectedCustomCore() (string, bool)
+}
+
+// discardExpectedCustomCore forgets a replacement launch that ended without a
+// new core name, so a later unrelated core is not taken for it.
+func (tr *Tracker) discardExpectedCustomCore() {
+	if pl, ok := tr.pl.(platformWithCustomCores); ok {
+		pl.TakeExpectedCustomCore()
+	}
+}
+
+// learnCustomCore maps a core name nothing knows to the system Core just
+// launched a replacement core for, so the media it launched is not taken to
+// belong to a different core. The mapping lasts as long as the tracker.
+func (tr *Tracker) learnCustomCore(coreName string) {
+	pl, ok := tr.pl.(platformWithCustomCores)
+	if !ok {
+		return
+	}
+	expected, ok := pl.TakeExpectedCustomCore()
+	if !ok || tr.LookupCoreName(coreName) != nil {
+		return
+	}
+	system, err := systemdefs.LookupSystem(expected)
+	if err != nil {
+		log.Warn().Err(err).Str("system", expected).Str("core", coreName).Msg("unknown system for custom core")
+		return
+	}
+	mapping := NameMapping{CoreName: coreName, System: system.ID, Name: system.ID}
+	tr.learnedCores = append(tr.learnedCores, mapping)
+	tr.NameMap = append(tr.NameMap, mapping)
+	log.Info().Str("core", coreName).Str("system", system.ID).Msg("learned custom core name")
 }
 
 func (tr *Tracker) LookupCoreName(name string) *NameMapping {
@@ -373,8 +432,40 @@ func (tr *Tracker) stopCore() bool {
 	return false
 }
 
+// coreLoadWindow is how long after Core sends a core load the core may still
+// be coming up. Main takes several seconds, far longer while the card is busy.
+const coreLoadWindow = 60 * time.Second
+
+// AtMenu reports whether the menu core is running, or no core has been
+// reported yet, and no core load Core sent is still coming up.
+func (tr *Tracker) AtMenu() bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	loadSent := tr.loadSent
+	if loadSent == nil {
+		loadSent = mgls.LastLoadSent
+	}
+	if sent := loadSent(); !sent.IsZero() && !sent.Before(tr.coreReadAt) &&
+		time.Since(sent) < coreLoadWindow {
+		return false
+	}
+	return tr.ActiveCore == "" || tr.ActiveCore == misterconfig.MenuCore
+}
+
 // LoadCore loads the current running core and set it as active.
 func (tr *Tracker) LoadCore() {
+	// The platform hears of the menu after the tracker lock is released: what
+	// it runs reaches into the service, which may call back into the tracker.
+	if tr.readCoreName() {
+		if notifier, ok := tr.pl.(platformWithMenuReturn); ok {
+			notifier.ReturnedToMenu()
+		}
+	}
+}
+
+// readCoreName does the work of LoadCore and reports whether the core changed
+// to the menu.
+func (tr *Tracker) readCoreName() bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
@@ -387,7 +478,7 @@ func (tr *Tracker) LoadCore() {
 		} else {
 			log.Error().Msgf("error reading core name: %s", err)
 		}
-		return
+		return false
 	}
 
 	coreName := strings.TrimSpace(string(data))
@@ -398,8 +489,9 @@ func (tr *Tracker) LoadCore() {
 	// core name arrives, splitting one play session in two.
 	if coreName == "" {
 		log.Debug().Msg("core name file is empty, ignoring transient write")
-		return
+		return false
 	}
+	tr.coreReadAt = time.Now()
 
 	if coreName == misterconfig.MenuCore {
 		err := tr.setActiveGamePath("")
@@ -409,7 +501,11 @@ func (tr *Tracker) LoadCore() {
 	}
 
 	if coreName == tr.ActiveCore {
-		return
+		stopper, ok := tr.pl.(platformWithCoreLoadStops)
+		if ok && stopper.StopCoreReloadedAfterStop(coreName) {
+			tr.discardExpectedCustomCore()
+		}
+		return false
 	}
 
 	oldCore := tr.ActiveCore
@@ -418,14 +514,18 @@ func (tr *Tracker) LoadCore() {
 	log.Info().Str("old_core", oldCore).Str("new_core", coreName).Msg("core changed")
 
 	if stopper, ok := tr.pl.(platformWithCoreLoadStops); ok && stopper.StopCoreLoadedAfterStop(coreName) {
-		return
+		tr.discardExpectedCustomCore()
+		return false
 	}
 
 	if coreName == misterconfig.MenuCore {
+		tr.discardExpectedCustomCore()
 		log.Debug().Msg("in menu, stopping game")
-		tr.stopGame()
-		return
+		tr.retireLocalGame()
+		return true
 	}
+
+	tr.learnCustomCore(coreName)
 
 	// set arcade core details
 	if result := tr.LookupCoreName(coreName); result != nil && result.ArcadeName != "" {
@@ -463,7 +563,7 @@ func (tr *Tracker) LoadCore() {
 				log.Debug().
 					Str("setname", result.CoreName).
 					Msg("skipping duplicate arcade notification (launched via card)")
-				return
+				return false
 			}
 		}
 
@@ -471,7 +571,7 @@ func (tr *Tracker) LoadCore() {
 		// a Zaparoo launch or a resolved FILESELECT event may already have
 		// published this canonical .mra path before CORENAME caught up.
 		if tr.arcadeMediaPublished(activeGamePath) {
-			return
+			return false
 		}
 
 		tr.setActiveMedia(trackedMedia(
@@ -481,7 +581,7 @@ func (tr *Tracker) LoadCore() {
 			tr.ActiveGameName,
 			tr.arcadeLauncher(),
 		))
-		return
+		return false
 	}
 
 	// A bare core launch has no game of its own. Retire media from the old
@@ -490,7 +590,7 @@ func (tr *Tracker) LoadCore() {
 	// the previous game's media and history after launch.system or stop.
 	if active := tr.activeMedia(); active != nil && !processMediaOwnsCore(active, coreName) &&
 		!tr.coreOwnsMedia(coreName, active.SystemID, active.Path) {
-		tr.stopGame()
+		tr.retireLocalGame()
 	}
 	// ACTIVEGAME may arrive before CORENAME during a manual launch. Retry a
 	// non-empty value now that the core is authoritative, but never let an
@@ -498,6 +598,7 @@ func (tr *Tracker) LoadCore() {
 	if activeGame, err := tr.activeGame(); err == nil && activeGame != "" {
 		tr.loadGameLocked()
 	}
+	return false
 }
 
 func coreMatchesSystem(coreName, systemID string, mappings []NameMapping) bool {
@@ -617,6 +718,21 @@ func (tr *Tracker) stopGame() {
 	tr.setActiveMedia(nil)
 }
 
+// retireLocalGame ends the game of a core that stopped. Media a media server
+// plays on a remote player was never the core's, so it stays active.
+func (tr *Tracker) retireLocalGame() {
+	if tr.activeMedia != nil && playsRemotely(tr.activeMedia()) {
+		tr.resetGameState()
+		return
+	}
+	tr.stopGame()
+}
+
+// playsRemotely reports whether media plays on a remote player.
+func playsRemotely(media *models.ActiveMedia) bool {
+	return media != nil && shared.IsMediaServerLauncher(media.LauncherID)
+}
+
 func (tr *Tracker) resetGameState() {
 	tr.ActiveGameID = ""
 	tr.ActiveGamePath = ""
@@ -659,11 +775,13 @@ func processMediaOwnsCore(media *models.ActiveMedia, coreName string) bool {
 }
 
 // notDescribedByActiveGame reports whether media is something ACTIVEGAME never
-// names: a console launcher's process, or native audio, which Core plays in its
-// own process. An empty ACTIVEGAME says nothing about either; their own end and
-// Core's stop are what clear them.
+// names: a console launcher's process, native audio, which Core plays in its
+// own process, or media playing on a remote player. An empty ACTIVEGAME says
+// nothing about any of them; their own end and Core's stop are what clear
+// them.
 func notDescribedByActiveGame(media *models.ActiveMedia) bool {
-	return isProcessTrackedMedia(media) || (media != nil && media.LauncherID == platforms.NativeAudioLauncherID)
+	return isProcessTrackedMedia(media) || playsRemotely(media) ||
+		(media != nil && media.LauncherID == platforms.NativeAudioLauncherID)
 }
 
 // Load the current running game and set it as active.

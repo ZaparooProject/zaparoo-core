@@ -75,6 +75,12 @@ func TestPinUPPopperScraperRequiresInstallation(t *testing.T) {
 
 	assert.NotContains(t, platform.Scrapers(nil), "pinup-popper")
 	assert.Contains(t, platform.Scrapers(nil), "gamedatabase", "the catalog needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "mame", "the MAME data needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "arcadedb", "ArcadeDB needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "launchbox", "LaunchBox needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "kodi", "Kodi needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "jellyfin", "Jellyfin needs no Popper install")
+	assert.Contains(t, platform.Scrapers(nil), "plex", "Plex needs no Popper install")
 
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	for _, name := range []string{"PinUpMenu.exe", "PUPDatabase.db"} {

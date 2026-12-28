@@ -94,15 +94,31 @@ func TestHandlePlaylistsUpdate_ClientErrors(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name   string
-		params string
-		open   bool
+		name     string
+		params   string
+		category string
+		open     bool
 	}{
-		{name: "nothing to change", params: `{"slot":"primary"}`, open: true},
-		{name: "bad repeat", params: `{"repeat":"sometimes"}`, open: true},
-		{name: "bad slot", params: `{"slot":"side","shuffle":true}`, open: true},
-		{name: "no playlist open", params: `{"shuffle":true}`, open: false},
-		{name: "no playlist in that slot", params: `{"slot":"background","shuffle":true}`, open: true},
+		{
+			name: "nothing to change", params: `{"slot":"primary"}`, open: true,
+			category: models.ErrorCategoryInvalidParams,
+		},
+		{
+			name: "bad repeat", params: `{"repeat":"sometimes"}`, open: true,
+			category: models.ErrorCategoryInvalidParams,
+		},
+		{
+			name: "bad slot", params: `{"slot":"side","shuffle":true}`, open: true,
+			category: models.ErrorCategoryInvalidParams,
+		},
+		{
+			name: "no playlist open", params: `{"shuffle":true}`, open: false,
+			category: models.ErrorCategoryConflict,
+		},
+		{
+			name: "no playlist in that slot", params: `{"slot":"background","shuffle":true}`, open: true,
+			category: models.ErrorCategoryConflict,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +130,7 @@ func TestHandlePlaylistsUpdate_ClientErrors(t *testing.T) {
 			require.Error(t, err)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr, "%v is a client error", err)
+			assert.Equal(t, tc.category, clientErr.Category)
 			assert.Empty(t, *requested)
 		})
 	}

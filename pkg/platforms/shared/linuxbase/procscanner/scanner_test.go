@@ -32,6 +32,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// fakePID is above Linux's highest process ID (1<<22). The scanner watches the
+// machine's own process with a given ID for its exit, so an ID in use there
+// would end the mock process with it.
+const fakePID = 1 << 23
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -116,13 +121,13 @@ func TestScanner_DetectsProcess(t *testing.T) {
 	assert.False(t, startCalled.Load())
 
 	// Add a mock process
-	createMockProcess(t, procDir, 12345, "testproc", "test command")
+	createMockProcess(t, procDir, fakePID, "testproc", "test command")
 
 	// Wait for poll cycle to detect the process
 	require.Eventually(t, startCalled.Load, time.Second, 10*time.Millisecond,
 		"callback should be called")
 
-	assert.Equal(t, int32(12345), gotPID.Load())
+	assert.Equal(t, int32(fakePID), gotPID.Load())
 	assert.Equal(t, "testproc", gotComm.Load())
 }
 
@@ -160,8 +165,8 @@ func TestScanner_MultipleWatchers(t *testing.T) {
 	defer scanner.Stop()
 
 	// Add processes for both watchers
-	createMockProcess(t, procDir, 12345, "proc1", "cmd1")
-	createMockProcess(t, procDir, 12346, "proc2", "cmd2")
+	createMockProcess(t, procDir, fakePID, "proc1", "cmd1")
+	createMockProcess(t, procDir, fakePID+1, "proc2", "cmd2")
 
 	// Wait for both to be detected
 	require.Eventually(t, watcher1Called.Load, time.Second, 10*time.Millisecond,
@@ -205,7 +210,7 @@ func TestScanner_SameProcessMatchesMultipleWatchers(t *testing.T) {
 	defer scanner.Stop()
 
 	// Add one process that matches both
-	createMockProcess(t, procDir, 12345, "testproc", "cmd")
+	createMockProcess(t, procDir, fakePID, "testproc", "cmd")
 
 	// Both should be called
 	require.Eventually(t, watcher1Called.Load, time.Second, 10*time.Millisecond,
@@ -236,7 +241,7 @@ func TestScanner_DoesNotDuplicateDetection(t *testing.T) {
 	)
 
 	// Create process before starting
-	createMockProcess(t, procDir, 12345, "testproc", "cmd")
+	createMockProcess(t, procDir, fakePID, "testproc", "cmd")
 
 	require.NoError(t, scanner.Start())
 	defer scanner.Stop()
@@ -280,7 +285,7 @@ func TestScanner_MatcherFunc(t *testing.T) {
 	require.NoError(t, scanner.Start())
 	defer scanner.Stop()
 
-	createMockProcess(t, procDir, 12345, "custom", "cmd")
+	createMockProcess(t, procDir, fakePID, "custom", "cmd")
 
 	require.Eventually(t, called.Load, time.Second, 10*time.Millisecond,
 		"callback should be called")

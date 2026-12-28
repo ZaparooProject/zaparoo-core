@@ -38,8 +38,8 @@ media.active.image playlists.update
 settings settings.update settings.zapscript.hold settings.reload settings.logs.download
 settings.backup settings.backup.list settings.backup.inspect settings.backup.delete
 settings.backup.restore settings.backup.status settings.backup.remote.run
-settings.backup.remote.list settings.backup.remote.restore
-settings.playtime.limits settings.playtime.limits.update playtime playtime.extend
+settings.backup.remote.inspect settings.backup.remote.list settings.backup.remote.restore
+settings.playtime.limits settings.playtime.limits.update playtime playtime.extend playtime.bank.set
 clients clients.current clients.delete clients.pair.start clients.pair.cancel
 profiles profiles.new profiles.update profiles.delete profiles.active profiles.switch profiles.verify
 profiles.verify.cancel
@@ -50,7 +50,7 @@ systems launchers launchers.refresh launchers.custom tokens.history mappings map
 mappings.update mappings.reload readers readers.write readers.write.cancel readers.drivers readers.ports
 tokens.resolve version health
 inbox inbox.delete inbox.clear settings.auth.claim settings.auth.status settings.auth.unlink
-settings.auth.link settings.auth.link.status settings.auth.link.cancel
+settings.auth.link settings.auth.link.status settings.auth.link.cancel settings.auth.login
 update.check update.status update.apply input.keyboard input.gamepad screenshot media.title.parse remote.activity
 device.status device.endpoints device.power.reboot device.power.shutdown device.power.suspend online.status
 device.bluetooth.devices device.bluetooth.scan.start device.bluetooth.scan.stop

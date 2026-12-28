@@ -80,6 +80,18 @@ func fillMissingScrapeTags(
 		// every other scrape write path. Writing the natural spelling here would
 		// add a second Tags row for one value that no padded query can reach.
 		tagValue := tags.PadTagValue(tag.Tag)
+		if family, ok := tags.SingleValueFamily(tags.TagType(tag.Type), tagValue); ok {
+			var exists bool
+			err = c.tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+
+				" m JOIN Tags t ON t.DBID=m.TagDBID WHERE m."+column+"=? AND t.TypeDBID=?"+
+				" AND substr(t.Tag, 1, ?)=?)", id, typeID, len(family), family).Scan(&exists)
+			if err != nil {
+				return fmt.Errorf("check missing scrape tag family: %w", err)
+			}
+			if exists {
+				continue
+			}
+		}
 		// Reusing a global tag must not replace its display label for other media.
 		var tagID int64
 		err = c.tx.QueryRowContext(ctx,
@@ -161,11 +173,20 @@ func applyFillMissingScrapeTargetsBulk(
 
 // fillTag is one tag a fill-missing batch offers to one row.
 type fillTag struct {
-	typeName  string
-	value     string
-	label     string
+	typeName string
+	value    string
+	label    string
+	// family is the single-value family the value belongs to, if any.
+	family    string
 	key       scrapeTypeKey
 	exclusive bool
+}
+
+// scrapeFamilyKey identifies one row's values of one single-value family.
+type scrapeFamilyKey struct {
+	family   string
+	id       int64
+	typeDBID int64
 }
 
 func fillMissingScrapeTagsBulk(
@@ -179,6 +200,8 @@ func fillMissingScrapeTagsBulk(
 	var offered []fillTag
 	exclusiveIDs := make(map[int64]struct{})
 	exclusiveTypes := make(map[int64]struct{})
+	familyIDs := make(map[int64]struct{})
+	familyTypes := make(map[int64]string)
 	for i := range targets {
 		id := scope.id(&targets[i])
 		for _, tag := range scope.tags(targets[i].Write) {
@@ -190,9 +213,15 @@ func fillMissingScrapeTagsBulk(
 				exclusiveIDs[id] = struct{}{}
 				exclusiveTypes[typeDBID] = struct{}{}
 			}
+			value := tags.PadTagValue(tag.Tag)
+			family, _ := tags.SingleValueFamily(tags.TagType(tag.Type), value)
+			if family != "" {
+				familyIDs[id] = struct{}{}
+				familyTypes[typeDBID] = tag.Type
+			}
 			offered = append(offered, fillTag{
 				key: scrapeTypeKey{id: id, typeDBID: typeDBID}, exclusive: exclusive,
-				typeName: tag.Type, value: tags.PadTagValue(tag.Tag), label: tag.Label,
+				typeName: tag.Type, value: value, label: tag.Label, family: family,
 			})
 		}
 	}
@@ -204,9 +233,14 @@ func fillMissingScrapeTagsBulk(
 	if err != nil {
 		return err
 	}
+	heldFamilies, err := storedScrapeTagFamilies(ctx, writeCtx.tx, scope, familyIDs, familyTypes, stats)
+	if err != nil {
+		return err
+	}
 	// An exclusive type a row already holds is left alone, and so is its
 	// value: the tag is not even created. The first offer in input order
-	// claims the type for the rest of the batch.
+	// claims the type for the rest of the batch. A single-value family is
+	// claimed the same way.
 	wanted := offered[:0]
 	for i := range offered {
 		if offered[i].exclusive {
@@ -214,6 +248,15 @@ func fillMissingScrapeTagsBulk(
 				continue
 			}
 			held[offered[i].key] = struct{}{}
+		}
+		if offered[i].family != "" {
+			key := scrapeFamilyKey{
+				id: offered[i].key.id, typeDBID: offered[i].key.typeDBID, family: offered[i].family,
+			}
+			if _, ok := heldFamilies[key]; ok {
+				continue
+			}
+			heldFamilies[key] = struct{}{}
 		}
 		wanted = append(wanted, offered[i])
 	}
@@ -305,6 +348,82 @@ func scanStoredScrapeTagTypes(
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate stored scrape tag types: %w", err)
+	}
+	return nil
+}
+
+// storedScrapeTagFamilies reports which of the given rows already hold a
+// value of which single-value family. typeNames maps each family type's DBID
+// to its name.
+func storedScrapeTagFamilies(
+	ctx context.Context,
+	tx *sql.Tx,
+	scope *scrapeScope,
+	ids map[int64]struct{},
+	typeNames map[int64]string,
+	stats *scrapeBatchSQLStats,
+) (map[scrapeFamilyKey]struct{}, error) {
+	held := make(map[scrapeFamilyKey]struct{})
+	if len(ids) == 0 || len(typeNames) == 0 {
+		return held, nil
+	}
+	typeArgs := make([]any, 0, len(typeNames))
+	for typeDBID := range typeNames {
+		typeArgs = append(typeArgs, typeDBID)
+	}
+	idList := make([]int64, 0, len(ids))
+	for id := range ids {
+		idList = append(idList, id)
+	}
+	idsPerQuery := sqliteMaxParams - len(typeArgs)
+	for start := 0; start < len(idList); start += idsPerQuery {
+		chunk := idList[start:min(start+idsPerQuery, len(idList))]
+		args := make([]any, 0, len(chunk)+len(typeArgs))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, typeArgs...)
+		//nolint:gosec // Safe: fixed table names and generated placeholders.
+		query := `SELECT x.` + scope.idColumn + `, t.TypeDBID, t.Tag FROM ` + scope.tagTable + ` x` +
+			` CROSS JOIN Tags t ON t.DBID = x.TagDBID` +
+			` WHERE x.` + scope.idColumn + ` IN (` + prepareVariadic("?", ",", len(chunk)) + `)` +
+			` AND t.TypeDBID IN (` + prepareVariadic("?", ",", len(typeArgs)) + `)`
+		if err := scanStoredScrapeTagFamilies(ctx, tx, query, args, typeNames, held); err != nil {
+			return nil, err
+		}
+		stats.ExistenceQueries++
+	}
+	return held, nil
+}
+
+func scanStoredScrapeTagFamilies(
+	ctx context.Context,
+	tx *sql.Tx,
+	query string,
+	args []any,
+	typeNames map[int64]string,
+	held map[scrapeFamilyKey]struct{},
+) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("check missing scrape tag families: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var key scrapeFamilyKey
+		var value string
+		if err := rows.Scan(&key.id, &key.typeDBID, &value); err != nil {
+			return fmt.Errorf("scan stored scrape tag family: %w", err)
+		}
+		family, ok := tags.SingleValueFamily(tags.TagType(typeNames[key.typeDBID]), value)
+		if !ok {
+			continue
+		}
+		key.family = family
+		held[key] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate stored scrape tag families: %w", err)
 	}
 	return nil
 }

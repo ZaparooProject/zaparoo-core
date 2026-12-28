@@ -25,10 +25,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math/bits"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/google/uuid"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
@@ -39,6 +42,8 @@ const (
 	MaxMessageBytes = 16 * 1024
 	MaxChoices      = 1000
 	MaxLabelBytes   = 512
+	// MaxParams caps the translation parameters of one event.
+	MaxParams = 16
 )
 
 var (
@@ -66,6 +71,22 @@ type Renderer interface {
 // A Renderer without it is taken to show every kind.
 type KindRenderer interface {
 	RendersUIKind(models.UIEventKind) bool
+}
+
+// GlyphRenderer is optionally implemented by a Renderer whose font may lack
+// characters, such as a Linux text console. Glyphs returns which characters
+// it can draw, or nil when that is unknown. Events it would draw in a
+// language it cannot show stay in English.
+type GlyphRenderer interface {
+	Glyphs() i18n.CanDraw
+}
+
+// RendererGlyphs returns r's Glyphs method, or nil when r does not have one.
+func RendererGlyphs(r Renderer) func() i18n.CanDraw {
+	if glyphs, ok := r.(GlyphRenderer); ok {
+		return glyphs.Glyphs
+	}
+	return nil
 }
 
 // RendersKind reports whether r exists and shows events of kind. A nil
@@ -127,6 +148,10 @@ type TimedRenderer interface {
 // Publisher broadcasts an authoritative UI state snapshot.
 type Publisher func(models.UIStateResponse)
 
+// UpdatePublisher broadcasts the active event after a progress update. It is
+// not a state transition: the revision stays as it was.
+type UpdatePublisher func(*models.UIEvent)
+
 // Choice combines public display text with a private caller-owned value. Value
 // is returned only to producer and is never serialized into public event.
 type Choice struct {
@@ -135,6 +160,9 @@ type Choice struct {
 	// a game. It is public and copied into the event.
 	Media *models.UIChoiceMedia
 	Label string
+	// Key is the translation key for Label. Set it only on choices Core
+	// writes itself, never on text a ZapScript author supplied.
+	Key string
 	// Current marks the choice standing for what is open now. Only host
 	// widgets show it; it is not part of the public event.
 	Current bool
@@ -143,14 +171,23 @@ type Choice struct {
 // Request describes one transient UI interaction. A positive Timeout creates
 // authoritative expiry; zero or negative values leave event open until resolved.
 type Request struct {
+	// Params fills the {name} placeholders of every key in the request.
+	Params  map[string]string
 	Kind    models.UIEventKind
 	Title   string
 	Message string
+	// TitleKey and MessageKey are translation keys for Title and Message.
+	// Set them only for text Core writes itself, never for text a ZapScript
+	// author supplied.
+	TitleKey   string
+	MessageKey string
 	// HostNotice is what a host renderer that cannot show this kind, but can
 	// show notices, puts on screen instead. A notice carries no choices, so
 	// the event does not count as shown and stays open for API clients.
 	HostNotice string
-	Choices    []Choice
+	// HostNoticeKey is the translation key for HostNotice.
+	HostNoticeKey string
+	Choices       []Choice
 	// SelectedChoice is picker choice index. Zero selects first choice; use -1
 	// explicitly when no choice should be preselected.
 	SelectedChoice int
@@ -164,10 +201,26 @@ type Request struct {
 // Update changes presentation of active event while preserving its ID. Nil
 // fields remain unchanged. A non-positive Timeout removes authoritative expiry.
 type Update struct {
+	// Title and Message replace the event's text and clear its translation
+	// key, so a stale key never outlives its text.
 	Title       *string
 	Message     *string
 	Timeout     *time.Duration
 	Dismissible *bool
+}
+
+// MaxProgressStageBytes caps a progress stage name.
+const MaxProgressStageBytes = 32
+
+// ProgressUpdate reports how far the work behind the active event has got.
+// A non-empty Message replaces the event's text, with MessageKey and Params
+// as its translation, so a renderer that only draws text still shows the
+// progress.
+type ProgressUpdate struct {
+	Params     map[string]string
+	Message    string
+	MessageKey string
+	Progress   models.UIProgress
 }
 
 // Result is delivered once when an external response, timeout, cancellation,
@@ -216,6 +269,15 @@ func (h *Handle) Update(update Update) error {
 	return h.service.Update(h.ID, update)
 }
 
+// Progress reports progress on the event. A stale handle is reported to the
+// caller, which can ignore it: the event was replaced or answered.
+func (h *Handle) Progress(update *ProgressUpdate) error {
+	if h == nil || h.service == nil {
+		return ErrEventNotActive
+	}
+	return h.service.Progress(h.ID, update)
+}
+
 type activeEvent struct {
 	stopContext   func() bool
 	closeRenderer func() error
@@ -237,10 +299,15 @@ type Service struct {
 	clock    clockwork.Clock
 	renderer Renderer
 	publish  Publisher
-	active   *activeEvent
-	revision uint64
-	closed   bool
-	mu       syncutil.Mutex
+	// publishUpdate carries progress updates, nil when nothing listens.
+	publishUpdate UpdatePublisher
+	// hostLocalizer returns the language the host renderer draws in, or nil
+	// for English.
+	hostLocalizer func() *i18n.Localizer
+	active        *activeEvent
+	revision      uint64
+	closed        bool
+	mu            syncutil.Mutex
 }
 
 // New creates UI event service. Nil clock uses real time. Renderer and
@@ -254,6 +321,23 @@ func New(clock clockwork.Clock, renderer Renderer, publish Publisher) *Service {
 		renderer: renderer,
 		publish:  publish,
 	}
+}
+
+// SetHostLocalizer sets how the host renderer's language is found. It is
+// asked again for every event presented, so a language change applies to the
+// next event. Call it before the first Open.
+func (s *Service) SetHostLocalizer(fn func() *i18n.Localizer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hostLocalizer = fn
+}
+
+// SetUpdatePublisher sets where progress updates are broadcast. Call it
+// before the first Open.
+func (s *Service) SetUpdatePublisher(fn UpdatePublisher) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publishUpdate = fn
 }
 
 // Open replaces current request, if any, and returns producer handle.
@@ -308,7 +392,7 @@ func (s *Service) Open(ctx context.Context, request *Request) (*Handle, error) {
 		event := cloneEvent(&entry.event)
 		handedOff, hold = s.handOff(ctx, eventID, &event)
 		if !handedOff {
-			s.present(ctx, eventID, &event, request.HostNotice)
+			s.present(ctx, eventID, &event, hostNotice{text: request.HostNotice, key: request.HostNoticeKey})
 		}
 		if timedRenderer, ok := s.renderer.(TimedRenderer); ok {
 			minimumDisplay = timedRenderer.MinimumUIDisplay(entry.event.Kind)
@@ -393,9 +477,11 @@ func (s *Service) Update(id string, update Update) error {
 
 	if update.Title != nil {
 		entry.event.Title = *update.Title
+		entry.event.TitleKey = ""
 	}
 	if update.Message != nil {
 		entry.event.Message = *update.Message
+		entry.event.MessageKey = ""
 	}
 	if update.Dismissible != nil {
 		entry.event.Dismissible = *update.Dismissible
@@ -427,12 +513,63 @@ func (s *Service) Update(id string, update Update) error {
 
 	s.publishState(state)
 	if updatingRenderer, ok := s.renderer.(UpdatingRenderer); ok && !skipHostRenderer {
-		if err = updatingRenderer.UpdateUI(context.Background(), &event); err != nil {
+		if err = updatingRenderer.UpdateUI(context.Background(), localizeEvent(s.localizer(), &event)); err != nil {
 			log.Warn().Err(err).Str("event_id", id).Msg("host UI renderer update failed")
 		}
 	}
 	if resetTimer {
 		s.attachTimer(id, generation, timeout)
+	}
+	return nil
+}
+
+// Progress records how far the work behind one active event has got and
+// broadcasts the event through the update publisher. Progress is frequent and
+// is not a state transition, so it neither bumps the revision nor publishes
+// ui.changed; the event as returned by State carries it all the same.
+func (s *Service) Progress(id string, update *ProgressUpdate) error {
+	if err := validateProgress(update); err != nil {
+		return err
+	}
+	progress := update.Progress
+	progress.Percent = nil
+	if progress.BytesTotal > 0 {
+		pct := percentOf(progress.BytesDone, progress.BytesTotal)
+		progress.Percent = &pct
+	}
+
+	s.mu.Lock()
+	entry, err := s.activeForIDLocked(id)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if s.eventExpired(entry) {
+		state, resolution := s.expireLocked(entry)
+		s.mu.Unlock()
+		closeRenderer(entry)
+		s.publishState(state)
+		s.deliverResult(entry, Result{Resolution: resolution})
+		return ErrEventExpired
+	}
+	entry.event.Progress = &progress
+	if update.Message != "" {
+		entry.event.Message = update.Message
+		entry.event.MessageKey = update.MessageKey
+		entry.event.Params = maps.Clone(update.Params)
+	}
+	event := cloneEvent(&entry.event)
+	skipHostRenderer := entry.skipHostRenderer
+	publish := s.publishUpdate
+	s.mu.Unlock()
+
+	if publish != nil {
+		publish(&event)
+	}
+	if updatingRenderer, ok := s.renderer.(UpdatingRenderer); ok && !skipHostRenderer {
+		if err = updatingRenderer.UpdateUI(context.Background(), localizeEvent(s.localizer(), &event)); err != nil {
+			log.Warn().Err(err).Str("event_id", id).Msg("host UI renderer progress update failed")
+		}
 	}
 	return nil
 }
@@ -728,24 +865,34 @@ func (s *Service) handOff(ctx context.Context, id string, event *models.UIEvent)
 	return true, minOpen
 }
 
+// hostNotice is a request's HostNotice text and its translation key.
+type hostNotice struct {
+	text string
+	key  string
+}
+
 // present shows an event through the host renderer. An event it presents
 // without error is on screen, so it counts as shown. A renderer that cannot
-// show the event's kind is given hostNotice as a notice instead, when there is
-// one; that leaves the event itself unshown.
-func (s *Service) present(ctx context.Context, id string, event *models.UIEvent, hostNotice string) {
+// show the event's kind is given the host notice as a notice instead, when
+// there is one; that leaves the event itself unshown. Text with a translation
+// key is drawn in the host's language.
+func (s *Service) present(ctx context.Context, id string, event *models.UIEvent, notice hostNotice) {
 	if s.renderer == nil {
 		return
 	}
-	asNotice := hostNotice != "" && !RendersKind(s.renderer, event.Kind) &&
+	asNotice := notice.text != "" && !RendersKind(s.renderer, event.Kind) &&
 		RendersKind(s.renderer, models.UIEventKindNotice)
 	if asNotice {
 		event = &models.UIEvent{
-			ID:        event.ID,
-			Kind:      models.UIEventKindNotice,
-			Message:   hostNotice,
-			CreatedAt: event.CreatedAt,
+			ID:         event.ID,
+			Kind:       models.UIEventKindNotice,
+			Message:    notice.text,
+			MessageKey: notice.key,
+			Params:     event.Params,
+			CreatedAt:  event.CreatedAt,
 		}
 	}
+	event = localizeEvent(s.localizer(), event)
 	closeFn, err := s.renderer.PresentUI(ctx, event)
 	if err != nil {
 		log.Warn().Err(err).Str("event_id", id).Msg("host UI renderer failed")
@@ -804,7 +951,7 @@ func newActiveEvent(request *Request, now time.Time) *activeEvent {
 	for i, choice := range request.Choices {
 		choiceID := uuid.NewString()
 		publicChoices = append(publicChoices, models.UIChoice{
-			ID: choiceID, Label: choice.Label, Media: cloneChoiceMedia(choice.Media),
+			ID: choiceID, Label: choice.Label, Key: choice.Key, Media: cloneChoiceMedia(choice.Media),
 			Current: choice.Current,
 		})
 		privateChoices[choiceID] = choice
@@ -831,6 +978,9 @@ func newActiveEvent(request *Request, now time.Time) *activeEvent {
 			Kind:             request.Kind,
 			Title:            request.Title,
 			Message:          request.Message,
+			TitleKey:         request.TitleKey,
+			MessageKey:       request.MessageKey,
+			Params:           maps.Clone(request.Params),
 			Choices:          publicChoices,
 			SelectedChoiceID: selectedChoiceID,
 			CreatedAt:        now,
@@ -876,6 +1026,21 @@ func validateRequest(request *Request) error {
 		(request.SelectedChoice < -1 || request.SelectedChoice >= len(request.Choices)) {
 		return fmt.Errorf("%w: selected choice is out of range", ErrInvalidRequest)
 	}
+	return validateParams(request.Params)
+}
+
+func validateParams(params map[string]string) error {
+	if len(params) > MaxParams {
+		return fmt.Errorf("%w: params exceed %d entries", ErrInvalidRequest, MaxParams)
+	}
+	for name, value := range params {
+		if name == "" || len(name) > MaxLabelBytes {
+			return fmt.Errorf("%w: param name must be 1 to %d bytes", ErrInvalidRequest, MaxLabelBytes)
+		}
+		if len(value) > MaxMessageBytes {
+			return fmt.Errorf("%w: param %q exceeds %d bytes", ErrInvalidRequest, name, MaxMessageBytes)
+		}
+	}
 	return nil
 }
 
@@ -887,6 +1052,32 @@ func validateUpdate(update Update) error {
 		return fmt.Errorf("%w: message exceeds %d bytes", ErrInvalidRequest, MaxMessageBytes)
 	}
 	return nil
+}
+
+// percentOf is done as a whole percent of total, which must be positive. The
+// product is taken in 128 bits so no count a caller may send overflows it.
+func percentOf(done, total int64) int {
+	//nolint:gosec // both counts are non-negative here, total positive
+	hi, lo := bits.Mul64(uint64(max(min(done, total), 0)), 100)
+	pct, _ := bits.Div64(hi, lo, uint64(total)) //nolint:gosec // total is positive
+	return int(pct)                             //nolint:gosec // at most 100
+}
+
+func validateProgress(update *ProgressUpdate) error {
+	if update == nil {
+		return fmt.Errorf("%w: progress is required", ErrInvalidRequest)
+	}
+	p := update.Progress
+	if p.Stage == "" || len(p.Stage) > MaxProgressStageBytes {
+		return fmt.Errorf("%w: progress stage must be 1 to %d bytes", ErrInvalidRequest, MaxProgressStageBytes)
+	}
+	if p.BytesDone < 0 || p.BytesTotal < 0 {
+		return fmt.Errorf("%w: progress bytes must not be negative", ErrInvalidRequest)
+	}
+	if len(update.Message) > MaxMessageBytes {
+		return fmt.Errorf("%w: message exceeds %d bytes", ErrInvalidRequest, MaxMessageBytes)
+	}
+	return validateParams(update.Params)
 }
 
 func validateResponse(
@@ -955,12 +1146,48 @@ func stopActiveTimers(entry *activeEvent) {
 	}
 }
 
+func (s *Service) localizer() *i18n.Localizer {
+	s.mu.Lock()
+	fn := s.hostLocalizer
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// localizeEvent returns event with its keyed text translated by localizer.
+// The event is copied first, so the published API event keeps its English
+// text and keys. A nil localizer leaves the English text.
+func localizeEvent(localizer *i18n.Localizer, event *models.UIEvent) *models.UIEvent {
+	if localizer == nil {
+		return event
+	}
+	localized := cloneEvent(event)
+	localized.Title = localizer.Key(event.TitleKey, event.Params, event.Title)
+	localized.Message = localizer.Key(event.MessageKey, event.Params, event.Message)
+	for i := range localized.Choices {
+		choice := &localized.Choices[i]
+		choice.Label = localizer.Key(choice.Key, event.Params, choice.Label)
+	}
+	return &localized
+}
+
 func cloneEvent(event *models.UIEvent) models.UIEvent {
 	cloned := *event
 	if event.ExpiresAt != nil {
 		expiresAt := *event.ExpiresAt
 		cloned.ExpiresAt = &expiresAt
 	}
+	if event.Progress != nil {
+		progress := *event.Progress
+		if progress.Percent != nil {
+			pct := *progress.Percent
+			progress.Percent = &pct
+		}
+		cloned.Progress = &progress
+	}
+	cloned.Params = maps.Clone(event.Params)
 	cloned.Choices = append([]models.UIChoice(nil), event.Choices...)
 	for i := range cloned.Choices {
 		cloned.Choices[i].Media = cloneChoiceMedia(cloned.Choices[i].Media)

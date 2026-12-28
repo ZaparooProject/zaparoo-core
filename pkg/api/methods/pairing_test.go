@@ -133,3 +133,31 @@ func TestHandleClientsPairCancel_RemoteRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "localhost")
 	assert.False(t, mgr.cancelled, "CancelPairing must not be called for remote requests")
 }
+
+func TestHandleClientsPairStart_ErrorCategory(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		err  error
+		want string
+	}{
+		"busy": {
+			err:  models.ClientErr(models.ErrorCategoryBusy, errors.New("pairing already in progress")),
+			want: models.ErrorCategoryBusy,
+		},
+		"full": {
+			err:  models.ClientErr(models.ErrorCategoryTooLarge, errors.New("too many clients")),
+			want: models.ErrorCategoryTooLarge,
+		},
+		"internal": {err: errors.New("count clients: disk"), want: models.ErrorCategoryInternal},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			handler := HandleClientsPairStart(&mockPairingController{err: tt.err})
+			_, err := handler(requests.RequestEnv{IsLocal: true})
+			var clientErr *models.ClientError
+			require.ErrorAs(t, err, &clientErr)
+			assert.Equal(t, tt.want, clientErr.Category)
+		})
+	}
+}

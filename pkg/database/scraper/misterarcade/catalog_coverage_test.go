@@ -103,12 +103,12 @@ func TestGenreSkipsAreNotStale(t *testing.T) {
 	t.Parallel()
 	inCatalog := catalogKeys(catalogValues(t), "category", categoryKey)
 	for key := range notGenres {
-		_, mapped := genreTable[key]
+		_, mapped := genreTable()[key]
 		assert.False(t, mapped, "%q is both mapped and skipped", key)
 		_, present := inCatalog[key]
 		assert.True(t, present, "%q is skipped but no longer in the catalog", key)
 	}
-	for key, values := range genreTable {
+	for key, values := range genreTable() {
 		assert.NotEmpty(t, values, "%q maps to nothing; list it in notGenres instead", key)
 	}
 }
@@ -117,7 +117,7 @@ func TestEveryCatalogPlatformHasABoardDecision(t *testing.T) {
 	t.Parallel()
 	for _, platform := range distinct(catalogValues(t), "platform") {
 		_, mapped := tags.LookupArcadeBoard(platform)
-		_, skipped := boardSkips[skipKey(platform)]
+		_, skipped := boardSkips()[skipKey(platform)]
 		assert.True(t, mapped || skipped,
 			"platform %q maps to no arcadeboard and is not in boardSkips", platform)
 	}
@@ -126,7 +126,7 @@ func TestEveryCatalogPlatformHasABoardDecision(t *testing.T) {
 func TestBoardSkipsAreNotStale(t *testing.T) {
 	t.Parallel()
 	inCatalog := catalogKeys(catalogValues(t), "platform", skipKey)
-	for key := range boardSkips {
+	for key := range boardSkips() {
 		value, mapped := tags.LookupArcadeBoard(key)
 		assert.False(t, mapped, "skipped platform %q now maps to %s", key, value)
 		_, present := inCatalog[key]

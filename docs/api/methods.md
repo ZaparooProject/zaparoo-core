@@ -298,23 +298,66 @@ None.
 | :-------------- | :-------- | :------- | :---------- |
 | id              | string    | Yes      | Opaque event ID required by `ui.respond`. |
 | kind            | string    | Yes      | `notice`, `loader`, `picker`, or `confirm`. |
-| title           | string    | No       | Optional heading. |
-| message         | string    | No       | Optional body text. |
+| title           | string    | No       | Optional heading, in English for events Core raises. |
+| titleKey        | string    | No       | Translation key for `title`, set only on events Core raises itself. See [UI event keys](#ui-event-keys). |
+| message         | string    | No       | Optional body text, in English for events Core raises. |
+| messageKey      | string    | No       | Translation key for `message`, set only on events Core raises itself. |
+| params          | object    | No       | String values for the `{name}` placeholders in the translations of `titleKey`, `messageKey` and every choice `key`. |
 | choices         | [UI choice](#ui-choice-object)[] | No | Picker choices. |
 | selectedChoiceId | string   | No       | Initially selected picker choice. |
 | dismissible     | boolean   | Yes      | Whether `dismiss` is accepted. |
 | createdAt       | string    | Yes      | RFC3339 creation timestamp. |
 | expiresAt       | string    | No       | Authoritative RFC3339 expiry. Omitted for producer-controlled events such as loaders. |
+| progress        | [UI progress](#ui-progress-object) | No | How far the work behind the event has got, such as a download behind a loader. Updated through [`ui.updated`](./notifications.md#uiupdated). Omitted for events without progress. |
+
+##### UI progress object
+
+| Key        | Type   | Required | Description |
+| :--------- | :----- | :------- | :---------- |
+| stage      | string | Yes      | What is under way: `download` while a file is fetched, `extract` while a downloaded archive is unpacked. Clients should show unknown stages without a stage label. |
+| bytesDone  | number | Yes      | Bytes done so far in this stage. A resumed download starts from the bytes it already had. |
+| bytesTotal | number | No       | Bytes the stage will reach. Omitted when the size is unknown. |
+| percent    | number | No       | Whole percent done, 0 to 100. Omitted when `bytesTotal` is. |
+
+A download's loader is dismissible. Dismissing it stops the download. What was fetched is kept and the next launch of the same media resumes from it, as long as the server can confirm the file has not changed since: an HTTP server has to send an `ETag` or `Last-Modified` header. Otherwise the next launch downloads the file again from the start.
 
 ##### UI choice object
 
 | Key   | Type   | Required | Description |
 | :---- | :----- | :------- | :---------- |
 | id    | string | Yes      | Opaque choice ID used by `ui.respond`. |
-| label | string | Yes      | Display label. |
+| label | string | Yes      | Display label, in English for choices Core writes. |
+| key   | string | No       | Translation key for `label`, set only on choices Core writes itself. Its placeholders take values from the event's `params`. |
 | media | object | No       | The local game the choice launches: `system` (system ID), `path` and `name`. Pass `system` and `path` to [`media.image`](#mediaimage) for its art. Present for playlist and deck items that resolve to an indexed game on this device when the lookup finishes in time, and for any other choice that is a game. |
 
 Choice IDs are presentation-safe. Executable ZapScript and private choice values remain inside Core.
+
+##### UI event keys
+
+Keys let a client show Core's own prompts in the user's language. A client translates from the key, fills `{name}` placeholders from `params`, and shows the English `title`, `message` or `label` when it has no translation for a key or does not know it. Keys never appear on text a ZapScript author wrote. A published key keeps its meaning; new prompts add new keys.
+
+| Key | English | Params |
+| :-- | :------ | :----- |
+| `launch_guard.change_game.title` | Change game? | |
+| `installer.downloading.message` | Downloading {name}... | `name` |
+| `installer.downloading.progress` | Downloading {name}... {percent}% ({done} / {total} MB) | `name`, `percent`, `done`, `total` |
+| `installer.downloading.progress_unknown` | Downloading {name}... {done} MB | `name`, `done` |
+| `installer.extracting.progress` | Extracting {name}... {percent}% | `name`, `percent` |
+| `playlist.up_next.title` | Up next: {item} | `item` |
+| `playlist.switching_to.title` | Switching to {item} | `item` |
+| `playlist.paused.title` | Playlist paused | |
+| `playlist.start_failed.title` | Couldn't start {item} | `item` |
+| `playlist.up_next.notice` | Up next: {item} in {seconds}s | `item`, `seconds` |
+| `playlist.paused.notice` | Playlist paused. Scan the card again to continue | |
+| `playlist.stop.choice` | Stop playlist | |
+| `playlist.play_now.choice` | Play now | |
+| `playlist.play_next.choice` | Play next: {next} | `next` |
+| `playlist.try_again.choice` | Try again | |
+| `playlist.skip.choice` | Skip | |
+| `playlist.stay.choice` | Stay on this | |
+| `playlist.stop_rotating.choice` | Stop rotating | |
+
+The two `notice` keys are the text Core's on-device widgets show in place of a picker where the screen cannot show one. When Core draws an event itself, it translates these keys into the language set in the TUI config.
 
 On MiSTer, Main_MiSTer records in `/tmp/zaparoo/frontend_status.json` whether the Zaparoo frontend runs in place of the stock menu. While it does, Core shows no UI event through its own menu widgets and leaves every event to API clients, including at the menu before the frontend has started, as when a game has just exited and Main is still loading the menu: such an event stays open for at least 60 seconds for the frontend to start and show it, or for its own timeout when that is longer. An event raised while a game runs, which the widgets would have ended the game to show, instead returns to the menu so Main starts the frontend, and stays open for at least 60 seconds from then, or for its own timeout when that is longer. Events the widgets never show over a running game, such as the auto-advance switch countdown, are unchanged. Main starts a new process on every core load and names it in the file shortly after, so when the file names a Main process that is no longer running, Core rereads it for up to 5 seconds before deciding. If it still names that process (a stock Main started in its place), Core shows events as before, without waiting again until the file changes. When the file is missing, unreadable or reports the frontend inactive, Core shows events as before.
 
@@ -458,8 +501,9 @@ None.
 
 | Key    | Type                            | Required | Description                                                    |
 | :----- | :------------------------------ | :------- | :------------------------------------------------------------- |
-| active | [TokenResponse](#token-object)[] | Yes      | A list of currently active tokens.                             |
+| active | [TokenResponse](#token-object)[] | Yes      | Every card resting on a reader that reports removal, oldest scan first. The last token scanned is also included, in scan order, when it is not one of those cards, such as a token run through the API or scanned by a reader that cannot report removal. |
 | last   | [TokenResponse](#token-object)   | No       | The last scanned token. Null if no token has been scanned yet. |
+| modifiers | [LaunchModifier](#launch-modifier-object)[] | Yes | Launch modifiers waiting to apply to the next launch or applying while their card stays on its reader. Empty when there are none. |
 
 ##### Token object
 
@@ -471,6 +515,19 @@ None.
 | data     | string  | Yes      | Raw data of the token as hexadecimal string.     |
 | scanTime | string  | Yes      | Timestamp of when the token was scanned in RFC3339 format. |
 | readerId | string  | No       | ID of the reader that scanned the token.         |
+| traits   | object  | No       | Traits of a recognised toy-to-life figure. See [toy traits](../scan-behavior.md#toy-traits). |
+
+##### Launch modifier object
+
+A launch modifier is a `**launch` card with no path, such as `**launch?action=details`. Its arguments apply to launches from other cards. See [scan behavior](../scan-behavior.md#launch-modifier-cards).
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| args      | object  | Yes      | The arguments applied, keyed by name: any of `launcher`, `set_name`, `set_name_same_dir` and `action`. Values are already evaluated. |
+| sticky    | boolean | Yes      | `true` while the modifier applies to every launch until its card is lifted. `false` when it applies to the next launch only. |
+| createdAt | string  | Yes      | When the modifier was armed, in RFC3339 format. A one-shot modifier expires 5 minutes after this. |
+| readerId  | string  | No       | ID of the reader the modifier card was read on. |
+| uid       | string  | No       | UID of the modifier card. |
 
 #### Example
 
@@ -498,7 +555,8 @@ None.
       "text": "**launch.system:snes",
       "data": "",
       "scanTime": "2024-09-24T17:49:42.938167429+08:00"
-    }
+    },
+    "modifiers": []
   }
 }
 ```
@@ -521,14 +579,18 @@ None.
 
 ##### Launch entry object
 
-| Key     | Type    | Required | Description                                     |
-| :------ | :------ | :------- | :---------------------------------------------- |
-| data    | string  | Yes      | Raw data of the token as hexadecimal string.    |
-| success | boolean | Yes      | True if the launch was successful.              |
-| text    | string  | Yes      | Text content of the token.                      |
-| time    | string  | Yes      | Timestamp of the launch time in RFC3339 format. |
-| type    | string  | Yes      | Type of token.                                  |
-| uid     | string  | Yes      | UID of the token.                               |
+| Key             | Type    | Required | Description                                                                                                         |
+| :-------------- | :------ | :------- | :------------------------------------------------------------------------------------------------------------------ |
+| data            | string  | Yes      | Raw data of the token as hexadecimal string.                                                                        |
+| success         | boolean | Yes      | True if the launch was successful.                                                                                  |
+| text            | string  | Yes      | Text content of the token.                                                                                          |
+| time            | string  | Yes      | Timestamp of the launch time in RFC3339 format.                                                                     |
+| type            | string  | Yes      | Type of token.                                                                                                      |
+| uid             | string  | Yes      | UID of the token.                                                                                                   |
+| source          | string  | No       | What started the run: `Reader`, `API`, `Playlist`, `Hook`, `Control`, `Remote` or `GMC`. Absent on older entries.   |
+| readerId        | string  | No       | ID of the reader the token was scanned on.                                                                          |
+| failureCategory | string  | No       | Error category of a failed run, the same value `run.failed` reports. Absent when the run succeeded or on older entries. |
+| failureMessage  | string  | No       | Short description of why a failed run failed, the same text `run.failed` reports; never contains a path or token contents. |
 
 #### Example
 
@@ -556,7 +618,20 @@ None.
         "text": "**launch.system:snes",
         "time": "2024-09-24T17:49:42.938167429+08:00",
         "type": "",
-        "uid": ""
+        "uid": "",
+        "source": "API"
+      },
+      {
+        "data": "",
+        "success": false,
+        "text": "@SNES/Missing Game",
+        "time": "2024-09-24T17:48:10.112233445+08:00",
+        "type": "NTAG",
+        "uid": "04a2b3c4d5e680",
+        "source": "Reader",
+        "readerId": "pn532-1",
+        "failureCategory": "media_not_found",
+        "failureMessage": "no matching game found"
       }
     ]
   }
@@ -687,6 +762,11 @@ None.
 | totalFiles         | number | No       | Total number of files to index.                 |
 | totalMedia         | number | No       | Total number of media entries in the database. Only included when database exists and is not indexing. |
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
+| paused             | boolean| Yes      | True if indexing is paused.                      |
+| throttled          | boolean| No       | True if indexing is running at reduced speed while media plays. |
+| missingMedia       | number | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove. |
+| systemsCompleted   | number | No       | Number of systems indexed so far, so clients can serve partial results during a scan. |
+| systemsTotal       | number | No       | Number of systems the current scan covers.       |
 
 ##### Active media object
 
@@ -816,6 +896,7 @@ An object:
 | maxResults | number   | No       | Max number of results to return. Default is 100.                                                                               |
 | cursor     | string   | No       | Cursor for pagination. Omit for first page, use `nextCursor` from previous response for subsequent pages with the same scope and sort. |
 | tags       | string[] | No       | Filter results by case-sensitive tags. Maximum 50 tags, each up to 128 characters. Default and `+` filters require matches, `-` excludes matches, and `~` joins alternatives of the same tag type: a result must match at least one `~` filter of every type given, so `~genre:rpg ~genre:platformer ~region:us ~region:jp` means (rpg or platformer) and (us or jp). Can be used without query or systems for tag-only searches. |
+| untagged   | string[] | No       | Tag types the results must carry no tag of, over media and title tags. `["publisher"]` returns the games with no publisher. Combined with `tags` and every other filter. Each entry must be a known tag type. Repeat on subsequent pages. |
 | letter     | string   | No       | Filter results by first character of game name. Supports: A-Z (single letters), "0-9" (numbers), "#" (symbols). Case-insensitive. |
 | sort       | string   | No       | Explicit order: `name-asc`, `name-desc`, `filename-asc`, `filename-desc` or `added-desc`. Name uses the returned display name with SQLite's case-insensitive collation; filename uses full indexed path. `added-desc` orders by when each game got a flag; see [Sorting by date added](#sorting-by-date-added). Omitted preserves legacy database order. |
 | fuzzySystem | boolean | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
@@ -868,12 +949,17 @@ Titles Core knows to be the same game under different names (see [Versions and l
 | id           | string | No       | Internal system ID for this system.                                      |
 | name         | string | No       | Display name of the system.                                              |
 | category     | string   | No       | Deprecated: use `categories`. Primary category of system (e.g., "Console", "Computer"), kept for clients that support one category. Always equal to the first entry of `categories`. |
+| categoryId   | string   | No       | Deprecated: use `categoryIds`. Stable key of `category` when it is a built-in category. Omitted for a user-configured category. |
 | categories   | string[] | No       | Complete ordered category membership. The primary category is first, followed by configured additional memberships. |
+| categoryIds  | string[] | No       | Stable keys parallel to `categories`, same length and order: `arcade`, `computer`, `console`, `handheld`, `media`, `other` or `software` for a built-in category, and `""` for a user-configured one. |
 | releaseDate  | string   | No       | Release date of the system in ISO 8601 format (YYYY-MM-DD).              |
 | manufacturer | string | No       | Manufacturer of the system (e.g., "Nintendo", "Sega").                   |
+| manufacturerId | string | No     | Stable lowercase key of `manufacturer` (e.g., "nintendo", "sega"). Omitted when the system has no manufacturer. |
 | mediaCount   | number | No       | Populated only in `systems` responses; not included on System objects nested in `media.search` results. Exact non-missing indexed media-row count for this system, or exact matching count when `systems.tags` is set. Zero means the system is supported but empty. Omitted by older Core versions or when counts are unavailable. |
 
 Clients should use `categories` and fall back to `[category]` only when connected to older Core versions that do not send it. Custom category strings are literal display values configured in Core TOML. Core matches configured references case-insensitively but returns canonical built-in spelling or custom declaration spelling. References to undeclared categories are ignored, and a virtual system whose primary category is undeclared reports `Other`. Clients display unknown custom values as received.
+
+`name`, `category`, `categories` and `manufacturer` are English. To show them in another language, a client translates from the system `id`, `categoryIds` and `manufacturerId`, and shows the English value when it has no translation. User-configured categories have an empty key and are shown as written.
 
 Available categories remain dynamic: derive them from `categories` on systems returned by the current request. Core does not return a separate fixed category catalog. Filters such as `systems.tags` may therefore change which categories are represented.
 
@@ -1789,20 +1875,28 @@ Query the media database and return available tags for filtering.
 
 This method returns all available tags (with their types) for the specified systems. Use this to build dynamic filter UIs showing available tag options.
 
+With `tags` or `untagged` set, the call is scoped: it returns the tags of the media those filters match, each with the number of matching media that carry it, the same set a [media.search](#mediasearch) with the same `systems`, `tags` and `untagged` returns. A scoped call can list the publishers of a user's favorites, for example, with `tags: ["user:favorite"]` and `types: ["publisher"]`. Hidden entries are left out as `media.search` leaves them out, and a scoped call is not capped.
+
 #### Parameters
 
 | Key     | Type     | Required | Description                                                                                         |
 | :------ | :------- | :------- | :-------------------------------------------------------------------------------------------------- |
 | systems     | string[] | No       | Case-sensitive list of system IDs to restrict tags to. A missing key or empty list will get all systems. |
 | fuzzySystem | boolean  | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
+| tags        | string[] | No       | Scope the call to the media these tag filters match. Same syntax and rules as `tags` on [media.search](#mediasearch). |
+| untagged    | string[] | No       | Scope the call to media carrying no tag of these types, as `untagged` on [media.search](#mediasearch). |
+| types       | string[] | No       | Return only tags of these types. On a scoped call, also the types counted in the `untagged` result. Each entry must be a known tag type. |
+| rollup      | boolean  | No       | Count hierarchical values under their first segment: `genre:action` and `genre:action:platformer` are both counted as `genre:action`, and a game carrying both counts once. Only on a scoped call; an unscoped call with `rollup` is an invalid params error. |
+| includeHidden | boolean | No      | Count hidden entries on a scoped call. Defaults to `false`. |
 
 #### Result
 
-| Key  | Type                     | Required | Description                    |
-| :--- | :----------------------- | :------- | :----------------------------- |
-| tags | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags.       |
+| Key      | Type                         | Required | Description                    |
+| :------- | :--------------------------- | :------- | :----------------------------- |
+| tags     | [TagInfo](#taginfo-object)[] | Yes      | Array of available tags. On a scoped call, sorted by type, then by value. |
+| untagged | object                       | No       | Scoped calls with `types` only. Maps each requested type to the number of matching media carrying no tag of it. Omitted when no type is requested. |
 
-**Tag Capping:** To prevent large responses, long-tail tag types are capped at 100 entries
+**Tag Capping:** To prevent large responses, long-tail tag types on an unscoped call are capped at 100 entries
 per type. Tags within each type are sorted by usage count (most popular first), then
 alphabetically. Every tag type is either a closed list of canonical values, a strict format,
 or one of the three free-text company types (`developer`, `publisher`, `credit`). Closed
@@ -1818,6 +1912,8 @@ and feature values run long, are capped.
 | :--- | :----- | :------- | :------------------------------------ |
 | tag  | string | Yes      | The tag value.                        |
 | type | string | Yes      | The tag type (e.g., "genre", "year"). |
+| label | string | No      | The tag's display name, when it has one. |
+| count | number | No      | The number of media carrying the tag. On a scoped call, only the matching media. |
 
 #### Example
 
@@ -2742,7 +2838,7 @@ A collapsed `directory` entry from `media.browse` is requested with its `mediaId
 
 When `path` names a directory, `media.availableImageTypes` also lists the image types of the directory's own artwork, which `media.image` serves for the same request ahead of the media's. That artwork is not included in `media.properties`.
 
-Single requests return the existing single `media` response shape. Batch requests return `{ "items": [...] }` in input order. Each batch item contains either `media` or `error`, so one missing media row does not fail the whole batch.
+Single requests return the existing single `media` response shape. Batch requests return `{ "items": [...] }` in input order. Each batch item contains either `media` or `error`, so one missing media row does not fail the whole batch. An item with `error` also carries `errorCategory`, the same stable category a single request would send in `error.data.category` (for example `media_not_found`); see [error categories](index.md#error-categories).
 
 #### Result
 
@@ -2914,7 +3010,7 @@ An object identifying the media row by `mediaId` or by `system` and canonical `p
 | name             | string\|null | No       | The title's display name, 1 to 255 characters after trimming, with no control characters. `null` puts back the name read from the filename. |
 | description      | string\|null | No       | The title's description, up to 10,000 characters. `null` resets it. |
 | tags             | object       | No       | Tag type to a list of values, or `null` to reset that type. The types are `developer`, `publisher`, `year`, `genre` and `players`. A list is the full set the title carries for the type and replaces whatever was there; an empty list is a title with none. `year` and other single-value types take one value. `genre`, `players` and `year` values must be ones Core knows; `developer` and `publisher` take any name. |
-| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot` and `map`, each the `property:image-<kind>` property of the file. |
+| images           | object       | No       | Image kind to an [image source](#media-image-source-object), or `null` to reset that image. The kinds are `image`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `thumbnail`, `marquee`, `wheel`, `fanart`, `titleshot`, `map`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner`, `clearart`, `square`, `icon` and `landscape`, each the `property:image-<kind>` property of the file. |
 
 ##### Media image source object
 
@@ -3126,7 +3222,7 @@ An object identifying a media row by `mediaId`, media/directory content by `(sys
 | maxSize    | number   | No       | Longest-edge size hint in pixels. When set, the server resizes the image to fit a `maxSize`×`maxSize` box and caches the result; omit it for the full-size image. Required for `localPath` delivery. |
 | delivery   | string   | No       | `inline` (default) or `localPath`. `localPath` requires a positive `maxSize` and returns a path on the Core host. |
 
-Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, and `fanart`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
+Supported image type values are `image`, `thumbnail`, `boxart`, `boxart3d`, `boxartside`, `boxartback`, `screenshot`, `wheel`, `titleshot`, `map`, `marquee`, `fanart`, `bezel`, `mix`, `physical`, `flyer`, `cabinet`, `poster`, `banner`, `clearart`, `square`, `icon`, and `landscape`. They resolve to canonical property tags such as `property:image-image` and `property:image-boxart`.
 
 Resizing is intended for grid and preview views where transferring and holding full-size art is expensive. `maxSize` is snapped up to the nearest of a small set of standard tiers (`32`, `64`, `128`, `256`, `512`, `768`) server-side. The returned image is **never larger than the snapped tier and never larger than the source**: when the source already fits the tier it is returned at its native dimensions, so the result may still be larger than the exact `maxSize` you asked for. Request your true display size (logical size × pixel ratio) and downscale to the final size on the client. The snapped tiers bound how many resized variants are cached per image. Output that had to be scaled down is re-encoded as WebP (lossy, alpha preserved) regardless of source format, and cached on disk so repeat requests are cheap. A source that already fits the box is re-encoded as WebP too when it is larger than 64 KiB, so a near-native request for large art still gets the smaller WebP. The original bytes and content type are returned instead when the source already fits the box and is at most 64 KiB (the encode costs far more than the few kilobytes it would save on constrained devices), when WebP would not shrink them (already-compact sources), when `maxSize` is omitted/non-positive (full size), or when the source cannot be decoded. A resized request can therefore return `image/jpeg` or `image/png` as well as `image/webp`: read `contentType` rather than assuming WebP. The same applies to `localPath` delivery, where the cached file keeps the original's extension.
 
@@ -3731,7 +3827,7 @@ On Batocera, `fast_forward` holds the emulator's fast-forward key for `seconds` 
 
 On Batocera, `fast_forward` holds the emulator's fast-forward key for `seconds` seconds (default 5, maximum 30), because its RetroArch binds fast forward as a held key. An action that a launcher defines but the running core or emulator cannot perform, such as `save_state` on a MiSTer core without save states, fails with an error.
 
-On MiSTer with the Zaparoo Main fork, cores also offer `cheat` and `save_ram`. `cheat` takes `name`, the cheat's file name in the game's cheat zip (the extension can be left off), and `mode`: `on` (default), `off`, `toggle`, or `clear` to turn every cheat off, which takes no name. Main resets cheats on every game load, and blocks them in RetroAchievements hardcore mode. A name Main cannot match, or a game with no cheats, does not return an error. `save_ram` writes the core's save, such as battery RAM or a memory card, to the SD card.
+On MiSTer with the Zaparoo Main fork, cores also offer `cheat`, `save_ram` and `mouse_emulation`. `cheat` takes `name`, the cheat's file name in the game's cheat zip (the extension can be left off), and `mode`: `on` (default), `off`, `toggle`, or `clear` to turn every cheat off, which takes no name. Main resets cheats on every game load, and blocks them in RetroAchievements hardcore mode. A name Main cannot match, or a game with no cheats, does not return an error. `save_ram` writes the core's save, such as battery RAM or a memory card, to the SD card. `mouse_emulation` turns Main's joystick mouse emulation lock on or off, the same lock the mouse emulation button plus OSD combo toggles, so a controller moves and clicks the pointer. It takes `mode`: `on` (default), `off` or `toggle`. Main starts every core with it off, and repeating the current state does nothing.
 
 ```json
 {
@@ -4222,6 +4318,9 @@ None.
 | profilesRequireForLaunch  | boolean                                   | Yes      | Whether media launches are blocked while no personal profile is active. |
 | profilesSwapData          | boolean                                   | Yes      | Whether profile switches also swap profile-scoped data (saves, save states) on supported platforms. Defaults to true. |
 | mediaThumbCacheMaxMb      | number                                    | Yes      | Size cap of the generated thumbnail cache in MiB (`[media] thumb_cache_max_mb`). Defaults to 1024. It covers only the resized covers Core generates, never scraped images. |
+| scraperMedia              | string[]                                  | Yes      | Image and video kinds scrapers download (`[scraper] media`), in the order shown. Defaults to `boxart`, `screenshot`, `titleshot` and `wheel`. A scraper that cannot supply a kind skips it. |
+| scraperMediaKinds         | string[]                                  | Yes      | Every kind `scraperMedia` accepts. |
+| scraperMaxImageSize       | number                                    | Yes      | Longest side, in pixels, of a downloaded image (`[scraper] max_image_size`). Defaults to 1280. Larger images are scaled down. |
 | updateChannel             | string                                    | Yes      | Release channel used for update checks: `stable` or `beta`. Defaults to `stable`. |
 | updateCheck               | boolean                                   | Yes      | Whether the service looks for new releases on its own. Defaults to true on every platform, including installs a package manager owns. |
 | updateInstall             | boolean                                   | Yes      | Whether the device downloads and installs updates on its own, rather than only telling the user one exists. Defaults to false, and is always false while `updateCheck` is off. |
@@ -4270,6 +4369,8 @@ Each key is also a [settings.update](#settingsupdate) parameter unless it is mar
 | internetCheck              | boolean                                       | Whether Core probes public endpoints to learn if the device can reach the internet (`[service] internet_check`). Defaults to true. |
 | serviceOnBoot              | string                                        | ZapScript run when Core starts (`on_boot`). A [hook](#hooks); a change runs from the next start. |
 | serviceOnReady             | string                                        | ZapScript run when Core is ready (`on_ready`). A [hook](#hooks); a change runs from the next start. |
+| serviceOnClientConnect     | string                                        | ZapScript run when an API client connects (`on_client_connect`). A [hook](#hooks) with the client in `client`; a change applies to the next connection. |
+| serviceOnClientDisconnect  | string                                        | ZapScript run when an API client disconnects (`on_client_disconnect`). A [hook](#hooks) with the client in `client`. |
 | publishersMqtt             | [MQTTPublisher](#mqtt-publisher-object)[]     | MQTT publishers (`[[service.publishers.mqtt]]`). A change applies at once. |
 | publishersPixelcade        | [PixelcadePublisher](#pixelcade-publisher-object)[] | Pixelcade publishers (`[[service.publishers.pixelcade]]`). A change applies at once. |
 | deviceId                   | string                                        | Read-only. This device's ID (`[service] device_id`). |
@@ -4356,7 +4457,8 @@ Some settings are only set in the config file, because changing them from the ne
 | path     | string | Yes      | Path or address for the reader connection.       |
 | idSource | string | No       | Source for the reader ID.                        |
 | enabled  | bool   | No       | Whether the connection is enabled. Defaults to true if omitted. |
-| scanMode | string | No       | Scan mode for this reader (`"tap"` or `"hold"`), overriding the driver's and the global `readers.scan.mode`. Empty means inherit. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
+| scanMode | string | No       | Scan mode for this reader (`"tap"`, `"hold"` or `"track"`), overriding the driver's and the global `readers.scan.mode`. `"track"` is only valid here: a track reader records the card resting on it and runs nothing, see [track mode](../scan-behavior.md#track-mode). Empty means inherit. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
+| name     | string | No       | A name for this reader, such as `"slot1"`, that a `readers://` playlist source can list instead of its reader ID. Letters, digits, `-`, `_` and `.`, up to 64 characters, unique regardless of case. Omitted keeps the name the entry already has; an empty string clears it. |
 | features | string[] | No     | Reader features for this reader, replacing the driver's `[readers.drivers.<id>] features`. Omitted means inherit; an empty list turns them all off. The only feature is `"felica"`, which makes a PN532 reader poll for FeliCa cards too. Case and surrounding space are ignored and the canonical spelling is stored; any other value is rejected. |
 
 ##### System default object
@@ -4450,6 +4552,9 @@ An object containing any of the following optional keys:
 | updateInstall             | boolean                                   | No       | Whether the device installs updates on its own. Setting it to true while update checking is off is refused; send `updateCheck: true` in the same call to turn both on. |
 | mediaImageDir             | string                                    | No       | Image folder for scraped images and the generated thumbnail cache. `""` restores the default. A relative path resolves against the folder holding the Core executable, like `[launchers] media_dir`. A filesystem root or an existing file is refused. Core never moves or copies images to a new folder; covers already scraped stay where they are until copied by hand or downloaded again by a fill-missing run, and the thumbnail cache starts empty there. Takes effect at once. Refused with category `busy` while the `libretro-thumbnails` scraper runs. Requires localhost or an authenticated admin client. |
 | mediaThumbCacheMaxMb      | number                                    | No       | Size cap of the generated thumbnail cache in MiB, up to 1048576. `0` restores the default of 1024. Takes effect at once; a lower cap is trimmed in the background, keeping thumbnails used within the last day. |
+| scraperMedia              | string[]                                  | No       | Replace the kinds scrapers download, up to 32, each one of `scraperMediaKinds`. `[]` downloads no media. |
+| scraperMediaReset         | boolean                                   | No       | `true` restores the default `scraperMedia` list. Takes precedence over `scraperMedia`. |
+| scraperMaxImageSize       | number                                    | No       | Longest side, in pixels, of a downloaded image: 64 to 4096. `0` restores the default of 1280. Applies to images downloaded afterwards. |
 | backupRemoteEnabled       | boolean                                   | No       | Enable automatic remote backup scheduling. Requires localhost or an authenticated admin client. |
 | playtimeSyncEnabled       | boolean                                   | No       | Explicitly enable or disable play history sync. The first enabled sync uploads retained local history. Disabling stops future uploads. Requires localhost or an authenticated admin client. |
 | librarySyncEnabled        | boolean                                   | No       | Explicitly enable or disable Library sync, which uploads the list of games this device holds and keeps favorites, play-later, likes, dislikes and decks in step with the linked Zaparoo Online account. Disabling removes this device's game list from the account; local favorites and decks are kept. The linked account is told within a minute. Requires localhost or an authenticated admin client. |
@@ -4628,19 +4733,65 @@ Report whether Core holds a stored bearer credential for an auth server URL. The
 
 Status probes are only answered for official Zaparoo API hosts over HTTPS and for the configured online base URL. Any other URL returns `linked: false` without revealing whether a credential exists.
 
+With `provider: "screenscraper"`, `provider: "retroachievements"` or `provider: "steamgriddb"` it reports the login saved with [`settings.auth.login`](#settingsauthlogin) instead. That form is held to the same access as `settings.auth.login`: localhost or a paired admin client, and never while the kiosk lock is on. The password or API key is never returned.
+
 #### Parameters
 
 An object:
 
-| Key | Type   | Required | Description                            |
-| :-- | :----- | :------- | :------------------------------------- |
-| url | string | Yes      | Auth server URL to check link state for. |
+| Key      | Type   | Required | Description                            |
+| :------- | :----- | :------- | :------------------------------------- |
+| url      | string | No       | Auth server URL to check link state for. Used when `provider` is omitted. |
+| provider | string | No       | `screenscraper`, `retroachievements` or `steamgriddb` to report that service's saved login. Any other value is refused. |
 
 #### Result
 
-| Key    | Type    | Required | Description                                              |
-| :----- | :------ | :------- | :------------------------------------------------------- |
-| linked | boolean | Yes      | Whether a stored bearer credential exists for the URL.   |
+| Key           | Type   | Required | Description                                              |
+| :------------ | :----- | :------- | :------------------------------------------------------- |
+| linked        | boolean | Yes     | Whether a stored bearer credential exists for the URL, or with `provider`, whether a login is saved. |
+| screenscraper | object | No       | With `provider: "screenscraper"`, a [ScreenScraper status](#screenscraper-status-object). |
+| retroachievements | object | No   | With `provider: "retroachievements"`, a [RetroAchievements status](#retroachievements-status-object). |
+| steamgriddb   | object | No       | With `provider: "steamgriddb"`, a [SteamGridDB status](#steamgriddb-status-object). |
+
+##### ScreenScraper status object
+
+| Key            | Type    | Required | Description |
+| :------------- | :------ | :------- | :---------- |
+| set            | boolean | Yes      | Whether a username and password are saved. |
+| devCredentials | boolean | Yes      | Whether this build of Core can use ScreenScraper at all. Builds from source cannot. |
+| username       | string  | No       | The saved username. |
+| checkedAt      | string  | No       | RFC 3339 time ScreenScraper last answered, through a login check or a scrape, since Core started. |
+| error          | string  | No       | Why the last request failed, when it did. |
+| quota          | object  | No       | The last [ScreenScraper quota](#screenscraper-quota-object) the server reported. |
+
+##### RetroAchievements status object
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| set       | boolean | Yes      | Whether a username and web API key are saved. |
+| username  | string  | No       | The saved username. |
+| checkedAt | string  | No       | RFC 3339 time RetroAchievements last answered, through a login check or a scrape, since Core started. |
+| error     | string  | No       | Why the last request failed, when it did. |
+
+##### SteamGridDB status object
+
+| Key       | Type    | Required | Description |
+| :-------- | :------ | :------- | :---------- |
+| set       | boolean | Yes      | Whether an API key is saved. |
+| checkedAt | string  | No       | RFC 3339 time SteamGridDB last accepted the key, through a login check or a scrape, since Core started. |
+| error     | string  | No       | Why the last request failed, when it did. |
+
+##### ScreenScraper quota object
+
+| Key               | Type   | Required | Description |
+| :---------------- | :----- | :------- | :---------- |
+| level             | number | Yes      | Account level. |
+| maxThreads        | number | Yes      | Requests the account may run at once. |
+| maxRequestsPerMin | number | Yes      | Requests allowed per minute. |
+| maxRequestsPerDay | number | Yes      | Requests allowed per day. |
+| requestsToday     | number | Yes      | Requests used today. |
+| maxFailedPerDay   | number | Yes      | Requests for unrecognised games allowed per day. |
+| failedToday       | number | Yes      | Requests for unrecognised games used today. |
 
 #### Example
 
@@ -4677,9 +4828,15 @@ Remove the device's online account credentials — the inverse of `settings.auth
 
 Requires a localhost client or an authenticated admin client, including a valid static API-key admin.
 
+With `provider: "screenscraper"`, `provider: "retroachievements"` or `provider: "steamgriddb"` it removes only that service's login saved with [`settings.auth.login`](#settingsauthlogin) and leaves the online account linked. That form is held to the same access as `settings.auth.login`.
+
 #### Parameters
 
-None.
+None, or an object:
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | No       | `screenscraper`, `retroachievements` or `steamgriddb` to remove that service's saved login. Omitted or `zaparoo` unlinks the online account. Any other value is refused. |
 
 #### Result
 
@@ -4707,6 +4864,77 @@ None.
   "id": "c3d4e5f6-auth-unlink-example",
   "result": {
     "domains": ["https://api.zaparoo.com", "https://zpr.au"]
+  }
+}
+```
+
+### settings.auth.login
+
+**Access:** Localhost or paired admin.
+
+Check a username and password with a service that has no link flow and save them to `auth.toml` when the service accepts them. ScreenScraper, RetroAchievements and SteamGridDB are supported. A refused login saves nothing and is not retried.
+
+- `screenscraper`: Core asks ScreenScraper for the account's quota with the login. The login is stored under the configured `screenScraperBaseUrl`.
+- `retroachievements`: the password is the account's web API key, from the RetroAchievements settings page, not the account password. Core asks for the user's profile with it. The login is stored under `[scraper.retroachievements] base_url`, and the key is sent only to that server over HTTPS, or plain HTTP to localhost or a private address.
+- `steamgriddb`: the password is the account's API key, from the SteamGridDB preferences page, and `username` is not used. Surrounding spaces are trimmed. Core runs one search with it. The key is stored under `[scraper.steamgriddb] base_url` with no username, and sent only to that server, in the `Authorization` header, over HTTPS or plain HTTP to localhost or a private address.
+
+Requires a localhost client or a paired admin client over an encrypted session. API keys, unpaired clients and the remote dispatcher are refused, and so is every client while the kiosk lock is on. The password is never returned by any method or written to the log.
+
+#### Parameters
+
+An object:
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | Yes      | `screenscraper`, `retroachievements` or `steamgriddb`. |
+| username | string | No       | Account username, up to 256 bytes. Surrounding spaces are trimmed. Required except for `steamgriddb`, which ignores it. |
+| password | string | Yes      | Account password, the web API key for `retroachievements`, or the API key for `steamgriddb`, up to 256 bytes. |
+
+#### Result
+
+| Key      | Type   | Required | Description |
+| :------- | :----- | :------- | :---------- |
+| provider | string | Yes      | The provider the login was saved for. |
+| username | string | Yes      | The saved username; empty for `steamgriddb`. |
+| quota    | object | No       | For `screenscraper`, the account's [ScreenScraper quota](#screenscraper-quota-object). |
+
+A refused login, a build without ScreenScraper developer credentials, a busy server, a used-up daily quota or an insecure RetroAchievements or SteamGridDB server address each return an error with a short reason.
+
+#### Example
+
+##### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-auth-login-example",
+  "method": "settings.auth.login",
+  "params": {
+    "provider": "screenscraper",
+    "username": "player1",
+    "password": "correct horse"
+  }
+}
+```
+
+##### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-auth-login-example",
+  "result": {
+    "provider": "screenscraper",
+    "username": "player1",
+    "quota": {
+      "level": 1,
+      "maxThreads": 1,
+      "maxRequestsPerMin": 0,
+      "maxRequestsPerDay": 20000,
+      "requestsToday": 12,
+      "maxFailedPerDay": 2000,
+      "failedToday": 0
+    }
   }
 }
 ```
@@ -4913,6 +5141,7 @@ Backup methods use the following shared response objects. Authentication credent
 | categories | object                                  | No       | Map from category name to [backup category status](#backup-category-status-object). |
 | warnings   | [BackupWarning](#backup-warning-object)[] | No       | Files omitted from backup. |
 | error      | string                                  | No       | Safe error summary when available. |
+| librarySync | [LibrarySyncPreview](#library-sync-preview-object) | No | How much the linked account's library changed since the backup was taken. Returned by `settings.backup.inspect` only. |
 
 ##### Backup category status object
 
@@ -4948,6 +5177,29 @@ Backup methods use the following shared response objects. Authentication credent
 | sourceDevice | object | No       | Source device: `id`, `name`, `linked`, `current`, and optional `platform`. IDs are opaque. |
 | incompatible | boolean | No      | Whether backup uses a newer schema and cannot be restored by this Core version. |
 | manifest     | object | No       | Remote manifest when endpoint includes it. |
+| librarySync  | [LibrarySyncPreview](#library-sync-preview-object) | No | How much the linked account's library changed since the backup was taken. Returned by `settings.backup.remote.inspect` only. |
+
+##### Library sync preview object
+
+With Library sync on, favorites, likes, play later and decks belong to the linked account, and a restore puts back an older copy of them. The preview counts what the account changed after the position the backup recorded: how far this device had read the account when the backup was taken. That is what restoring it has to settle one way or the other (see `librarySync` on [settings.backup.restore](#settingsbackuprestore)). It counts changes on the account; it does not compare them with what the backup holds, so a change later reversed still counts, and so does one made before the backup that the device had not read yet.
+
+| Key          | Type    | Required | Description |
+| :----------- | :------ | :------- | :---------- |
+| available    | boolean | Yes      | Whether the counts could be worked out. |
+| reason       | string  | No       | Why not, when `available` is false. See below. |
+| gamesChanged | number  | Yes      | Games whose favorite, like, dislike or play later state changed on the account. |
+| decksChanged | number  | Yes      | Decks created or changed on the account and still held there. |
+| decksDeleted | number  | Yes      | Decks deleted on the account. |
+
+| Reason          | Meaning |
+| :-------------- | :------ |
+| `sync_off`      | Library sync is off on this device, so a restore settles nothing with the account. |
+| `not_recorded`  | The backup does not say how far the account had been read. Backups made by an older Core, and backups made while Library sync was off, are like this. |
+| `other_link`    | The backup was taken while the device was linked differently. |
+| `unlinked`      | The device is not linked to an account. |
+| `unsupported`   | The account's endpoint cannot count changes. |
+| `account_reset` | The account's library was erased after the backup was taken. |
+| `unreachable`   | The account could not be reached. |
 
 Local backups are ZIP archives using known categories (`zaparoo`, `settings`, `inputs`, `saves`, and `savestates`), exact platform matching, SHA-256 payload verification, and fixed entry, path, and manifest limits. Restores stage and verify every payload before device mutation. Remote files larger than a 64 MiB transfer pack are skipped and reported, and server quota is checked before upload.
 
@@ -5036,7 +5288,7 @@ An array of objects with `name`, `createdAt`, `size`, and optional device-local 
 
 **Access:** Localhost or admin.
 
-Read and validate local backup manifest metadata without hashing every payload.
+Read and validate local backup manifest metadata without hashing every payload. With Library sync on, the result also previews how much the linked account's library changed since the backup was taken, which asks the account and so can take as long as a network request.
 
 #### Parameters
 
@@ -5046,7 +5298,7 @@ Read and validate local backup manifest metadata without hashing every payload.
 
 #### Result
 
-A [local backup object](#local-backup-object). Successful inspection reports `integrity: "unchecked"`; restore performs full payload verification before mutation.
+A [local backup object](#local-backup-object) with `librarySync` set. Successful inspection reports `integrity: "unchecked"`; restore performs full payload verification before mutation.
 
 #### Example
 
@@ -5068,7 +5320,13 @@ A [local backup object](#local-backup-object). Successful inspection reports `in
     "createdAt": "2026-07-10T12:00:00Z",
     "size": 1048576,
     "status": "success",
-    "integrity": "unchecked"
+    "integrity": "unchecked",
+    "librarySync": {
+      "available": true,
+      "gamesChanged": 3,
+      "decksChanged": 1,
+      "decksDeleted": 0
+    }
   }
 }
 ```
@@ -5114,11 +5372,23 @@ Returns `null` on success.
 
 Transactionally restore a local backup. Restore is rejected while media is active or launching. Core creates a pre-restore safety backup, writes the response, then restarts.
 
+The device keeps its own Library sync setting, paired clients, device ID and encryption requirement; the backup's are not restored.
+
+With Library sync on, favorites, likes, play later and decks belong to the linked account, and the backup holds an older copy of them. `librarySync` chooses which copy is kept wherever the two differ. The choice is applied to the whole library by the first sync after the restart, and nothing else syncs until then, so a device that is offline settles it when it next reaches the account. An inbox message reports what changed.
+
+- `account` keeps the account's copy. Restored favorites and decks that differ from the account are replaced with the account's, decks the account deleted are removed again, and nothing is sent.
+- `backup` sends the backup's copy to the account, and every other device follows it. Decks created on the account after the backup are deleted there, and decks deleted after it are brought back. A deck the account has locked keeps the account's copy. A deck brought back gets its image back only when the backup holds the cover file.
+
+A game or deck that was never on the account is kept either way and synced as new, and so is one the account had already refused. A device that has never synced has nothing to settle: the choice does not apply, and its first sync keeps both sides.
+
+Restoring `preRestoreBackup` with `librarySync: "backup"` sends the account what this device held before the restore. That undoes the restore as far as this device knew the account: a change made on the account that the device had not read by then is not in that backup, and is replaced too.
+
 #### Parameters
 
-| Key  | Type   | Required | Description |
-| :--- | :----- | :------- | :---------- |
-| name | string | Yes      | Local backup filename from `settings.backup.list`. |
+| Key         | Type   | Required | Description |
+| :---------- | :----- | :------- | :---------- |
+| name        | string | Yes      | Local backup filename from `settings.backup.list`. |
+| librarySync | string | No       | `account` (default) or `backup`. Any other value is an error. |
 
 #### Result
 
@@ -5126,6 +5396,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
 | :-------------- | :---------------------------------------- | :------- | :---------- |
 | restoredFrom    | [LocalBackup](#local-backup-object)       | Yes      | Backup restored after full validation. |
 | preRestoreBackup | [LocalBackup](#local-backup-object)      | No       | Safety backup created before mutation. |
+| librarySync     | string                                    | Yes      | The side that was applied: `account` or `backup`. A Core older than this parameter ignores it and omits this key, so a client that asked for `backup` and finds the key missing knows the account's copy was kept. |
 
 #### Example
 
@@ -5134,7 +5405,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
   "jsonrpc": "2.0",
   "id": "backup-restore-1",
   "method": "settings.backup.restore",
-  "params": {"name": "backup-20260710-120000-manual.zip"}
+  "params": {"name": "backup-20260710-120000-manual.zip", "librarySync": "account"}
 }
 ```
 
@@ -5143,6 +5414,7 @@ Transactionally restore a local backup. Restore is rejected while media is activ
   "jsonrpc": "2.0",
   "id": "backup-restore-1",
   "result": {
+    "librarySync": "account",
     "restoredFrom": {
       "name": "backup-20260710-120000-manual.zip",
       "createdAt": "2026-07-10T12:00:00Z",
@@ -5335,11 +5607,11 @@ None.
 }
 ```
 
-### settings.backup.remote.restore
+### settings.backup.remote.inspect
 
 **Access:** Localhost or admin.
 
-Transactionally restore an opaque remote backup ID. Listing and restoring existing backups remain available when uploads are unavailable. Restore is rejected while media is active or launching. Core writes response, then restarts.
+Return one remote backup with a preview of how much the linked account's library changed since it was taken. Nothing is downloaded: the preview is counted on the account from the position the backup recorded.
 
 #### Parameters
 
@@ -5349,10 +5621,64 @@ Transactionally restore an opaque remote backup ID. Listing and restoring existi
 
 #### Result
 
+A [remote backup object](#remote-backup-object) with `librarySync` set and without `manifest`.
+
+#### Example
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "backup-remote-inspect-1",
+  "method": "settings.backup.remote.inspect",
+  "params": {"id": "01J2BACKUP"}
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "backup-remote-inspect-1",
+  "result": {
+    "id": "01J2BACKUP",
+    "backupType": "manual",
+    "schemaVersion": 1,
+    "createdAt": "2026-07-10T12:00:00Z",
+    "sizeBytes": 1048576,
+    "manifestHash": "sha256:example",
+    "categories": {},
+    "librarySync": {
+      "available": false,
+      "reason": "not_recorded",
+      "gamesChanged": 0,
+      "decksChanged": 0,
+      "decksDeleted": 0
+    }
+  }
+}
+```
+
+### settings.backup.remote.restore
+
+**Access:** Localhost or admin.
+
+Transactionally restore an opaque remote backup ID. Listing and restoring existing backups remain available when uploads are unavailable. Restore is rejected while media is active or launching. Core writes response, then restarts.
+
+`librarySync` works as it does for [settings.backup.restore](#settingsbackuprestore).
+
+#### Parameters
+
+| Key         | Type   | Required | Description |
+| :---------- | :----- | :------- | :---------- |
+| id          | string | Yes      | Opaque backup ID from `settings.backup.remote.list`. |
+| librarySync | string | No       | `account` (default) or `backup`. Any other value is an error. |
+
+#### Result
+
 | Key             | Type                                      | Required | Description |
 | :-------------- | :---------------------------------------- | :------- | :---------- |
 | restoredFrom    | [RemoteBackup](#remote-backup-object)     | Yes      | Remote backup restored after full validation. |
 | preRestoreBackup | [LocalBackup](#local-backup-object)      | No       | Local safety backup created before mutation. |
+| librarySync     | string                                    | Yes      | The side that was applied: `account` or `backup`. Missing from a Core older than the parameter. |
 
 #### Example
 
@@ -5370,6 +5696,7 @@ Transactionally restore an opaque remote backup ID. Listing and restoring existi
   "jsonrpc": "2.0",
   "id": "backup-remote-restore-1",
   "result": {
+    "librarySync": "account",
     "restoredFrom": {
       "id": "01J2BACKUP",
       "backupType": "manual",
@@ -5419,11 +5746,22 @@ None.
 | dailyUsageToday       | string  | No       | Total playtime accumulated today. Available in all states when data is available.                     |
 | dailyRemaining        | string  | No       | Time remaining before daily limit reached. Available in all states if daily limit is configured.      |
 | sessionExtension      | string  | No       | Extra time granted to the current session on top of the configured session limit. Omitted when nothing was granted. |
-| sessionExtendedUntil  | string  | No       | RFC 3339 timestamp when a session-limit waiver lapses. While set, the session limit is not enforced and `sessionRemaining` is omitted; the daily limit still applies. |
+| sessionExtendedUntil  | string  | No       | RFC 3339 timestamp when a `today` waiver lapses. While set, the session limit, the launch limit and the time bank are not enforced and `sessionRemaining` is omitted; the daily limit still applies. |
+| dailyExtension        | string  | No       | Time granted on top of the daily limit for the rest of today, already included in `dailyRemaining`. Omitted when nothing was granted. |
+| bankBalance           | string  | No       | What is left in the time bank. Omitted when the time bank is off.                                    |
+| bankMax               | string  | No       | The most the time bank can hold. Omitted when it has no cap or is off.                               |
+| launchLimit           | number  | No       | How many games can be started today, launches granted for today included. Omitted when there is no launch limit or a `today` waiver lifts it. |
+| launchesToday         | number  | No       | How many games were started today. Omitted when no launch limit is set or the clock is unreliable.   |
+| launchesRemaining     | number  | No       | How many more games can be started today. Omitted with `launchLimit`.                                |
+| launchExtension       | number  | No       | Launches granted for today. Omitted when none were granted.                                          |
 
 **Note:** All duration fields use Go's duration format (e.g., `"1h30m45s"`, `"45m"`, `"2h"`).
 
-`sessionRemaining` already accounts for any granted extension, so a client showing time left needs no extra arithmetic. `sessionExtension` is reported separately so a client can show that time was granted rather than silently displaying a larger allowance. See [`playtime.extend`](#playtimeextend).
+`sessionRemaining`, `dailyRemaining`, `bankBalance` and `launchesRemaining` already account for any granted extension, so a client showing what is left needs no extra arithmetic. `sessionExtension`, `dailyExtension` and `launchExtension` are reported separately so a client can show that time or launches were granted rather than silently displaying a larger allowance. See [`playtime.extend`](#playtimeextend).
+
+**Launches** count every game Core starts today, playlist items included. Starting the same game again straight after itself, such as after a crash, does not count again. Games Core did not start, failed launches and background music do not count. A launch is refused once today's launches are used up.
+
+**Time bank:** a balance of play time per profile that carries over from day to day. Play comes off it as each game is played, measured on the system's uptime clock, so changing the date cannot drain it; `bankBalance` already has the game being played taken off. An optional daily deposit is added once per day, including days Core was not running, up to the bank's maximum; with no maximum, at most seven missed days are made up at once. A clock set forward while Core is running earns no deposits. A clock changed while Core was stopped cannot be told from days passing, so the maximum, or the seven-day limit, is what bounds it. A launch is refused when the bank holds less than a minute, and a running game is stopped when it runs out. The shared profile's bank covers all play on the device, as its daily limit does.
 
 #### Examples
 
@@ -5497,38 +5835,41 @@ None.
 
 **Access:** `playtime.extend` capability (localhost, or an authenticated admin client).
 
-Grant extra time to the playtime session currently being limited, without stopping what is playing and without changing any configured limit.
+Grant extra time or launches to whoever playtime is being enforced against, without stopping what is playing and without changing any configured limit.
 
-The recipient is never named by the caller: a grant always applies to the profile playtime is being enforced against at that moment, so it cannot be aimed at someone else's session. A `duration` grant is held against the current session only and is cleared when that session resets — when a different profile becomes active, when the cooldown window expires, or when limits are disabled. A `today` waiver survives all three because it is day-scoped: it lapses at the next local midnight and nowhere else.
-
-**The daily limit is never affected.** It remains the hard ceiling in both modes; raising it is a settings change, not a grant.
+The recipient is never named by the caller: a grant always applies to the profile playtime is being enforced against at that moment, so it cannot be aimed at someone else. Time granted to the session is cleared when that session resets — when a different profile becomes active, when the cooldown window expires, or when limits are disabled. Time and launches granted for today, and a `today` waiver, last until the next local midnight. Time added to the time bank stays there.
 
 **Modes:**
 
-- `duration` adds time to the current session's allowance. It requires a session to extend, so it is accepted during `active` and `cooldown` states but rejected during `reset`. Cooldown is the common case: the limit stopped the game and the player is about to relaunch.
-- `today` waives the session limit for the recipient profile until the next local midnight. It is day-scoped rather than session-scoped, so it is accepted in any state, and it is rejected when the system clock is unreliable.
+- `duration` adds the time to every time limit that is set: the current session's allowance (only while a session is `active` or in `cooldown`), today's daily limit, and the time bank. It may also carry `launches`. A grant whose time has no limit to raise is rejected, so a successful grant always lets the time be played.
+- `launches` adds launches to today's launch limit, and no time.
+- `today` lifts the session limit, the launch limit and the time bank for the recipient profile until the next local midnight. Play under it does not come off the bank; a game still running at midnight is charged only for its play after midnight. The daily limit still applies: it stays the hard ceiling. It is accepted in any state, and rejected when the system clock is unreliable or when none of those limits is set.
 
-A single duration grant must be between 1 minute and 24 hours, and the total accumulated across one session is capped at 24 hours. A grant that would exceed the cap is rejected rather than reduced, so a caller is never told less time was added than it asked for.
+Every part of a grant has to apply: a `duration` grant carrying `launches` is rejected unless a time limit is set and a launch limit is set. A single duration grant must be between 1 minute and 24 hours. The time accumulated across one session is capped at 24 hours, as is the time granted on top of one day's daily limit. A grant may add 1 to 100 launches, and at most 100 can be granted for one day. A grant that would exceed a cap, or take what is left in the time bank past its maximum, is rejected rather than reduced, so a caller is never told less was added than it asked for.
 
-The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client.
+The same grant can also be made by scanning a physical card holding `**playtime.extend`, authorized by an administrator profile's switch ID rather than by a paired client. A card can grant launches with `?launches=N`, alone or with a time amount, and can pay for the grant with a credit with `?credits`. A paid card is checked first: a grant that would be refused, or a `today` card when today is already waived, does not take the credit. Each paid tap is a grant of its own, however soon it follows the last.
 
 #### Parameters
 
 | Key       | Type   | Required | Description                                                                                                      |
 | :-------- | :----- | :------- | :---------------------------------------------------------------------------------------------------------------- |
-| mode      | string | Yes      | `"duration"` or `"today"`.                                                                                       |
-| duration  | string | No       | Time to add, in Go duration format (e.g. `"15m"`, `"1h30m"`). Required for `"duration"` mode, ignored for `"today"`. |
-| requestId | string | No       | Idempotency key. Repeating a request ID reports the original grant instead of adding more time.                  |
+| mode      | string | Yes      | `"duration"`, `"launches"` or `"today"`.                                                                         |
+| duration  | string | No       | Time to add, in Go duration format (e.g. `"15m"`, `"1h30m"`). Required for `"duration"` mode, ignored otherwise.  |
+| launches  | number | No       | Launches to add for today, 1 to 100. Required for `"launches"` mode, optional for `"duration"`, not allowed for `"today"`. |
+| requestId | string | No       | Idempotency key. Repeating a request ID reports the original grant instead of adding more.                       |
 
 #### Result
 
 | Key              | Type    | Required | Description                                                                        |
 | :--------------- | :------ | :------- | :----------------------------------------------------------------------------------- |
 | mode             | string  | Yes      | The mode that was applied.                                                         |
-| replayed         | boolean | Yes      | True when a repeated `requestId` matched an earlier grant and no time was added.    |
-| duration         | string  | No       | Time this grant added. Omitted for `"today"`.                                       |
-| expires          | string  | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted for `"duration"`.         |
+| replayed         | boolean | Yes      | True when a repeated `requestId` matched an earlier grant and nothing was added.    |
+| duration         | string  | No       | Time this grant added. Omitted for `"today"` and `"launches"`.                      |
+| expires          | string  | No       | RFC 3339 timestamp when a `"today"` waiver lapses. Omitted otherwise.               |
 | sessionExtension | string  | No       | The session's accumulated extension after this grant.                              |
+| dailyExtension   | string  | No       | Time granted on top of today's daily limit after this grant.                       |
+| bankBalance      | string  | No       | What is left in the time bank after this grant, when its time went into the bank.   |
+| launches         | number  | No       | Launches this grant added.                                                         |
 | profileId        | string  | No       | Recipient profile. Omitted for the shared profile.                                 |
 
 A successful grant emits [`playtime.extended`](./notifications.md#playtimeextended). A replayed request granted nothing, so it emits no notification.
@@ -5560,13 +5901,14 @@ A successful grant emits [`playtime.extended`](./notifications.md#playtimeextend
     "mode": "duration",
     "duration": "15m0s",
     "sessionExtension": "15m0s",
+    "dailyExtension": "15m0s",
     "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
     "replayed": false
   }
 }
 ```
 
-##### Response (waiving the session limit for the rest of the day)
+##### Response (lifting the session limit, launch limit and time bank for the rest of the day)
 
 ```json
 {
@@ -5581,13 +5923,62 @@ A successful grant emits [`playtime.extended`](./notifications.md#playtimeextend
 }
 ```
 
+### playtime.bank.set
+
+**Access:** `playtime.extend` capability (localhost, or an authenticated admin client).
+
+Set a profile's time bank balance, to start a bank off or to correct it. Play already finished is taken off first, and so is a game being played, so the new balance is what is left from now on. Unlike [`playtime.extend`](#playtimeextend), the profile is named, and the balance can be lowered as well as raised. The balance is kept when the bank is off, and applies when it is turned on.
+
+#### Parameters
+
+| Key       | Type   | Required | Description                                                                    |
+| :-------- | :----- | :------- | :------------------------------------------------------------------------------ |
+| balance   | string | Yes      | The new balance, in Go duration format (e.g. `"2h"`). Must not be negative.    |
+| profileId | string | No       | The profile whose bank is set. Omitted or empty sets the shared profile's bank. |
+
+#### Result
+
+| Key       | Type   | Required | Description                                      |
+| :-------- | :----- | :------- | :------------------------------------------------ |
+| balance   | string | Yes      | The balance now in the bank.                     |
+| profileId | string | No       | The profile. Omitted for the shared profile.     |
+
+#### Example
+
+##### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-7a5e-11ef-9c7b-020304050607",
+  "method": "playtime.bank.set",
+  "params": {
+    "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
+    "balance": "2h"
+  }
+}
+```
+
+##### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "d4e5f6a7-7a5e-11ef-9c7b-020304050607",
+  "result": {
+    "profileId": "0194e2a1-6c3f-7b21-9d4e-8a5b6c7d8e9f",
+    "balance": "2h0m0s"
+  }
+}
+```
+
 ### settings.playtime.limits
 
 **Access:** All clients.
 
 Get current playtime limit configuration.
 
-Returns all configured playtime limits including daily limits, session limits, session reset timeout, warning intervals, and retention settings.
+Returns all configured playtime limits including daily limits, session limits, the launch limit, the time bank, session reset timeout, warning intervals, and retention settings. These are the global settings, which the shared profile uses. A profile can override whether limits are enabled, the daily, session and launch limits, and the time bank settings; warnings, the session reset timeout and retention are device-wide.
 
 #### Parameters
 
@@ -5603,6 +5994,10 @@ None.
 | sessionReset | string   | No       | Idle timeout before session auto-resets in Go duration format (e.g., `"20m"`). `"0s"` means session never resets.     |
 | warnings     | string[] | Yes      | List of time intervals when warnings are sent before limits reached (e.g., `["5m", "2m", "1m"]`). Empty array if none. |
 | retention    | number   | No       | Number of days to retain playtime history. Omitted if not configured.                                                  |
+| launches     | number   | No       | How many games can be started each day. Omitted if not configured.                                                     |
+| bank         | boolean  | Yes      | Whether the time bank is on.                                                                                           |
+| bankDeposit  | string   | No       | Time added to the time bank each day. Omitted if not configured.                                                       |
+| bankMax      | string   | No       | The most the time bank can hold. Omitted if there is no cap.                                                           |
 
 #### Example
 
@@ -5628,7 +6023,8 @@ None.
     "session": "1h",
     "sessionReset": "20m",
     "warnings": ["5m", "2m", "1m"],
-    "retention": 30
+    "retention": 30,
+    "bank": false
   }
 }
 ```
@@ -5653,6 +6049,10 @@ An object containing any of the following optional keys:
 | sessionReset | string   | No       | Idle timeout before session auto-resets in Go duration format (e.g., `"20m"`). Use `"0"` or `"0s"` for sessions that never reset. |
 | warnings     | string[] | No       | List of time intervals for warnings in Go duration format (e.g., `["10m", "5m", "1m"]`). Empty array disables warnings.           |
 | retention    | number   | No       | Number of days to retain playtime history. Use `0` for no retention limit.                                                        |
+| launches     | number   | No       | How many games can be started each day, 0 to 1000. Use `0` to disable the launch limit.                                            |
+| bank         | boolean  | No       | Turn the time bank on or off.                                                                                                      |
+| bankDeposit  | string   | No       | Time added to the time bank each day in Go duration format (e.g., `"30m"`). Use `""` for no deposit.                               |
+| bankMax      | string   | No       | The most the time bank can hold in Go duration format (e.g., `"5h"`). Use `""` for no cap.                                         |
 
 **Important:** Duration strings must use Go duration format: combinations of hours (`h`), minutes (`m`), and seconds (`s`). Examples: `"1h"`, `"30m"`, `"1h30m"`, `"2h15m30s"`.
 
@@ -5995,6 +6395,10 @@ A swap requested while media is running is deferred until it stops, so the runni
 | limitsEnabled | boolean | No       | Playtime limits enabled override. Omitted = inherit the global setting.                                  |
 | dailyLimit    | string  | No       | Daily playtime limit override as a duration string (e.g. `2h30m`). Omitted = inherit; `0` = unlimited.   |
 | sessionLimit  | string  | No       | Session playtime limit override as a duration string. Omitted = inherit; `0` = unlimited.                |
+| launchLimit   | number  | No       | Daily launch limit override. Omitted = inherit; `0` = unlimited.                                         |
+| bankEnabled   | boolean | No       | Time bank override. Omitted = inherit the global setting.                                                |
+| bankDeposit   | string  | No       | Daily time bank deposit override as a duration string. Omitted = inherit; `0` = none.                    |
+| bankMax       | string  | No       | Time bank maximum override as a duration string. Omitted = inherit; `0` = no cap.                        |
 | lastUsedAt    | number  | No       | Unix timestamp of most recent successful profile activation. Omitted if never activated.                |
 | createdAt     | number  | Yes      | Unix timestamp of profile creation.                                                                      |
 | lastUpdatedAt | number  | Yes      | Unix timestamp of last modification.                                                                     |
@@ -6031,6 +6435,10 @@ Create a new profile. Local UIs may use `profiles.verify` as a nuisance gate. Th
 | limitsEnabled | boolean | No       | Playtime limits enabled override.                                |
 | dailyLimit    | string  | No       | Daily limit duration override.                                   |
 | sessionLimit  | string  | No       | Session limit duration override.                                 |
+| launchLimit   | number  | No       | Daily launch limit override, 0 to 1000.                          |
+| bankEnabled   | boolean | No       | Time bank override.                                              |
+| bankDeposit   | string  | No       | Daily time bank deposit duration override.                       |
+| bankMax       | string  | No       | Time bank maximum duration override.                             |
 
 #### Result
 
@@ -6052,8 +6460,12 @@ Update a profile. Local UIs may gate this action with `profiles.verify`. Migrate
 | pin                | string  | No       | Set or replace the PIN; admin profiles must retain one.                |
 | clearPin           | boolean | No       | Remove the PIN.                                                        |
 | limitsEnabled      | boolean | No       | Playtime limits enabled override.                                      |
-| dailyLimit         | string  | No       | Daily limit duration override.                                         |
-| sessionLimit       | string  | No       | Session limit duration override.                                       |
+| dailyLimit         | string  | No       | Daily limit duration override. `""` clears it back to inheriting.      |
+| sessionLimit       | string  | No       | Session limit duration override. `""` clears it back to inheriting.    |
+| launchLimit        | number  | No       | Daily launch limit override, 0 to 1000.                                |
+| bankEnabled        | boolean | No       | Time bank override.                                                    |
+| bankDeposit        | string  | No       | Daily time bank deposit duration override. `""` clears it back to inheriting. |
+| bankMax            | string  | No       | Time bank maximum duration override. `""` clears it back to inheriting. |
 | clearLimits        | boolean | No       | Reset all limit overrides back to inheriting the global config, before any limit fields in the same request are applied. |
 | regenerateSwitchId | boolean | No       | Issue a new switch ID (lost-card replacement). Old cards stop working. |
 
@@ -6193,6 +6605,7 @@ None.
 | state       | string | Yes      | `off`, `locked` or `unlocked`.                                              |
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
+| lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
 | seal        | object | Yes      | [Seal status](#seal-status).                                                |
 
 ##### Kiosk settings
@@ -6205,7 +6618,7 @@ None.
 | profileSwitching   | boolean | The active profile can be changed between non-admin profiles while locked.                  |
 | extensionCard      | boolean | The playtime extension card keeps working while locked.                                     |
 | downloads          | string  | Which media downloads a card may ask for while locked. Only `none` is defined.              |
-| idleReset          | boolean | Stop the running media after `idleTimeout` without input.                                   |
+| idleReset          | boolean | Stop the running media after `idleTimeout` without input; `media.stopped` reports `idle`. |
 | idleTimeout        | number  | Seconds without input before idle reset stops the media. At least 30.                       |
 | unlockDuration     | number  | Seconds a temporary unlock lasts. 30 to 3600.                                               |
 
@@ -6414,7 +6827,7 @@ None.
 | added    | string  | Yes      | Timestamp of the time mapping was created in RFC3339 format.                                                                                                                                                                                                                                                                                                            |
 | label    | string  | Yes      | An optional display name shown to the user.                                                                                                                                                                                                                                                                                                                             |
 | enabled  | boolean | Yes      | True if the mapping will be used when looking up matching mappings.                                                                                                                                                                                                                                                                                                     |
-| type     | string  | Yes      | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>\* `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this. |
+| type     | string  | Yes      | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>_ `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this.<br/>\* `traits`: match on the traits a reader read off a toy-to-life figure. The pattern is ZapScript trait syntax and `match` is ignored. See [toy traits](../scan-behavior.md#toy-traits). |
 | match    | string  | Yes      | The method used to match a mapping pattern:<br/>_ `exact`: match the entire string exactly to the field.<br/>_ `partial`: match part of the string to the field.<br/>\* `regex`: use a regular expression to match the field.                                                                                                                                           |
 | pattern  | string  | Yes      | Pattern that will be matched against the token, using the above settings.                                                                                                                                                                                                                                                                                               |
 | override | string  | Yes      | Final text that will completely replace the existing token text if a match was successful.                                                                                                                                                                                                                                                                              |
@@ -6468,7 +6881,7 @@ An object:
 | :------- | :------ | :------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | label    | string  | Yes      | An optional display name shown to the user.                                                                                                                                                                                                                                                                                                                             |
 | enabled  | boolean | Yes      | True if the mapping will be used when looking up matching mappings.                                                                                                                                                                                                                                                                                                     |
-| type     | string  | Yes      | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>\* `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this. |
+| type     | string  | Yes      | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>_ `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this.<br/>\* `traits`: match on the traits a reader read off a toy-to-life figure. The pattern is ZapScript trait syntax and `match` is ignored. See [toy traits](../scan-behavior.md#toy-traits). |
 | match    | string  | Yes      | The method used to match a mapping pattern:<br/>_ `exact`: match the entire string exactly to the field.<br/>_ `partial`: match part of the string to the field.<br/>\* `regex`: use a regular expression to match the field.                                                                                                                                           |
 | pattern  | string  | Yes      | Pattern that will be matched against the token, using the above settings.                                                                                                                                                                                                                                                                                               |
 | override | string  | Yes      | Final text that will completely replace the existing token text if a match was successful. At most 8192 bytes.                                                                                                                                                                                                                                                          |
@@ -6565,7 +6978,7 @@ An object:
 | id       | number  | Yes      | Internal database ID of mapping entry.                                                                                                                                                                                                                                                                                                                                  |
 | label    | string  | No       | An optional display name shown to the user.                                                                                                                                                                                                                                                                                                                             |
 | enabled  | boolean | No       | True if the mapping will be used when looking up matching mappings.                                                                                                                                                                                                                                                                                                     |
-| type     | string  | No       | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>\* `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this. |
+| type     | string  | No       | The field which will be matched against:<br/>_ `uid`: match on UID, if available. UIDs are normalized before matching to remove spaces, colons and convert to lowercase.<br/>_ `text`: match on the stored text on token.<br/>_ `data`: match on the raw token data, if available. This is converted from bytes to a hexadecimal string and should be matched as this.<br/>\* `traits`: match on the traits a reader read off a toy-to-life figure. The pattern is ZapScript trait syntax and `match` is ignored. See [toy traits](../scan-behavior.md#toy-traits). |
 | match    | string  | No       | The method used to match a mapping pattern:<br/>_ `exact`: match the entire string exactly to the field.<br/>_ `partial`: match part of the string to the field.<br/>\* `regex`: use a regular expression to match the field.                                                                                                                                           |
 | pattern  | string  | No       | Pattern that will be matched against the token, using the above settings.                                                                                                                                                                                                                                                                                               |
 | override | string  | No       | Final text that will completely replace the existing token text if a match was successful. At most 8192 bytes.                                                                                                                                                                                                                                                          |
@@ -6666,7 +7079,9 @@ None.
 | readerId     | string   | Yes      | Stable reader ID, deterministic across restarts. Format: `{driver}-{hash}`. |
 | driver       | string   | Yes      | Driver type for the reader (e.g., `"pn532"`, `"ccid"`, `"file"`).       |
 | info         | string   | Yes      | Human-readable information about the reader.  |
-| scanMode     | string   | Yes      | Effective scan mode for this reader (`"tap"` or `"hold"`), resolving its `[[readers.connect]]` entry, then its `[readers.drivers.<id>]` entry, then the global `readers.scan.mode`. |
+| scanMode     | string   | Yes      | Effective scan mode for this reader (`"tap"`, `"hold"` or `"track"`), resolving its `[[readers.connect]]` entry, then its `[readers.drivers.<id>]` entry, then the global `readers.scan.mode`. Only a `[[readers.connect]]` entry can set `"track"`. |
+| name         | string   | No       | The `name` its `[[readers.connect]]` entry gives it, if any. |
+| token        | object   | No       | The card resting on the reader, in the shape of `tokens.added`, for a reader that reports removal. Token contents are redacted as in the `tokens` method. Absent when the reader is empty. |
 | path         | string   | Yes      | Port, device or address the reader is on.     |
 | source       | string   | Yes      | `connect` for a `[[readers.connect]]` entry, `auto` for a reader auto-detect found. |
 | error        | string   | No       | Why a `[[readers.connect]]` entry is not connected. |
@@ -7038,6 +7453,7 @@ None.
 | system     | string   | No       | System the launcher targets. |
 | kind       | string   | No       | Launcher kind. |
 | backend    | string   | No       | Backend the launcher runs on. |
+| base       | string   | No       | Built-in launcher this entry copies, loading `loadPath` instead of that launcher's own core. |
 | category   | string   | No       | Category. |
 | categories | string[] | No       | Categories. |
 | execute    | string   | No       | Command run to launch media. |
@@ -7685,7 +8101,7 @@ Persistent `{press:key}` and `{release:key}` input is available only over suppor
 
 Press, release and hold accept a shifted character (`{press:M}`, `{press:!}`), which holds Shift together with the key, and a modifier combo (`{press:ctrl+c}`, `{press:shift+a}`). A release matches the press that names the same keys in any order, so `{release:shift+m}` releases `{press:M}` and `{release:shift+ctrl+a}` releases `{press:ctrl+shift+a}`. Keys are reference counted per WebSocket: a modifier stays down until the last held key that needs it is released. A WebSocket can hold at most 128 distinct key combinations at once. Each WebSocket owns its held keys and buttons; one connection cannot release another connection's input. Core releases all owned input when the WebSocket disconnects, input execution fails, or Core shuts down. HTTP JSON-RPC requests reject persistent press and release tokens because HTTP has no durable session lifecycle.
 
-Keys sent by a client that is neither localhost nor an admin are checked against the `allow` and `block` lists in the `[zapscript.input]` config section, the same lists the ZapScript input commands use. On desktop platforms a default block list rejects keys such as `{alt+f4}`, `{ctrl+alt+delete}` and the Linux TTY switches. Wrapping a key in a `{press:...}`, `{release:...}` or `{hold:...}` macro does not evade the lists. Setting `block = []` clears the defaults. Unlike the ZapScript path, the API does not apply the `mode` setting, so plain characters can always be typed by a client that holds `input`.
+Keys sent by a client that is neither localhost nor an admin are checked against the `allow` and `block` lists in the `[zapscript.input]` config section, the same lists the ZapScript input commands use. On desktop platforms a default block list rejects keys such as `{alt+f4}`, `{ctrl+alt+delete}` and the Linux TTY switches. Wrapping a key in a `{press:...}`, `{release:...}` or `{hold:...}` macro does not evade the lists. The block list matches the keys pressed, not the spelling: `{lwin}`, `{rmeta}` and `{lalt+f4}` are blocked by `{super}` and `{alt+f4}`, and a single-key entry also blocks any combo that includes that key. An upper-case letter presses Shift, so `{ctrl+M}` is the same combo as `{ctrl+shift+m}`. Gamepad buttons are matched by name, so blocking `{shift}` does not block button `A`. Setting `block = []` clears the defaults. Unlike the ZapScript path, the API does not apply the `mode` setting, so plain characters can always be typed by a client that holds `input`.
 
 On Windows, Core runs unelevated in the user's desktop session, so two limits apply that Core cannot detect or work around: keys sent to a window belonging to an elevated program are silently discarded by Windows, and nothing reaches the secure desktop, meaning UAC prompts, the lock screen and Ctrl+Alt+Del. Keys are injected as scancodes, so which character a key produces still depends on the active keyboard layout.
 
@@ -7742,13 +8158,16 @@ Returns `null` on success.
 
 Press gamepad buttons using the ZapScript input macro format.
 
+On MiSTer with a Zaparoo Main build that supports player input, buttons are pressed as one of the running core's players, alongside that player's own controller, so no player slot is taken. By default that is player 1. Elsewhere, or when no core is taking input, buttons go to Core's virtual gamepad as before. While the MiSTer menu is open over a running core, or when Main does not answer, such as while it loads a core, the press is an error; use `"virtual"` to drive the menu. `{menu}` always goes to the virtual gamepad. With the default player, a button the running core has no input for is skipped; with an explicit player it is an error.
+
 #### Parameters
 
 An object:
 
-| Key     | Type   | Required | Description                                                                                                                                                  |
-| :------ | :----- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| buttons | string | Yes      | Input macro string. Each character is a button press, `{...}` for named buttons (e.g. `{up}`, `{start}`, `{l1}`). WebSocket requests may use `{press:button}` and `{release:button}` to hold a button across requests. |
+| Key     | Type             | Required | Description                                                                                                                                                  |
+| :------ | :--------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| buttons | string           | Yes      | Input macro string. Each character is a button press, `{...}` for named buttons (e.g. `{up}`, `{start}`, `{l1}`). WebSocket requests may use `{press:button}` and `{release:button}` to hold a button across requests. |
+| player  | number or string | No       | The player to press as, `1` to `6`, or `"virtual"` for the virtual gamepad. A player number is an error where buttons cannot be pressed as a player. Omitted, buttons are pressed as player 1 where possible and on the virtual gamepad otherwise, except that an open MiSTer menu or an unanswered press is an error. |
 
 #### Result
 

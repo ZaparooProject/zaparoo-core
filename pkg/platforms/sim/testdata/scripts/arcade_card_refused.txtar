@@ -1,0 +1,15 @@
+# A card for another game, or a damaged card, refuses the launch.
+
+sim-start
+rom naomi/initd.zip
+arcade-card VF4 vf4 128 0x11
+
+tap -uid 0a -for 100 **launch:$ROMS/naomi/initd.zip||'$card="'$VF4'"'
+notification cards.arcade state=failed
+sounds -wait fail
+! event launch
+! exists $ROOT/emulator/cards/initd.card
+
+tap -uid 0b -for 100 **launch:$ROMS/naomi/initd.zip||'$card="bm90IGEgY2FyZA=="'
+notification cards.arcade state=failed
+! event launch

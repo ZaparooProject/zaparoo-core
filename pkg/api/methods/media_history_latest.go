@@ -35,7 +35,7 @@ import (
 func HandleMediaHistoryLatest(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler signature
 	trimmed := bytes.TrimSpace(env.Params)
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("{}")) {
-		return nil, models.ClientErr(validation.ErrInvalidParams)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, validation.ErrInvalidParams)
 	}
 
 	entry, found, err := env.Database.UserDB.GetLatestMediaHistory()

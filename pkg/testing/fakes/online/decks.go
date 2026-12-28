@@ -304,21 +304,25 @@ func (s *Server) handleDeckPush(w http.ResponseWriter, r *http.Request, _ string
 		writeError(w, http.StatusBadRequest, "validation_error", "items must hold 1 to 200 records")
 		return
 	}
-	// One bad record refuses the whole request before any is applied.
-	for i := range body.Items {
-		record := &body.Items[i]
-		if (record.BaseRevision == 0 && !mintedDeckID(record.DeckID)) ||
-			(record.ImageUploadID != "" && record.RemoveImage) {
-			writeErrorFields(w, http.StatusBadRequest, "validation_error", "invalid deck record",
-				map[string]string{fmt.Sprintf("items[%d]", i): "invalid"})
-			return
-		}
-	}
 	base := s.baseURL(r)
 	resp := pushResponse[deckResult]{Items: make([]deckResult, 0, len(body.Items))}
 	s.mu.Lock()
+	named := make(map[string]bool, len(body.Items))
 	for i := range body.Items {
-		result := s.applyDeckRecord(&body.Items[i], base)
+		record := &body.Items[i]
+		var result deckResult
+		// A second record for a deck the request already named is refused.
+		repeated := named[strings.ToUpper(record.DeckID)]
+		named[strings.ToUpper(record.DeckID)] = true
+		// A record that is wrong in itself is refused on its own, and the
+		// rest of the request is applied.
+		if repeated || (record.BaseRevision == 0 && (!mintedDeckID(record.DeckID) || record.Deleted)) ||
+			(record.ImageUploadID != "" && record.RemoveImage) ||
+			(record.Deleted && (record.ImageUploadID != "" || record.RemoveImage)) {
+			result = deckResult{Status: "rejected", Code: codeInvalidDeck}
+		} else {
+			result = s.applyDeckRecord(record, base)
+		}
 		if result.Deck != nil {
 			copied := *result.Deck
 			result.Deck = &copied
@@ -360,6 +364,14 @@ func (s *Server) applyDeckRecord(record *deckPushRecord, base string) deckResult
 		}
 	}
 	before := *deck
+	if deck.Deleted {
+		// Bringing a deck back counts against the limit like making one,
+		// and the image went when the deck was deleted.
+		if s.liveDecks() >= s.deckLimit() {
+			return deckResult{Status: "rejected", Code: codeDeckLimit, Deck: deck}
+		}
+		deck.ImageURL = nil
+	}
 	if imageCode := s.applyImageChange(record, deck, base); imageCode != "" {
 		*deck = before
 		return deckResult{Status: "rejected", Code: imageCode}
@@ -393,8 +405,11 @@ func (s *Server) createDeck(record *deckPushRecord, deckID string, existing *Dec
 		}
 		return deckResult{Status: "applied", Deck: existing}
 	}
-	if record.Name == nil || *record.Name == "" {
-		return deckResult{Status: "rejected", Code: "validation_error"}
+	if record.Name == nil || strings.TrimSpace(*record.Name) == "" {
+		return deckResult{Status: "rejected", Code: codeInvalidDeck}
+	}
+	if s.liveDecks() >= s.deckLimit() {
+		return deckResult{Status: "rejected", Code: codeDeckLimit}
 	}
 	var items []DeckItem
 	if record.Items != nil {
@@ -416,6 +431,43 @@ func (s *Server) createDeck(record *deckPushRecord, deckID string, existing *Dec
 	created.ItemCount = len(created.Items)
 	s.state.Decks[deckID] = created
 	return deckResult{Status: "applied", Deck: created}
+}
+
+const (
+	codeInvalidDeck = "invalid_deck"
+	codeDeckLimit   = "deck_limit_reached"
+	// defaultDeckLimit is how many decks an account holds unless a test
+	// sets a smaller number.
+	defaultDeckLimit = 10000
+)
+
+// liveDecks counts the decks the account holds that are not deleted. Call
+// with s.mu held.
+func (s *Server) liveDecks() int {
+	count := 0
+	for _, deck := range s.state.Decks {
+		if !deck.Deleted {
+			count++
+		}
+	}
+	return count
+}
+
+// deckLimit is the most live decks the account takes. Call with s.mu held.
+func (s *Server) deckLimit() int {
+	if s.state.DeckLimit > 0 {
+		return s.state.DeckLimit
+	}
+	return defaultDeckLimit
+}
+
+// SetDeckLimit sets the most live decks the account takes; zero restores the
+// default.
+func (s *Server) SetDeckLimit(limit int) {
+	s.mu.Lock()
+	s.state.DeckLimit = limit
+	s.mu.Unlock()
+	_ = s.save()
 }
 
 // handleDeckPull pages decks changed since a revision. A first pull leaves

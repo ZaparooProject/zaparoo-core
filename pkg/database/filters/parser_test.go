@@ -630,10 +630,10 @@ func TestParseTagFilters_SpecialCharacters(t *testing.T) {
 			},
 		},
 		{
-			name:  "Plus sign preserved",
+			name:  "Plus sign spelled out",
 			input: []string{"game:c++"},
 			expected: []zapscript.TagFilter{
-				{Type: "game", Value: "c++", Operator: zapscript.TagOperatorAND},
+				{Type: "game", Value: "cplusplus", Operator: zapscript.TagOperatorAND},
 			},
 		},
 		{

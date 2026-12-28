@@ -124,7 +124,9 @@ func findRetroBatDirFS(
 	for _, candidate := range candidates {
 		info, err := fs.Stat(candidate)
 		if err != nil {
-			if !os.IsNotExist(err) {
+			// A built-in candidate on an empty removable or optical drive is
+			// as absent as a missing folder.
+			if !os.IsNotExist(err) && !errors.Is(err, windows.ERROR_NOT_READY) {
 				failures = append(failures, fmt.Errorf("probe RetroBat directory: %w", err))
 			}
 			continue

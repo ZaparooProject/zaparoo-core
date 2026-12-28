@@ -76,10 +76,18 @@ func (f *fakeRetroArch) addr() string {
 	return f.conn.LocalAddr().String()
 }
 
+// sent returns the datagrams received, except the status guard's VERSION
+// queries.
 func (f *fakeRetroArch) sent() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.messages...)
+	sent := make([]string, 0, len(f.messages))
+	for _, m := range f.messages {
+		if m != versionCommand {
+			sent = append(sent, m)
+		}
+	}
+	return sent
 }
 
 func (f *fakeRetroArch) count(msg string) int {
@@ -92,15 +100,28 @@ func (f *fakeRetroArch) count(msg string) int {
 	return n
 }
 
-// retroArchState answers GET_STATUS with the current status; on a command,
-// onCommand may change it.
+// retroArchState answers GET_STATUS with the current status and VERSION with
+// version, or a release whose GET_STATUS is safe; on a command, onCommand may
+// change the status.
 type retroArchState struct {
 	onCommand func(s *retroArchState, msg string)
 	status    string
+	version   string
 	silent    int
 }
 
+const (
+	versionCommand = "VERSION"
+	fixedVersion   = "1.23.0"
+)
+
 func (s *retroArchState) handle(msg string) (string, bool) {
+	if msg == versionCommand {
+		if s.version == "" {
+			return fixedVersion + "\n", true
+		}
+		return s.version + "\n", true
+	}
 	if msg != commandGetStatus {
 		if s.onCommand != nil {
 			s.onCommand(s, msg)

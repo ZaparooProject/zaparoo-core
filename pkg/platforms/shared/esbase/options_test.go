@@ -48,11 +48,12 @@ func testOptions() Options {
 // fakeAPI is an EmulationStation that reports a game until something kills
 // it, without binding the real API port.
 type fakeAPI struct {
-	err      error
-	game     *esapi.RunningGameResponse
-	launched []string
-	knownErr error
-	notified []string
+	err       error
+	launchErr error
+	game      *esapi.RunningGameResponse
+	launched  []string
+	knownErr  error
+	notified  []string
 	// unlisted makes ES not list any game until it reloads, then list it
 	// from the listAfter-th lookup after the reload.
 	unlisted  bool
@@ -78,6 +79,9 @@ func (f *fakeAPI) EmuKill() error {
 }
 
 func (f *fakeAPI) Launch(path string) error {
+	if f.launchErr != nil {
+		return f.launchErr
+	}
 	f.launched = append(f.launched, path)
 	return nil
 }
@@ -642,6 +646,23 @@ func TestLaunchers_HasKodi(t *testing.T) {
 	assert.True(t, hasKodiLauncher(&Options{ID: "knulli", API: &fakeAPI{}, HasKodi: func() bool { return true }}))
 }
 
+// TestIsKodiLauncher_CoversEveryKodiInstanceLauncher keeps isKodiLauncher in
+// step with the launchers that play through a running Kodi.
+func TestIsKodiLauncher_CoversEveryKodiInstanceLauncher(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := helpers.NewTestConfig(helpers.NewMemoryFS(), t.TempDir())
+	require.NoError(t, err)
+	found := 0
+	for _, l := range New(&Options{ID: "batocera", API: &fakeAPI{}}).Launchers(cfg) {
+		if l.UsesRunningInstance == platforms.InstanceKodi {
+			found++
+			assert.True(t, isKodiLauncher(l.ID), l.ID)
+		}
+	}
+	assert.Positive(t, found)
+}
+
 // esReloadPlatform is a platform whose ES lists the NES system at roms/nes.
 func esReloadPlatform(t *testing.T, api *fakeAPI) (p *Platform, game string) {
 	t.Helper()
@@ -650,6 +671,33 @@ func esReloadPlatform(t *testing.T, api *fakeAPI) (p *Platform, game string) {
 	writeESSystemList(t, esDir, map[string]string{"nes": filepath.Join(roms, "nes")})
 	opts := Options{ID: "batocera", API: api, DefaultROMRoot: roms, ESConfigDirs: []string{esDir}}
 	return New(&opts), filepath.Join(roms, "nes", "new.nes")
+}
+
+// AfterLaunch runs with the game's ES system and path only once ES has
+// accepted the launch.
+func TestESAPILaunch_AfterLaunch(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeAPI{}
+	roms := t.TempDir()
+	esDir := t.TempDir()
+	writeESSystemList(t, esDir, map[string]string{"nes": filepath.Join(roms, "nes")})
+	var got []string
+	opts := Options{
+		ID: "batocera", API: api, DefaultROMRoot: roms, ESConfigDirs: []string{esDir},
+		AfterLaunch: func(system, path string) { got = append(got, system+" "+path) },
+	}
+	p := New(&opts)
+	game := filepath.Join(roms, "nes", "a.nes")
+
+	_, err := p.esAPILaunch(nil, game, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"nes " + game}, got)
+
+	api.launchErr = errors.New("connection refused")
+	_, err = p.esAPILaunch(nil, game, nil)
+	require.Error(t, err)
+	assert.Len(t, got, 1, "a failed launch must not run AfterLaunch")
 }
 
 func TestESAPILaunch_ListedGameSkipsReload(t *testing.T) {

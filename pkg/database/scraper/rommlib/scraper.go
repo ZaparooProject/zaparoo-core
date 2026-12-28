@@ -123,7 +123,12 @@ func newScraper(
 				return errors.New("romm: media database is required")
 			}
 			c, err := romm.ClientFromConfig(cfg)
-			if err != nil {
+			switch {
+			case errors.Is(err, romm.ErrNotConfigured):
+				// No server set is passed over like one that cannot be
+				// reached, as the Jellyfin scraper does; a bad address is a fault.
+				return fmt.Errorf("romm: %w: %w", platforms.ErrScannerSourceUnreachable, err)
+			case err != nil:
 				return fmt.Errorf("romm: %w", err)
 			}
 			if fs == nil {
@@ -476,7 +481,7 @@ func (idx *index) match(p string) *romm.Rom {
 
 // buildWrite maps one ROM's metadata to tags, a description and artwork.
 func (r *run) buildWrite(ctx context.Context, rom *romm.Rom) *database.ScrapeWrite {
-	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(ScraperID)}
+	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(ScraperID), TagSource: ScraperID}
 	if r.opts.RunID != "" {
 		write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(ScraperID, r.opts.RunID))
 	}

@@ -389,7 +389,7 @@ func (c *candidateCharacterBound) setPrefix(prefix []byte) {
 func (c *candidateCharacterBound) check(b string, cutoff float32) (sameLetters, possible bool) {
 	a := c.query
 	if a == "" || b == "" {
-		return false, false
+		return a == b, a == b
 	}
 	if !c.ascii {
 		return sameCandidateLetters(a, b), true

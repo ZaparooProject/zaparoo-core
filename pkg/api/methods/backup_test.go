@@ -22,6 +22,7 @@ package methods
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,8 @@ func newBackupTestEnv(t *testing.T) requests.RequestEnv {
 	}, nil)
 	mockUserDB.On("ListClients").Return([]database.Client{}, nil).Maybe()
 	mockUserDB.On("ReplaceAllClients", testifymock.Anything).Return(nil).Maybe()
+	mockUserDB.On("GetDeviceState", testifymock.AnythingOfType("string")).Return("", false, nil).Maybe()
+	mockUserDB.On("ReplaceLibrarySyncBookkeeping", testifymock.Anything).Return(nil).Maybe()
 	mockPlatform := mocks.NewMockPlatform()
 	mockPlatform.On("ID").Return("mock-platform")
 	mockPlatform.On("Settings").Return(platforms.Settings{
@@ -288,6 +291,113 @@ func TestHandleBackupRestore_MissingName(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestHandleBackupRestore_ReportsTheLibrarySyncSideApplied(t *testing.T) {
+	tests := []struct {
+		name   string
+		params map[string]string
+		want   string
+	}{
+		{name: "a client that does not send it gets the account", params: map[string]string{}, want: "account"},
+		{name: "account", params: map[string]string{"librarySync": "account"}, want: "account"},
+		{name: "backup", params: map[string]string{"librarySync": "backup"}, want: "backup"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newBackupTestEnv(t)
+			created, err := HandleBackup(env)
+			require.NoError(t, err)
+			backupInfo, ok := created.(backupsvc.Info)
+			require.True(t, ok)
+			tt.params["name"] = backupInfo.Name
+			params, err := json.Marshal(tt.params)
+			require.NoError(t, err)
+			env.Params = params
+
+			result, err := HandleBackupRestore(env)
+			require.NoError(t, err)
+			info, ok := result.(backupsvc.RestoreInfo)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, info.LibrarySync)
+			encoded, err := json.Marshal(info)
+			require.NoError(t, err)
+			assert.Contains(t, string(encoded), `"librarySync":"`+tt.want+`"`,
+				"a client learns from the response whether this Core understood its choice")
+		})
+	}
+}
+
+func TestHandleBackupRestore_RefusesAnUnknownLibrarySyncSide(t *testing.T) {
+	env := newBackupTestEnv(t)
+	created, err := HandleBackup(env)
+	require.NoError(t, err)
+	backupInfo, ok := created.(backupsvc.Info)
+	require.True(t, ok)
+	params, err := json.Marshal(map[string]string{"name": backupInfo.Name, "librarySync": "merge"})
+	require.NoError(t, err)
+	env.Params = params
+	mediaUserData := &recordingMediaUserDataReconciler{}
+	env.Database.MediaUserData = mediaUserData
+
+	_, err = HandleBackupRestore(env)
+	require.Error(t, err)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+	assert.Zero(t, mediaUserData.queued.Load(), "nothing is restored under a choice Core did not understand")
+}
+
+func TestHandleBackupRemoteRestore_RefusesAnUnknownLibrarySyncSide(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{"id":"backup-1","librarySync":"both"}`)
+
+	_, err := HandleBackupRemoteRestore(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+}
+
+func TestHandleBackupInspect_SaysWhyThereIsNoLibraryPreview(t *testing.T) {
+	env := newBackupTestEnv(t)
+	created, err := HandleBackup(env)
+	require.NoError(t, err)
+	backupInfo, ok := created.(backupsvc.Info)
+	require.True(t, ok)
+	params, err := json.Marshal(map[string]string{"name": backupInfo.Name})
+	require.NoError(t, err)
+	env.Params = params
+
+	result, err := HandleBackupInspect(env)
+	require.NoError(t, err)
+	info, ok := result.(backupsvc.Info)
+	require.True(t, ok)
+	require.NotNil(t, info.LibrarySync)
+	assert.False(t, info.LibrarySync.Available)
+	assert.Equal(t, backupsvc.PreviewReasonSyncOff, info.LibrarySync.Reason)
+}
+
+func TestHandleBackupRemoteInspect_MissingID(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{}`)
+
+	_, err := HandleBackupRemoteInspect(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
+}
+
+func TestHandleBackupRemoteInspect_NotLinked(t *testing.T) {
+	env := newBackupTestEnv(t)
+	env.Params = json.RawMessage(`{"id":"backup-1"}`)
+
+	_, err := HandleBackupRemoteInspect(env)
+	require.Error(t, err, "a device with no account has no remote backup to inspect")
+
+	env.Params = json.RawMessage(`{`)
+	_, err = HandleBackupRemoteInspect(env)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+}
+
 func TestHandleBackupStatus_AllowsNonLocal(t *testing.T) {
 	env := newBackupTestEnv(t)
 	env.IsLocal = false
@@ -427,36 +537,72 @@ func TestBackupMethodErrorMapsExpectedConditions(t *testing.T) {
 	tests := []struct {
 		err      error
 		contains string
+		category string
+		reason   string
 	}{
-		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active"},
-		{err: backupsvc.ErrRestoreLaunchInProgress, contains: "media is launching or restart is pending"},
+		{err: backupsvc.ErrRestoreMediaActive, contains: "while media is active", category: models.ErrorCategoryBusy},
+		{
+			err:      backupsvc.ErrRestoreLaunchInProgress,
+			contains: "media is launching or restart is pending",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			// Both arrive wrapped the way Manager.beginRestoreGate wraps them,
 			// and each has to survive as its own message.
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreRestartRequired),
 			contains: "until Zaparoo restarts to finish the previous restore",
+			category: models.ErrorCategoryUnavailable,
+			reason:   models.ErrorReasonRestartRequired,
 		},
 		{
 			err:      fmt.Errorf("%w: %w", backupsvc.ErrRestoreLaunchInProgress, state.ErrRestoreGateBusy),
 			contains: "busy with another request or a media launch",
+			category: models.ErrorCategoryBusy,
 		},
-		{err: &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload}, contains: "busy with remote-upload"},
+		{
+			err:      &backupsvc.BusyError{Kind: backupsvc.OperationRemoteUpload},
+			contains: "busy with remote-upload",
+			category: models.ErrorCategoryBusy,
+		},
 		{
 			err:      fmt.Errorf("%w: zzz-probe", backupsvc.ErrInvalidBackupName),
 			contains: "invalid backup name: zzz-probe",
+			category: models.ErrorCategoryInvalidParams,
 		},
 		{
 			err:      fmt.Errorf("%w: zaparoo-backup.zip", backupsvc.ErrBackupNotFound),
 			contains: "backup not found",
+			category: models.ErrorCategoryNotFound,
 		},
+		{
+			err:      fmt.Errorf("%w: schema 9 > supported 4", backupsvc.ErrRemoteNewerSchema),
+			contains: "backup requires a newer Core version",
+			category: models.ErrorCategoryUnsupported,
+		},
+		{
+			err:      backupsvc.ErrRemoteNotAvailable,
+			contains: "not available for this account",
+			category: models.ErrorCategoryUnavailable,
+		},
+		{err: backupsvc.ErrRemoteUnlinked, contains: "unlinked", category: models.ErrorCategoryUnavailable},
+		{err: backupsvc.ErrRemoteQuotaExceeded, contains: "quota exceeded", category: models.ErrorCategoryTooLarge},
+		{err: backupsvc.ErrRemoteRateLimited, contains: "rate limited", category: models.ErrorCategoryBusy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.contains, func(t *testing.T) {
 			t.Parallel()
 			err := backupMethodError("test action", tt.err)
+			assert.Contains(t, err.Error(), tt.contains)
+			var catErr *models.CategorizedError
+			if errors.As(err, &catErr) {
+				assert.Equal(t, tt.category, catErr.Category)
+				assert.Equal(t, tt.reason, catErr.Reason)
+				return
+			}
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
-			assert.Contains(t, err.Error(), tt.contains)
+			assert.Equal(t, tt.category, clientErr.Category)
+			assert.Empty(t, tt.reason)
 		})
 	}
 }
@@ -494,4 +640,26 @@ func TestHandleBackup_RejectsUnavailableDatabase(t *testing.T) {
 
 	_, err := HandleBackup(env)
 	require.Error(t, err)
+}
+
+func TestBackupHandlersRejectBadParamsAsInvalidParams(t *testing.T) {
+	handlers := map[string]func(requests.RequestEnv) (any, error){
+		"inspect":        HandleBackupInspect,
+		"delete":         HandleBackupDelete,
+		"restore":        HandleBackupRestore,
+		"remote restore": HandleBackupRemoteRestore,
+	}
+	for name, handler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			env := newBackupTestEnv(t)
+			env.Params = json.RawMessage(`not json`)
+			_, err := handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+
+			// A missing name or id.
+			env.Params = json.RawMessage(`{}`)
+			_, err = handler(env)
+			assertClientErrCategory(t, err, models.ErrorCategoryInvalidParams)
+		})
+	}
 }

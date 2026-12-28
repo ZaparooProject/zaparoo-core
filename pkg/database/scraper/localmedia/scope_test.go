@@ -51,8 +51,8 @@ func TestScopedLocalMedia(t *testing.T) {
 				System: database.System{DBID: 100, SystemID: "NES"},
 			}}, nil).Once()
 			if force {
-				mdb.On("GetMediaPropertyMetadata", mock.Anything, int64(1)).
-					Return([]database.MediaProperty{}, nil).Once()
+				mdb.On("GetMediaPropertyMetadataByMediaDBIDs", mock.Anything, []int64{1}).
+					Return(map[int64][]database.MediaProperty{}, nil).Once()
 			} else {
 				mdb.On("GetScopedScrapeMediaIDs", mock.Anything, *scope, scraperID, "").
 					Return(map[int64]struct{}{}, nil).Once()

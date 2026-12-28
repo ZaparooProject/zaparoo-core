@@ -8,7 +8,10 @@ package steamtracker
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -17,9 +20,130 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxbase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/steam"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/fixtures"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPlatformIntegrationPreservesShortcutActiveMedia(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	appID := uint32(3873367041)
+	launched := &models.ActiveMedia{
+		Path:    "steam://16635984766532845568/Shortcut%20Title",
+		Name:    "Shortcut Title",
+		MediaID: 42,
+	}
+	active := launched
+	integration := &PlatformIntegration{
+		activeMedia:    func() *models.ActiveMedia { return active },
+		setActiveMedia: func(media *models.ActiveMedia) { active = media },
+		activeGames:    make(map[int]int),
+	}
+
+	integration.onGameStart(int(appID), 100, "/games/shortcut")
+	require.NotNil(t, active)
+	assert.Equal(t, launched.Name, active.Name)
+	assert.Same(t, launched, active)
+
+	integration.onGameStop(int(appID), 100)
+	assert.Nil(t, active)
+	assert.Empty(t, integration.activeGames)
+}
+
+func shortcutIntegration(
+	t *testing.T,
+	fs afero.Fs,
+	active **models.ActiveMedia,
+) *PlatformIntegration {
+	t.Helper()
+	steamRoot := filepath.Join(string(filepath.Separator), "test-steam")
+	path := filepath.Join(steamRoot, "userdata", "123", "config", "shortcuts.vdf")
+	require.NoError(t, fs.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, afero.WriteFile(fs, path, fixtures.BuildShortcutsVDF([]fixtures.TestShortcut{{
+		AppID: 3315164281, AppName: "Shortcut: A Game", Exe: `"/games/shortcut"`,
+	}}), 0o600))
+	return &PlatformIntegration{
+		steamRoot:      steamRoot,
+		shortcuts:      steam.NewShortcutLookup(fs),
+		activeMedia:    func() *models.ActiveMedia { return *active },
+		setActiveMedia: func(media *models.ActiveMedia) { *active = media },
+		activeGames:    make(map[int]int),
+	}
+}
+
+func TestPlatformIntegrationPublishesIndexedShortcutPath(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	var active *models.ActiveMedia
+	integration := shortcutIntegration(t, afero.NewMemMapFs(), &active)
+
+	integration.onGameStart(3315164281, 100, "/games/shortcut")
+	require.NotNil(t, active)
+	assert.Equal(t, "Shortcut: A Game", active.Name)
+	assert.Equal(t, "steam://14238522167795908608/Shortcut:%20A%20Game", active.Path)
+}
+
+// hookFS runs onOpen before every open, so a test can change state while
+// the tracker is in the middle of a shortcut lookup.
+type hookFS struct {
+	afero.Fs
+	onOpen func()
+}
+
+func (f hookFS) Open(name string) (afero.File, error) {
+	f.onOpen()
+	file, err := f.Fs.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	return file, nil
+}
+
+func TestPlatformIntegrationKeepsMediaStartedDuringLookup(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	previous := &models.ActiveMedia{Path: "roms/snes/Previous.sfc", Name: "Previous"}
+	newer := &models.ActiveMedia{Path: "roms/snes/Newer.sfc", Name: "Newer"}
+	active := previous
+	fs := hookFS{Fs: afero.NewMemMapFs(), onOpen: func() {}}
+	integration := shortcutIntegration(t, fs.Fs, &active)
+	fs.onOpen = func() { active = newer }
+	integration.shortcuts = steam.NewShortcutLookup(fs)
+
+	integration.onGameStart(3315164281, 100, "/games/shortcut")
+
+	assert.Same(t, newer, active)
+}
+
+func TestPlatformIntegrationPublishesAfterMediaEndsDuringLookup(t *testing.T) {
+	t.Parallel()
+
+	if strconv.IntSize < 64 {
+		t.Skip("the process tracker represents App IDs as int")
+	}
+	active := &models.ActiveMedia{Path: "roms/snes/Previous.sfc", Name: "Previous"}
+	fs := hookFS{Fs: afero.NewMemMapFs(), onOpen: func() {}}
+	integration := shortcutIntegration(t, fs.Fs, &active)
+	fs.onOpen = func() { active = nil }
+	integration.shortcuts = steam.NewShortcutLookup(fs)
+
+	integration.onGameStart(3315164281, 100, "/games/shortcut")
+
+	require.NotNil(t, active)
+	assert.Equal(t, "Shortcut: A Game", active.Name)
+}
 
 func TestPlatformIntegrationOnGameStopPreservesOtherActiveMedia(t *testing.T) {
 	t.Parallel()
@@ -82,15 +206,21 @@ func TestPlatformIntegrationPublishActiveMediaIfActive(t *testing.T) {
 
 	var active *models.ActiveMedia
 	integration := &PlatformIntegration{
+		activeMedia:    func() *models.ActiveMedia { return active },
 		setActiveMedia: func(media *models.ActiveMedia) { active = media },
 		activeGames:    map[int]int{123: 456},
 	}
 	expected := &models.ActiveMedia{Path: "steam://123"}
 
-	assert.False(t, integration.publishActiveMediaIfActive(123, 457, expected))
+	assert.False(t, integration.publishActiveMediaIfActive(123, 457, nil, expected))
 	assert.Nil(t, active)
-	assert.True(t, integration.publishActiveMediaIfActive(123, 456, expected))
+	assert.True(t, integration.publishActiveMediaIfActive(123, 456, nil, expected))
 	assert.Same(t, expected, active)
+
+	newer := &models.ActiveMedia{Path: "steam://789"}
+	active = newer
+	assert.False(t, integration.publishActiveMediaIfActive(123, 456, expected, expected))
+	assert.Same(t, newer, active)
 }
 
 func TestPlatformIntegrationGameIsActive(t *testing.T) {

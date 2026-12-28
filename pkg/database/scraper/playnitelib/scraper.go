@@ -296,7 +296,7 @@ func (s *scraperImpl) buildTargets(
 // buildWrite maps one Playnite game to title tags, a description and the
 // image properties whose files exist.
 func (s *scraperImpl) buildWrite(game *playnite.Game, runID string) *database.ScrapeWrite {
-	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID)}
+	write := &database.ScrapeWrite{Sentinel: scraper.SentinelTagInfo(scraperID), TagSource: scraperID}
 	if runID != "" {
 		write.MediaTags = append(write.MediaTags, scraper.RunTagInfo(scraperID, runID))
 	}

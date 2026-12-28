@@ -250,7 +250,7 @@ func BenchmarkUserDB_GetMediaHistory(b *testing.B) {
 			b.Run("top", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, err := db.GetMediaHistoryTop(nil, nil, 50); err != nil {
+					if _, err := db.GetMediaHistoryTop(nil, nil, 50, nil); err != nil {
 						b.Fatal(err)
 					}
 				}

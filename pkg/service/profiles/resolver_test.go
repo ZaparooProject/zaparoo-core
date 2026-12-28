@@ -20,11 +20,14 @@
 package profiles
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/stretchr/testify/assert"
@@ -133,4 +136,72 @@ func TestLimitsResolver_WarningsAlwaysGlobal(t *testing.T) {
 	st.SetActiveProfile(&models.ActiveProfile{ProfileID: "kid-a", Name: "Kid A"})
 
 	assert.Equal(t, []time.Duration{10 * time.Minute, time.Minute}, resolver.WarningIntervals())
+}
+
+func intPtr(n int) *int { return &n }
+
+func TestLimitsResolver_BankAndLaunchOverrides(t *testing.T) {
+	t.Parallel()
+	resolver, cfg, st := newResolver(t)
+
+	cfg.SetPlaytimeLimitsEnabled(true)
+	cfg.SetPlaytimeBankEnabled(true)
+	require.NoError(t, cfg.SetBankDeposit("1h"))
+	require.NoError(t, cfg.SetBankMax("5h"))
+	require.NoError(t, cfg.SetLaunchLimit(5))
+
+	assert.Equal(t, 5, resolver.LaunchLimit())
+	assert.Equal(t, playtime.BankSettings{Enabled: true, Deposit: time.Hour, Max: 5 * time.Hour}, resolver.Bank())
+
+	// Each field is overridden on its own; the rest inherit.
+	st.SetActiveProfile(&models.ActiveProfile{
+		ProfileID:   "kid-a",
+		BankDeposit: strPtr("20m"),
+		LaunchLimit: intPtr(0),
+	})
+	assert.Equal(t, 0, resolver.LaunchLimit(), "an explicit 0 is no limit")
+	want := playtime.BankSettings{Enabled: true, Deposit: 20 * time.Minute, Max: 5 * time.Hour}
+	assert.Equal(t, want, resolver.Bank())
+}
+
+func TestLimitsResolver_ProfileBank(t *testing.T) {
+	t.Parallel()
+	resolver, cfg, st := newResolver(t)
+
+	cfg.SetPlaytimeLimitsEnabled(true)
+	cfg.SetPlaytimeBankEnabled(true)
+	require.NoError(t, cfg.SetBankDeposit("1h"))
+
+	enabled, bank, err := resolver.ProfileBank("")
+	require.NoError(t, err)
+	assert.True(t, enabled)
+	assert.Equal(t, playtime.BankSettings{Enabled: true, Deposit: time.Hour}, bank,
+		"the shared profile is global config")
+
+	st.SetActiveProfile(&models.ActiveProfile{
+		ProfileID: "kid-a", LimitsEnabled: boolPtr(false), BankMax: strPtr("2h"),
+	})
+	enabled, bank, err = resolver.ProfileBank("kid-a")
+	require.NoError(t, err)
+	assert.False(t, enabled, "the active profile is read from its snapshot")
+	assert.Equal(t, 2*time.Hour, bank.Max)
+
+	_, _, err = resolver.ProfileBank("kid-b")
+	require.Error(t, err, "a profile that cannot be read is an error, not limits off")
+
+	resolver.SetProfileLookup(func(profileID string) (*database.Profile, error) {
+		require.Equal(t, "kid-b", profileID)
+		return &database.Profile{ProfileID: "kid-b", LimitsEnabled: boolPtr(false), BankEnabled: boolPtr(false)}, nil
+	})
+	enabled, bank, err = resolver.ProfileBank("kid-b")
+	require.NoError(t, err)
+	assert.False(t, enabled, "another profile's own override applies")
+	assert.False(t, bank.Enabled)
+
+	lookupErr := errors.New("gone")
+	resolver.SetProfileLookup(func(string) (*database.Profile, error) {
+		return nil, lookupErr
+	})
+	_, _, err = resolver.ProfileBank("kid-b")
+	require.ErrorIs(t, err, lookupErr)
 }

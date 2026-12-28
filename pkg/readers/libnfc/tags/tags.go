@@ -78,8 +78,14 @@ func Kind(target nfc.Target) nfctag.Kind {
 	case card.Atqa == [2]byte{0x00, 0x04} && card.Sak == 0x08:
 		// https://www.nxp.com/docs/en/application-note/AN10833.pdf page 9
 		return nfctag.KindClassic1K
+	case card.Atqa == [2]byte{0x0F, 0x01} && card.Sak == 0x01:
+		// TNP3xxx, the Classic 1K variant in Skylanders figures.
+		return nfctag.KindClassic1K
 	case card.Atqa == [2]byte{0x00, 0x02} && card.Sak == 0x18:
 		return nfctag.KindClassic4K
+	case card.Sak == 0x09:
+		// MIFARE Mini, with a 4-byte (ATQA 0x0004) or 7-byte (0x0044) UID.
+		return nfctag.KindClassicMini
 	default:
 		return nfctag.KindUnknown
 	}

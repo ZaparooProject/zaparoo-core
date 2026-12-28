@@ -35,6 +35,7 @@ type Error struct {
 type FieldError struct {
 	Field   string
 	Tag     string
+	Param   string
 	Value   any
 	Message string
 }
@@ -59,6 +60,7 @@ func NewError(errs validator.ValidationErrors) *Error {
 		ve.Fields[i] = FieldError{
 			Field:   fe.Field(),
 			Tag:     fe.Tag(),
+			Param:   fe.Param(),
 			Value:   fe.Value(),
 			Message: formatValidationError(fe),
 		}
@@ -66,9 +68,11 @@ func NewError(errs validator.ValidationErrors) *Error {
 	return ve
 }
 
-// formatValidationError creates a human-readable error message.
+// formatValidationError creates a human-readable error message. It names the
+// Go field, not the JSON key FieldError.Field carries, so the English text
+// stays as it was before fields were named by their JSON keys.
 func formatValidationError(fe validator.FieldError) string {
-	field := strings.ToLower(fe.Field())
+	field := strings.ToLower(fe.StructField())
 	switch fe.Tag() {
 	case "required":
 		return field + " is required"

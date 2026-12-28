@@ -33,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
@@ -55,16 +56,17 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
 	last := env.State.GetLastScanned()
-	if last.ScanTime.IsZero() {
-		return nil, models.ClientErrf("no token has been read")
+	if last == nil {
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "no token has been read")
 	}
 	if params.ReaderID != nil && *params.ReaderID != "" && *params.ReaderID != last.ReaderID {
-		return nil, models.ClientErrf("no token has been read on reader %s", *params.ReaderID)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound,
+			"no token has been read on reader %s", *params.ReaderID)
 	}
 
 	text, data := zapscript.RedactToken(last.Text, last.Data)
@@ -76,11 +78,12 @@ func HandleTokensResolve(env requests.RequestEnv) (any, error) {
 			Data:     data,
 			ScanTime: last.ScanTime,
 			ReaderID: last.ReaderID,
+			Traits:   last.ReaderTraits,
 		},
 		Redacted: text != last.Text || data != last.Data,
 	}
 
-	script, mapping := resolveTokenScript(&env, &last)
+	script, mapping := resolveTokenScript(&env, last)
 	resp.Mapping = mapping
 	resp.Script = zapscript.RedactScript(script)
 	if resp.Script != script {
@@ -207,7 +210,7 @@ func findLaunchMedia(env *requests.RequestEnv, arg string) *database.MediaFullRo
 		return row
 	}
 
-	systemPart, rest, ok := strings.Cut(filepath.ToSlash(arg), "/")
+	systemPart, rest, ok := helpers.CutSystemPath(filepath.ToSlash(arg))
 	if !ok || systemPart == "" || rest == "" {
 		return nil
 	}

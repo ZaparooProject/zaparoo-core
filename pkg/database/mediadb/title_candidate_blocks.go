@@ -217,10 +217,16 @@ func (c *candidateCharacterBound) blockPossible(block *candidateBlock, cutoff fl
 }
 
 func (c *candidateCharacterBound) blockUpperBound(block *candidateBlock) float32 {
+	if c.query == "" {
+		if block.minLength == 0 {
+			return 1
+		}
+		return 0
+	}
 	windowLow, windowHigh := matcher.FuzzyLengthWindow(len(c.query), c.expansionSlack)
 	low := max(block.minLength, windowLow)
 	high := min(block.maxLength, windowHigh)
-	if low > high || high == 0 || c.query == "" {
+	if low > high || high == 0 {
 		return 0
 	}
 	if block.unbounded || !c.ascii || !c.blockCompatible {

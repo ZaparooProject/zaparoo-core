@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math/big"
 	"net"
@@ -40,6 +41,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/useragent"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -222,6 +224,21 @@ func IsZip(filePath string) bool {
 	return strings.EqualFold(filepath.Ext(filePath), ".zip")
 }
 
+// SplitZipPath splits a path to a file inside a zip into the zip's path and
+// the entry name within it. Like MiSTer Main, it takes the first ".zip/" in
+// the path as the archive, so folders named *.zip inside it stay part of the
+// entry name.
+func SplitZipPath(mediaPath string) (zipPath, inner string, ok bool) {
+	slashed := filepath.ToSlash(mediaPath)
+	const marker = ".zip/"
+	for i := 0; i+len(marker) <= len(slashed); i++ {
+		if strings.EqualFold(slashed[i:i+len(marker)], marker) {
+			return slashed[:i+len(".zip")], slashed[i+len(marker):], true
+		}
+	}
+	return "", "", false
+}
+
 // ZIP format constants for central directory parsing.
 const (
 	zipSigCentralDir = uint32(0x02014b50)
@@ -293,6 +310,22 @@ func ListZip(filePath string) ([]string, error) {
 // ListZipWithYield lists ZIP filenames while allowing long central-directory
 // reads and parsing to yield cooperatively or stop on context cancellation.
 func ListZipWithYield(ctx context.Context, filePath string, yield func() error) ([]string, error) {
+	return readZipMemberNames(ctx, filePath, yield, nil)
+}
+
+// ListZipWithUnicodeNames returns the original member names and any valid
+// Info-ZIP Unicode Path overrides. The original names identify members when launching.
+func ListZipWithUnicodeNames(
+	ctx context.Context, filePath string, yield func() error,
+) (names []string, unicodeNames map[string]string, err error) {
+	unicodeNames = make(map[string]string)
+	names, err = readZipMemberNames(ctx, filePath, yield, unicodeNames)
+	return names, unicodeNames, err
+}
+
+func readZipMemberNames(
+	ctx context.Context, filePath string, yield func() error, unicodeNames map[string]string,
+) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -435,11 +468,49 @@ func ListZipWithYield(ctx context.Context, filePath string, yield func() error) 
 		if nameEnd > len(cd) {
 			break
 		}
-		names = append(names, string(cd[nameStart:nameEnd]))
-		pos = nameEnd + extraLen + commentLen
+		rawName := cd[nameStart:nameEnd]
+		name := string(rawName)
+		names = append(names, name)
+		extraEnd := nameEnd + extraLen
+		if extraEnd > len(cd) {
+			break
+		}
+		const utf8NameFlag = 1 << 11
+		if unicodeNames != nil && binary.LittleEndian.Uint16(cd[pos+8:])&utf8NameFlag == 0 {
+			if decoded := zipUnicodeName(rawName, cd[nameEnd:extraEnd]); decoded != "" && decoded != name {
+				unicodeNames[name] = decoded
+			}
+		}
+		pos = extraEnd + commentLen
 	}
 
 	return names, nil
+}
+
+// zipUnicodeName reads the Info-ZIP Unicode Path field (APPNOTE section 4.6.9).
+// Its CRC covers the original filename bytes and rejects stale overrides.
+func zipUnicodeName(rawName, extra []byte) string {
+	const (
+		unicodePathID = 0x7075
+		headerSize    = 4
+		pathPrefix    = 5 // version byte and filename CRC32
+	)
+	for len(extra) >= headerSize {
+		id := binary.LittleEndian.Uint16(extra)
+		size := int(binary.LittleEndian.Uint16(extra[2:]))
+		extra = extra[headerSize:]
+		if size > len(extra) {
+			break
+		}
+		field := extra[:size]
+		if id == unicodePathID && size > pathPrefix && field[0] == 1 &&
+			binary.LittleEndian.Uint32(field[1:]) == crc32.ChecksumIEEE(rawName) &&
+			utf8.Valid(field[pathPrefix:]) {
+			return string(field[pathPrefix:])
+		}
+		extra = extra[size:]
+	}
+	return ""
 }
 
 // RandomElem picks and returns a random element from a slice.

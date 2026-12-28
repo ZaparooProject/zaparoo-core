@@ -28,6 +28,9 @@ import (
 // ErrLastClientAdmin is returned when deleting the final admin client.
 var ErrLastClientAdmin = errors.New("cannot delete the last admin client")
 
+// ErrClientNotFound is returned when deleting a client that does not exist.
+var ErrClientNotFound = errors.New("client not found")
+
 func (db *UserDB) CreateClient(c *database.Client) error {
 	return sqlCreateClient(db.ctx, db.sql.Load(), c)
 }

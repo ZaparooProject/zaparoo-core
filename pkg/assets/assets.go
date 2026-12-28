@@ -69,6 +69,9 @@ type SystemMetadata struct {
 	Category     string `json:"category"`
 	ReleaseDate  string `json:"releaseDate"`
 	Manufacturer string `json:"manufacturer"`
+	// ManufacturerID is the stable translation key for Manufacturer, from
+	// systemManufacturerIDs.
+	ManufacturerID string `json:"-"`
 }
 
 type systemMetadataLoad struct {
@@ -134,6 +137,7 @@ func GetSystemMetadata(system string) (SystemMetadata, error) {
 		pending.err = fmt.Errorf("failed to unmarshal system metadata: %w", unmarshalErr)
 		return *pending.metadata, pending.err
 	}
+	pending.metadata.ManufacturerID = systemManufacturerIDs[system]
 	systemMetadataCache.Store(system, *pending.metadata)
 	return *pending.metadata, nil
 }

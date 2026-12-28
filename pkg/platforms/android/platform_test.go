@@ -22,17 +22,23 @@ package android
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -186,6 +192,19 @@ func (h *fakeHost) ReadFile(
 		content = content[:limit+1]
 	}
 	return content, nil
+}
+
+func (h *fakeHost) CopyFile(
+	ctx context.Context, reference string, segments []string, dest string,
+) error {
+	content, err := h.ReadFile(ctx, reference, segments, math.MaxInt32)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dest, content, 0o600); err != nil {
+		return fmt.Errorf("write copy: %w", err)
+	}
+	return nil
 }
 
 func (h *fakeHost) exists(reference string, segments []string) bool {
@@ -344,6 +363,25 @@ func TestPlatformIdentityAndUnsupportedOperations(t *testing.T) {
 	require.ErrorIs(t, err, platforms.ErrNotSupported)
 	err = platform.LaunchMedia(nil, "source://x/nes/Game.nes", nil, nil, nil)
 	require.ErrorIs(t, err, platforms.ErrNotSupported)
+	err = platform.CopySourceFile(t.Context(), "source://x/nes/Game.nes", "/tmp/x")
+	require.ErrorIs(t, err, platforms.ErrNotSupported)
+}
+
+func TestCopySourceFileWritesTheWholeFile(t *testing.T) {
+	t.Parallel()
+
+	content := []byte("a music track longer than any read limit")
+	host := &fakeHost{files: map[string][]byte{"Music/Track.flac": content}}
+	platform := startedPlatform(t.Context(), t, host)
+	dest := t.TempDir() + "/track.flac"
+
+	require.NoError(t, platform.CopySourceFile(t.Context(), identity(t, "Music", "Track.flac"), dest))
+	copied, err := os.ReadFile(filepath.Clean(dest))
+	require.NoError(t, err)
+	assert.Equal(t, content, copied)
+
+	require.ErrorIs(t, platform.CopySourceFile(t.Context(), platforms.SourceRootPath(testReference), dest), errNotAFile)
+	require.Error(t, platform.CopySourceFile(t.Context(), identity(t, "Music", "Missing.flac"), dest))
 }
 
 func TestInteractiveFollowsTheHostAndDefaultsToInteractive(t *testing.T) {
@@ -377,9 +415,11 @@ func TestLaunchersFollowCatalogOrderAndShareInspections(t *testing.T) {
 	launchers := platform.Launchers(nil)
 
 	// Three launchers Core builds (ScummVM standalone, two GameNative) lead
-	// the catalog; two trailing launchers offer every installed app no
-	// profile describes, split by the host's game classification.
-	require.Len(t, launchers, len(platform.entries)+len(gameNativeEntries)+3)
+	// the catalog, the media server launchers follow it, and two trailing
+	// launchers offer every installed app no profile describes, split by the
+	// host's game classification.
+	mediaServers := len(jellyfin.Launchers()) + len(plex.Launchers())
+	require.Len(t, launchers, len(platform.entries)+len(gameNativeEntries)+3+mediaServers)
 	assert.Equal(t, installedAppsNonGameID, launchers[len(launchers)-1].ID)
 	assert.Equal(t, installedAppsID, launchers[len(launchers)-2].ID)
 	assert.Equal(t, scummVMStandaloneID, launchers[0].ID)
@@ -563,6 +603,34 @@ func TestLaunchMediaInfersLauncherFromRegistrationOrder(t *testing.T) {
 			assert.Equal(t, tt.path, tt.host.dispatched[0].segments)
 		})
 	}
+}
+
+//nolint:paralleltest // replaces the shared launcher cache
+func TestLaunchMediaRunsCoreBuiltLaunchers(t *testing.T) {
+	host := &fakeHost{}
+	platform := startedPlatform(t.Context(), t, host)
+	ran := ""
+	coreBuilt := platforms.Launcher{
+		ID: platforms.NativeAudioLauncherID, SystemID: "Audio",
+		Launch: func(_ *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
+			ran = path
+			return nil, nil //nolint:nilnil // native audio has no process
+		},
+	}
+	original := helpers.GlobalLauncherCache
+	cache := &helpers.LauncherCache{}
+	cache.Initialize(platform, &config.Instance{}, coreBuilt)
+	helpers.GlobalLauncherCache = cache
+	t.Cleanup(func() { helpers.GlobalLauncherCache = original })
+	track := identity(t, "Music", "Track.flac")
+
+	// The caller's copy is not what runs: the launcher comes from Core's set.
+	err := platform.LaunchMedia(&config.Instance{}, track,
+		&platforms.Launcher{ID: platforms.NativeAudioLauncherID, SystemID: "Audio"}, nil,
+		&platforms.LaunchOptions{ActiveMediaPublisher: func(*models.ActiveMedia) {}})
+	require.NoError(t, err)
+	assert.Equal(t, track, ran)
+	assert.Empty(t, host.dispatched)
 }
 
 func TestLaunchMediaDispatchesOnlyCatalogDefinitions(t *testing.T) {

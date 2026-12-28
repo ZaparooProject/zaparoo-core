@@ -176,7 +176,7 @@ func TestLaunchThroughLauncher(t *testing.T) {
 // TestStopReportsLaunchExit guards that a stop the player accepted clears
 // Core's active media: the player is remote, so nothing else reports it.
 func TestStopReportsLaunchExit(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the launch exit state is shared by every movie launcher.
 	f := newFakeJellyfin(t)
 	seedLibrary(f)
 	cfg := testConfig(t, f.URL(), "living room")
@@ -197,6 +197,26 @@ func TestStopReportsLaunchExit(t *testing.T) {
 
 	f.setSessions(Session{ID: "sess-1", DeviceName: "Living Room", SupportsRemoteControl: true})
 	require.NoError(t, l.Controls[platforms.ControlStop].Func(ctx, cfg, platforms.ControlParams{}))
+	assert.Equal(t, int32(1), exits.Load())
+}
+
+// TestStopReportsExitAcrossLauncherValues guards that a stop clears media
+// launched through another value of the same launcher. Core resolves the
+// launch and media.control's stop from separate launcher lookups.
+func TestStopReportsExitAcrossLauncherValues(t *testing.T) {
+	// Not parallel: the launch exit state is shared by every movie launcher.
+	f := newFakeJellyfin(t)
+	seedLibrary(f)
+	f.setSessions(Session{ID: "sess-1", DeviceName: "Living Room", SupportsRemoteControl: true})
+	cfg := testConfig(t, f.URL(), "living room")
+	var exits atomic.Int32
+	_, err := NewJellyfinMovieLauncher().Launch(cfg, "jellyfin-movie://"+movieID+"/Heat", &platforms.LaunchOptions{
+		MediaExited: func() { exits.Add(1) },
+	})
+	require.NoError(t, err)
+
+	stop := NewJellyfinMovieLauncher().Controls[platforms.ControlStop]
+	require.NoError(t, stop.Func(context.Background(), cfg, platforms.ControlParams{}))
 	assert.Equal(t, int32(1), exits.Load())
 }
 

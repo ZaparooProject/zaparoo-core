@@ -41,10 +41,10 @@ import (
 // heartbeatRecorder is a test server that records the backup attempt report
 // carried by each heartbeat and answers with the configured status.
 type heartbeatRecorder struct {
-	me       remoteDeviceMeResponse
 	reports  []map[string]any
 	statuses []int
 	present  []bool
+	me       remoteDeviceMeResponse
 	mu       syncutil.Mutex
 	calls    int
 }
@@ -108,16 +108,16 @@ func TestRemoteFailureAttempt(t *testing.T) {
 	}{
 		{name: "nil", err: nil},
 		{name: "canceled", err: fmt.Errorf("run: %w", context.Canceled)},
-		{name: "unlinked", err: errRemoteUnlinked},
+		{name: "unlinked", err: ErrRemoteUnlinked},
 		{
 			name: "busy", err: &BusyError{},
 			wantStatus: AttemptStatusSkipped, wantReason: AttemptReasonBusy, wantOK: true,
 		},
-		{name: "not available", err: errRemoteNotAvailable, wantReason: AttemptReasonNotAvailable},
+		{name: "not available", err: ErrRemoteNotAvailable, wantReason: AttemptReasonNotAvailable},
 		{name: "quota", err: &remoteQuotaError{}, wantReason: AttemptReasonQuotaExceeded},
 		{name: "rate limited", err: &remoteRateLimitedError{}, wantReason: AttemptReasonRateLimited},
 		{name: "integrity", err: errRemoteIntegrityRetry, wantReason: AttemptReasonFilesChanged},
-		{name: "newer schema", err: errRemoteNewerSchema, wantReason: AttemptReasonRequiresNewerCore},
+		{name: "newer schema", err: ErrRemoteNewerSchema, wantReason: AttemptReasonRequiresNewerCore},
 		{
 			name: "too many files", err: &APIError{Status: 413, sentinel: errRemoteBackupTooLarge},
 			wantReason: AttemptReasonBackupTooLarge,

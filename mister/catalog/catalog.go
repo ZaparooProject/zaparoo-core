@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ErrLaunchesDirectly reports that a path matched a slot which declares no MGL
@@ -57,10 +58,13 @@ type Slot struct {
 // builds whose names do not follow the Name_YYYYMMDD convention, such as
 // release candidates. Of several matches the last in name order wins.
 type Core struct {
-	ID             string   `json:"id"`
-	LauncherID     string   `json:"launcherId,omitempty"`
-	SetName        string   `json:"setName,omitempty"`
-	RBF            string   `json:"rbf,omitempty"`
+	ID         string `json:"id"`
+	LauncherID string `json:"launcherId,omitempty"`
+	SetName    string `json:"setName,omitempty"`
+	RBF        string `json:"rbf,omitempty"`
+	// LoadPath is one launch's replacement core, as an MGL-form RBF path. It
+	// is set on a copy at launch time, never in the catalog.
+	LoadPath       string   `json:"-"`
 	RBFAliases     []string `json:"rbfAliases,omitempty"`
 	Folders        []string `json:"folders,omitempty"`
 	Extensions     []string `json:"extensions,omitempty"`
@@ -76,7 +80,18 @@ type dataFile struct {
 //go:embed catalog.json
 var rawCatalog []byte
 
-var canonical = loadCatalog()
+var (
+	canonicalData dataFile
+	canonicalOnce sync.Once
+)
+
+// canonical decodes the embedded catalog on first use. Decoding it takes about
+// 50 ms on a MiSTer, which every process paid at startup when it was a package
+// variable, including a "zaparoo.sh -service start" that never reads it.
+func canonical() *dataFile {
+	canonicalOnce.Do(func() { canonicalData = loadCatalog() })
+	return &canonicalData
+}
 
 func loadCatalog() dataFile {
 	var data dataFile
@@ -118,15 +133,15 @@ func cloneCore(core *Core) Core {
 
 // All returns every canonical core definition sorted by ID.
 func All() []Core {
-	ids := make([]string, 0, len(canonical.Systems))
-	for id := range canonical.Systems {
+	ids := make([]string, 0, len(canonical().Systems))
+	for id := range canonical().Systems {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 
 	cores := make([]Core, 0, len(ids))
 	for _, id := range ids {
-		core := canonical.Systems[id]
+		core := canonical().Systems[id]
 		cores = append(cores, cloneCore(&core))
 	}
 	return cores
@@ -134,7 +149,7 @@ func All() []Core {
 
 // Get returns an exact core definition by ID.
 func Get(id string) (*Core, error) {
-	core, ok := canonical.Systems[id]
+	core, ok := canonical().Systems[id]
 	if !ok {
 		return nil, fmt.Errorf("unknown system: %s", id)
 	}
@@ -144,12 +159,12 @@ func Get(id string) (*Core, error) {
 
 // Groups returns deep copies of all core groups.
 func Groups() map[string][]Core {
-	groups := make(map[string][]Core, len(canonical.Groups))
-	for id, members := range canonical.Groups {
+	groups := make(map[string][]Core, len(canonical().Groups))
+	for id, members := range canonical().Groups {
 		cloned := make([]Core, len(members))
 		for i := range members {
 			member := members[i]
-			if system, ok := canonical.Systems[member.ID]; ok {
+			if system, ok := canonical().Systems[member.ID]; ok {
 				member.Folders = system.Folders
 				member.Extensions = system.Extensions
 			}
@@ -188,9 +203,9 @@ func Lookup(id string) (*Core, error) {
 	if group, err := GetGroup(id); err == nil {
 		return &group, nil
 	}
-	for systemID := range canonical.Systems {
+	for systemID := range canonical().Systems {
 		if strings.EqualFold(systemID, id) {
-			core := canonical.Systems[systemID]
+			core := canonical().Systems[systemID]
 			cloned := cloneCore(&core)
 			return &cloned, nil
 		}

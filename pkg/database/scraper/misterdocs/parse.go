@@ -81,6 +81,10 @@ type sourceRecords struct {
 	Artwork   []artworkRecord
 	Manuals   []string
 	RowErrors int
+	// GameInfoFailed is set when the pack's gameinfo file exists but could
+	// not be read. Its records then know nothing of the pack's tags, so they
+	// must not withdraw the tags an earlier run took from it.
+	GameInfoFailed bool
 }
 
 // imageTypeTag is the property type tag this source's images are written under.
@@ -203,6 +207,7 @@ func loadArtworkMetadata(ctx context.Context, fs afero.Fs, dir string, langs []s
 		result.RowErrors += rowErrors
 		if parseErr != nil {
 			result.RowErrors++
+			result.GameInfoFailed = true
 			log.Warn().Err(parseErr).Str("dir", dir).Msg("misterdocs: skipped optional game metadata")
 		} else {
 			result.GameInfo = parsed

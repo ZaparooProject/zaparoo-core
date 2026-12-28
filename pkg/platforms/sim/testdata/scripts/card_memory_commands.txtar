@@ -1,0 +1,70 @@
+# The memory commands change the card's memory in RAM, and the memory is
+# written back before the next command with an effect runs, and once more
+# when the run ends. when ends a run quietly.
+
+sim-start
+
+# A play counter that stops after three plays.
+tap -uid 05aa01 '**when:[[memory.plays < 3]]||**memory.add:plays,1||**input.coinp1||$plays=2'
+event keyboard
+status
+stdout '"text": "\*\*when:\[\[memory.plays \\u003c 3\]\]\|\|\*\*memory.add:plays,1\|\|\*\*input.coinp1\|\|\$plays=3"'
+sounds -wait success
+remove
+
+tap -uid 05aa01 '**when:[[memory.plays < 3]]||**memory.add:plays,1||**input.coinp1||$plays=3'
+sounds -wait success
+! notification run.failed
+! event keyboard
+remove
+
+# Memory still pending when the run ends is written then.
+tap -uid 05aa02 '**memory.add:plays,-1||**memory.set:name="Ann Lee"||**memory.clear:old||**memory.set:seen=[[now]]||$plays=1 $old=true'
+sounds -wait success
+status
+stdout '"text": "\*\*memory.add:plays,-1\|\|\*\*memory.set:name=\\"Ann Lee\\"\|\|\*\*memory.clear:old\|\|\*\*memory.set:seen=\[\[now\]\]\|\|\$plays=0 \$name=\\"Ann Lee\\" \$seen=[0-9]{10}"'
+remove
+
+# A rotating card: each tap moves to the next value.
+tap -uid 05aa03 '**memory.set:i=[[(memory.i + 1) % 3]]||**echo:[[memory.i]]||$i=2'
+sounds -wait success
+status
+stdout '\|\|\$i=0"'
+remove
+
+# A missing key fails the run, and the card keeps its memory.
+tap -uid 05aa04 '**memory.add:nope,1||**input.coinp1||$plays=0'
+notification run.failed category=invalid_script 'message=card memory has no such key'
+! event keyboard
+status
+stdout '"text": "\*\*memory.add:nope,1\|\|\*\*input.coinp1\|\|\$plays=0"'
+remove
+
+# A missing key reads as nil, and ?? gives a default.
+tap -uid 05aa05 '**memory.set:n=[[(memory.n ?? 0) + 1]]||**echo:hi'
+sounds -wait success
+status
+stdout '"text": "\*\*memory.set:n=\[\[\(memory.n \?\? 0\) \+ 1\]\]\|\|\*\*echo:hi\|\|\$n=1"'
+remove
+
+# An included script shares the card's memory.
+mkdir $ROOT/data/scripts
+cp pay.txt $ROOT/data/scripts/pay.txt
+tap -uid 05aa06 '**include:pay||**input.coinp1||$plays=0'
+event keyboard
+status
+stdout '\|\|\$plays=1"'
+remove
+
+# A run that did not come from a card cannot change memory.
+! api run {"text":"**memory.set:x=1||**input.coinp1||$x=0"}
+notification run.failed category=blocked 'message=card memory cannot be changed here'
+! event keyboard
+
+# The collection commands are collection.add and collection.remove.
+tap -uid 05aa07 '**add:favorites://'
+notification run.failed category=invalid_script 'message=unknown command'
+remove
+
+-- pay.txt --
+**memory.add:plays,1

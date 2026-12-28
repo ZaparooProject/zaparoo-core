@@ -56,7 +56,7 @@ type RequestEnv struct {
 	Player          audio.Player
 	PlaybackManager audio.PlaybackManager
 	UI              *uievents.Service
-	TokenQueue      chan<- tokens.Token
+	TokenQueue      chan<- *tokens.Token
 	ConfirmQueue    chan<- chan error
 	IndexPauser     *syncutil.Pauser
 	ScrapePauser    *syncutil.Pauser

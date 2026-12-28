@@ -24,6 +24,7 @@ package bgpriority
 import (
 	"runtime"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/unix"
 )
@@ -44,6 +45,21 @@ func ioprioIdleValue() uintptr {
 	return uintptr(ioprioClassIdle << ioprioClassShift)
 }
 
+// applyMu keeps a pass over the process's thread priorities from running
+// while a worker is part way through lowering its own.
+var applyMu syncutil.RWMutex
+
+// Hold runs fn while no thread is in Apply. Use it around changes to the nice
+// level of all threads: a level read before Apply and written after it would
+// raise a background worker back up.
+//
+//nolint:wrapcheck // fn's error is the caller's own
+func Hold(fn func() error) error {
+	applyMu.Lock()
+	defer applyMu.Unlock()
+	return fn()
+}
+
 // Apply locks the calling goroutine to its OS thread and drops that thread
 // to the lowest CPU and IO scheduling priority (nice 19, SCHED_IDLE,
 // IOPRIO_CLASS_IDLE). Call it at the top of a dedicated background worker
@@ -56,6 +72,9 @@ func ioprioIdleValue() uintptr {
 // failures are logged and non-fatal — the caller continues at normal
 // priority in the worst case.
 func Apply() {
+	applyMu.RLock()
+	defer applyMu.RUnlock()
+
 	runtime.LockOSThread()
 	tid := unix.Gettid()
 

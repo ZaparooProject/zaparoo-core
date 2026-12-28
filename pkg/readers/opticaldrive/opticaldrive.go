@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -639,10 +640,10 @@ func (r *FileReader) Close() error {
 	return nil
 }
 
-func (r *FileReader) Detect(exclude []string) string {
+func (r *FileReader) Detect(ignorePaths []string) string {
 	paths, _ := r.drivePaths()
 	for _, path := range paths {
-		if !opticalPathExcluded(path, exclude) {
+		if !slices.Contains(ignorePaths, path) {
 			return "opticaldrive:" + path
 		}
 	}
@@ -697,19 +698,6 @@ func (r *FileReader) drivePaths() ([]string, error) {
 		paths = append(paths, path)
 	}
 	return paths, nil
-}
-
-func opticalPathExcluded(path string, exclude []string) bool {
-	for _, excluded := range exclude {
-		_, excludedPath, found := strings.Cut(excluded, ":")
-		if found && excludedPath == path {
-			return true
-		}
-		if !found && excluded == path {
-			return true
-		}
-	}
-	return false
 }
 
 func errString(err error) string {

@@ -288,9 +288,10 @@ func ownedSaveDefinitions(root string) []platforms.BackupDefinition {
 		definition(root, filepath.Join(azahar, "states"), categorySavestates, all(), nil),
 
 		// Dolphin's Wii folder is a NAND; only the save set is user data.
+		// Triforce holds the arcade player cards (tricard_<GameID>.bin).
 		definition(root, dolphin, categorySaves,
 			globs(
-				"GC/**", "GBA/Saves/**", "Wii/shared2/sys/**", "Wii/shared2/wc24/**",
+				"GC/**", "GBA/Saves/**", "Triforce/**", "Wii/shared2/sys/**", "Wii/shared2/wc24/**",
 				"Wii/shared2/menu/FaceLib/**", "Wii/sys/**", "Wii/title/*/*/data/**",
 			),
 			saveTreeExclusions),

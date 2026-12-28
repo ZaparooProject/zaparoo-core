@@ -10,3 +10,4 @@
 /.github/workflows/ota-*.yml @ZaparooProject/admins
 /.github/actions/ota-metadata/ @ZaparooProject/admins
 /scripts/generate-update-manifest/ @ZaparooProject/admins
+/scripts/sign-update-metadata/ @ZaparooProject/admins

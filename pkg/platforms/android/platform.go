@@ -28,15 +28,26 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -58,6 +69,11 @@ var errNotAFile = errors.New("source path names no file")
 // Platform implements platforms.Platform for Android. Token readers, input
 // and screenshots have no host capability yet and report ErrNotSupported.
 type Platform struct {
+	// MenuReturn tells the service when the user is back from a launched app.
+	platforms.MenuReturn
+	// away is the launch the user has not returned from, or nil when Zaparoo
+	// itself is in front.
+	away             atomic.Pointer[departure]
 	snapshotAt       time.Time
 	launcherContexts platforms.LauncherContextManager
 	host             Host
@@ -80,7 +96,9 @@ var (
 	_ platforms.Platform             = (*Platform)(nil)
 	_ platforms.SourceRootReader     = (*Platform)(nil)
 	_ platforms.SourceFileReader     = (*Platform)(nil)
+	_ platforms.SourceFileCopier     = (*Platform)(nil)
 	_ platforms.MediaHistoryRecorder = (*Platform)(nil)
+	_ platforms.MenuReporter         = (*Platform)(nil)
 )
 
 // New builds the platform over the directories the host owns. A nil host
@@ -275,6 +293,10 @@ func (*Platform) RootDirs(*config.Instance) []string { return nil }
 
 func (*Platform) StopActiveLauncher(platforms.StopIntent) error { return unsupported("stop launcher") }
 
+// AtMenu reports whether Zaparoo itself is in front, rather than an app a
+// launch started.
+func (p *Platform) AtMenu() bool { return p.away.Load() == nil }
+
 func (*Platform) ReturnToMenu() error { return unsupported("return to menu") }
 
 func (*Platform) SetTrackedProcess(*os.Process) {}
@@ -307,12 +329,34 @@ func (*Platform) ManagedByPackageManager() bool { return true }
 // host is present, an app icon scraper for installed apps offered as media.
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	thumbnails := libretrothumbs.NewPlatformScraper()
+	screenScraper := screenscraper.NewPlatformScraper()
+	hasheousScraper := hasheous.NewPlatformScraper()
 	folderCovers := localmedia.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(nil)
+	mameData := mame.NewPlatformScraper(nil)
+	arcadeDB := arcadedb.NewPlatformScraper(nil)
+	launchBox := launchbox.NewPlatformScraper(nil)
+	retroAchievements := retroachievements.NewPlatformScraper(nil)
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	scrapers := map[string]platforms.Scraper{
-		thumbnails.ID: thumbnails, folderCovers.ID: folderCovers, catalog.ID: catalog,
-		rommServer.ID: rommServer,
+		thumbnails.ID:        thumbnails,
+		screenScraper.ID:     screenScraper,
+		hasheousScraper.ID:   hasheousScraper,
+		folderCovers.ID:      folderCovers,
+		catalog.ID:           catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 	if p.host != nil {
 		apps := p.appScraper()
@@ -395,6 +439,29 @@ func (p *Platform) ReadSourceFile(ctx context.Context, path string, limit int64)
 		return nil, fmt.Errorf("read host media file: %w", err)
 	}
 	return content, nil
+}
+
+// CopySourceFile writes the whole file at path to dest, for content Core opens
+// by path itself, such as a music track played in-process.
+func (p *Platform) CopySourceFile(ctx context.Context, path, dest string) error {
+	if p.host == nil {
+		return unsupported("copy media without a host")
+	}
+	id, segments, err := platforms.SourceLocation(path)
+	if err != nil {
+		return fmt.Errorf("copy media file: %w", err)
+	}
+	if len(segments) == 0 {
+		return errNotAFile
+	}
+	reference, err := p.folderReference(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := p.host.CopyFile(ctx, reference, segments, dest); err != nil {
+		return fmt.Errorf("copy host media file: %w", err)
+	}
+	return nil
 }
 
 // folderReference returns the host reference of the source root id. A root

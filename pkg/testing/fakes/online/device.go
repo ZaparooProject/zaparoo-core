@@ -85,6 +85,7 @@ func (s *Server) routes() *http.ServeMux {
 	device("PUT /v1/device/library/inventory/{sha256}", s.handleInventoryPut)
 	device("POST /v1/device/library/state", s.handleStatePush)
 	device("GET /v1/device/library/state", s.handleStatePull)
+	device("GET /v1/device/library/changes", s.handleLibraryChanges)
 	device("POST /v1/device/decks", s.handleDeckPush)
 	device("GET /v1/device/decks", s.handleDeckPull)
 	device("POST /v1/device/decks/{id}/image-uploads", s.handleDeckImageUpload)

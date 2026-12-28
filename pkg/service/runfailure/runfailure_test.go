@@ -30,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
@@ -66,11 +67,49 @@ func TestClassify(t *testing.T) {
 		},
 		{name: "disabled", err: state.ErrRunZapScriptDisabled, category: models.ErrorCategoryDisabled},
 		{
-			name:     "too long keeps the limit text",
+			name:     "no credits",
+			err:      fmt.Errorf("take credit: %w", cardmemory.ErrNoCredits),
+			category: models.ErrorCategoryBlocked, message: "no credits left",
+		},
+		{
+			name:     "memory not writable",
+			err:      fmt.Errorf("%w: a hook script", cardmemory.ErrNotWritable),
+			category: models.ErrorCategoryBlocked, message: "card memory cannot be changed here",
+		},
+		{
+			name: "memory untrusted", err: cardmemory.ErrUntrusted,
+			category: models.ErrorCategoryBlocked, message: "card memory cannot be changed here",
+		},
+		{
+			name:     "memory too large",
+			err:      fmt.Errorf("%w: %w", cardmemory.ErrTooLarge, errors.New("text is too large for tag")),
+			category: models.ErrorCategoryExecutionFailed, message: "card memory does not fit on the card",
+		},
+		{
+			name:     "memory write failed",
+			err:      fmt.Errorf("%w: %w", cardmemory.ErrWrite, errors.New("tag removed")),
+			category: models.ErrorCategoryExecutionFailed, message: "could not write card memory",
+		},
+		{
+			name: "memory missing key", err: cardmemory.ErrMissingKey,
+			category: models.ErrorCategoryInvalidScript, message: "card memory has no such key",
+		},
+		{
+			name: "memory not a number", err: cardmemory.ErrNotNumber,
+			category: models.ErrorCategoryInvalidScript, message: "card memory value is not a number",
+		},
+		{
+			name:     "too long names the limit",
 			err:      zapscript.ValidateScriptLength(string(make([]byte, zapscript.MaxScriptLength+1))),
 			category: models.ErrorCategoryInvalidScript,
-			message: fmt.Sprintf("zapscript exceeds maximum length: %d bytes (max %d)",
-				zapscript.MaxScriptLength+1, zapscript.MaxScriptLength),
+			message:  fmt.Sprintf("zapscript exceeds maximum length (max %d bytes)", zapscript.MaxScriptLength),
+		},
+		{
+			name: "too long include leaves out its path",
+			err: fmt.Errorf("%w: private/list.txt: %w: %d bytes (max %d)", zapscript.ErrScriptUnreadable,
+				zapscript.ErrScriptTooLong, zapscript.MaxScriptLength+1, zapscript.MaxScriptLength),
+			category: models.ErrorCategoryInvalidScript,
+			message:  fmt.Sprintf("zapscript exceeds maximum length (max %d bytes)", zapscript.MaxScriptLength),
 		},
 		{
 			name: "unknown command", err: zapscript.ErrUnknownCommand,
@@ -106,6 +145,10 @@ func TestClassify(t *testing.T) {
 			err: fmt.Errorf("launch media: error finding launcher: %w for: /media/usb/game.z64",
 				helpers.ErrNoLauncher),
 			category: models.ErrorCategoryExecutionFailed, message: "no launcher can open this file",
+		},
+		{
+			name: "console unavailable", err: fmt.Errorf("open console: %w", platforms.ErrConsoleUnavailable),
+			category: models.ErrorCategoryUnavailable, message: "the console could not be shown",
 		},
 		{
 			name: "launcher unavailable", err: platforms.ErrLauncherUnavailable,

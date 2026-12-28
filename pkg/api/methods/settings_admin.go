@@ -208,6 +208,8 @@ func adminSettingsResponse(env *requests.RequestEnv) *models.AdminSettings {
 		InternetCheck:              cfg.InternetCheckEnabled(),
 		ServiceOnBoot:              cfg.ServiceOnBoot(),
 		ServiceOnReady:             cfg.ServiceOnReady(),
+		ServiceOnClientConnect:     cfg.ServiceOnClientConnect(),
+		ServiceOnClientDisconnect:  cfg.ServiceOnClientDisconnect(),
 		PublishersMQTT:             publishersMQTT,
 		PublishersPixelcade:        publishersPixelcade,
 		DeviceID:                   cfg.DeviceID(),
@@ -296,7 +298,8 @@ func prepareAdminSettings(env *requests.RequestEnv, p *models.AdminSettingsParam
 			})
 		}
 		if err := config.ValidateSystemCategories(categories); err != nil {
-			return nil, models.ClientErrf("invalid params: systemCategories: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: systemCategories: %w", err)
 		}
 		plan.categories = categories
 	}
@@ -311,22 +314,26 @@ func resolveSoundParam(env *requests.RequestEnv, s config.Sound, p *models.Sound
 	switch p.Mode {
 	case models.SoundModeDefault:
 		if p.Root != "" || p.Path != "" {
-			return nil, models.ClientErrf("invalid params: %s sound: mode %q takes no file", s, p.Mode)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s sound: mode %q takes no file", s, p.Mode)
 		}
 		return nil, nil //nolint:nilnil // an unset value is how config.toml holds the built-in sound
 	case models.SoundModeOff:
 		if p.Root != "" || p.Path != "" {
-			return nil, models.ClientErrf("invalid params: %s sound: mode %q takes no file", s, p.Mode)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s sound: mode %q takes no file", s, p.Mode)
 		}
 		off := ""
 		return &off, nil
 	case models.SoundModeFile:
 	default:
-		return nil, models.ClientErrf("invalid params: %s sound: unknown mode %q", s, p.Mode)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %s sound: unknown mode %q", s, p.Mode)
 	}
 
 	if p.Path == "" {
-		return nil, models.ClientErrf("invalid params: %s sound: a file needs a path", s)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %s sound: a file needs a path", s)
 	}
 	if p.Root != "" {
 		browser, err := audioBrowser(env)
@@ -341,17 +348,18 @@ func resolveSoundParam(env *requests.RequestEnv, s config.Sound, p *models.Sound
 	}
 
 	if !filepath.IsAbs(p.Path) {
-		return nil, models.ClientErrf(
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 			"invalid params: %s sound: path must be absolute, or name a root from files.browse", s,
 		)
 	}
 	clean := filepath.Clean(p.Path)
 	info, err := os.Stat(clean)
 	if err != nil {
-		return nil, models.ClientErrf("invalid params: %s sound: file not found", s)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %s sound: file not found", s)
 	}
 	if !info.Mode().IsRegular() || !hostfiles.IsAudioName(clean) {
-		return nil, models.ClientErrf("invalid params: %s sound: not an audio file", s)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %s sound: not an audio file", s)
 	}
 	return &clean, nil
 }
@@ -363,17 +371,20 @@ func validateAdvertisedName(field, name string, maxBytes int) error {
 		return nil
 	}
 	if !utf8.ValidString(name) {
-		return models.ClientErrf("invalid params: %s must be valid UTF-8", field)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %s must be valid UTF-8", field)
 	}
 	if len(name) > maxBytes {
-		return models.ClientErrf("invalid params: %s must be at most %d bytes", field, maxBytes)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %s must be at most %d bytes", field, maxBytes)
 	}
 	if strings.TrimSpace(name) != name {
-		return models.ClientErrf("invalid params: %s must not start or end with a space", field)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"invalid params: %s must not start or end with a space", field)
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return models.ClientErrf("invalid params: %s must not hold control characters", field)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s must not hold control characters", field)
 		}
 	}
 	return nil
@@ -382,15 +393,17 @@ func validateAdvertisedName(field, name string, maxBytes int) error {
 // canonicalTagList lowercases a region or language list and refuses a value
 // the tag set does not define, or one listed twice.
 func canonicalTagList(field string, tagType tags.TagType, in []string) ([]string, error) {
-	known := tags.CanonicalTagDefinitions[tagType]
+	known := tags.CanonicalTagDefinitions()[tagType]
 	out := make([]string, 0, len(in))
 	for _, v := range in {
 		value := strings.ToLower(strings.TrimSpace(v))
 		if !slices.Contains(known, tags.TagValue(value)) {
-			return nil, models.ClientErrf("invalid params: %s: unknown value %q", field, v)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s: unknown value %q", field, v)
 		}
 		if slices.Contains(out, value) {
-			return nil, models.ClientErrf("invalid params: %s: %q is listed twice", field, v)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s: %q is listed twice", field, v)
 		}
 		out = append(out, value)
 	}
@@ -401,14 +414,16 @@ func buildReaderDrivers(in []models.ReaderDriver) (map[string]config.DriverConfi
 	out := make(map[string]config.DriverConfig, len(in))
 	for _, d := range in {
 		if !readerDriverIDPattern.MatchString(d.ID) {
-			return nil, models.ClientErrf("invalid params: readersDrivers: invalid driver id %q", d.ID)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: readersDrivers: invalid driver id %q", d.ID)
 		}
 		if _, dup := out[d.ID]; dup {
-			return nil, models.ClientErrf("invalid params: readersDrivers: driver %q is listed twice", d.ID)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: readersDrivers: driver %q is listed twice", d.ID)
 		}
 		scanMode := config.NormalizeScanMode(d.ScanMode)
 		if d.ScanMode != "" && scanMode == "" {
-			return nil, models.ClientErrf(
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"invalid params: readersDrivers: scanMode %q for driver %q must be %q or %q",
 				d.ScanMode, d.ID, config.ScanModeTap, config.ScanModeHold,
 			)
@@ -442,7 +457,8 @@ func buildLauncherDefaults(in []models.LauncherDefaultParam) ([]config.Launchers
 	for i := range in {
 		d := &in[i]
 		if !validLoadPath(d.LoadPath) {
-			return nil, models.ClientErrf("invalid params: launcherDefaults: invalid loadPath for %q", d.Launcher)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: launcherDefaults: invalid loadPath for %q", d.Launcher)
 		}
 		out = append(out, config.LaunchersDefault{
 			Launcher:         d.Launcher,
@@ -456,7 +472,7 @@ func buildLauncherDefaults(in []models.LauncherDefaultParam) ([]config.Launchers
 		})
 	}
 	if err := config.ValidateLauncherDefaults(out); err != nil {
-		return nil, models.ClientErrf("invalid params: launcherDefaults: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: launcherDefaults: %w", err)
 	}
 	return out, nil
 }
@@ -490,6 +506,8 @@ func settingsHookChanges(cfg *config.Instance, params *models.UpdateSettingsPara
 	add("launchersBeforeExit", p.LaunchersBeforeExit, cfg.LaunchersBeforeExit())
 	add("serviceOnBoot", p.ServiceOnBoot, cfg.ServiceOnBoot())
 	add("serviceOnReady", p.ServiceOnReady, cfg.ServiceOnReady())
+	add("serviceOnClientConnect", p.ServiceOnClientConnect, cfg.ServiceOnClientConnect())
+	add("serviceOnClientDisconnect", p.ServiceOnClientDisconnect, cfg.ServiceOnClientDisconnect())
 
 	if p.LauncherDefaults != nil {
 		existing := cfg.LauncherDefaults()
@@ -534,10 +552,12 @@ func checkSettingsHooks(env *requests.RequestEnv, params *models.UpdateSettingsP
 			continue
 		}
 		if !isLocalOrAdmin(env) {
-			return models.ClientErrf("%s: changing a hook requires a local or admin client: %w", h.field, ErrForbidden)
+			return models.ClientErrf(models.ErrorCategoryForbidden,
+				"%s: changing a hook requires a local or admin client: %w", h.field, ErrForbidden)
 		}
 		if !env.IsLocal && env.Config.HasAllowRun() && !env.Config.IsRunAllowed(h.value) {
-			return models.ClientErrf("%s: script is not permitted by service.allow_run: %w", h.field, ErrForbidden)
+			return models.ClientErrf(models.ErrorCategoryForbidden,
+				"%s: script is not permitted by service.allow_run: %w", h.field, ErrForbidden)
 		}
 	}
 	return nil
@@ -597,7 +617,7 @@ func requireLauncherRef(env *requests.RequestEnv, ref string) error {
 		return errors.New("launcher cache unavailable, cannot validate launcher reference")
 	}
 	if !launcherRefExists(env.LauncherCache, ref) {
-		return models.ClientErrf("unknown launcher %q", ref)
+		return models.ClientErrf(models.ErrorCategoryNotFound, "unknown launcher %q", ref)
 	}
 	return nil
 }
@@ -606,18 +626,21 @@ func checkPublisherUpdates(field string, updates []models.PublisherUpdate, count
 	seen := make(map[int]bool, len(updates))
 	for _, u := range updates {
 		if u.Index == nil {
-			return models.ClientErrf("invalid params: %s: index is required", field)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %s: index is required", field)
 		}
 		index := *u.Index
 		if index < 0 || index >= count {
-			return models.ClientErrf("invalid params: %s: no publisher at index %d", field, index)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s: no publisher at index %d", field, index)
 		}
 		if seen[index] {
-			return models.ClientErrf("invalid params: %s: index %d is listed twice", field, index)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s: index %d is listed twice", field, index)
 		}
 		seen[index] = true
 		if u.Mode != nil && !modes {
-			return models.ClientErrf("invalid params: %s: mode is not a setting of this publisher", field)
+			return models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: %s: mode is not a setting of this publisher", field)
 		}
 	}
 	return nil
@@ -747,7 +770,8 @@ func applyAdminSettings(
 		existing := cfg.LauncherDefaults()
 		carryLauncherInstallSettings(existing, plan.launcherDefaults)
 		if err := cfg.SetLauncherDefaults(plan.launcherDefaults); err != nil {
-			return nil, models.ClientErrf("invalid params: launcherDefaults: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: launcherDefaults: %w", err)
 		}
 		if scanDuplicatesChanged(existing, plan.launcherDefaults) {
 			changes.need("launcherDefaults", models.SettingNeedsReindex)
@@ -757,7 +781,8 @@ func applyAdminSettings(
 
 	if plan.categories != nil {
 		if err := cfg.SetSystemCategories(plan.categories); err != nil {
-			return nil, models.ClientErrf("invalid params: systemCategories: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+				"invalid params: systemCategories: %w", err)
 		}
 	}
 
@@ -814,6 +839,12 @@ func applyAdminSettings(
 	}
 	if p.ServiceOnReady != nil {
 		cfg.SetServiceOnReady(*p.ServiceOnReady)
+	}
+	if p.ServiceOnClientConnect != nil {
+		cfg.SetServiceOnClientConnect(*p.ServiceOnClientConnect)
+	}
+	if p.ServiceOnClientDisconnect != nil {
+		cfg.SetServiceOnClientDisconnect(*p.ServiceOnClientDisconnect)
 	}
 
 	if p.PublishersMQTT != nil || p.PublishersPixelcade != nil {

@@ -221,3 +221,25 @@ func TestPlatformPreflightCache_CachesFailures(t *testing.T) {
 	assert.Equal(t, firstErr.Error(), secondErr.Error())
 	assert.Equal(t, 1, fs.removes)
 }
+
+func TestPlatformPreflightCache_DoesNotCacheUncacheableResult(t *testing.T) {
+	t.Parallel()
+
+	cache := &platformPreflightCache{}
+	runs := 0
+	timedOut := errors.New("codesign timed out")
+	check := func() error {
+		return cache.checkWith("bundle", func() (bool, error) {
+			runs++
+			if runs == 1 {
+				return false, timedOut
+			}
+			return true, nil
+		})
+	}
+
+	require.ErrorIs(t, check(), timedOut)
+	require.NoError(t, check(), "a timed-out check runs again")
+	require.NoError(t, check())
+	assert.Equal(t, 2, runs, "a completed check is cached")
+}

@@ -355,6 +355,12 @@ func TestScrapeMarksEveryFileOfATitleAndWritesTheTitleOnce(t *testing.T) {
 	assert.True(t, lib.scraped(second))
 	assert.Equal(t, []string{"1991"}, lib.title(first, tags.TagTypeYear))
 
+	var claimers int
+	require.NoError(t, db.UnsafeGetSQLDb().QueryRowContext(context.Background(),
+		`SELECT COUNT(DISTINCT MediaDBID) FROM MediaTitleTagWriters WHERE MediaTitleDBID = ?`,
+		lib.media[first].MediaTitleDBID).Scan(&claimers))
+	assert.Equal(t, 2, claimers, "each file claims the title's tags, so neither write withdraws them")
+
 	again := runScraper(t, db, nil, nil, scraper.ScrapeOptions{})
 	assert.Equal(t, 0, again.Processed, "an ordinary run leaves rows it has already written")
 }
@@ -408,6 +414,18 @@ func TestFillMissingSkipsASystemUntilItsLibraryChanges(t *testing.T) {
 	assert.Equal(t, 2, last.Processed, "an index that changed the system is scraped again")
 	assert.Equal(t, []string{"supermariokart"},
 		read(t, db, systemdefs.SystemSNES).titleProperty(second, tags.TagPropertyGameDatabaseID))
+}
+
+// An ordinary run passes over rows it already wrote, so it must not record the
+// system as complete: after newer data ships, the next fill-missing run would
+// then skip the rows that still need it.
+func TestOrdinaryRunLeavesTheNextFillMissingRunToReadEveryRow(t *testing.T) {
+	t.Parallel()
+	db := newLibrary(t)
+	scantest.IndexMediaPaths(t, db, systemdefs.SystemSNES, rom("SNES", "Super Mario World (USA).sfc"))
+
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{}).Matched)
+	assert.Equal(t, 1, runScraper(t, db, nil, nil, scraper.ScrapeOptions{FillMissing: true}).Processed)
 }
 
 func TestScrapeMatchesArcadeArchivesBySetName(t *testing.T) {

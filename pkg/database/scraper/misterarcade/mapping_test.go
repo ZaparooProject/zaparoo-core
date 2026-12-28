@@ -79,6 +79,7 @@ func TestBuildWriteMapsEveryReadColumn(t *testing.T) {
 	write := validWrite(t, &entry, "", unmapped)
 
 	assert.Equal(t, scraper.SentinelTagInfo(scraperID), write.Sentinel)
+	assert.Equal(t, scraperID, write.TagSource)
 	assert.Equal(t, []string{"1990"}, tagValues(write.TitleTags, tags.TagTypeYear))
 	assert.Equal(t, []string{"capcom"}, tagValues(write.TitleTags, tags.TagTypeDeveloper))
 	assert.Equal(t, []string{"shmup:v", "shmup"},
@@ -223,7 +224,7 @@ func TestBuildWriteNotesEveryDroppedValue(t *testing.T) {
 	t.Parallel()
 	entry := Entry{
 		SetName: "odd", Category: "Unheard Of - Genre", Platform: "Mystery Board",
-		Series: "Some New Saga", Region: "Hispanic", Players: "many", NumButtons: "10",
+		Series: "Some New Saga", Region: "Hispanic", Players: "many", NumButtons: "17",
 		MoveInputs: "hovercraft yoke", Year: "19xx", Resolution: "25kHz",
 	}
 	unmapped := &scraper.UnmappedValues{}
@@ -418,7 +419,7 @@ func TestButtonTag(t *testing.T) {
 		{column: "20", want: "buttons:20"},
 		{column: "12", want: "buttons:12"},
 		// Counts the vocabulary does not list are not written.
-		{column: "10", want: ""},
+		{column: "17", want: ""},
 		{column: "32", want: ""},
 		{column: "0", want: ""},
 		{column: "", want: ""},

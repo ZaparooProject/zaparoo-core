@@ -235,6 +235,27 @@ func extras(root string, modules map[string]*linkedModule) ([]extraComponent, er
 		files: []extraFile{{name: "Attribution", text: gamedatabase}},
 	})
 
+	toyNames, err := read("pkg/toys/LICENSE")
+	if err != nil {
+		return nil, err
+	}
+	for _, src := range []struct{ name, url, license, what string }{
+		{name: "AmiiboAPI", url: "https://github.com/N3evin/AmiiboAPI", license: "MIT", what: "Amiibo"},
+		{
+			name: "Dolphin Emulator", url: "https://github.com/dolphin-emu/dolphin",
+			license: "GPL-2.0-or-later", what: "Skylanders and Disney Infinity",
+		},
+		{name: "Cemu", url: "https://github.com/cemu-project/Cemu", license: "MPL-2.0", what: "LEGO Dimensions"},
+	} {
+		out = append(out, extraComponent{
+			component: credits.Component{
+				Name: src.name, URL: src.url, License: src.license,
+				Note: src.what + " figure names embedded in pkg/toys; the attribution lists the files and commits.",
+			},
+			files: []extraFile{{name: "Attribution", text: toyNames}},
+		})
+	}
+
 	eff, err := read(filepath.Join(textsDir, "eff-wordlist.txt"))
 	if err != nil {
 		return nil, err

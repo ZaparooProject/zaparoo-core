@@ -124,17 +124,21 @@ func Open(ctx context.Context, opts ...Option) (Adapter, error) {
 }
 
 // connect opens and authenticates a private bus connection with sequential
-// signal delivery, so property changes arrive in the order BlueZ sent them.
+// signal delivery, so property changes arrive in the order BlueZ sent them,
+// and with GATT applications sent to bluetoothd in declaration order.
 func connect(o options) (*dbus.Conn, error) {
-	handler := dbus.WithSignalHandler(dbus.NewSequentialSignalHandler())
+	opts := []dbus.ConnOption{
+		dbus.WithSignalHandler(dbus.NewSequentialSignalHandler()),
+		dbus.WithOutgoingInterceptor(orderAppObjects),
+	}
 	var (
 		conn *dbus.Conn
 		err  error
 	)
 	if o.busAddress != "" {
-		conn, err = dbus.Dial(o.busAddress, handler)
+		conn, err = dbus.Dial(o.busAddress, opts...)
 	} else {
-		conn, err = dbus.SystemBusPrivate(handler)
+		conn, err = dbus.SystemBusPrivate(opts...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)

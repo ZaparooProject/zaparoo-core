@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
@@ -85,6 +86,76 @@ func SourceLocation(path string) (id string, segments []string, err error) {
 	return parsed.ID, parsed.Segments, nil
 }
 
+// SourcePathBeside returns the path named by rel, a relative path of plain
+// names, from the folder holding the file at path. A ".." part climbs, but
+// never out of the root. Names are given decoded.
+func SourcePathBeside(path, rel string) (string, error) {
+	id, segments, err := SourceLocation(path)
+	if err != nil {
+		return "", err
+	}
+	if len(segments) == 0 {
+		return "", ErrNotSourcePath
+	}
+	target := slices.Clone(segments[:len(segments)-1])
+	for part := range strings.SplitSeq(rel, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if len(target) == 0 {
+				return "", fmt.Errorf("%q climbs out of its source root: %w", rel, ErrNotSourcePath)
+			}
+			target = target[:len(target)-1]
+		default:
+			target = append(target, part)
+		}
+	}
+	joined, err := virtualpath.CreateVirtualPathSegments(SourceScheme, id, target)
+	if err != nil {
+		return "", fmt.Errorf("join source path: %w", err)
+	}
+	return joined, nil
+}
+
+// FindSourceFile returns the path of the file at path as its folders spell
+// it: a name that differs only in case is matched when there is no exact one.
+// ok is false when there is no such file.
+func FindSourceFile(ctx context.Context, reader SourceRootReader, path string) (found string, ok bool, err error) {
+	id, segments, err := SourceLocation(path)
+	if err != nil {
+		return "", false, err
+	}
+	dir := SourceScheme + "://" + id
+	for i, name := range segments {
+		entries, readErr := reader.ReadSourceDir(ctx, dir)
+		if readErr != nil {
+			return "", false, fmt.Errorf("list source folder: %w", readErr)
+		}
+		wantDir := i < len(segments)-1
+		match := ""
+		for _, entry := range entries {
+			if entry.Dir != wantDir {
+				continue
+			}
+			if entry.Name == name {
+				match = name
+				break
+			}
+			if match == "" && strings.EqualFold(entry.Name, name) {
+				match = entry.Name
+			}
+		}
+		if match == "" {
+			return "", false, nil
+		}
+		segments[i] = match
+		if dir, err = virtualpath.CreateVirtualPathSegments(SourceScheme, id, segments[:i+1]); err != nil {
+			return "", false, fmt.Errorf("join source path: %w", err)
+		}
+	}
+	return dir, len(segments) > 0, nil
+}
+
 // SourceEntry is one entry of a source root directory.
 type SourceEntry struct {
 	// Name is the entry's own name, never a path.
@@ -121,4 +192,15 @@ type SourceFileReader interface {
 	// source root path below a root, never a bare root), so a caller can
 	// detect an oversized file without reading all of it.
 	ReadSourceFile(ctx context.Context, path string, limit int64) ([]byte, error)
+}
+
+// SourceFileCopier is implemented by a platform that can copy a whole source
+// root file to a local file Core owns. It is for content Core must open by
+// path itself, such as a music track played in-process, which is too large to
+// return through ReadSourceFile.
+type SourceFileCopier interface {
+	// CopySourceFile writes the file at path (a source root path below a
+	// root, never a bare root) to dest, replacing anything there. dest must
+	// be a file in a directory Core owns.
+	CopySourceFile(ctx context.Context, path, dest string) error
 }

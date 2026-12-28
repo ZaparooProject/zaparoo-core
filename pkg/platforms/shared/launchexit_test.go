@@ -64,3 +64,15 @@ func TestLaunchExitWithoutCallback(t *testing.T) {
 	e.Set(nil)
 	e.Capture()()
 }
+
+func TestLaunchExitsSharedByID(t *testing.T) {
+	t.Parallel()
+	var exits LaunchExits
+	calls := 0
+	exits.For("a").Set(&platforms.LaunchOptions{MediaExited: func() { calls++ }})
+
+	exits.For("b").Capture()()
+	assert.Zero(t, calls, "another launcher's stop must not report this launch")
+	exits.For("a").Capture()()
+	assert.Equal(t, 1, calls)
+}

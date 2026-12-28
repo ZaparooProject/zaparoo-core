@@ -27,13 +27,18 @@ const flatpakDiscoveryTimeout = 2 * time.Second
 
 // Options parameterizes platform-specific Linux emulator behavior.
 type Options struct {
-	RetroArch            *sharedretroarch.Options
-	GameMode             *gamescope.Manager
-	LaunchEnv            func() []string
-	IsFlatpakInstalled   func(string) bool
-	LookPath             func(string) (string, error)
-	MAMEShowConfig       func(*platforms.LaunchCommand) ([]byte, error)
-	HomeDir              string
+	RetroArch          *sharedretroarch.Options
+	GameMode           *gamescope.Manager
+	LaunchEnv          func() []string
+	IsFlatpakInstalled func(string) bool
+	LookPath           func(string) (string, error)
+	MAMEShowConfig     func(*platforms.LaunchCommand) ([]byte, error)
+	// Getenv reads the environment emulators find their folders from.
+	Getenv  func(string) string
+	HomeDir string
+	// CardsDir is Core's arcade card folder, for emulators that read a card
+	// file Core names. Empty turns those cards off.
+	CardsDir             string
 	IncludeRetroArch     bool
 	IncludeStandalone    bool
 	IncludeProviderDecks bool
@@ -48,6 +53,7 @@ func NewOptions(homeDir string, retroArch sharedretroarch.Options) Options {
 		HomeDir:              homeDir,
 		IsFlatpakInstalled:   newFlatpakChecker(),
 		LookPath:             exec.LookPath,
+		Getenv:               os.Getenv,
 		IncludeRetroArch:     true,
 		IncludeStandalone:    true,
 		IncludeProviderDecks: true,
@@ -75,6 +81,9 @@ func (o *Options) normalize() {
 	}
 	if o.MAMEShowConfig == nil {
 		o.MAMEShowConfig = runMAMEShowConfig
+	}
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
 	}
 	if o.HomeDir == "" {
 		o.IncludeProviderDecks = false
@@ -107,6 +116,8 @@ func newFlatpakChecker() func(string) bool {
 
 // Launchers discovers emulator integrations whose required applications and
 // directories currently exist. IDs already present in existing are suppressed.
+//
+//nolint:gocritic // Value API owns a copy, which normalize fills in.
 func Launchers(cfg *config.Instance, options Options, existing []platforms.Launcher) []platforms.Launcher {
 	options.normalize()
 	result := make([]platforms.Launcher, 0, 64)

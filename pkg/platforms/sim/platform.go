@@ -189,6 +189,13 @@ func (p *Platform) Settings() platforms.Settings {
 	}
 }
 
+// ReaderHotplugToken changes whenever a sim device is added, removed,
+// plugged or unplugged, so auto-detect finds it without waiting out its
+// backoff, as it would a real device through /dev.
+func (p *Platform) ReaderHotplugToken() string {
+	return p.hub.HotplugToken()
+}
+
 // SupportedReaders returns the sim reader and any real software driver that
 // has an explicit connection configured.
 func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {

@@ -158,6 +158,23 @@ func TestBuildPendingWrites_MapsExactArtworkMetadataAndManual(t *testing.T) {
 	})
 	// A run over whole systems never reads a run marker back, so it writes none.
 	assert.NotContains(t, write.MediaTags, scraper.RunTagInfo(scraperID, "run-1"))
+	assert.Equal(t, scraperID, write.TagSource)
+}
+
+func TestBuildPendingWrites_FailedGameInfoClaimsNoTags(t *testing.T) {
+	t.Parallel()
+
+	records := []sourceRecords{{
+		Artwork: []artworkRecord{{
+			Name: "Game (USA)", Key: "Game", ImagePath: filepath.Join("docs", "SNES", "Artwork", "Game.jpg"),
+		}},
+		GameInfoFailed: true,
+	}}
+
+	matched := buildValidWrites(t, records, "")
+	require.Len(t, matched.Targets, 1)
+	assert.Empty(t, matched.Targets[0].Write.TagSource,
+		"a pack whose gameinfo failed to load must not withdraw the tags it gave before")
 }
 
 func TestBuildPendingWrites_SkipImagesStagesMetadataOnly(t *testing.T) {
@@ -483,7 +500,7 @@ func TestBuildPendingWrites_GenreTable(t *testing.T) {
 		{genre: "Action/Platform / Run & Jump/Platform", want: []string{"action", "action:platformer"}},
 		{genre: "Casino/Casino / Slot machine", want: []string{"parlor", "parlor:jackpot"}},
 		{genre: "Educational", want: []string{"notagame", "notagame:educational"}},
-		{genre: "Demo"},
+		{genre: "Demo", want: []string{"notagame", "notagame:demoscene"}},
 		{genre: "Various/Compilation"},
 	}
 	for _, tt := range tests {
@@ -508,7 +525,7 @@ func TestBuildPendingWrites_UnmappedValuesDroppedAndNoted(t *testing.T) {
 	records := []sourceRecords{{
 		Artwork: []artworkRecord{{Name: "Game (USA)", Key: "Game"}},
 		GameInfo: map[string]gameInfoRecord{
-			"Game": {Genre: "Gardening/Platform", Players: "1-32", Year: "1850", Developer: "Studio"},
+			"Game": {Genre: "Gardening/Platform", Players: "1-128", Year: "1850", Developer: "Studio"},
 		},
 	}}
 

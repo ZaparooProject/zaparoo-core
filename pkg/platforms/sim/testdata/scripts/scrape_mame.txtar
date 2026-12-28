@@ -1,0 +1,33 @@
+# The MAME scraper runs after every index and fills in what MAME's machine
+# list says about each arcade archive, matched by its set name.
+
+sim-start
+rom 'arcade/galaga.zip' 'arcade/dkong.zip' 'arcade/10yardj.zip' 'arcade/notamameset.zip'
+index Arcade
+notification -timeout 60s media.scraping scraperId=mame done=true
+idle
+
+api scrapers
+stdout '"mame"'
+
+# Rotation: Galaga's screen is turned clockwise, Donkey Kong's anticlockwise.
+api media.search {"tags":["search:tate:cw"],"systems":["Arcade"]}
+stdout 'galaga\.zip'
+! stdout 'dkong\.zip'
+api media.search {"tags":["search:tate:ccw"],"systems":["Arcade"]}
+stdout 'dkong\.zip'
+! stdout 'galaga\.zip'
+
+# Controls and buttons.
+api media.search {"tags":["input:joystick:2h","input:buttons:1"],"systems":["Arcade"]}
+stdout 'galaga\.zip'
+! stdout 'dkong\.zip'
+
+# A clone is tagged with its parent set; MAME's driver status is per set.
+api media.search {"tags":["mameparent:10yard"],"systems":["Arcade"]}
+stdout '10yardj\.zip'
+! stdout 'galaga\.zip'
+api media.search {"tags":["mamestatus:good"],"systems":["Arcade"]}
+stdout 'galaga\.zip'
+stdout '10yardj\.zip'
+! stdout 'notamameset\.zip'

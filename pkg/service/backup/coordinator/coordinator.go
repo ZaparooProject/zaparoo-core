@@ -66,17 +66,22 @@ type activeOperation struct {
 }
 
 type Coordinator struct {
-	operations      map[uint64]activeOperation
-	done            chan struct{}
-	onWriteFinished func(OperationKind)
-	nextID          uint64
-	mu              syncutil.Mutex
-	shuttingDown    bool
-	remoteUnlinked  bool
+	operations         map[uint64]activeOperation
+	done               chan struct{}
+	onWriteFinished    func(OperationKind)
+	beforeRemoteBackup func(context.Context)
+	nextID             uint64
+	mu                 syncutil.Mutex
+	shuttingDown       bool
+	remoteUnlinked     bool
 	// remoteDeltaUnsupported records that the backup server answered a delta
 	// commit as an unknown route. It is never persisted, so the endpoint is
 	// probed again after a restart.
 	remoteDeltaUnsupported bool
+	// remotePartsUnsupported records that the backup server refused a
+	// snapshot with chunked files although it advertised them. Like
+	// remoteDeltaUnsupported it lasts for this process run only.
+	remotePartsUnsupported bool
 }
 
 type Lease struct {
@@ -175,6 +180,27 @@ func (c *Coordinator) SetOnWriteFinished(fn func(OperationKind)) {
 	c.onWriteFinished = fn
 }
 
+// SetBeforeRemoteBackup registers a callback a remote backup run invokes
+// before it collects files, outside the coordinator lock. The service uses it
+// to sync play history first, so the history the run marks as synced is
+// already in the snapshot.
+func (c *Coordinator) SetBeforeRemoteBackup(fn func(context.Context)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.beforeRemoteBackup = fn
+}
+
+// BeforeRemoteBackup invokes the callback registered with
+// SetBeforeRemoteBackup, if any.
+func (c *Coordinator) BeforeRemoteBackup(ctx context.Context) {
+	c.mu.Lock()
+	fn := c.beforeRemoteBackup
+	c.mu.Unlock()
+	if fn != nil {
+		fn(ctx)
+	}
+}
+
 func (c *Coordinator) release(id uint64) {
 	c.mu.Lock()
 	operation, ok := c.operations[id]
@@ -219,6 +245,20 @@ func (c *Coordinator) RemoteDeltaUnsupported() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.remoteDeltaUnsupported
+}
+
+// SetRemotePartsUnsupported records whether the backup server must be sent
+// whole files only for the rest of this process run.
+func (c *Coordinator) SetRemotePartsUnsupported(unsupported bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.remotePartsUnsupported = unsupported
+}
+
+func (c *Coordinator) RemotePartsUnsupported() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.remotePartsUnsupported
 }
 
 func (c *Coordinator) Active() (OperationKind, time.Time, bool) {

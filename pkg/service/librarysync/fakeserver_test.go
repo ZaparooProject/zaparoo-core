@@ -44,7 +44,7 @@ type fakeOnline struct {
 	decks        map[string]*fakeDeck
 	cards        map[string]fakeCard
 	takenDeckIDs map[string]bool
-	t            *testing.T
+	t            testing.TB
 	stateRows    map[string]*fakeStateRow
 	ordinals     map[string]uint32
 	rejected     map[string]string
@@ -214,7 +214,7 @@ type fakeInventory struct {
 	generation int64
 }
 
-func newFakeOnline(t *testing.T) *fakeOnline {
+func newFakeOnline(t testing.TB) *fakeOnline {
 	t.Helper()
 	f := &fakeOnline{
 		t:            t,
@@ -888,8 +888,8 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 		}
 		deck := f.decks[deckID]
 		if record.ImageUploadID != "" && record.RemoveImage {
-			writeFakeError(w, http.StatusBadRequest, "validation_error")
-			return
+			result(i, "rejected", "invalid_deck", nil)
+			continue
 		}
 		if record.BaseRevision == 0 && (record.ImageUploadID != "" || record.RemoveImage) {
 			result(i, "rejected", "image_needs_existing_deck", nil)
@@ -905,8 +905,8 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if record.Name == nil || *record.Name == "" {
-				writeFakeError(w, http.StatusBadRequest, "validation_error")
-				return
+				result(i, "rejected", "invalid_deck", nil)
+				continue
 			}
 			var items []fakeDeckItem
 			if record.Items != nil {
@@ -957,6 +957,10 @@ func (f *fakeOnline) handleDeckPush(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		before := *deck
+		if deck.Deleted {
+			// The account drops a deck's image when the deck is deleted.
+			deck.ImageURL = nil
+		}
 		if code := f.applyImageChange(record, deck); code != "" {
 			*deck = before
 			result(i, "rejected", code, nil)

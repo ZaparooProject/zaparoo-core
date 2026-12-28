@@ -55,7 +55,6 @@ func TestHiddenMediaRowsDriveFromHiddenTag(t *testing.T) {
 		{"Systems", "sqlite_autoindex_Systems_1", "15 1"},
 		{"TagTypes", "sqlite_autoindex_TagTypes_1", "50 1"},
 		{"Tags", "tags_tag_idx", "23103 1"},
-		{"Tags", "tags_tagtype_idx", "23103 334"},
 		{"Tags", "tags_type_tag_idx", "23103 334 1"},
 	} {
 		_, err = sqlDB.ExecContext(ctx,

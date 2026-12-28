@@ -66,6 +66,7 @@ func TestHandleMediaControl_NoActiveMedia(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 }
 
 func TestHandleMediaControl_UnknownAction(t *testing.T) {
@@ -105,6 +106,7 @@ func TestHandleMediaControl_UnknownAction(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryUnsupported, clientErr.Category)
 }
 
 func TestHandleMediaControl_NoControls(t *testing.T) {
@@ -140,6 +142,7 @@ func TestHandleMediaControl_NoControls(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryUnsupported, clientErr.Category)
 }
 
 func TestHandleMediaControl_Success(t *testing.T) {
@@ -340,6 +343,11 @@ func TestHandleMediaControl_ScriptFailureNotifiesRunFailed(t *testing.T) {
 		Params:        json.RawMessage(`{"action": "quick_save"}`),
 	})
 	require.Error(t, err)
+	// The command runner logged the failure; the API must not log it at Error
+	// again, but the response keeps the internal category.
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Empty(t, clientErr.Category)
 
 	var got *models.RunFailedParams
 	for got == nil {
@@ -610,6 +618,7 @@ func TestHandleMediaControl_InvalidSlot(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleMediaControl_NilLauncherCache(t *testing.T) {
@@ -638,6 +647,7 @@ func TestHandleMediaControl_NilLauncherCache(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryUnsupported, clientErr.Category)
 }
 
 func TestHandleMediaControl_LauncherNotFound(t *testing.T) {
@@ -799,6 +809,7 @@ func TestHandleMediaControl_InvalidControlArgumentIsClientError(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func backgroundControlEnv(

@@ -386,7 +386,7 @@ func TestRunStartupWatchdog_ResumesInterruptedPayloadRestore(t *testing.T) {
 			},
 		},
 		replace: fs.Rename,
-		binary: installBinaryOps{
+		binary: &installBinaryOps{
 			replaceRunning:  fs.Rename,
 			sweepSuperseded: func(string) {},
 		},
@@ -1506,7 +1506,7 @@ func TestRestoreReplacedFiles_RestoresTheBinaryThroughTheRunningImageSwap(t *tes
 	fileOps := watchdogFileOps{
 		fs:      fs,
 		replace: func(_, target string) error { plain = append(plain, target); return nil },
-		binary: installBinaryOps{
+		binary: &installBinaryOps{
 			replaceRunning: func(_, target string) error { running = append(running, target); return nil },
 		},
 		syncDirectory: func(string) error { return nil },
@@ -1534,7 +1534,7 @@ func TestRunStartupWatchdog_RollsBackThroughAVacatingSwap(t *testing.T) {
 	require.NoError(t, os.WriteFile(stale, []byte("older binary"), 0o755))
 
 	ops := defaultWatchdogFileOps()
-	ops.binary = vacatingBinaryOps(mappedImageOps(f.targetPath))
+	ops.binary = new(vacatingBinaryOps(mappedImageOps(f.targetPath)))
 
 	err := runStartupWatchdogWithOps(t.Context(), f.dataDir, testTargetVersion, ops)
 	require.ErrorIs(t, err, ErrRolledBack)

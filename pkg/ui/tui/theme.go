@@ -21,6 +21,7 @@ package tui
 
 import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -289,6 +290,22 @@ var (
 	currentTheme = &ThemeDefault
 	themeMu      syncutil.RWMutex
 )
+
+// LocalizedName is the theme's display name in the current language.
+// DisplayName stays the English name; theme names that are proper names
+// (Dracula, Nord, Gruvbox) are shown as they are.
+func (t *Theme) LocalizedName() string {
+	switch t.Name {
+	case ThemeDefault.Name:
+		return i18n.T("Default (Dark Blue)")
+	case ThemeHighContrast.Name:
+		return i18n.T("High Contrast")
+	case ThemeMonogreen.Name:
+		return i18n.T("Mono Green (Retro)")
+	default:
+		return t.DisplayName
+	}
+}
 
 // CurrentTheme returns the currently active theme.
 func CurrentTheme() *Theme {

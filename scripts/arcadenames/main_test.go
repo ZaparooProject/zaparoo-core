@@ -29,13 +29,14 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/zstdembed"
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestArcadeKeepsOnlyRunnableArcadeMachines(t *testing.T) {
 	t.Parallel()
-	base := machine{Runnable: "yes", ROMs: []present{{}}, Displays: []present{{}}}
+	base := machine{Runnable: "yes", ROMs: []present{{}}, Displays: []display{{}}}
 	tests := []struct {
 		edit func(*machine)
 		name string
@@ -43,7 +44,7 @@ func TestArcadeKeepsOnlyRunnableArcadeMachines(t *testing.T) {
 	}{
 		{name: "a plain arcade set", edit: func(*machine) {}, want: true},
 		{name: "a set with a joystick control", edit: func(m *machine) {
-			m.Controls = []control{{Type: "joy"}}
+			m.Input.Controls = []control{{Type: "joy"}}
 		}, want: true},
 		{name: "a BIOS entry", edit: func(m *machine) { m.IsBIOS = "yes" }, want: false},
 		{name: "a device entry", edit: func(m *machine) { m.IsDevice = "yes" }, want: false},
@@ -59,10 +60,10 @@ func TestArcadeKeepsOnlyRunnableArcadeMachines(t *testing.T) {
 			m.SoftLists = []present{{}}
 		}, want: false},
 		{name: "a keyboard control, like a computer", edit: func(m *machine) {
-			m.Controls = []control{{Type: "keyboard"}}
+			m.Input.Controls = []control{{Type: "keyboard"}}
 		}, want: false},
 		{name: "a keypad control", edit: func(m *machine) {
-			m.Controls = []control{{Type: "keypad"}}
+			m.Input.Controls = []control{{Type: "keypad"}}
 		}, want: false},
 	}
 	for _, tt := range tests {
@@ -147,12 +148,18 @@ const testMachineList = `<?xml version="1.0"?>
 		<rom/>
 		<display/>
 	</machine>
-	<machine name="pacman" runnable="yes">
+	<machine name="pacman" cloneof="puckman" runnable="yes">
 		<description>	Pac-Man  </description>
 		<year>1980</year>
 		<manufacturer>Namco</manufacturer>
 		<rom/>
-		<display/>
+		<display rotate="90"/>
+		<display rotate="0"/>
+		<input players="2">
+			<control type="joy" player="1" ways="4"/>
+			<control type="joy" player="2" ways="4"/>
+		</input>
+		<driver status="good" emulation="good"/>
 	</machine>
 	<machine name="apple2" runnable="yes">
 		<description>Apple II</description>
@@ -178,8 +185,9 @@ func TestRunWritesSortedArcadeCatalog(t *testing.T) {
 	in := filepath.Join(dir, "mame.xml")
 	require.NoError(t, os.WriteFile(in, []byte(testMachineList), 0o600))
 	out := filepath.Join(dir, "names.tsv.zst")
+	detailsOut := filepath.Join(dir, "details.tsv.zst")
 
-	require.NoError(t, run(in, out))
+	require.NoError(t, run(in, out, detailsOut))
 
 	rows := readCatalog(t, out)
 	require.Len(t, rows, 3, "the header plus only runnable arcade sets with a description")
@@ -187,6 +195,80 @@ func TestRunWritesSortedArcadeCatalog(t *testing.T) {
 	assert.Equal(t, "dkong\tDonkey Kong (US set 1)\t1981\tNintendo of America", rows[1])
 	// pacman sorts after dkong and its description is trimmed and collapsed.
 	assert.Equal(t, "pacman\tPac-Man\t1980\tNamco", rows[2])
+
+	assert.Equal(t, []string{
+		"# MAME 0.267",
+		"dkong\t\t\t\t\t\t",
+		// The first screen's rotation, and each control type once.
+		"pacman\tpuckman\t90\t2\tjoy:4\t\tgood",
+	}, readCatalog(t, detailsOut), "the same sets as the names catalog")
+}
+
+func TestRunLeavesUnchangedCatalogsAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	in := filepath.Join(dir, "mame.xml")
+	require.NoError(t, os.WriteFile(in, []byte(testMachineList), 0o600))
+	out := filepath.Join(dir, "names.tsv.zst")
+	detailsOut := filepath.Join(dir, "details.tsv.zst")
+	require.NoError(t, run(in, out, detailsOut))
+
+	// Stand-in bytes that decompress to the same text but differ from what
+	// this compressor writes, as a catalog packed by an older one would.
+	rows := readCatalog(t, out)
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderCRC(false))
+	require.NoError(t, err)
+	marked := enc.EncodeAll([]byte(strings.Join(rows, "\n")+"\n"), nil)
+	require.NoError(t, enc.Close())
+	fresh, err := zstdembed.Compress([]byte(strings.Join(rows, "\n") + "\n"))
+	require.NoError(t, err)
+	require.NotEqual(t, fresh, marked)
+	require.NoError(t, os.WriteFile(out, marked, 0o600))
+
+	require.NoError(t, run(in, out, detailsOut))
+
+	data, err := os.ReadFile(out) //nolint:gosec // test fixture path
+	require.NoError(t, err)
+	assert.Equal(t, marked, data, "same contents, so the file is not rewritten")
+
+	require.NoError(t, os.WriteFile(in, []byte(strings.Replace(testMachineList, "1981", "1982", 1)), 0o600))
+	require.NoError(t, run(in, out, detailsOut))
+	assert.Equal(t, "dkong\tDonkey Kong (US set 1)\t1982\tNintendo of America", readCatalog(t, out)[1])
+}
+
+func TestControlsListsEachTypeOnceWithItsWays(t *testing.T) {
+	t.Parallel()
+	m := machine{Input: input{Controls: []control{
+		{Type: "joy", Ways: "8"},
+		{Type: "joy", Ways: "8"},
+		{Type: "doublejoy", Ways: "4"},
+		{Type: "joy", Ways: "5 (half8)"},
+		{Type: "dial", Ways: "ignored"},
+		{Type: " "},
+		{Type: "pedal"},
+	}}}
+	assert.Equal(t, "joy:8,doublejoy:4,joy:5 (half8),dial,pedal", controls(&m))
+	assert.Empty(t, controls(&machine{}))
+}
+
+func TestButtonsIgnoresKeyboardLikePanels(t *testing.T) {
+	t.Parallel()
+	m := machine{Input: input{Controls: []control{
+		{Type: "joy", Buttons: "3"},
+		{Type: "mahjong", Buttons: "40"},
+		{Type: "hanafuda", Buttons: "20"},
+		{Type: "gambling", Buttons: "30"},
+		{Type: "dial", Buttons: "x"},
+		{Type: "only_buttons", Buttons: "4"},
+	}}}
+	assert.Equal(t, "4", buttons(&m))
+	assert.Empty(t, buttons(&machine{Input: input{Controls: []control{{Type: "mahjong", Buttons: "40"}}}}))
+}
+
+func TestRotateReadsTheFirstScreen(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "270", rotate(&machine{Displays: []display{{Rotate: "270"}, {Rotate: "0"}}}))
+	assert.Empty(t, rotate(&machine{}))
 }
 
 func readCatalog(t *testing.T, path string) []string {
@@ -206,7 +288,7 @@ func TestRunReportsAnUnreadableInput(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "names.tsv.zst")
 
-	err := run(filepath.Join(dir, "missing.xml"), out)
+	err := run(filepath.Join(dir, "missing.xml"), out, filepath.Join(dir, "details.tsv.zst"))
 
 	require.Error(t, err)
 	_, statErr := os.Stat(out)
@@ -220,7 +302,7 @@ func TestRunReportsUnparsableXML(t *testing.T) {
 	require.NoError(t, os.WriteFile(in, []byte("<mame><machine name=\"x\">"), 0o600))
 	out := filepath.Join(dir, "names.tsv.zst")
 
-	err := run(in, out)
+	err := run(in, out, filepath.Join(dir, "details.tsv.zst"))
 
 	require.Error(t, err)
 	_, statErr := os.Stat(out)

@@ -183,6 +183,22 @@ type StageOptions struct {
 	TargetPath     string
 	StagingRoot    string
 	CurrentVersion string
+	// assetPlatform and assetArch select the release asset when it is not the
+	// one named by PlatformID and Arch. PlatformID still decides what the
+	// staged binary must report about itself.
+	assetPlatform string
+	assetArch     string
+	bundle        *bundleStageOptions
+}
+
+// bundleStageOptions turns staging into staging a whole macOS app bundle.
+type bundleStageOptions struct {
+	checker bundleSignatureChecker
+	// candidatePath is where the bundle is unpacked: beside the installed one,
+	// so the install swap is a rename on one volume.
+	candidatePath string
+	// running is who signed the installed bundle. The staged one has to match.
+	running signingIdentity
 }
 
 // StagedUpdate is a verified release unpacked into files this process named,
@@ -207,7 +223,11 @@ type StagedUpdate struct {
 	// what it installed from.
 	ArchivePath string
 	// Version is the release version, without the tag's leading v.
-	Version      string
+	Version string
+	// BundlePath is the staged app bundle, already in its install candidate
+	// position beside the installed one, for a bundle install. BinaryPath is
+	// then the executable inside it.
+	BundlePath   string
 	payloadFiles []stagedPayloadFile
 }
 
@@ -244,13 +264,17 @@ type stager struct {
 	progress         *progressReporter
 	chmod            func(string, os.FileMode) error
 	runProbe         probeFn
+	bundle           *bundleStageOptions
 	goos             string
 	binaryName       string
 	goarch           string
+	assetPlatform    string
+	assetArch        string
 	current          string
 	platformID       string
 	stagingRoot      string
 	payload          []updatepayload.File
+	bundleLimits     bundleExtractLimits
 	maxFileBytes     int64
 	maxInflatedBytes int64
 	stallTimeout     time.Duration
@@ -332,6 +356,15 @@ func newStager(opts *StageOptions, fetch assetFetcher) (*stager, error) {
 		return nil, fmt.Errorf("staging an update needs the path of the binary to replace, got %q", opts.TargetPath)
 	}
 
+	if opts.bundle != nil {
+		if opts.bundle.candidatePath == "" || opts.bundle.checker == nil {
+			return nil, errors.New("staging an app bundle needs a candidate path and a signature checker")
+		}
+		if len(opts.payload) > 0 {
+			return nil, errors.New("an app bundle carries its own files and takes no payload")
+		}
+	}
+
 	payload := append([]updatepayload.File(nil), opts.payload...)
 	s := &stager{
 		fetch:            fetch,
@@ -344,6 +377,10 @@ func newStager(opts *StageOptions, fetch assetFetcher) (*stager, error) {
 		stagingRoot:      opts.StagingRoot,
 		current:          opts.CurrentVersion,
 		payload:          payload,
+		bundle:           opts.bundle,
+		assetPlatform:    opts.assetPlatform,
+		assetArch:        opts.assetArch,
+		bundleLimits:     defaultBundleExtractLimits(),
 		maxFileBytes:     maxStagedFileBytes,
 		maxInflatedBytes: maxArchiveInflatedBytes,
 		stallTimeout:     downloadStallTimeout,
@@ -357,6 +394,12 @@ func newStager(opts *StageOptions, fetch assetFetcher) (*stager, error) {
 	}
 	if s.goarch == "" {
 		s.goarch = runtime.GOARCH
+	}
+	if s.assetPlatform == "" {
+		s.assetPlatform = s.platformID
+	}
+	if s.assetArch == "" {
+		s.assetArch = s.goarch
 	}
 	return s, nil
 }
@@ -481,10 +524,13 @@ func (s *stager) stageInto(
 	// The archive is written under a name built from the version and extension
 	// rather than the one the manifest gives it, so no metadata string reaches
 	// the filesystem even though selection has already constrained it.
-	archivePath := filepath.Join(dir, otameta.ArchiveBaseName(s.platformID, s.goarch, version)+ext)
+	archivePath := filepath.Join(dir, otameta.ArchiveBaseName(s.assetPlatform, s.assetArch, version)+ext)
 	s.progress.stage(ProgressDownloading)
 	if err := s.downloadArchive(ctx, asset, archivePath); err != nil {
 		return nil, err
+	}
+	if s.bundle != nil {
+		return s.stageBundle(ctx, dir, archivePath, ext, wantDigest, version)
 	}
 
 	payloadDir := filepath.Join(dir, payloadSubdir)
@@ -577,7 +623,7 @@ func (s *stager) selectArchive() (*otameta.Asset, string, error) {
 		}
 	}
 
-	asset, err := otameta.SelectAsset(s.release, s.platformID, s.goarch)
+	asset, err := otameta.SelectAsset(s.release, s.assetPlatform, s.assetArch)
 	if err != nil {
 		return nil, "", fmt.Errorf("selecting the update archive: %w", err)
 	}

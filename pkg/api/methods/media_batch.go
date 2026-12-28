@@ -66,49 +66,59 @@ type resolvedMediaItem struct {
 func parseMediaRequest(raw json.RawMessage, maxItems int) (parsedMediaRequest, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	_, hasItems := fields["items"]
 	hasTopRef := hasJSONField(fields, "mediaId") || hasJSONField(fields, "system") || hasJSONField(fields, "path")
 	if hasItems && hasTopRef {
-		return parsedMediaRequest{}, models.ClientErrf("invalid params: items cannot be mixed with top-level media ref")
+		return parsedMediaRequest{}, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: items cannot be mixed with top-level media ref",
+		)
 	}
 
 	if hasItems {
 		var params mediaBatchParams
 		if err := json.Unmarshal(raw, &params); err != nil {
-			return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+			return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 		if len(params.Items) == 0 {
-			return parsedMediaRequest{}, models.ClientErrf("invalid params: items is required")
+			return parsedMediaRequest{}, models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "invalid params: items is required",
+			)
 		}
 		if len(params.Items) > maxItems {
-			return parsedMediaRequest{}, models.ClientErrf("invalid params: items exceeds max of %d", maxItems)
+			return parsedMediaRequest{}, models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "invalid params: items exceeds max of %d", maxItems,
+			)
 		}
 		for i := range params.Items {
 			if err := validateDirectoryMediaRef(params.Items[i]); err != nil {
-				return parsedMediaRequest{}, models.ClientErrf("invalid params: items[%d]: %w", i, err)
+				return parsedMediaRequest{}, models.ClientErrf(
+					models.ErrorCategoryInvalidParams, "invalid params: items[%d]: %w", i, err,
+				)
 			}
 			if err := validateImageTypes(params.Items[i].ImageTypes); err != nil {
-				return parsedMediaRequest{}, models.ClientErrf("invalid params: items[%d]: %w", i, err)
+				return parsedMediaRequest{}, models.ClientErrf(
+					models.ErrorCategoryInvalidParams, "invalid params: items[%d]: %w", i, err,
+				)
 			}
 		}
 		if err := validateImageTypes(params.ImageTypes); err != nil {
-			return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+			return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 		return parsedMediaRequest{Items: params.Items, ImageTypes: params.ImageTypes, Batch: true}, nil
 	}
 
 	var item mediaRefParam
 	if err := json.Unmarshal(raw, &item); err != nil {
-		return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validateDirectoryMediaRef(item); err != nil {
-		return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validateImageTypes(item.ImageTypes); err != nil {
-		return parsedMediaRequest{}, models.ClientErrf("invalid params: %w", err)
+		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	return parsedMediaRequest{Items: []mediaRefParam{item}, ImageTypes: item.ImageTypes}, nil
 }
@@ -203,7 +213,9 @@ func resolveMediaRefs(env *requests.RequestEnv, refs []mediaRefParam) ([]resolve
 		if errors.Is(err, sql.ErrNoRows) {
 			for _, path := range paths {
 				for _, index := range pathIndexes[systemID+"\x00"+path] {
-					resolved[index].Err = models.ClientErrf("system not found: %s", systemID)
+					resolved[index].Err = models.ClientErrf(
+						models.ErrorCategoryNotFound, "system not found: %s", systemID,
+					)
 				}
 			}
 			continue
@@ -238,7 +250,9 @@ func resolveMediaRefs(env *requests.RequestEnv, refs []mediaRefParam) ([]resolve
 				}
 				if fallback == nil {
 					for _, index := range pathIndexes[systemID+"\x00"+path] {
-						resolved[index].Err = models.ClientErrf("media not found: %s/%s", systemID, path)
+						resolved[index].Err = models.ClientErrf(
+							models.ErrorCategoryMediaNotFound, "media not found: %s/%s", systemID, path,
+						)
 					}
 					continue
 				}
@@ -271,11 +285,13 @@ func resolveMediaRefs(env *requests.RequestEnv, refs []mediaRefParam) ([]resolve
 		id := mediaIDs[i]
 		row, ok := rows[id]
 		if !ok {
-			resolved[i].Err = models.ClientErrf("media not found: mediaId %d", id)
+			resolved[i].Err = models.ClientErrf(models.ErrorCategoryMediaNotFound, "media not found: mediaId %d", id)
 			continue
 		}
 		if isDirectoryMediaRef(ref) && !mediaInDirectoryRef(&row, ref) {
-			resolved[i].Err = models.ClientErrf("media not in path: mediaId %d, %s/%s", id, ref.System, ref.Path)
+			resolved[i].Err = models.ClientErrf(
+				models.ErrorCategoryMediaNotFound, "media not in path: mediaId %d, %s/%s", id, ref.System, ref.Path,
+			)
 			continue
 		}
 		resolved[i].Row = &row

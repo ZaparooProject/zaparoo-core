@@ -27,6 +27,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/rs/zerolog/log"
 )
 
@@ -85,9 +86,13 @@ func (p *Platform) pollOverlay() {
 	if !running {
 		p.pending = ""
 		p.trackerMu.Unlock()
-		if p.setActiveMedia != nil && p.activeMedia != nil && p.activeMedia() != nil {
-			log.Info().Msg("muOS content exited")
-			p.setActiveMedia(nil)
+		// Media a media server plays on a remote player was never the
+		// local content's, so it outlives it.
+		if p.setActiveMedia != nil && p.activeMedia != nil {
+			if active := p.activeMedia(); active != nil && !shared.IsMediaServerLauncher(active.LauncherID) {
+				log.Info().Msg("muOS content exited")
+				p.setActiveMedia(nil)
+			}
 		}
 		return
 	}

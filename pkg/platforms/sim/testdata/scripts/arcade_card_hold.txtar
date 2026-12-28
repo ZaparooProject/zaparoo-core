@@ -1,0 +1,38 @@
+# In hold mode, an arcade card the game saves is written straight back to the
+# Zaparoo card on the reader. The player's own card file is moved aside for
+# the session and put back after it.
+
+sim-start -scan-mode hold
+rom naomi/initd.zip
+card-file $ROOT/emulator/cards/initd.card 207 0x55
+
+# A blank card: the game makes its own card, so Core places none.
+tap -uid 0a **launch:$ROMS/naomi/initd.zip||'$card=""'
+event launch launcher=SimNAOMI
+notification media.started systemId=NAOMI
+! exists $ROOT/emulator/cards/initd.card
+
+# The game writes its card and Core saves it to the card on the reader.
+card-file $ROOT/emulator/cards/initd.card 207 0x41
+notification cards.arcade state=saved
+card-text SAVED initiald 207 0x41
+sounds -wait success
+
+# Lifting the card stops the game and puts the player's own file back.
+remove
+event stop intent=menu
+notification media.stopped systemId=NAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x55
+
+# The saved card loads the game's card next time.
+tap -uid 0a $SAVED
+event launch launcher=SimNAOMI
+card-file -check $ROOT/emulator/cards/initd.card 207 0x41
+
+# A save made just before the card is lifted is still written while it is on
+# the reader.
+card-file $ROOT/emulator/cards/initd.card 207 0x42
+card-text SAVED2 initiald 207 0x42
+remove
+event stop intent=menu
+card-file -check $ROOT/emulator/cards/initd.card 207 0x55

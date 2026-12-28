@@ -73,6 +73,21 @@ You will need:
 
 Then build with `NO_LIBNFC=true NO_STATIC=true task build`. This will produce a binary for your host's architecture, not a universal binary or .app folder.
 
+##### App bundle
+
+`task mac:build-app` cross-builds both architectures in Docker and assembles an unsigned universal `_build/mac_universal/Zaparoo Core.app`. Given a universal binary built some other way, `scripts/mac/assemble.sh <binary> <version> <out-dir>` does the assembly alone. `Info.plist` is rendered from `cmd/mac/app/Info.plist.tmpl`.
+
+Started from the bundle with no arguments, Core runs in tray mode. The first time it runs from `/Applications` or `~/Applications` it turns on "Start at Login", a LaunchAgent at `~/Library/LaunchAgents/org.zaparoo.core.plist`; the tray menu turns it on and off after that.
+
+`scripts/mac/sign.sh` signs the app on a Mac and writes the release assets: the per-arch CLI zips, `zaparoo-macapp_universal-<version>.zip` and `Zaparoo-Core-<version>.dmg`:
+
+```sh
+scripts/mac/sign.sh adhoc "_build/mac_universal/Zaparoo Core.app" \
+  _build/mac_arm64/zaparoo _build/mac_amd64/zaparoo <version> _dist
+```
+
+`adhoc` signs without an identity and does not notarize. `developer-id` signs with `IDENTITY`, notarizes with the App Store Connect API key in `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`, and staples the app and disk image. The `sign-mac` job in `.github/workflows/build.yml` runs it on release builds with the `MACOS_DEVELOPER_ID_P12`, `MACOS_DEVELOPER_ID_P12_PASSWORD`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` secrets, and ad-hoc on test builds.
+
 ## Testing
 
 When changing the application behavior, in particular the reader loop, some testing is required. The [Scan Behavior checklist](./scan-behavior) contains a list of expected behavior for the application under certain conditions. It is useful to test them and ensure we didn't break any flows.

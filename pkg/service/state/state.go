@@ -52,12 +52,6 @@ import (
 //   - Pattern: lock → modify state → copy needed data → unlock → send notifications
 //
 // See SetActiveCard, SetActiveMedia, SetReader, RemoveReader for examples.
-type PendingLaunchOverride struct {
-	Source     tokens.Token
-	CreatedAt  time.Time
-	LauncherID string
-}
-
 type PendingWrite struct {
 	Source    tokens.Token
 	CreatedAt time.Time
@@ -72,13 +66,13 @@ type readerWriteState struct {
 
 type State struct {
 	activeToken            tokens.Token
-	lastScanned            tokens.Token
+	lastScanned            *tokens.Token
 	librarySyncSignals     LibrarySyncSignals
 	activeMediaPublishedAt time.Time
 	lastLaunchAt           time.Time
 	platform               platforms.Platform
 	ctx                    context.Context
-	uiEvents               *uievents.Service
+	librarySyncPasses      map[uint64]context.CancelFunc
 	Notifications          chan<- models.Notification
 	activeMedia            *models.ActiveMedia
 	backgroundMedia        *models.ActiveMedia
@@ -95,7 +89,8 @@ type State struct {
 	playlistObserver       func(slot string, pls *playlists.Playlist)
 	playlistRequester      func(ctx context.Context, pls *playlists.Playlist) error
 	beforeExitHook         func()
-	pendingLaunchOverride  *PendingLaunchOverride
+	readerTokens           map[string]tokens.Token
+	tokenRedactor          TokenRedactor
 	pendingWrite           *PendingWrite
 	artworkSource          readers.ArtworkSource
 	backupCoordinator      *backupcoordinator.Coordinator
@@ -104,24 +99,31 @@ type State struct {
 	readerWrites           map[string]*readerWriteState
 	softwareToken          *tokens.Token
 	readers                map[string]readers.Reader
+	readerConnectErrors    map[string]string
+	uiEvents               *uievents.Service
 	remoteStatus           RemoteStatus
 	earlyStop              earlyStop
 	bootUUID               string
+	launchModifiers        []LaunchModifier
 	mediaObservers         []MediaObserver
 	scanClaims             []*ScanClaim
-	readerConnectErrors    map[string]string
 	stopIntent             mediaStopIntent
-	stopIntentTTL          time.Duration
+	librarySyncPassSeq     uint64
 	earlyStopWindow        time.Duration
 	activeMediaReadyGen    uint64
 	// neverStartedGen is the generation ExitNeverStartedMedia cleared, so its
 	// end is reported as a launch that never started.
-	neverStartedGen       uint64
-	stopSeq               uint64
-	userStopSeq           uint64
-	stopsDone             uint64
-	stopsInProgress       int
-	zapScriptHolds        int
+	neverStartedGen uint64
+	stopSeq         uint64
+	userStopSeq     uint64
+	stopsDone       uint64
+	stopsInProgress int
+	zapScriptHolds  int
+	// primaryLaunches counts primary media launches in progress. While one
+	// runs, stopping the media it replaces must not resume paused music.
+	primaryLaunches       int
+	librarySyncHeld       int
+	stopIntentTTL         time.Duration
 	activeMediaPublishMu  syncutil.RWMutex
 	remoteStatusMu        syncutil.RWMutex
 	mediaRestoreMu        syncutil.RWMutex
@@ -135,16 +137,34 @@ type State struct {
 	restorePendingRestart bool
 	runZapScript          bool
 	backgroundAutoPaused  bool
+	// launchPublished is set once media starts during a primary launch, after
+	// which a stop ends that media rather than the one it replaced.
+	launchPublished       bool
 	mediaDBRecoveryActive bool
 	stopService           bool
 }
 
+// NotificationQueueSize is the buffer for the notification queue. It leaves
+// headroom for high-volume events (e.g., MediaIndexing) without dropping
+// critical user-facing notifications (tokens, readers, media state).
+const NotificationQueueSize = 500
+
+// NewState returns a State with its own notification queue, which it returns
+// for the caller to drain.
 func NewState(platform platforms.Platform, bootUUID string) (state *State, notificationCh <-chan models.Notification) {
-	// Buffer size of 500 provides headroom for high-volume events (e.g., MediaIndexing)
-	// without dropping critical user-facing notifications (tokens, readers, media state)
-	ns := make(chan models.Notification, 500)
+	ns := make(chan models.Notification, NotificationQueueSize)
+	return NewStateWithNotifications(platform, bootUUID, ns), ns
+}
+
+// NewStateWithNotifications returns a State that sends its notifications to
+// ns. The caller owns ns and must drain it.
+func NewStateWithNotifications(
+	platform platforms.Platform,
+	bootUUID string,
+	ns chan<- models.Notification,
+) *State {
 	ctx, ctxCancelFunc := context.WithCancel(context.Background())
-	state = &State{
+	state := &State{
 		runZapScript:      true,
 		platform:          platform,
 		readers:           make(map[string]readers.Reader),
@@ -166,7 +186,7 @@ func NewState(platform platforms.Platform, bootUUID string) (state *State, notif
 			Finished:  true,
 		})
 	})
-	return state, ns
+	return state
 }
 
 func (s *State) BackupCoordinator() *backupcoordinator.Coordinator {
@@ -220,29 +240,66 @@ func (s *State) SetActiveCard(card tokens.Token) { //nolint:gocritic // single-u
 		return
 	}
 
+	previous := s.activeToken
 	s.activeToken = card
 
 	// Prepare notification payload inside lock, send outside
-	var payload *models.TokenResponse
-	if !s.activeToken.ScanTime.IsZero() {
-		s.lastScanned = card
-		payload = &models.TokenResponse{
-			Type:     card.Type,
-			UID:      card.UID,
-			Text:     card.Text,
-			Data:     card.Data,
-			ScanTime: card.ScanTime,
-		}
+	added := !s.activeToken.ScanTime.IsZero()
+	if added {
+		lastScanned := card
+		s.lastScanned = &lastScanned
 	}
+	redact := s.tokenRedactor
 
 	s.mu.Unlock()
 
 	// Send notification outside lock to prevent deadlock
-	if payload != nil {
-		notifications.TokensAdded(s.Notifications, *payload)
+	if added {
+		notifications.TokensAdded(s.Notifications, activeTokenResponse(&card, redact))
 	} else {
-		notifications.TokensRemoved(s.Notifications)
+		notifications.TokensRemoved(s.Notifications, activeTokenResponse(&previous, redact))
 	}
+}
+
+// activeTokenResponse is the tokens.added and tokens.removed payload for t,
+// with credentials taken out of its text and data by redact when one is set.
+func activeTokenResponse(t *tokens.Token, redact TokenRedactor) models.TokenResponse {
+	text, data := t.Text, t.Data
+	if redact != nil {
+		text, data = redact(text, data)
+	}
+	return models.TokenResponse{
+		Type:     t.Type,
+		UID:      t.UID,
+		Text:     text,
+		Data:     data,
+		ScanTime: t.ScanTime,
+		ReaderID: t.ReaderID,
+		Traits:   t.ReaderTraits,
+	}
+}
+
+// ClearActiveCardFrom clears the active card when a token leaves readerID. A
+// card resting on another reader stays active: lifting one card off a reader
+// is not the removal of a card scanned on a different one. A card with no
+// reader, or a removal from an unknown reader, clears it as before.
+func (s *State) ClearActiveCardFrom(readerID string) {
+	s.mu.Lock()
+	active := s.activeToken
+	if readerID != "" && active.ReaderID != "" && active.ReaderID != readerID {
+		s.mu.Unlock()
+		return
+	}
+	if active.ScanTime.IsZero() && helpers.TokensEqual(&active, &tokens.Token{}) {
+		// ignore duplicate removals
+		s.mu.Unlock()
+		return
+	}
+	s.activeToken = tokens.Token{}
+	redact := s.tokenRedactor
+	s.mu.Unlock()
+
+	notifications.TokensRemoved(s.Notifications, activeTokenResponse(&active, redact))
 }
 
 func (s *State) GetActiveCard() tokens.Token {
@@ -294,10 +351,16 @@ func (s *State) ActiveProfile() *models.ActiveProfile {
 	return &profileCopy
 }
 
-func (s *State) GetLastScanned() tokens.Token {
+// GetLastScanned returns a copy of the most recently scanned token, or nil
+// if no token has been scanned since startup.
+func (s *State) GetLastScanned() *tokens.Token {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.lastScanned
+	if s.lastScanned == nil {
+		return nil
+	}
+	lastScanned := *s.lastScanned
+	return &lastScanned
 }
 
 func (s *State) StopService() {
@@ -436,6 +499,33 @@ func (s *State) SetBackgroundAutoPaused(v bool) {
 	s.backgroundAutoPaused = v
 }
 
+// BeginPrimaryLaunch marks a primary media launch as in progress until the
+// returned end is called. The media it replaces is stopped on the way, and
+// music paused for that media stays paused for the one taking its place.
+func (s *State) BeginPrimaryLaunch() (end func()) {
+	s.mu.Lock()
+	s.primaryLaunches++
+	s.launchPublished = false
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			s.primaryLaunches--
+			s.mu.Unlock()
+		})
+	}
+}
+
+// ReplacingForLaunch reports whether a primary media launch is between
+// BeginPrimaryLaunch and its end and has not started media of its own yet, so
+// media stopping now is media the launch replaces.
+func (s *State) ReplacingForLaunch() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.primaryLaunches > 0 && !s.launchPublished
+}
+
 // GetReader returns the Reader for a given ReaderID.
 func (s *State) GetReader(readerID string) (readers.Reader, bool) {
 	s.mu.RLock()
@@ -518,7 +608,23 @@ func (s *State) RemoveReader(readerID string) {
 			log.Warn().Err(err).Msg("error closing reader")
 		}
 	}
+	// Read before the reader is dropped: only a reader that reports removal
+	// has its card reported.
+	var tokenChange *readerTokenChange
+	if _, had := s.readerTokens[readerID]; had {
+		tokenChange = s.readerTokenChangeLocked(readerID, nil)
+	}
 	delete(s.readers, readerID)
+
+	// A card cannot rest on a reader that is gone, and nothing will report
+	// its removal now, so its sticky modifier ends with the reader.
+	delete(s.readerTokens, readerID)
+	now := time.Now()
+	modifiersChanged := s.releaseReaderModifiersLocked(readerID, now, false)
+	var modifiersPayload models.LaunchModifiersParams
+	if modifiersChanged {
+		modifiersPayload = s.launchModifiersPayloadLocked(now)
+	}
 
 	// Prepare payload inside lock
 	payload := models.ReaderResponse{
@@ -531,6 +637,10 @@ func (s *State) RemoveReader(readerID string) {
 
 	// Send notification outside lock to prevent deadlock
 	notifications.ReadersRemoved(s.Notifications, payload)
+	tokenChange.send(s.Notifications)
+	if modifiersChanged {
+		notifications.TokensModifiers(s.Notifications, modifiersPayload)
+	}
 }
 
 // ListReaders returns all registered Reader instances.
@@ -683,26 +793,6 @@ func (s *State) GetWroteToken(readerIDs ...string) *tokens.Token {
 		return nil
 	}
 	return writeState.wroteToken
-}
-
-func (s *State) SetPendingLaunchOverride(pending *PendingLaunchOverride) {
-	s.mu.Lock()
-	s.pendingLaunchOverride = pending
-	s.mu.Unlock()
-}
-
-func (s *State) GetPendingLaunchOverride() *PendingLaunchOverride {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.pendingLaunchOverride
-}
-
-func (s *State) ConsumePendingLaunchOverride() *PendingLaunchOverride {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pending := s.pendingLaunchOverride
-	s.pendingLaunchOverride = nil
-	return pending
 }
 
 func (s *State) SetPendingWrite(pending *PendingWrite) {
@@ -1062,10 +1152,69 @@ func acquireExclusiveGate(ctx context.Context, gate *syncutil.RWMutex) (func(), 
 	}
 }
 
+// AcquireLibrarySyncPass admits one Library sync pass. A pass reads and
+// writes sync bookkeeping in the user database, which a restore replaces
+// underneath it, so a pass holds the restore gate for as long as it runs and
+// none starts while a restore runs or its restart is pending. The returned
+// context is canceled when a restore begins: a pass can spend minutes on the
+// network, far longer than a restore waits for the gate.
+func (s *State) AcquireLibrarySyncPass(ctx context.Context) (context.Context, func(), error) {
+	s.mu.Lock()
+	if s.librarySyncHeld > 0 {
+		s.mu.Unlock()
+		return nil, nil, ErrRestoreInProgress
+	}
+	s.mu.Unlock()
+	releaseRestore, err := s.TryAcquireRestoreAccess()
+	if err != nil {
+		return nil, nil, err
+	}
+	passCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	if s.librarySyncHeld > 0 {
+		s.mu.Unlock()
+		cancel()
+		releaseRestore()
+		return nil, nil, ErrRestoreInProgress
+	}
+	if s.librarySyncPasses == nil {
+		s.librarySyncPasses = make(map[uint64]context.CancelFunc)
+	}
+	s.librarySyncPassSeq++
+	id := s.librarySyncPassSeq
+	s.librarySyncPasses[id] = cancel
+	s.mu.Unlock()
+	return passCtx, func() {
+		s.mu.Lock()
+		delete(s.librarySyncPasses, id)
+		s.mu.Unlock()
+		cancel()
+		releaseRestore()
+	}, nil
+}
+
+// holdLibrarySync stops Library sync passes in flight and keeps new ones
+// from starting until the returned function runs.
+func (s *State) holdLibrarySync() func() {
+	s.mu.Lock()
+	s.librarySyncHeld++
+	for _, cancel := range s.librarySyncPasses {
+		cancel()
+	}
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		s.librarySyncHeld--
+		s.mu.Unlock()
+	}
+}
+
 func (s *State) BeginRestoreGate(ctx context.Context) (func(bool), error) {
 	waitCtx, cancel := context.WithTimeout(ctx, restoreGateWait)
 	defer cancel()
 
+	releaseLibrarySync := s.holdLibrarySync()
+	defer releaseLibrarySync()
 	release, err := acquireExclusiveGate(waitCtx, &s.mediaRestoreMu)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -1320,6 +1469,7 @@ func (s *State) updateActiveMediaStateAs(
 		s.activeMediaReady = false
 		s.activeMediaPublishedAt = time.Now()
 		s.publishedSinceLaunch = true
+		s.launchPublished = true
 		s.activeMediaReadyGen++
 		gen := s.activeMediaReadyGen
 		s.activeMediaReadyCh = make(chan struct{})
@@ -1354,6 +1504,7 @@ func (s *State) updateActiveMediaStateAs(
 		s.activeMediaReady = false
 		s.activeMediaPublishedAt = time.Now()
 		s.publishedSinceLaunch = true
+		s.launchPublished = true
 		s.activeMediaReadyGen++
 		gen := s.activeMediaReadyGen
 		s.activeMediaReadyCh = make(chan struct{})
@@ -1546,13 +1697,9 @@ func (s *State) notifyDisplayReaders(media *models.ActiveMedia) {
 	}
 }
 
-// safeNotifyReader calls OnMediaChange on a reader with panic recovery.
-// This handles the case where a reader is closed concurrently by RemoveReader.
-//
-// TODO: The proper fix is to make all Reader.OnMediaChange implementations
-// close-safe (return ErrReaderClosed instead of panicking). Then we can remove
-// the panic recovery entirely. The Connected() check narrows the race window
-// but doesn't eliminate it.
+// safeNotifyReader calls OnMediaChange on a reader with panic recovery, in
+// case the reader is closed concurrently by RemoveReader. The built-in readers
+// are close-safe; the recover guards against one that is not.
 func (*State) safeNotifyReader(reader readers.Reader, media *models.ActiveMedia) {
 	// Skip readers that are already disconnected (fast path)
 	if !reader.Connected() {

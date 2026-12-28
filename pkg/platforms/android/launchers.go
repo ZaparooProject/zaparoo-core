@@ -33,6 +33,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/rs/zerolog/log"
 )
 
@@ -156,6 +158,8 @@ func (p *Platform) Launchers(*config.Instance) []platforms.Launcher {
 	for i := range p.entries {
 		launchers = append(launchers, p.launcher(&p.entries[i], snapshot))
 	}
+	launchers = append(launchers, jellyfin.Launchers()...)
+	launchers = append(launchers, plex.Launchers()...)
 	// Last, so a profile that describes an app is always preferred over the
 	// generic offer of the same app.
 	return append(launchers,
@@ -225,8 +229,9 @@ func preflight(
 }
 
 // ownedLauncher rebuilds a launcher this platform registered, by ID: a
-// catalog entry, the generic installed-apps launcher, or one of the
-// launchers Core builds rather than reads from the catalog.
+// catalog entry, the generic installed-apps launcher, one of the launchers
+// Core builds rather than reads from the catalog, or a media server
+// launcher.
 func (p *Platform) ownedLauncher(id string, snapshot *hostSnapshot) (platforms.Launcher, bool) {
 	switch id {
 	case installedAppsID:
@@ -239,11 +244,26 @@ func (p *Platform) ownedLauncher(id string, snapshot *hostSnapshot) (platforms.L
 	if entry := gameNativeEntryByID(id); entry != nil {
 		return p.gameNativeLauncher(entry, snapshot), true
 	}
+	if l, ok := mediaServerLauncher(id); ok {
+		return l, true
+	}
 	entry, registered := p.entryByID[id]
 	if !registered {
 		return platforms.Launcher{}, false
 	}
 	return p.launcher(entry, snapshot), true
+}
+
+// mediaServerLauncher builds the Jellyfin or Plex launcher with an ID.
+// These play on a remote player and never reach the host.
+func mediaServerLauncher(id string) (platforms.Launcher, bool) {
+	launchers := slices.Concat(jellyfin.Launchers(), plex.Launchers())
+	for i := range launchers {
+		if launchers[i].ID == id {
+			return launchers[i], true
+		}
+	}
+	return platforms.Launcher{}, false
 }
 
 // gameNativeEntryByID finds the launch template of one GameNative launcher.
@@ -279,8 +299,12 @@ func (p *Platform) LaunchMedia(
 	// Only a definition this platform built may reach the host. The launcher
 	// is rebuilt here from the catalog, or from what the host reports, so a
 	// custom launcher with a colliding ID can substitute neither a command nor
-	// an intent.
+	// an intent. Launchers Core builds itself, such as native audio, run in
+	// Core and never reach the host; they are taken from Core's own set.
 	owned, registered := p.ownedLauncher(launcher.ID, p.hostSnapshot())
+	if !registered {
+		owned, registered = helpers.GlobalLauncherCache.CoreLauncher(launcher.ID)
+	}
 	if !registered {
 		return fmt.Errorf("launcher %s is not in the Android catalog: %w", launcher.ID, platforms.ErrNotSupported)
 	}

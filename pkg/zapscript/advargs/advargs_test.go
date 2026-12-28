@@ -186,6 +186,17 @@ func TestParse_LaunchRandomArgs(t *testing.T) {
 			wantErr:    true,
 			errContain: "invalid tags format",
 		},
+		{
+			// The global args are embedded and read from the same keys.
+			name:    "global args",
+			raw:     map[string]string{"when": "true", "credits": "", "launcher": "steam"},
+			wantErr: false,
+			check: func(t *testing.T, args *zapscript.LaunchRandomArgs) {
+				assert.Equal(t, "true", args.When)
+				assert.Empty(t, args.Credits)
+				assert.Equal(t, "steam", args.Launcher)
+			},
+		},
 	}
 
 	for _, tt := range tests {

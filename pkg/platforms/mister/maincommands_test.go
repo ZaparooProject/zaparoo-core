@@ -55,7 +55,7 @@ func newTestMainCommands(t *testing.T, capabilities string) (*mainCommands, afer
 }
 
 func forkCapabilities(pid int) string {
-	return fmt.Sprintf("1 %d cheat save mount osd kiosk frontend\n", pid)
+	return fmt.Sprintf("1 %d cheat save mount osd kiosk frontend mouse\n", pid)
 }
 
 func sentMainCommand(t *testing.T, m *mainCommands, fs afero.Fs) string {
@@ -157,16 +157,19 @@ func TestCoreControls_ForkControlsListedOnlyWithCapability(t *testing.T) {
 	listed := listedControls(cc)
 	assert.Contains(t, listed, platforms.ControlCheat)
 	assert.Contains(t, listed, platforms.ControlSaveRAM)
+	assert.Contains(t, listed, platforms.ControlMouseEmulation)
 
 	cc, _, _ = newForkCoreControls(t, "1 4242 save\n")
 	listed = listedControls(cc)
 	assert.NotContains(t, listed, platforms.ControlCheat)
+	assert.NotContains(t, listed, platforms.ControlMouseEmulation)
 	assert.Contains(t, listed, platforms.ControlSaveRAM)
 
 	cc, _, _ = newForkCoreControls(t, "")
 	listed = listedControls(cc)
 	assert.NotContains(t, listed, platforms.ControlCheat)
 	assert.NotContains(t, listed, platforms.ControlSaveRAM)
+	assert.NotContains(t, listed, platforms.ControlMouseEmulation)
 	assert.Contains(t, listed, platforms.ControlToggleMenu)
 }
 
@@ -236,6 +239,57 @@ func TestCoreControls_CheatRejectsBadArgs(t *testing.T) {
 			assert.Empty(t, sentMainCommand(t, m, fs))
 		})
 	}
+}
+
+func TestCoreControls_MouseEmulation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		args map[string]string
+		name string
+		want string
+	}{
+		{name: "defaults to on", args: nil, want: "zaparoo_mouse on\n"},
+		{name: "on", args: map[string]string{"mode": "on"}, want: "zaparoo_mouse on\n"},
+		{name: "off", args: map[string]string{"mode": "off"}, want: "zaparoo_mouse off\n"},
+		{name: "toggle", args: map[string]string{"mode": "toggle"}, want: "zaparoo_mouse toggle\n"},
+		{name: "mode is case-insensitive", args: map[string]string{"mode": " OFF "}, want: "zaparoo_mouse off\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cc, m, fs := newForkCoreControls(t, forkCapabilities(testMainPID))
+			ctrl := cc.controls()[platforms.ControlMouseEmulation]
+			require.NotNil(t, ctrl.Func)
+			require.NoError(t, ctrl.Func(context.Background(), nil, platforms.ControlParams{Args: tt.args}))
+			assert.Equal(t, tt.want, sentMainCommand(t, m, fs))
+		})
+	}
+}
+
+func TestCoreControls_MouseEmulationRejectsBadMode(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"enable", "1", "on\nzaparoo_kiosk off"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			cc, m, fs := newForkCoreControls(t, forkCapabilities(testMainPID))
+			err := cc.controls()[platforms.ControlMouseEmulation].Func(
+				context.Background(), nil, platforms.ControlParams{Args: map[string]string{"mode": mode}},
+			)
+			require.ErrorIs(t, err, platforms.ErrInvalidControlArg)
+			assert.Empty(t, sentMainCommand(t, m, fs))
+		})
+	}
+}
+
+func TestCoreControls_MouseEmulationUnavailableWithoutCapability(t *testing.T) {
+	t.Parallel()
+
+	cc, m, fs := newForkCoreControls(t, "1 4242 cheat save\n")
+	err := cc.controls()[platforms.ControlMouseEmulation].Func(context.Background(), nil, platforms.ControlParams{})
+	require.ErrorIs(t, err, platforms.ErrControlUnavailable)
+	assert.Empty(t, sentMainCommand(t, m, fs))
 }
 
 func TestCoreControls_SaveRAM(t *testing.T) {

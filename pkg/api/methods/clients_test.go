@@ -23,12 +23,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/permissions"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/userdb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,14 +271,46 @@ func TestHandleClientsDelete_DatabaseError(t *testing.T) {
 
 	env, mockUserDB, _ := newProfilesEnv(t)
 	env.IsLocal = true
-	mockUserDB.On("DeleteClient", "client-uuid").Return(errors.New("not found"))
+	mockUserDB.On("DeleteClient", "client-uuid").Return(errors.New("disk I/O error"))
 
 	params, err := json.Marshal(models.ClientsDeleteParams{ClientID: "client-uuid"})
 	require.NoError(t, err)
 	env.Params = params
 
 	_, err = HandleClientsDelete(env)
-	require.Error(t, err)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInternal, clientErr.Category)
+}
+
+func TestHandleClientsDelete_ErrorCategories(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		err      error
+		category string
+	}{
+		{err: fmt.Errorf("%w: client-uuid", userdb.ErrClientNotFound), category: models.ErrorCategoryNotFound},
+		{err: userdb.ErrLastClientAdmin, category: models.ErrorCategoryConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.category, func(t *testing.T) {
+			t.Parallel()
+
+			env, mockUserDB, _ := newProfilesEnv(t)
+			env.IsLocal = true
+			mockUserDB.On("DeleteClient", "client-uuid").Return(tt.err)
+
+			params, err := json.Marshal(models.ClientsDeleteParams{ClientID: "client-uuid"})
+			require.NoError(t, err)
+			env.Params = params
+
+			_, err = HandleClientsDelete(env)
+			var clientErr *models.ClientError
+			require.ErrorAs(t, err, &clientErr)
+			assert.Equal(t, tt.category, clientErr.Category)
+		})
+	}
 }
 
 func TestHandleClientsDelete_RemoteRejected(t *testing.T) {

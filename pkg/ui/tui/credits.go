@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets/credits"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
@@ -36,31 +37,31 @@ func buildCreditsPage(pages *tview.Pages, app *tview.Application) {
 	bundle, err := credits.Components()
 	if err != nil {
 		log.Error().Err(err).Msg("error loading third-party software credits")
-		ShowErrorModal(pages, app, "Failed to load credits", goBack)
+		ShowErrorModal(pages, app, i18n.T("Failed to load credits"), goBack)
 		return
 	}
 	contributors, err := credits.Contributors()
 	if err != nil {
 		log.Error().Err(err).Msg("error loading contributor credits")
-		ShowErrorModal(pages, app, "Failed to load credits", goBack)
+		ShowErrorModal(pages, app, i18n.T("Failed to load credits"), goBack)
 		return
 	}
 
-	frame := NewPageFrame(app).SetTitle("Settings", "Credits")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Credits"))
 	frame.SetOnEscape(goBack)
-	buttonBar := NewButtonBar(app).AddButton("Back", goBack).SetupNavigation(goBack)
+	buttonBar := NewButtonBar(app).AddButton(i18n.T("Back"), goBack).SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
 	menu := NewSettingsList(pages, PageSettingsMain)
 	menu.SetDynamicHelpMode(true).SetHelpCallback(func(desc string) { frame.SetHelpText(desc) })
 	menu.SetOnNavigateOut(frame.FocusButtonBar)
 
-	menu.AddHeader("Contributors")
+	menu.AddHeader(i18n.T("Contributors"))
 	for _, contributor := range contributors {
 		menu.AddAction(contributor.Name, "github.com/"+contributor.Login, nil)
 	}
 
-	menu.AddHeader("Third-party software")
+	menu.AddHeader(i18n.T("Third-party software"))
 	closeViewer := func() {
 		pages.SwitchToPage(PageSettingsCredits)
 		pages.RemovePage(PageSettingsCreditsViewer)
@@ -69,7 +70,7 @@ func buildCreditsPage(pages *tview.Pages, app *tview.Application) {
 		component := &bundle.Components[i]
 		menu.AddNavAction(component.Name, componentSummary(component), func() {
 			showTextViewer(pages, app, PageSettingsCreditsViewer,
-				[]string{"Settings", "Credits", component.Name},
+				[]string{i18n.T("Settings"), i18n.T("Credits"), component.Name},
 				bundle.ComponentText(component, reflowParagraphs), closeViewer)
 		})
 	}
@@ -84,9 +85,9 @@ func buildCreditsPage(pages *tview.Pages, app *tview.Application) {
 // license.
 func componentSummary(component *credits.Component) string {
 	if component.Version == "" {
-		return "License: " + component.License
+		return i18n.Tf("License: %s", component.License)
 	}
-	return component.Version + " · License: " + component.License
+	return i18n.Tf("%s · License: %s", component.Version, component.License)
 }
 
 // reflowMinLine is the shortest line treated as hard-wrapped prose. License

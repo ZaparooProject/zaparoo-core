@@ -86,6 +86,9 @@ func TestExpectedTargets_MatchesBuildWorkflow(t *testing.T) {
 	for _, inc := range matrix.Include {
 		fromWorkflow[inc.Platform+"_"+inc.Arch] = true
 	}
+	// The universal app bundle is assembled from the two mac binaries by the
+	// macOS signing job, not built by the matrix.
+	fromWorkflow["macapp_universal"] = true
 
 	fromCode := make(map[string]bool)
 	for _, target := range expectedTargets() {
@@ -109,15 +112,16 @@ func TestExpectedTargets_MatchesBuildWorkflow(t *testing.T) {
 }
 
 // zipPlatformsFromWorkflow recovers the set of platforms build.yml archives as
-// zip from the case statement that picks the extension. Windows is built by a
-// separate job that names its own zip, so it is added here rather than parsed.
+// zip from the case statement that picks the extension. Windows and the macOS
+// app bundle are packaged by separate jobs that name their own zips, so they
+// are added here rather than parsed.
 func zipPlatformsFromWorkflow(t *testing.T, workflow string) map[string]bool {
 	t.Helper()
 
 	match := regexp.MustCompile(`(?m)^\s+([a-z|]+)\)\s*\n\s+EXT="zip"`).FindStringSubmatch(workflow)
 	require.NotNil(t, match, "could not find the zip extension case in build.yml")
 
-	zip := map[string]bool{"windows": true}
+	zip := map[string]bool{"windows": true, "macapp": true}
 	for _, platform := range strings.Split(match[1], "|") {
 		zip[platform] = true
 	}
@@ -230,6 +234,53 @@ func withoutNewTargets(t *testing.T, rel *release, version string) {
 	}
 	require.Less(t, len(kept), len(rel.Assets))
 	rel.Assets = kept
+}
+
+// TestValidateAssetMatrix_MacAppGate checks the app bundle asset is only
+// required from the release that first ships it.
+func TestValidateAssetMatrix_MacAppGate(t *testing.T) {
+	t.Parallel()
+
+	dropMacApp := func(rel *release, version string) {
+		name := archiveName(target{Platform: "macapp", Arch: "universal", Ext: "zip"}, version)
+		kept := make([]*asset, 0, len(rel.Assets))
+		for _, a := range rel.Assets {
+			if a.Name != name {
+				kept = append(kept, a)
+			}
+		}
+		require.Len(t, kept, len(rel.Assets)-1, "the test manifest should carry %s", name)
+		rel.Assets = kept
+	}
+
+	m := newTestManifest(t, []string{"v2.24.0"}, []string{channelStable})
+	rel := m.Releases[0]
+	dropMacApp(rel, "2.24.0")
+	require.NoError(t, validateAssetMatrix(rel, "v2.24.0"))
+
+	m = newTestManifest(t, []string{"v2.25.0-beta.1"}, []string{channelBeta})
+	rel = m.Releases[0]
+	dropMacApp(rel, "2.25.0-beta.1")
+	err := validateAssetMatrix(rel, "v2.25.0-beta.1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "zaparoo-macapp_universal-2.25.0-beta.1.zip")
+}
+
+func TestMacAppTargetsSince(t *testing.T) {
+	t.Parallel()
+
+	gate := target{Since: macAppTargetsSince}
+	for version, want := range map[string]bool{
+		"2.24.0":        false,
+		"2.24.9":        false,
+		"2.25.0-0":      true,
+		"2.25.0-beta.1": true,
+		"2.25.0":        true,
+	} {
+		assert.Equal(t, want, gate.requiredAt(version), version)
+	}
+	assert.Equal(t, "zaparoo-macapp_universal-2.25.0.zip",
+		archiveName(target{Platform: "macapp", Arch: "universal", Ext: "zip"}, "2.25.0"))
 }
 
 func TestTargetRequiredAt(t *testing.T) {

@@ -12,6 +12,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/stretchr/testify/assert"
@@ -480,13 +482,14 @@ func TestPlatform_Launchers(t *testing.T) {
 	p := &Platform{}
 	launchers := p.Launchers(cfg)
 
-	// One launcher per launcher ID, plus Generic (no custom launchers from an
-	// empty config). RePlayOS 2.0 renamed folders, so an ID can own two.
+	// One launcher per launcher ID, plus Generic and the media server
+	// launchers (no custom launchers from an empty config). RePlayOS 2.0
+	// renamed folders, so an ID can own two.
 	ids := map[string]bool{}
 	for _, info := range SystemMap {
 		ids[info.GetLauncherID()] = true
 	}
-	assert.Len(t, launchers, len(ids)+1)
+	assert.Len(t, launchers, len(ids)+1+len(jellyfin.Launchers())+len(plex.Launchers()))
 	seen := map[string]bool{}
 	for i := range launchers {
 		assert.False(t, seen[launchers[i].ID], "launcher ID %s listed twice", launchers[i].ID)

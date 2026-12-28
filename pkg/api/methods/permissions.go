@@ -62,7 +62,7 @@ func requestGrant(env *requests.RequestEnv) permissions.Grant {
 // not include the capability.
 func requireCapability(env *requests.RequestEnv, capability permissions.Capability) error {
 	if !requestGrant(env).Has(capability) {
-		return models.ClientErrf("%w", ErrForbidden)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	return nil
 }
@@ -73,7 +73,7 @@ func requireCapability(env *requests.RequestEnv, capability permissions.Capabili
 // a stranger on the network may not.
 func requireAuthenticated(env *requests.RequestEnv) error {
 	if !requestGrant(env).Authenticated() {
-		return models.ClientErrf("%w", ErrForbidden)
+		return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	}
 	return nil
 }
@@ -86,7 +86,7 @@ func requireProfileManagement(env *requests.RequestEnv) error {
 	if (env.IsLocal && !grant.Capped()) || grant.Has(permissions.CapProfilesManage) {
 		return nil
 	}
-	return models.ClientErrf("%w", ErrForbidden)
+	return models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 }
 
 // isLocalOrAdmin reports whether the request is localhost or authenticated

@@ -57,6 +57,9 @@ type Options struct {
 	// ManagedByPackageManager reports whether a package manager owns this
 	// install. Nil means it never does.
 	ManagedByPackageManager func() bool
+	// AfterLaunch runs after EmulationStation accepts a launch through its
+	// API, with the ES system and path of the game. It must not block.
+	AfterLaunch func(system, path string)
 	// ExitGame asks the running game to exit before the stop falls back to
 	// KillGame. Nil skips straight to KillGame.
 	ExitGame func(ctx context.Context) error

@@ -19,6 +19,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog"
@@ -1544,17 +1545,108 @@ func TestLoadCoreH264KeepsMoonlightMedia(t *testing.T) {
 	}
 }
 
+// Jellyfin and Plex play on a remote player, so a local core that quits to
+// the menu, gives way to a bare core, or leaves ACTIVEGAME empty never ends
+// their media. A local game's media still clears.
+func TestLocalCoreExitKeepsRemoteMedia(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name     string
+		core     string
+		launcher string
+		wantKept bool
+	}{
+		{name: "jellyfin to menu", core: misterconfig.MenuCore, launcher: shared.LauncherJellyfinMovie, wantKept: true},
+		{name: "plex to menu", core: misterconfig.MenuCore, launcher: shared.LauncherPlexSong, wantKept: true},
+		{name: "jellyfin to bare core", core: "SNES", launcher: shared.LauncherJellyfinTVEpisode, wantKept: true},
+		{name: "plex to bare core", core: "SNES", launcher: shared.LauncherPlexMovie, wantKept: true},
+		{name: "local game to menu", core: misterconfig.MenuCore, launcher: "Genesis"},
+		{name: "local game to bare core", core: "SNES", launcher: "Genesis"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			coreFile := filepath.Join(t.TempDir(), "CORENAME")
+			require.NoError(t, os.WriteFile(coreFile, []byte(tt.core), 0o600))
+			current := models.NewActiveMedia(
+				systemdefs.SystemMovie, "Movie", "remote://item", "Item", tt.launcher,
+			)
+			tr := &Tracker{
+				pl:             mocks.NewMockPlatform(),
+				coreNameFile:   coreFile,
+				ActiveCore:     "Genesis",
+				ActiveGameID:   "Genesis/a.md",
+				readActiveGame: func() (string, error) { return "", nil },
+				activeMedia:    func() *models.ActiveMedia { return current },
+				setActiveMedia: func(m *models.ActiveMedia) { current = m },
+				setActiveGame:  func(string) error { return nil },
+			}
+
+			tr.LoadCore()
+
+			assert.Equal(t, tt.core, tr.ActiveCore)
+			assert.Empty(t, tr.ActiveGameID, "the local game is retired either way")
+			if tt.wantKept {
+				assert.NotNil(t, current)
+			} else {
+				assert.Nil(t, current)
+			}
+		})
+	}
+
+	for _, launcher := range []string{shared.LauncherJellyfinMovie, shared.LauncherPlexMovie} {
+		t.Run("empty active game/"+launcher, func(t *testing.T) {
+			t.Parallel()
+			current := models.NewActiveMedia(systemdefs.SystemMovie, "Movie", "remote://item", "Item", launcher)
+			tr := &Tracker{
+				ActiveGameID:   "Genesis/a.md",
+				readActiveGame: func() (string, error) { return "", nil },
+				activeMedia:    func() *models.ActiveMedia { return current },
+				setActiveMedia: func(m *models.ActiveMedia) { current = m },
+			}
+
+			tr.loadGame()
+
+			assert.NotNil(t, current)
+			assert.Empty(t, tr.ActiveGameID)
+		})
+	}
+}
+
 // coreLoadStopPlatform implements the optional platformWithCoreLoadStops
 // interface and records the cores it was told about.
 type coreLoadStopPlatform struct {
 	*mocks.MockPlatform
-	stop  string
-	cores []string
+	stop     string
+	cores    []string
+	reloaded []string
 }
 
 func (p *coreLoadStopPlatform) StopCoreLoadedAfterStop(core string) bool {
 	p.cores = append(p.cores, core)
 	return core == p.stop
+}
+
+func (p *coreLoadStopPlatform) StopCoreReloadedAfterStop(core string) bool {
+	p.reloaded = append(p.reloaded, core)
+	return core == p.stop
+}
+
+// A launch that loads the core already running writes the same name again, and
+// a stop made while it loads depends on the platform hearing of that.
+func TestLoadCoreReportsSameCoreWrittenAgain(t *testing.T) {
+	t.Parallel()
+
+	coreFile := filepath.Join(t.TempDir(), "CORENAME")
+	require.NoError(t, os.WriteFile(coreFile, []byte("SNES"), 0o600))
+	pl := &coreLoadStopPlatform{MockPlatform: mocks.NewMockPlatform(), stop: "SNES"}
+	tr := &Tracker{pl: pl, coreNameFile: coreFile, ActiveCore: "SNES"}
+
+	tr.LoadCore()
+
+	assert.Equal(t, []string{"SNES"}, pl.reloaded)
+	assert.Empty(t, pl.cores, "the core did not change")
+	assert.Equal(t, "SNES", tr.ActiveCore)
 }
 
 // A core that comes up after a stop meant for it is sent back to the menu by
@@ -1684,4 +1776,102 @@ func TestTrackerRecentFileLoadFailuresAreNotErrors(t *testing.T) {
 	buf.Reset()
 	tr.logMalformedMGL(filepath.Join(dir, "missing.mgl"), mgls.ErrMalformedMGL)
 	assert.Contains(t, buf.String(), `"level":"warn"`)
+}
+
+type menuReturnPlatform struct {
+	*mocks.MockPlatform
+	platforms.MenuReturn
+}
+
+// A core opened without a game publishes no media, so the menu coming back
+// is the only sign it was left. The platform hears of it once per return, and
+// after the tracker lock is released.
+func TestLoadCoreReportsReturnToMenu(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		activeCore string
+		coreName   string
+		wantCalls  int
+	}{
+		{name: "core to menu", activeCore: "NES", coreName: misterconfig.MenuCore, wantCalls: 1},
+		{name: "menu stays menu", activeCore: misterconfig.MenuCore, coreName: misterconfig.MenuCore},
+		{name: "menu to core", activeCore: misterconfig.MenuCore, coreName: "NES"},
+		{name: "core to core", activeCore: "NES", coreName: "SNES"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			coreFile := filepath.Join(t.TempDir(), "CORENAME")
+			require.NoError(t, os.WriteFile(coreFile, []byte(tt.coreName), 0o600))
+
+			pl := &menuReturnPlatform{MockPlatform: mocks.NewMockPlatform()}
+			var published *models.ActiveMedia
+			tr := &Tracker{
+				pl:             pl,
+				coreNameFile:   coreFile,
+				ActiveCore:     tt.activeCore,
+				activeMedia:    func() *models.ActiveMedia { return published },
+				setActiveMedia: func(media *models.ActiveMedia) { published = media },
+				setActiveGame:  func(string) error { return nil },
+				readActiveGame: func() (string, error) { return "", nil },
+			}
+			calls := 0
+			pl.SetOnReturnToMenu(func() {
+				tr.mu.Lock()
+				calls++
+				tr.mu.Unlock()
+			})
+
+			tr.LoadCore()
+
+			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.coreName, tr.ActiveCore)
+			assert.Equal(t, tt.coreName == misterconfig.MenuCore, tr.AtMenu())
+		})
+	}
+}
+
+func TestAtMenuBeforeAnyCoreIsReported(t *testing.T) {
+	t.Parallel()
+	tr := &Tracker{}
+	assert.True(t, tr.AtMenu(), "no core reported yet is the menu at boot")
+}
+
+// A core load Core sent is still coming up until CORENAME names a core again,
+// so the menu showing until then is not the menu returning.
+func TestAtMenuWhileACoreLoadIsComingUp(t *testing.T) {
+	t.Parallel()
+
+	coreFile := filepath.Join(t.TempDir(), "CORENAME")
+	require.NoError(t, os.WriteFile(coreFile, []byte(misterconfig.MenuCore), 0o600))
+	pl := &menuReturnPlatform{MockPlatform: mocks.NewMockPlatform()}
+	var sent time.Time
+	tr := &Tracker{
+		pl:             pl,
+		coreNameFile:   coreFile,
+		loadSent:       func() time.Time { return sent },
+		activeMedia:    func() *models.ActiveMedia { return nil },
+		setActiveMedia: func(*models.ActiveMedia) {},
+		setActiveGame:  func(string) error { return nil },
+		readActiveGame: func() (string, error) { return "", nil },
+	}
+	tr.LoadCore()
+	require.True(t, tr.AtMenu())
+
+	sent = time.Now()
+	assert.False(t, tr.AtMenu(), "the core asked for is still loading")
+
+	require.NoError(t, os.WriteFile(coreFile, []byte("NES"), 0o600))
+	tr.LoadCore()
+	require.NoError(t, os.WriteFile(coreFile, []byte(misterconfig.MenuCore), 0o600))
+	tr.LoadCore()
+	assert.True(t, tr.AtMenu(), "the core came up and was left")
+
+	sent = time.Now().Add(-coreLoadWindow)
+	tr.coreReadAt = sent.Add(-time.Second)
+	assert.True(t, tr.AtMenu(), "a load that never came up stops counting")
 }

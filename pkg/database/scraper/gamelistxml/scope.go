@@ -90,6 +90,9 @@ func (g *GamelistXMLScraper) scrapeScoped(
 				Sentinel: scraper.SentinelTagInfo("gamelist.xml"), MediaTags: mapped.MediaTags,
 				MediaProps: mapped.MediaProps, TitleTags: mapped.TitleTags, TitleProps: mapped.TitleProps,
 			}
+			if record.MediaLevelWriteSafe {
+				write.TagSource = "gamelist.xml"
+			}
 			applyRunOptions("gamelist.xml", opts, write)
 			targets = append(targets, database.ScrapeWriteTarget{
 				MediaDBID: record.MatchedMediaDBID, MediaTitleDBID: record.MatchedTitleDBID, Write: write,
@@ -173,6 +176,7 @@ func (g *GamelistXMLScraper) scopedCompanionTargets(
 			}
 			if matched.MediaLevelWriteSafe {
 				write.MediaTags = g.companionChildTags(child)
+				write.TagSource = "gamelist.xml"
 			}
 			applyRunOptions("gamelist.xml", opts, write)
 			targets = append(targets, database.ScrapeWriteTarget{

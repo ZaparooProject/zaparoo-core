@@ -22,9 +22,11 @@ package mediadb_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/scantest"
@@ -91,50 +93,6 @@ func TestMediaDB_GetAllSystems(t *testing.T) {
 	assert.Equal(t, "SNES", systems[0].SystemID)
 }
 
-// TestMediaDB_SearchMediaPathGlob_MultiSystemVariants exercises the public
-// wrapper's slug-variant generation (one variant per distinct MediaType
-// across the queried systems, deduplicated) rather than the already-tested
-// internal sqlSearchMediaPathParts it delegates to.
-func TestMediaDB_SearchMediaPathGlob_MultiSystemVariants(t *testing.T) {
-	t.Parallel()
-	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
-	t.Cleanup(cleanup)
-
-	gamePath := filepath.ToSlash(filepath.Join(
-		string(filepath.Separator), "roms", "SNES", "Super Mario World.sfc",
-	))
-	scantest.IndexMediaPaths(t, mediaDB, "SNES", gamePath)
-
-	snes, err := systemdefs.GetSystem("SNES")
-	require.NoError(t, err)
-
-	results, err := mediaDB.SearchMediaPathGlob([]systemdefs.System{*snes}, "*mario*")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, gamePath, results[0].Path)
-}
-
-// TestMediaDB_SearchMediaPathGlob_NoGlobPartsReturnsRandomGame pins the
-// wrapper's fallback branch: a query with no non-empty parts between "*"s
-// (nothing to build a slug variant from) returns a single random game rather
-// than an empty result or error.
-func TestMediaDB_SearchMediaPathGlob_NoGlobPartsReturnsRandomGame(t *testing.T) {
-	t.Parallel()
-	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
-	t.Cleanup(cleanup)
-
-	gamePath := filepath.ToSlash(filepath.Join(string(filepath.Separator), "roms", "SNES", "Only Game.sfc"))
-	scantest.IndexMediaPaths(t, mediaDB, "SNES", gamePath)
-
-	snes, err := systemdefs.GetSystem("SNES")
-	require.NoError(t, err)
-
-	results, err := mediaDB.SearchMediaPathGlob([]systemdefs.System{*snes}, "*")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, gamePath, results[0].Path)
-}
-
 // TestMediaDB_BrowseDirCount_FromMediaFallback exercises the public wrapper
 // on a fresh database, where the browse cache is never populated so it must
 // fall back to computing the count directly from Media.
@@ -190,4 +148,83 @@ func TestMediaDB_SearchSkipTagsThenAttach(t *testing.T) {
 		assert.Equal(t, want, bare, "query %q: attached tags match a search's own", query)
 	}
 	require.NoError(t, mediaDB.AttachSearchTags(ctx, nil))
+}
+
+// Reading only some tag types gives exactly those of a full read, for media
+// and title tags alike.
+func TestMediaDB_AttachSearchTagsOfTypes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+
+	root := filepath.Join(string(filepath.Separator), "roms", "NES")
+	scantest.IndexMediaPaths(t, mediaDB, "NES",
+		filepath.Join(root, "Mario (USA) (Rev 1).nes"),
+		filepath.Join(root, "Mario (Japan) (Beta).nes"),
+		filepath.Join(root, "Mario (Europe) (En,Fr,De).nes"))
+	nes, err := systemdefs.GetSystem("NES")
+	require.NoError(t, err)
+
+	filters := database.SearchFilters{Systems: []systemdefs.System{*nes}, Query: "mario", Sort: "name-asc", Limit: 10}
+	full, err := mediaDB.SearchMediaWithFilters(ctx, &filters)
+	require.NoError(t, err)
+	require.Len(t, full, 3)
+
+	filters.SkipTags = true
+	bare, err := mediaDB.SearchMediaWithFilters(ctx, &filters)
+	require.NoError(t, err)
+	types := []string{"region", "lang", "unfinished"}
+	require.NoError(t, mediaDB.AttachSearchTagsOfTypes(ctx, bare, types))
+	sawType := false
+	for i := range bare {
+		var want []database.TagInfo
+		for _, tag := range full[i].Tags {
+			if slices.Contains(types, tag.Type) {
+				want = append(want, tag)
+			}
+		}
+		if want == nil {
+			want = []database.TagInfo{}
+		}
+		assert.Equal(t, want, bare[i].Tags, "row %d", i)
+		sawType = sawType || len(want) > 0
+	}
+	assert.True(t, sawType, "the fixture must carry some of the types")
+	require.NoError(t, mediaDB.AttachSearchTagsOfTypes(ctx, nil, types))
+}
+
+// With no types, or rows without title IDs, the typed read is the full one.
+func TestMediaDB_AttachSearchTagsOfTypes_FallsBackToFullRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mediaDB, cleanup := helpers.NewInMemoryMediaDB(t)
+	t.Cleanup(cleanup)
+
+	root := filepath.Join(string(filepath.Separator), "roms", "NES")
+	scantest.IndexMediaPaths(t, mediaDB, "NES", filepath.Join(root, "Mario (USA) (Rev 1).nes"))
+	nes, err := systemdefs.GetSystem("NES")
+	require.NoError(t, err)
+	filters := database.SearchFilters{Systems: []systemdefs.System{*nes}, Query: "mario", Sort: "name-asc", Limit: 10}
+	full, err := mediaDB.SearchMediaWithFilters(ctx, &filters)
+	require.NoError(t, err)
+	require.Len(t, full, 1)
+
+	filters.SkipTags = true
+	for name, prepare := range map[string]func([]database.SearchResultWithCursor) []string{
+		"no types": func([]database.SearchResultWithCursor) []string { return nil },
+		"no title IDs": func(rows []database.SearchResultWithCursor) []string {
+			rows[0].MediaTitleID = 0
+			return []string{"region"}
+		},
+	} {
+		bare, err := mediaDB.SearchMediaWithFilters(ctx, &filters)
+		require.NoError(t, err)
+		types := prepare(bare)
+		require.NoError(t, mediaDB.AttachSearchTagsOfTypes(ctx, bare, types), name)
+		assert.Equal(t, full[0].Tags, bare[0].Tags, name)
+	}
+
+	closed := &mediadb.MediaDB{}
+	require.ErrorIs(t, closed.AttachSearchTagsOfTypes(ctx, full, []string{"region"}), mediadb.ErrNullSQL)
 }

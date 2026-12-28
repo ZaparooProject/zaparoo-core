@@ -180,7 +180,9 @@ func TestZapScriptLibrary_MostPlayedLeavesOutHiddenMedia(t *testing.T) {
 	userDB := helpers.NewMockUserDBI()
 	mediaDB := helpers.NewMockMediaDBI()
 	shown, hidden := "/roms/SNES/Shown.sfc", "/roms/SNES/Hidden.sfc"
-	userDB.On("GetMediaHistoryTop", []string{"SNES"}, (*time.Time)(nil), 25).Return([]database.MediaHistoryTopEntry{
+	userDB.On(
+		"GetMediaHistoryTop", []string{"SNES"}, (*time.Time)(nil), 25, (*database.LiveMediaSession)(nil),
+	).Return([]database.MediaHistoryTopEntry{
 		{SystemID: "SNES", MediaName: "Shown", MediaPath: shown, SessionCount: 4, LastPlayedAt: time.Now()},
 		{SystemID: "SNES", MediaName: "Hidden", MediaPath: hidden, SessionCount: 2, LastPlayedAt: time.Now()},
 	}, nil)

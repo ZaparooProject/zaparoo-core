@@ -169,7 +169,8 @@ func TestSteamOSBackupRestoresThroughExplicitCategorySymlink(t *testing.T) {
 
 func restorePaths(files []FileRef) map[string]struct{} {
 	result := make(map[string]struct{}, len(files))
-	for _, file := range files {
+	for i := range files {
+		file := &files[i]
 		result[file.RestorePath] = struct{}{}
 	}
 	return result

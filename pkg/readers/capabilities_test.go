@@ -189,7 +189,7 @@ func TestSelectWriterStrict(t *testing.T) {
 
 		_, err := readers.SelectWriterStrict(rs, "reader-1")
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, readers.ErrReaderNotConnected)
 		assert.Contains(t, err.Error(), "reader not connected")
 	})
 
@@ -202,7 +202,7 @@ func TestSelectWriterStrict(t *testing.T) {
 
 		_, err := readers.SelectWriterStrict(rs, "display-only")
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, readers.ErrReaderCannotWrite)
 		assert.Contains(t, err.Error(), "does not have write capability")
 	})
 

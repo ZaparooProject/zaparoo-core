@@ -20,12 +20,17 @@
 package zapscript
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	gozapscript "github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
@@ -161,6 +166,18 @@ func TestCmdPlaytimeExtend_RejectsBadInput(t *testing.T) {
 			advArgs: map[string]string{"profile": "switch-abc"}, wantErr: ErrArgCount,
 		},
 		{
+			name: "today carrying launches", amount: "today",
+			advArgs: map[string]string{"profile": "switch-abc", "launches": "1"}, wantErr: ErrExtendTodayLaunches,
+		},
+		{
+			name: "zero launches", amount: "",
+			advArgs: map[string]string{"profile": "switch-abc", "launches": "0"}, wantErr: ErrInvalidArguments,
+		},
+		{
+			name: "launches not a number", amount: "",
+			advArgs: map[string]string{"profile": "switch-abc", "launches": "two"}, wantErr: ErrInvalidArguments,
+		},
+		{
 			name: "missing profile", amount: "15m",
 			advArgs: map[string]string{}, wantErr: ErrExtendProfileMissing,
 		},
@@ -229,4 +246,123 @@ func TestCmdPlaytimeExtend_DoesNotDisruptMedia(t *testing.T) {
 
 	assert.False(t, IsMediaLaunchingCommand(gozapscript.ZapScriptCmdPlaytimeExtend))
 	assert.False(t, IsMediaDisruptingCommand(gozapscript.ZapScriptCmdPlaytimeExtend))
+}
+
+func TestCmdPlaytimeExtend_Launches(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		amount       string
+		wantMode     string
+		wantDuration time.Duration
+		wantLaunches int
+	}{
+		{name: "launches alone", amount: "", wantMode: models.PlaytimeExtendModeLaunches, wantLaunches: 2},
+		{
+			name: "launches with time", amount: "15m", wantMode: models.PlaytimeExtendModeDuration,
+			wantDuration: 15 * time.Minute, wantLaunches: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := cmdPlaytimeExtend(newExtendPlatform(t),
+				extendEnv(tt.amount, map[string]string{"profile": "switch-abc", "launches": "2"}))
+			require.NoError(t, err)
+
+			require.NotNil(t, result.PlaytimeExtension)
+			assert.Equal(t, tt.wantMode, result.PlaytimeExtension.Mode)
+			assert.Equal(t, tt.wantDuration, result.PlaytimeExtension.Duration)
+			assert.Equal(t, tt.wantLaunches, result.PlaytimeExtension.Launches)
+		})
+	}
+}
+
+// A card paying for an extension with a credit keeps the credit when the
+// extension would be refused, such as a time bank already full.
+func TestRunCommand_RefusedExtensionKeepsItsCredit(t *testing.T) {
+	t.Parallel()
+	text := "**playtime.extend:15m?profile=switch-abc&credits||$credits=2"
+	script, err := gozapscript.NewParser(text).ParseScript()
+	require.NoError(t, err)
+	mem := cardmemory.New(text, script.Memory, nil)
+	refusal := errors.New("bank full")
+
+	var checked *platforms.PlaytimeExtensionRequest
+	_, err = RunCommand(
+		context.Background(), newExtendPlatform(t), &config.Instance{}, playlists.PlaylistController{},
+		tokens.Token{Source: tokens.SourceReader}, script.Cmds[0], 1, 0, nil,
+		&RunCommandOptions{
+			CardMemory: mem,
+			WriteCardMemory: func() error {
+				return errors.New("must not write")
+			},
+			CheckPlaytimeGrant: func(req *platforms.PlaytimeExtensionRequest) error {
+				checked = req
+				return refusal
+			},
+		},
+		&gozapscript.ArgExprEnv{},
+	)
+
+	require.ErrorIs(t, err, refusal)
+	require.NotNil(t, checked)
+	assert.Equal(t, 15*time.Minute, checked.Duration)
+	assert.Equal(t, int64(2), memoryValue(t, mem, "credits"))
+}
+
+// A malformed paid card is refused before it pays, not after.
+func TestRunCommand_MalformedPaidExtensionKeepsItsCredit(t *testing.T) {
+	t.Parallel()
+	text := "**playtime.extend:soon?profile=switch-abc&credits||$credits=2"
+	script, err := gozapscript.NewParser(text).ParseScript()
+	require.NoError(t, err)
+	mem := cardmemory.New(text, script.Memory, nil)
+
+	_, err = RunCommand(
+		context.Background(), newExtendPlatform(t), &config.Instance{}, playlists.PlaylistController{},
+		tokens.Token{Source: tokens.SourceReader}, script.Cmds[0], 1, 0, nil,
+		&RunCommandOptions{
+			CardMemory: mem,
+			CheckPlaytimeGrant: func(*platforms.PlaytimeExtensionRequest) error {
+				return errors.New("must not be checked")
+			},
+		},
+		&gozapscript.ArgExprEnv{},
+	)
+
+	require.Error(t, err)
+	assert.Equal(t, int64(2), memoryValue(t, mem, "credits"))
+}
+
+// An extension the device accepts takes the credit before it is granted.
+func TestRunCommand_PaidExtensionTakesItsCredit(t *testing.T) {
+	t.Parallel()
+	text := "**playtime.extend:15m?profile=switch-abc&credits||$credits=2"
+	script, err := gozapscript.NewParser(text).ParseScript()
+	require.NoError(t, err)
+	mem := cardmemory.New(text, script.Memory, nil)
+
+	writes := 0
+	result, err := RunCommand(
+		context.Background(), newExtendPlatform(t), &config.Instance{}, playlists.PlaylistController{},
+		tokens.Token{Source: tokens.SourceReader}, script.Cmds[0], 1, 0, nil,
+		&RunCommandOptions{
+			CardMemory: mem,
+			WriteCardMemory: func() error {
+				writes++
+				return nil
+			},
+			CheckPlaytimeGrant: func(*platforms.PlaytimeExtensionRequest) error { return nil },
+		},
+		&gozapscript.ArgExprEnv{},
+	)
+
+	require.NoError(t, err)
+	require.NotNil(t, result.PlaytimeExtension)
+	assert.Equal(t, 1, writes)
+	assert.Equal(t, int64(1), memoryValue(t, mem, "credits"))
 }

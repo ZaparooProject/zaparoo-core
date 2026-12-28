@@ -32,7 +32,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -234,7 +236,7 @@ func TestLaunchBoxPlatformMappingReverse(t *testing.T) {
 func TestLaunchBoxPipeServerIsConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	assert.NotNil(t, server)
 	assert.False(t, server.IsConnected())
 }
@@ -242,7 +244,7 @@ func TestLaunchBoxPipeServerIsConnected(t *testing.T) {
 func TestLaunchBoxPipeServerLaunchGameNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	err := server.LaunchGame("test-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
@@ -319,16 +321,19 @@ func TestGetPlatformsCommandJSONSerialization(t *testing.T) {
 func TestLaunchBoxPipeServerRequestPlatformsNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	err := server.RequestPlatforms()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
+	// LaunchBox being closed is the device's state, not a Core fault, so it
+	// must not be logged at error level.
+	require.ErrorIs(t, err, platforms.ErrLauncherUnavailable)
 }
 
 func TestLaunchBoxPipeServerRequestGamesForPlatformSyncNotConnected(t *testing.T) {
 	t.Parallel()
 
-	server := NewLaunchBoxPipeServer()
+	server := NewLaunchBoxPipeServer(t.Context())
 	t.Cleanup(server.Stop)
 
 	_, err := server.RequestGamesForPlatformSync(context.Background(), "Nintendo Entertainment System")
@@ -537,4 +542,79 @@ func TestLaunchBoxScannerBufferHandlesLargeResponses(t *testing.T) {
 	err = json.Unmarshal(scanner.Bytes(), &parsed)
 	require.NoError(t, err)
 	assert.Len(t, parsed.Games, numGames)
+}
+
+// launchBoxMediaRecorder returns a Platform that records every active media
+// update it publishes.
+func launchBoxMediaRecorder() (*Platform, *[]*models.ActiveMedia) {
+	var published []*models.ActiveMedia
+	p := &Platform{setActiveMedia: func(media *models.ActiveMedia) {
+		published = append(published, media)
+	}}
+	return p, &published
+}
+
+func TestLaunchBoxStartBeforePlatformListIsPublishedWhenListArrives(t *testing.T) {
+	t.Parallel()
+
+	p, published := launchBoxMediaRecorder()
+	reverse := launchBoxSystemReverseMap()
+
+	// A reconnecting plugin replays the running game before it answers
+	// GetPlatforms, so its custom platform is not mapped yet.
+	p.setLaunchBoxActiveGame("game-1", "")
+	p.publishLaunchBoxGame(reverse, launchBoxStart{id: "game-1", title: "Game", platform: "My SNES Games"})
+	assert.Empty(t, *published)
+
+	p.setLaunchBoxPlatforms(reverse, []launchBoxPlatformInfo{
+		{Name: "My SNES Games", ScrapeAs: "Super Nintendo Entertainment System"},
+	})
+	require.Len(t, *published, 1)
+	assert.Equal(t, systemdefs.SystemSNES, (*published)[0].SystemID)
+	assert.Equal(t, "Game", (*published)[0].Name)
+
+	// The held start is used once.
+	p.setLaunchBoxPlatforms(reverse, []launchBoxPlatformInfo{
+		{Name: "My SNES Games", ScrapeAs: "Super Nintendo Entertainment System"},
+	})
+	assert.Len(t, *published, 1)
+}
+
+func TestLaunchBoxHeldStartIsDroppedOnceTheGameExits(t *testing.T) {
+	t.Parallel()
+
+	p, published := launchBoxMediaRecorder()
+	reverse := launchBoxSystemReverseMap()
+
+	p.setLaunchBoxActiveGame("game-1", "")
+	p.publishLaunchBoxGame(reverse, launchBoxStart{id: "game-1", title: "Game", platform: "My SNES Games"})
+	require.True(t, p.clearLaunchBoxActiveID("game-1"))
+
+	p.setLaunchBoxPlatforms(reverse, []launchBoxPlatformInfo{
+		{Name: "My SNES Games", ScrapeAs: "Super Nintendo Entertainment System"},
+	})
+	assert.Empty(t, *published)
+}
+
+func TestLaunchBoxHeldStartIsReplacedByAMappedStart(t *testing.T) {
+	t.Parallel()
+
+	p, published := launchBoxMediaRecorder()
+	reverse := launchBoxSystemReverseMap()
+
+	p.setLaunchBoxActiveGame("game-1", "")
+	p.publishLaunchBoxGame(reverse, launchBoxStart{id: "game-1", title: "Game", platform: "My SNES Games"})
+
+	// A canonical platform name needs no list and is published at once.
+	p.setLaunchBoxActiveGame("game-2", "")
+	p.publishLaunchBoxGame(reverse, launchBoxStart{
+		id: "game-2", title: "Other", platform: "Super Nintendo Entertainment System",
+	})
+	require.Len(t, *published, 1)
+	assert.Equal(t, "Other", (*published)[0].Name)
+
+	p.setLaunchBoxPlatforms(reverse, []launchBoxPlatformInfo{
+		{Name: "My SNES Games", ScrapeAs: "Super Nintendo Entertainment System"},
+	})
+	assert.Len(t, *published, 1)
 }

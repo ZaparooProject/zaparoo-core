@@ -401,7 +401,7 @@ func cmdWriteComplete(ctx context.Context, g globals, args []string, stdout io.W
 func cmdWriteFail(ctx context.Context, g globals, args []string, stdout io.Writer) error {
 	fs := newFlags("write-fail")
 	reader := fs.String("reader", "", "reader name")
-	mode := fs.String("mode", string(simreader.WriteFailError), "error, removed, no-tag or unsupported")
+	mode := fs.String("mode", string(simreader.WriteFailError), "error, removed, no-tag, unsupported or too-large")
 	if err := parse(fs, args); err != nil {
 		return err
 	}

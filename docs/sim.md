@@ -96,7 +96,7 @@ The default reader for `--reader` is the only reader when there is one, else `si
 | `scan-error` | `--reader`, `--message M` (default `sim scan error`) | Report a failed scan. |
 | `unplug`, `plug` | `--reader` | Disconnect or reconnect the device. |
 | `write-complete` | `--reader`, `--uid` | Present a tag to a pending write. The tag stays on the reader. |
-| `write-fail` | `--reader`, `--mode error\|removed\|no-tag\|unsupported` (default `error`) | Make the next write fail. |
+| `write-fail` | `--reader`, `--mode error\|removed\|no-tag\|unsupported\|too-large` (default `error`) | Make the next write fail. |
 
 ### Journal
 
@@ -240,7 +240,7 @@ The first launch after boot journals `stop intent=preemption` with no launcher. 
 
 ### Per-system launchers
 
-There is one launcher per system in the ES-DE system map, with ID `Sim<SystemID>` (for example `SimSNES`). Its folders are the ES-DE folders for that system and its extensions are the ES-DE extensions, lowercased. It is lifecycle Tracked, and its child is `sleep infinity` unless `exitAfterMs` is set. It has these controls: `save_state`, `load_state`, `reset`, `toggle_pause`, `toggle_menu`, `fast_forward`. Each control journals a `control` event.
+There is one launcher per system in the ES-DE system map, with ID `Sim<SystemID>` (for example `SimSNES`). Its folders are the ES-DE folders for that system and its extensions are the ES-DE extensions, lowercased. A launcher whose system has arcade cards keeps them in `<root>/emulator/cards`: `<romset>.card`, one `<romset>-p1.card` and `-p2.card` per seat for two-seat cards, and the memory card at 0x10000 of `<romset>.sav` for Neo Geo. It is lifecycle Tracked, and its child is `sleep infinity` unless `exitAfterMs` is set. It has these controls: `save_state`, `load_state`, `reset`, `toggle_pause`, `toggle_menu`, `fast_forward`. Each control journals a `control` event.
 
 ### Behaviour launchers
 
@@ -344,6 +344,7 @@ Writes follow PN532 rules:
 | `removed` | Tag removed during the write |
 | `no-tag` | No tag detected, immediately |
 | `unsupported` | Unsupported tag type |
+| `too-large` | Text too large for the tag |
 
 Error messages: no such sim reader, already exists, not connected to Core, no tag, not removable, no write waiting.
 
@@ -495,6 +496,8 @@ n, next, err := in.Events.Wait(ctx, 0, "media.started", "systemId=SNES")
 
 Other helpers: `WaitReaders(ctx, names...)`, `Reader(name)`, `Close()` (safe to call twice), and `harness.Decode[T](notification)`. `StartTimeout` (2m) bounds boot, including fixtures and indexing.
 
+`Restart(ctx)` stops the service if it is still running and starts it again on the same root, readers and fakes, the way a platform's launcher re-executes Core. `config.toml` and both databases are read as they were left. It replaces `Platform`, `Config`, `API`, `Control` and `Events`, so read them from the instance again afterwards. After a restore, call `WaitRestartRequested(ctx)` first: Core stops on its own once the response is written, and that call reports whether it asked to be started again.
+
 ### testscript
 
 Scenarios live in `pkg/platforms/sim/testdata/scripts/*.txtar` and run from `TestScripts` in `script_test.go` (part of `task test`). To run one:
@@ -517,7 +520,7 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `remove [-reader R]` | Take the tag off. |
 | `api [-bg] METHOD [JSON...]` | Result as indented JSON on stdout. `! api` expects an error and prints it on stderr. `-bg` runs a blocking call such as `readers.write` in the background. |
 | `api-wait` | Wait for the `-bg` call and report it like `api`. |
-| `notification [-timeout D] METHOD [K=V...]` | Wait for a notification after the cursor and move the cursor past it. `! notification` asserts none arrives within 750ms. |
+| `notification [-peek] [-timeout D] METHOD [K=V...]` | Wait for a notification after the cursor and move the cursor past it. `-peek` leaves the cursor in place: `playlists.changed` is sent apart from the other notifications, so its order against them is not fixed. `! notification` asserts none arrives within 750ms. |
 | `event [-peek] [-timeout D] KIND [K=V...]` | The same for journal events. `-peek` leaves the cursor in place, for events whose order is not fixed. |
 | `played PATH...` | Wait until play history's newest entry is the path the arguments join to. History is written after `media.started`, so wait with this before a check that reads last played. |
 | `launch-idle` | Wait until no launch is in progress. Media can reach play history before the launch that started it finishes, so wait with this before an API call that a launch in progress would refuse as busy. |
@@ -525,12 +528,26 @@ Use `harness.ScriptSetup` and `harness.ScriptCommands()` to add the commands to 
 | `fault JSON` / `fault clear [LAUNCHER]` | JSON uses the camelCase fault fields. Unknown fields are an error. |
 | `write-complete [-reader R] [UID]` | Present a tag to the pending write. |
 | `write-fail [-reader R] MODE` | Make the next write fail. |
+| `arcade-card [-revision N] [-ref] NAME FAMILY SIZE BYTE` | Set `$NAME` to the `card` memory value of an arcade card of FAMILY holding SIZE copies of BYTE. `-ref` makes it a reference to a device copy. Splice it into a script as `'$card="'$NAME'"'`. |
+| `card-file [-check] [-offset N] [-file-size N] [-timeout D] PATH SIZE BYTE` | Write SIZE copies of BYTE at the offset of an emulator card file, as the game would. `-check` waits until the file holds them instead; `! card-file -check` asserts it does not, without waiting. |
+| `card-text [-reader R] [-ref] [-timeout D] NAME FAMILY SIZE BYTE` | Wait for a write to the reader whose arcade card holds SIZE copies of BYTE, then set `$NAME` to the written text so a later `tap` can present it. |
+| `card-gone [-timeout D] PATH` | Wait until Core removes a card file it placed. |
 | `sounds [-wait NAME] [-timeout D]` | Print the sounds since the last `sounds`, one per line, and reset. A sound can play after the notification you waited for, so `-wait` first waits until that sound has played. |
 | `status` | Print the control status as JSON. |
+| `hold-owner [-timeout D]` | Wait until a token owns hold-mode exit. A launch records its owner after `media.started`, so wait with this before a `remove` that must stop the media or a re-tap that must not relaunch it. |
+| `sim-restart [-wait]` | Start the service again on the same root, readers and fakes. `-wait` first waits for the service to stop asking for a restart, as it does after a restore. Both cursors start over. |
+| `backup` | Create a local backup and set `$BACKUP` to its name. |
+| `api-until [-timeout D] PATTERN METHOD [JSON...]` | Repeat an API call until its result matches the regular expression, then print it like `api`. For state a background pass settles, such as Library sync. |
+| `ws-client open NAME USER-AGENT`, `ws-client close NAME` | Open a WebSocket API client that names itself with the User-Agent, such as `Zaparoo-Frontend/2.3.0`, or close it. `open` returns once the client has made one request, so its `on_client_connect` hook, if one is set, is already queued unless the hook queue is full. `sim-stop` and `sim-restart` close every client. `api` calls use HTTP and run no client hooks. |
+| `online link` | Link the device to the fake account (needs `sim-start -fakes online`). Library sync is off afterwards, as after any link. |
+| `online state`, `online decks` | Print the account's personal state rows or decks as JSON. |
+| `online state-put JSON`, `online deck-put JSON` | Store a state row or deck the way another device's write would. A deck with `"deleted": true` is deleted. |
+| `online wait-state [-timeout D] SLUG KEY=VALUE...` | Wait until the account's row for the game with that `core_slug` has each top-level JSON field equal to its value, such as `favorite=true intent=play_later`. |
+| `online wait-deck [-timeout D] ID KEY=VALUE...` | The same for a deck. |
 
-Only `api`, `api-wait`, `notification` and `event` accept `!`. `notification` and `event` time out after 15s unless `-timeout` is given.
+Only `api`, `api-wait`, `notification`, `event` and `card-file -check` accept `!`. `api-until` and the `online wait-*` commands time out after 150s unless `-timeout` is given: a sync pass that finds the media database busy is asked again a minute later. `notification` and `event` time out after 15s unless `-timeout` is given.
 
-Existing scenarios: `faults`, `hold_api_launch_remove`, `hold_playlist_remove`, `launch_guard`, `launch_random_hold`, `library`, `lifecycles`, `preemption`, `scrape`, `tap_launch_remove`, `write_card`.
+Existing scenarios: `faults`, `hold_api_launch_remove`, `hold_playlist_remove`, `launch_guard`, `launch_modifier_hold`, `launch_random_hold`, `library`, `lifecycles`, `preemption`, `restore_library_sync`, `scrape`, `tap_launch_remove`, `write_card`.
 
 ```
 sim-start -scan-mode hold

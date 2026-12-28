@@ -85,11 +85,11 @@ func TestAdvertisesAny(t *testing.T) {
 func TestMergeScanResult(t *testing.T) {
 	t.Parallel()
 	known := &ScanResult{Address: testDeviceAddr}
-	assert.True(t, mergeScanResult(known, &ScanResult{RSSI: -60}), "the first sighting is news")
+	assert.True(t, mergeScanResult(known, &ScanResult{RSSI: -60, HasRSSI: true}), "the first sighting is news")
 	assert.Equal(t, int16(-60), known.RSSI)
 	assert.True(t, known.HasRSSI)
 
-	assert.False(t, mergeScanResult(known, &ScanResult{RSSI: -50}), "a signal change alone is not")
+	assert.False(t, mergeScanResult(known, &ScanResult{RSSI: -50, HasRSSI: true}), "a signal change alone is not")
 	assert.Equal(t, int16(-50), known.RSSI)
 
 	assert.True(t, mergeScanResult(known, &ScanResult{Name: "Pad"}))
@@ -159,10 +159,10 @@ func TestScanFiltersAndReportsChanges(t *testing.T) {
 	assert.Equal(t, testDeviceAddr, got.Address)
 	assert.Equal(t, []string{testServiceUUID}, got.ServiceUUIDs)
 
-	w.onReceived(ScanResult{Address: testDeviceAddr, RSSI: -40})
+	w.onReceived(ScanResult{Address: testDeviceAddr, RSSI: -40, HasRSSI: true})
 	requireNoResult(t, results)
 
-	w.onReceived(ScanResult{Address: testDeviceAddr, Name: "Pad", RSSI: -45})
+	w.onReceived(ScanResult{Address: testDeviceAddr, Name: "Pad", RSSI: -45, HasRSSI: true})
 	got = receive(t, results)
 	assert.Equal(t, "Pad", got.Name)
 	assert.Equal(t, int16(-45), got.RSSI)

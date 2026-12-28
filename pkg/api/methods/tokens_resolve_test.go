@@ -100,6 +100,7 @@ func TestHandleTokensResolve_NoToken(t *testing.T) {
 	_, err := HandleTokensResolve(f.env)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 }
 
 func TestHandleTokensResolve_OtherReader(t *testing.T) {
@@ -110,6 +111,7 @@ func TestHandleTokensResolve_OtherReader(t *testing.T) {
 	_, err := HandleTokensResolve(f.env)
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErr.Category)
 
 	resp := f.resolve(t, `{"readerId":"reader-a"}`)
 	assert.Equal(t, "reader-a", resp.Token.ReaderID)

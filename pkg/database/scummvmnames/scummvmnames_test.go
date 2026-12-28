@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,4 +75,19 @@ func BenchmarkLoad(b *testing.B) {
 	for b.Loop() {
 		load()
 	}
+}
+
+func TestReleaseDropsCatalogAndTitleReloads(t *testing.T) {
+	first, ok := Title("monkey", "")
+	require.True(t, ok)
+	v := Version()
+
+	Release()
+	assert.Nil(t, catalog.Load(), "released catalog is not held")
+	assert.Equal(t, v, Version(), "the version is kept without reloading")
+	assert.Nil(t, catalog.Load())
+
+	again, ok := Title("monkey", "")
+	require.True(t, ok, "a lookup after release loads the catalog again")
+	assert.Equal(t, first, again)
 }

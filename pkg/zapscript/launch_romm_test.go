@@ -20,6 +20,7 @@
 package zapscript
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/installer"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -107,6 +109,63 @@ func TestLaunchClosureRomMUnconfigured(t *testing.T) {
 	launch := getLaunchClosure(pl, &env, false)
 	require.Error(t, launch(launchTarget{path: romm.RomPath(5, "Super Game")}))
 	pl.AssertNotCalled(t, "LaunchMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+// A newer scan arriving while RomM is still answering what the game is stops
+// the install the same way it stops the download that follows: as a
+// cancellation, not a failure.
+func TestLaunchClosureRomMCancelledDuringLookup(t *testing.T) {
+	t.Parallel()
+
+	asked := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(asked)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &config.Instance{}
+	cfg.SetLauncherServerURL(romm.LauncherID, server.URL)
+	pl := mocks.NewMockPlatform()
+	pl.On("Settings").Return(platforms.Settings{DataDir: t.TempDir()}).Maybe()
+
+	scan, supersede := context.WithCancel(t.Context())
+	env := platforms.CmdEnv{
+		Cfg:     cfg,
+		Cmd:     zapscript.Command{AdvArgs: zapscript.NewAdvArgs(nil)},
+		ScanCtx: scan,
+	}
+	got := make(chan error, 1)
+	go func() { got <- getLaunchClosure(pl, &env, false)(launchTarget{path: romm.RomPath(5, "Super Game")}) }()
+	<-asked
+	supersede()
+
+	err := <-got
+	require.ErrorIs(t, err, installer.ErrCancelled)
+	require.ErrorIs(t, err, context.Canceled)
+	pl.AssertNotCalled(t, "LaunchMedia", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+// A RomM server that fails the lookup is still a failure, not a cancellation.
+func TestLaunchClosureRomMLookupFailureIsNotCancellation(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &config.Instance{}
+	cfg.SetLauncherServerURL(romm.LauncherID, server.URL)
+	pl := mocks.NewMockPlatform()
+	env := platforms.CmdEnv{
+		Cfg:     cfg,
+		Cmd:     zapscript.Command{AdvArgs: zapscript.NewAdvArgs(nil)},
+		ScanCtx: t.Context(),
+	}
+	err := getLaunchClosure(pl, &env, false)(launchTarget{path: romm.RomPath(5, "Super Game")})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, installer.ErrCancelled)
 }
 
 // rommSNESServer serves ROM 5, a one-file SNES game.

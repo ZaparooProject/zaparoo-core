@@ -213,10 +213,23 @@ func DoLaunch(params *LaunchParams, getDisplayName func(string) string) error {
 	// executables. URI paths are left unchanged. On Linux this is a no-op.
 	launchPath := nativeLaunchPath(params.Path)
 
+	undoPrepare := func() {}
+	if slot == mediaslot.Primary && params.Options.PrepareStart != nil &&
+		!IsActionDetails(params.Options.Action) {
+		undo, prepErr := params.Options.PrepareStart(params.Launcher, params.Path)
+		if prepErr != nil {
+			return fmt.Errorf("prepare launch: %w", prepErr)
+		}
+		if undo != nil {
+			undoPrepare = undo
+		}
+	}
+
 	switch params.Launcher.Lifecycle {
 	case LifecycleTracked:
 		proc, err := params.Launcher.Launch(params.Config, launchPath, params.Options)
 		if err != nil {
+			undoPrepare()
 			return fmt.Errorf("failed to launch: %w", err)
 		}
 		if proc != nil {
@@ -227,6 +240,7 @@ func DoLaunch(params *LaunchParams, getDisplayName func(string) string) error {
 		log.Debug().Msgf("launching blocking process for: %s", params.Path)
 		proc, err := params.Launcher.Launch(params.Config, launchPath, params.Options)
 		if err != nil {
+			undoPrepare()
 			return fmt.Errorf("failed to launch: %w", err)
 		}
 
@@ -243,6 +257,7 @@ func DoLaunch(params *LaunchParams, getDisplayName func(string) string) error {
 	case LifecycleFireAndForget, LifecycleExternal:
 		_, err := params.Launcher.Launch(params.Config, launchPath, params.Options)
 		if err != nil {
+			undoPrepare()
 			return fmt.Errorf("failed to launch: %w", err)
 		}
 	}

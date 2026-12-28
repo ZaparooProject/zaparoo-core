@@ -1,0 +1,55 @@
+# A restore with Library sync on puts back an older copy of favorites, likes
+# and play later than the account holds. The caller chooses which copy is
+# kept, and the first sync pass after the restart applies it to the whole
+# library: here the backup holds favorite+liked and the account has moved on
+# to favorite+play later.
+
+sim-start -readers none -fakes online
+rom 'nes/Metroid (USA).nes'
+index NES
+idle
+online link
+api settings.update {"librarySyncEnabled":true}
+
+# State A reaches the account, and a backup is taken holding it.
+api media.tags.update {"system":"NES","path":"$ROMS/nes/Metroid (USA).nes","add":["user:favorite","user:liked"]}
+online wait-state metroid favorite=true reaction=liked
+backup
+
+# State B: the like goes, play later is added.
+api media.tags.update {"system":"NES","path":"$ROMS/nes/Metroid (USA).nes","add":["user:playlater"],"remove":["user:liked"]}
+online wait-state metroid intent=play_later reaction=none
+
+# Restoring without a choice keeps the account's copy. A choice Core does not
+# know is refused before anything is restored.
+! api settings.backup.restore {"name":"missing.zip","librarySync":"merge"}
+stderr 'librarySync must be "account" or "backup"'
+
+api settings.backup.restore {"name":"$BACKUP"}
+stdout '"librarySync": "account"'
+sim-restart -wait
+api settings
+stdout '"librarySyncEnabled": true'
+# The restored user database is copied into the media database in the
+# background, a flag at a time, so a search before the restore has settled
+# can catch both copies at once. The settle that ends with the inbox message
+# writes the account's copy under the lock that copy holds.
+api-until 'Restore kept your account' inbox
+api media.search {"query":"Metroid","systems":["NES"]}
+stdout '"tag": "playlater"'
+! stdout '"tag": "liked"'
+stdout '"tag": "favorite"'
+online wait-state metroid intent=play_later reaction=none favorite=true
+
+# Restoring the same backup choosing the backup sends its copy to the account.
+api settings.backup.restore {"name":"$BACKUP","librarySync":"backup"}
+stdout '"librarySync": "backup"'
+sim-restart -wait
+online wait-state metroid intent=none reaction=liked favorite=true
+api-until 'Restore replaced your account' inbox
+# The backup already holds what wins, so only that copy into the media
+# database changes the search. Wait for liked to be the last user tag, with
+# the year straight after it and no play later between.
+api-until '"tag": "liked",\s+"type": "user"\s+},\s+\{\s+"tag": "1987"' media.search {"query":"Metroid","systems":["NES"]}
+stdout '"tag": "favorite"'
+! stdout '"tag": "playlater"'

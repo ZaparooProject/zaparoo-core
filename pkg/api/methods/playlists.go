@@ -38,14 +38,16 @@ import (
 func HandlePlaylistsUpdate(env requests.RequestEnv) (any, error) {
 	var params models.PlaylistsUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if params.Shuffle == nil && params.Repeat == nil {
-		return nil, models.ClientErrf("invalid params: shuffle or repeat is required")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: shuffle or repeat is required",
+		)
 	}
 	slot, err := mediaslot.Normalize(params.Slot)
 	if err != nil {
-		return nil, models.ClientErrf("invalid slot: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid slot: %w", err)
 	}
 
 	update := &playlists.Playlist{Slot: slot, ModeChange: true}
@@ -56,7 +58,7 @@ func HandlePlaylistsUpdate(env requests.RequestEnv) (any, error) {
 	if params.Repeat != nil {
 		repeat, repeatErr := playlists.NormalizeRepeat(*params.Repeat)
 		if repeatErr != nil {
-			return nil, models.ClientErrf("invalid params: %w", repeatErr)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", repeatErr)
 		}
 		update.Repeat = &repeat
 	}
@@ -66,7 +68,7 @@ func HandlePlaylistsUpdate(env requests.RequestEnv) (any, error) {
 		open = env.State.GetBackgroundPlaylist()
 	}
 	if open == nil {
-		return nil, models.ClientErrf("no playlist open in the %s slot", slot)
+		return nil, models.ClientErrf(models.ErrorCategoryConflict, "no playlist open in the %s slot", slot)
 	}
 
 	log.Info().Str("slot", slot).Any("shuffle", params.Shuffle).Any("repeat", update.Repeat).

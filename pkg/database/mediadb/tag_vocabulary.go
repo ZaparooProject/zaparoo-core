@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
@@ -237,12 +238,18 @@ func sqlPruneOffVocabularyTags(ctx context.Context, db sqlQueryable) (bool, erro
 
 	// A label names one source's wording. Only free-text values keep one; a
 	// closed or format value is shared by every title that carries it.
+	keep := tags.FreeTextTypes()
+	keepArgs := make([]any, 0, len(keep)+1)
+	for _, t := range keep {
+		keepArgs = append(keepArgs, string(t))
+	}
+	keepArgs = append(keepArgs, string(tags.TagTypeProperty))
+	keepHolders := strings.TrimSuffix(strings.Repeat("?, ", len(keepArgs)), ", ")
 	res, err := db.ExecContext(ctx, `
 		UPDATE Tags SET DisplayName = ''
 		WHERE DisplayName != '' AND TypeDBID IN (
-			SELECT DBID FROM TagTypes WHERE Type NOT IN (?, ?, ?, ?))`,
-		string(tags.TagTypeDeveloper), string(tags.TagTypePublisher), string(tags.TagTypeCredit),
-		string(tags.TagTypeProperty))
+			SELECT DBID FROM TagTypes WHERE Type NOT IN (`+keepHolders+`))`,
+		keepArgs...)
 	if err != nil {
 		return false, fmt.Errorf("failed to clear labels on shared tags: %w", err)
 	}

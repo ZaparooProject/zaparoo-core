@@ -235,6 +235,16 @@ func TestExtractAppIDFromPath(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name:   "shortcut_rungameid_format",
+			path:   "steam://rungameid/4328521728",
+			wantID: 1,
+			wantOK: true,
+		},
+		{
+			name: "other_64_bit_game_id",
+			path: "steam://4294967297/Game",
+		},
+		{
 			name:   "id_only",
 			path:   "steam://12345",
 			wantID: 12345,

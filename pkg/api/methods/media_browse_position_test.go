@@ -551,7 +551,9 @@ func TestBrowsePositionRejectedCombinations(t *testing.T) {
 		_, err = HandleMediaBrowse(withParams(&f.env, string(raw)))
 		require.Error(t, err, name)
 		var clientErr *models.ClientError
-		assert.ErrorAsf(t, err, &clientErr, "%s: %v", name, err)
+		if assert.ErrorAsf(t, err, &clientErr, "%s: %v", name, err) {
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category, name)
+		}
 	}
 }
 

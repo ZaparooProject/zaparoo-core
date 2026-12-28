@@ -39,6 +39,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -76,7 +77,8 @@ var mediaUserTagTypes = []tags.TagType{
 // "image-<kind>" property of a file.
 var mediaUserImageKinds = []string{
 	"image", "boxart", "boxart3d", "boxartside", "boxartback", "screenshot", "thumbnail",
-	"marquee", "wheel", "fanart", "titleshot", "map",
+	"marquee", "wheel", "fanart", "titleshot", "map", "bezel", "mix", "physical", "flyer", "cabinet",
+	"poster", "banner", "clearart", "square", "icon", "landscape",
 }
 
 // mediaFieldEdit is one user-edited field a media.meta.update sets or resets.
@@ -314,7 +316,7 @@ func readMediaImageSource(env *requests.RequestEnv, input *models.MediaImageInpu
 		data, err = readBrowsedMediaImage(env, input)
 	case !isLocalOrAdmin(env):
 		// A file image reads any image on the Core host.
-		return nil, models.ClientErrf("%w", ErrForbidden)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrForbidden)
 	default:
 		data, err = readHostMediaImage(input.Path)
 	}
@@ -322,7 +324,7 @@ func readMediaImageSource(env *requests.RequestEnv, input *models.MediaImageInpu
 		return nil, err
 	}
 	if err = checkMediaUserImage(data); err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	return data, nil
 }
@@ -347,7 +349,7 @@ func readBrowsedMediaImage(env *requests.RequestEnv, input *models.MediaImageInp
 func readHostMediaImage(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, models.ClientErrf("image file not found: %s", path)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "image file not found: %s", path)
 	}
 	data, err := readMediaBinaryFile(afero.NewOsFs(), path, imagefiles.MaxBytes)
 	return data, mediaImageSourceReadError(err)
@@ -360,9 +362,9 @@ func mediaImageSourceReadError(err error) error {
 	}
 	var tooLarge *mediaBinaryTooLargeError
 	if errors.As(err, &tooLarge) {
-		return models.ClientErr(imagefiles.ErrTooLarge)
+		return models.ClientErr(models.ErrorCategoryTooLarge, imagefiles.ErrTooLarge)
 	}
-	return models.ClientErrf("image file cannot be read: %w", err)
+	return models.ClientErrf(models.ErrorCategoryExecutionFailed, "image file cannot be read: %w", err)
 }
 
 // storeMediaUserImage stores the image an edit names in the user images
@@ -403,8 +405,11 @@ func storeMediaUserImage(env *requests.RequestEnv, edit *mediaFieldEdit, commit 
 	}
 	name, err := store.Save(mediaUserImagePrefix, edit.imageData)
 	if err != nil {
-		if errors.Is(err, imagefiles.ErrNotImage) || errors.Is(err, imagefiles.ErrTooLarge) {
-			return models.ClientErr(err)
+		if errors.Is(err, imagefiles.ErrNotImage) {
+			return models.ClientErr(models.ErrorCategoryInvalidParams, err)
+		}
+		if errors.Is(err, imagefiles.ErrTooLarge) {
+			return models.ClientErr(models.ErrorCategoryTooLarge, err)
 		}
 		return fmt.Errorf("failed to store image: %w", err)
 	}
@@ -566,6 +571,8 @@ func applyMediaFieldEdits(env *requests.RequestEnv, row *database.MediaFullRow, 
 	changes, err := writeMediaFieldEdits(env, row, edits)
 	// Edits written before a failed one stay written, so the caches and the
 	// refill follow them either way.
+	endRefresh := apidiag.Begin(env.Context, apidiag.MetadataRefresh)
+	defer endRefresh()
 	if changes.tags {
 		refreshScrapedTags(env.Context, env.Database.MediaDB)
 	}
@@ -648,12 +655,9 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 	if env.Platform == nil || env.State == nil {
 		return
 	}
-	path, err := database.CanonicalScrapePath(row.Path, false)
+	scope, err := scrapeScopeForRow(env, row)
 	if err != nil {
-		return
-	}
-	scope := &database.ScrapeScope{SystemID: row.System.SystemID, Path: path, MediaID: row.DBID}
-	if scope.Validate() != nil {
+		log.Debug().Err(err).Str("path", row.Path).Msg("not scraping a file again after a metadata reset")
 		return
 	}
 	scrapers := env.Platform.Scrapers(env.Config)
@@ -662,11 +666,11 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 		if !s.SupportsFillMissing || s.Scrape == nil {
 			continue
 		}
-		if len(s.SupportedSystemIDs) > 0 && !slices.Contains(s.SupportedSystemIDs, row.System.SystemID) {
+		if len(s.SupportedSystemIDs) > 0 && !slices.Contains(s.SupportedSystemIDs, scope.SystemID) {
 			continue
 		}
 		jobs = append(jobs, database.ScrapeJob{
-			ScraperID: id, Systems: []string{row.System.SystemID}, FillMissing: true, Scope: scope,
+			ScraperID: id, Systems: []string{scope.SystemID}, FillMissing: true, Scope: scope,
 			RunID: uuid.NewString(),
 		})
 	}
@@ -679,8 +683,14 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 		Version: 1, ScraperID: first.ScraperID, Systems: first.Systems, RunID: first.RunID,
 		FillMissing: true, Scope: scope, Pending: jobs[1:],
 	}
+	// The jobs behind the first have not run, so none needs the regroup a
+	// run carried over from before a restart gets.
+	for i := range operation.Pending {
+		queuedScrapeRuns.add(operation.Pending[i].RunID)
+	}
 	if _, startErr := startMediaScrapeOperation(env, operation, nil, false); startErr != nil {
 		for i := range jobs {
+			queuedScrapeRuns.remove(jobs[i].RunID)
 			jobs[i].RunID = ""
 		}
 		if queueErr := enqueueScrapeJobs(env.Database.MediaDB, jobs, scrapers); queueErr != nil {
@@ -719,15 +729,31 @@ func takeUserEditedFields(props map[string]models.MediaMetaPropertyItem) []strin
 // uploadClientError turns an upload service error a client caused into a
 // client error.
 func uploadClientError(err error) error {
-	for _, clientErr := range []error{
-		uploads.ErrUnknownPurpose, uploads.ErrTooLarge, uploads.ErrInvalidSize, uploads.ErrInvalidHash,
-		uploads.ErrTooManySessions, uploads.ErrNotFound, uploads.ErrWrongOffset, uploads.ErrChunkTooLarge,
-		uploads.ErrEmptyChunk, uploads.ErrOverrun, uploads.ErrIncomplete, uploads.ErrHashMismatch,
-		uploads.ErrFinished, uploads.ErrNotFinished, uploads.ErrWrongPurpose,
-		imagefiles.ErrNotImage, imagefiles.ErrTooLarge,
-	} {
-		if errors.Is(err, clientErr) {
-			return models.ClientErr(err)
+	categories := []struct {
+		err      error
+		category string
+	}{
+		{uploads.ErrUnknownPurpose, models.ErrorCategoryInvalidParams},
+		{uploads.ErrTooLarge, models.ErrorCategoryTooLarge},
+		{uploads.ErrInvalidSize, models.ErrorCategoryInvalidParams},
+		{uploads.ErrInvalidHash, models.ErrorCategoryInvalidParams},
+		{uploads.ErrTooManySessions, models.ErrorCategoryBusy},
+		{uploads.ErrNotFound, models.ErrorCategoryNotFound},
+		{uploads.ErrWrongOffset, models.ErrorCategoryConflict},
+		{uploads.ErrChunkTooLarge, models.ErrorCategoryTooLarge},
+		{uploads.ErrEmptyChunk, models.ErrorCategoryInvalidParams},
+		{uploads.ErrOverrun, models.ErrorCategoryTooLarge},
+		{uploads.ErrIncomplete, models.ErrorCategoryConflict},
+		{uploads.ErrHashMismatch, models.ErrorCategoryInvalidParams},
+		{uploads.ErrFinished, models.ErrorCategoryConflict},
+		{uploads.ErrNotFinished, models.ErrorCategoryConflict},
+		{uploads.ErrWrongPurpose, models.ErrorCategoryInvalidParams},
+		{imagefiles.ErrNotImage, models.ErrorCategoryInvalidParams},
+		{imagefiles.ErrTooLarge, models.ErrorCategoryTooLarge},
+	}
+	for _, c := range categories {
+		if errors.Is(err, c.err) {
+			return models.ClientErr(c.category, err)
 		}
 	}
 	return err

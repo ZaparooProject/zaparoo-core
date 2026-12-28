@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # 1.16 roots MemMapFs paths with a leading separator, so on Windows the
+      # drive root D:\ no longer matches the directories MkdirAll registers.
+      - dependency-name: "github.com/spf13/afero"
+        versions: ["1.16.x"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

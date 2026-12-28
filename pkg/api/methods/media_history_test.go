@@ -35,6 +35,7 @@ import (
 	phelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
@@ -958,4 +959,68 @@ func TestHandleMediaHistory_ZapScriptFailureIsNonFatal(t *testing.T) {
 	require.Len(t, resp.Entries, 1)
 	assert.Equal(t, int64(42), resp.Entries[0].MediaID)
 	assert.Empty(t, resp.Entries[0].ZapScript)
+}
+
+func TestHistoryPlayTime_CountsRunningSession(t *testing.T) {
+	t.Parallel()
+	live := &database.LiveMediaSession{SystemID: "NES", MediaPath: "roms/nes/contra.nes", PlayTime: 600}
+	started := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	open := database.MediaHistoryEntry{
+		StartTime: started, SystemID: "NES", MediaPath: "roms/nes/contra.nes",
+		PlayTime: 0, SessionSource: "active_media",
+	}
+
+	applied := false
+	assert.Equal(t, 600, historyPlayTime(&open, live, &applied), "the running session counts up to now")
+	assert.True(t, applied)
+
+	// Timestamp healing after a MiSTer's first NTP sync rewrites the row's
+	// StartTime; the running session must still match.
+	healed := open
+	healed.StartTime = started.Add(56 * 365 * 24 * time.Hour)
+	applied = false
+	assert.Equal(t, 600, historyPlayTime(&healed, live, &applied))
+
+	applied = false
+	assert.Equal(t, 600, historyPlayTime(&open, live, &applied))
+	older := open
+	older.PlayTime = 60
+	assert.Equal(t, 60, historyPlayTime(&older, live, &applied), "only the newest open row is the running one")
+
+	ended := open
+	endTime := started.Add(5 * time.Minute)
+	ended.EndTime = &endTime
+	ended.PlayTime = 300
+	applied = false
+	assert.Equal(t, 300, historyPlayTime(&ended, live, &applied), "a closed row keeps its own play time")
+
+	applied = false
+	assert.Equal(t, 0, historyPlayTime(&open, nil, &applied), "nothing running")
+
+	external := open
+	external.SessionSource = "external"
+	applied = false
+	assert.Equal(t, 0, historyPlayTime(&external, live, &applied), "externally timed rows are left alone")
+
+	otherMedia := open
+	otherMedia.MediaPath = "roms/nes/other.nes"
+	applied = false
+	assert.Equal(t, 0, historyPlayTime(&otherMedia, live, &applied))
+}
+
+func TestLiveMediaSession(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, liveMediaSession(nil))
+
+	st, _ := state.NewState(mocks.NewMockPlatform(), "test-boot-uuid")
+	assert.Nil(t, liveMediaSession(st), "nothing running")
+
+	active := models.NewActiveMedia("NES", "Nintendo", "roms/nes/contra.nes", "Contra", "test")
+	active.Started = time.Now().Add(-10 * time.Minute)
+	st.SetActiveMedia(active)
+	live := liveMediaSession(st)
+	require.NotNil(t, live)
+	assert.Equal(t, "NES", live.SystemID)
+	assert.Equal(t, "roms/nes/contra.nes", live.MediaPath)
+	assert.InDelta(t, 600, live.PlayTime, 2)
 }

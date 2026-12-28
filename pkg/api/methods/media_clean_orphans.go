@@ -42,7 +42,7 @@ func HandleMediaCleanOrphans(env requests.RequestEnv) (any, error) { //nolint:go
 			errors.Is(err, mediadb.ErrIndexingInProgress) ||
 			errors.Is(err, mediadb.ErrOptimizationInProgress) ||
 			errors.Is(err, mediadb.ErrTransactionActive) {
-			return nil, models.ClientErrf("%w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryBusy, "%w", err)
 		}
 
 		return nil, fmt.Errorf("failed to clean media orphans: %w", err)

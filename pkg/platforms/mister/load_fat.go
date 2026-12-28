@@ -34,7 +34,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/fatimg"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -48,8 +47,6 @@ const (
 	// fatBootSettle is how long a machine booting from an SD card image gets
 	// before its first command is typed.
 	fatBootSettle = 8 * time.Second
-	// msxMenuSettle covers Nextor booting and BASIC drawing the card's menu.
-	msxMenuSettle = 40 * time.Second
 )
 
 var errNoSuchFile = errors.New("no such file in the image")
@@ -297,32 +294,6 @@ func nextCore() *fatCore {
 	}
 }
 
-// msxCore runs ROMs from a Nextor card at its DOS prompt. Disk images are left
-// out: the card's EMUFILE predates its Nextor kernel and does not boot them.
-func msxCore() *fatCore {
-	return &fatCore{
-		exts:     []string{".rom"},
-		skipDirs: []string{"System Volume Information", "BIN", "UTILS", "MM"},
-		plan: func(sel fatSelection) loadPlan {
-			file := `a:\` + strings.ToUpper(dosPath(sel.short))
-			// The card's boot menu comes first, drawn by BASIC well after the
-			// machine starts; keys typed before it is up are lost or start the
-			// default entry. Its third entry is MSX-DOS, and Space is fire. The
-			// menu polls the keyboard slowly, so the keys go a second apart.
-			return loadPlan{
-				settle:  msxMenuSettle,
-				options: []mgls.Setting{mgls.Option{Name: "Slot1", Value: "MegaSCC+ 1MB"}},
-				steps: []loadStep{
-					typeText("{down}"),
-					typeAfter(time.Second, "{down}"),
-					typeAfter(time.Second, "{space}"),
-					typeAfter(8*time.Second, fmt.Sprintf("romload %s /r{enter}", file)),
-				},
-			}
-		},
-	}
-}
-
 // enterpriseDrives are the drive letters EXDOS gives the volumes of an SD
 // adapter card, in order.
 const enterpriseDrives = "FGHIJKLMNOP"
@@ -361,7 +332,6 @@ func fatPlanners(pl platforms.Platform, fs afero.Fs) map[string]loadPlannerSet {
 		systemdefs.SystemAcornAtom:  atomCore().planners(pl, fs),
 		systemdefs.SystemZXSpectrum: spectrumCore().planners(pl, fs),
 		systemdefs.SystemZXNext:     nextCore().planners(pl, fs),
-		systemdefs.SystemMSX:        msxCore().planners(pl, fs),
 		systemdefs.SystemEnterprise: enterpriseCore().planners(pl, fs),
 	}
 }

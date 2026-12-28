@@ -1,0 +1,22 @@
+# A Neo Geo card is the memory card part of the game's save file. The backup
+# RAM before it, which holds the high scores, is never the player's.
+
+sim-start -scan-mode hold
+rom neogeo/mslug.zip
+card-file -file-size 73728 $ROOT/emulator/cards/mslug.sav 16 0x77
+arcade-card P1 neogeo 8192 0x31
+
+tap -uid 0a **launch:$ROMS/neogeo/mslug.zip||'$card="'$P1'"'
+event launch
+card-file -check -offset 65536 $ROOT/emulator/cards/mslug.sav 8192 0x31
+card-file -check $ROOT/emulator/cards/mslug.sav 16 0x77
+
+# The game saves both its high scores and the card.
+card-file $ROOT/emulator/cards/mslug.sav 16 0x78
+card-file -offset 65536 $ROOT/emulator/cards/mslug.sav 8192 0x32
+card-text SAVED neogeo 8192 0x32
+
+# Afterwards the high scores stay and the player's card leaves.
+remove
+card-file -check $ROOT/emulator/cards/mslug.sav 16 0x78
+card-file -check -offset 65536 $ROOT/emulator/cards/mslug.sav 8192 0x00

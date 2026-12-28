@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -66,10 +67,16 @@ func formatDisambiguatingTags(tags []database.TagInfo) string {
 // truncateSystemName truncates a system name to fit in the left column.
 func truncateSystemName(name string) string {
 	const maxLen = 18
-	if len(name) <= maxLen {
-		return name
+	return truncateToWidth(name, maxLen)
+}
+
+// searchSystemLabel is the system filter's button label. The session keeps
+// "All" as the name when no system is chosen; it is shown translated.
+func searchSystemLabel(session *Session) string {
+	if session.GetSearchMediaSystem() == "" {
+		return truncateSystemName(i18n.T("All"))
 	}
-	return name[:maxLen-3] + "..."
+	return truncateSystemName(session.GetSearchMediaSystemName())
 }
 
 // BuildSearchMedia creates the search media page.
@@ -79,8 +86,8 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		session = defaultSession
 	}
 	frame := NewPageFrame(app).
-		SetTitle("Search Media").
-		SetHelpText("Type query in Name and press Search")
+		SetTitle(i18n.T("Search Media")).
+		SetHelpText(i18n.T("Type query in Name and press Search"))
 
 	goBack := func() {
 		pages.SwitchToPage(PageMain)
@@ -107,7 +114,7 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		}
 	})
 
-	nameLabel := NewLabel("Name")
+	nameLabel := NewLabel(i18n.T("Name"))
 
 	searchInput := tview.NewInputField()
 	searchInput.SetText(session.GetSearchMediaName())
@@ -116,9 +123,9 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 	})
 	setupInputFieldFocus(searchInput)
 
-	systemLabel := NewLabel("System")
+	systemLabel := NewLabel(i18n.T("System"))
 
-	systemButton := tview.NewButton(truncateSystemName(session.GetSearchMediaSystemName()))
+	systemButton := tview.NewButton(searchSystemLabel(session))
 
 	var systemItems []SystemItem
 	ctx, cancel := tuiContext()
@@ -131,8 +138,8 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 			return systems[i].Name < systems[j].Name
 		})
 		systemItems = make([]SystemItem, len(systems))
-		for i, v := range systems {
-			systemItems[i] = SystemItem{ID: v.ID, Name: v.Name}
+		for i := range systems {
+			systemItems[i] = SystemItem{ID: systems[i].ID, Name: systems[i].Name}
 		}
 	}
 
@@ -141,7 +148,7 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 
 		layout := tview.NewFlex().SetDirection(tview.FlexRow)
 		layout.SetBorder(true)
-		SetBoxTitle(layout, "Select System")
+		SetBoxTitle(layout, i18n.T("Select System"))
 
 		selector := NewSystemSelector(&SystemSelectorConfig{
 			Mode:        SystemSelectorSingle,
@@ -161,7 +168,7 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 						}
 					}
 				}
-				systemButton.SetLabel(truncateSystemName(session.GetSearchMediaSystemName()))
+				systemButton.SetLabel(searchSystemLabel(session))
 				pages.RemovePage(selectorPage)
 				app.SetFocus(systemButton)
 			},
@@ -240,9 +247,9 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 		}
 
 		if appendPage {
-			frame.SetHelpText("Loading more results...")
+			frame.SetHelpText(i18n.T("Loading more results..."))
 		} else {
-			frame.SetHelpText("Searching...")
+			frame.SetHelpText(i18n.T("Searching..."))
 		}
 		// Search state and widgets stay confined to the tview event loop. The
 		// worker only performs the blocking request and queues its result here.
@@ -261,12 +268,12 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 				if err != nil {
 					searching = false
 					if appendPage {
-						frame.SetHelpText("Error loading more results")
+						frame.SetHelpText(i18n.T("Error loading more results"))
 					} else {
 						nextCursor = nil
 						activeSearchName = ""
 						activeSearchSystem = ""
-						frame.SetHelpText("An error occurred during search")
+						frame.SetHelpText(i18n.T("An error occurred during search"))
 					}
 					return
 				}
@@ -299,12 +306,9 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 					frame.SetInfoText("")
 				}
 
-				resultWord := "results"
-				if len(resultPaths) == 1 {
-					resultWord = "result"
-				}
-				frame.SetHelpText(fmt.Sprintf(
-					"Loaded %d %s. Select to write token", len(resultPaths), resultWord))
+				frame.SetHelpText(i18n.Tn(
+					"Loaded %d result. Select to write token", "Loaded %d results. Select to write token",
+					len(resultPaths), len(resultPaths)))
 				searching = false
 			})
 		}()
@@ -418,21 +422,21 @@ func BuildSearchMedia(svc SettingsService, pages *tview.Pages, app *tview.Applic
 	clearSearch := func() {
 		session.ClearSearchMedia()
 		searchInput.SetText("")
-		systemButton.SetLabel(truncateSystemName("All"))
+		systemButton.SetLabel(truncateSystemName(i18n.T("All")))
 		mediaList.Clear()
 		resultPaths = nil
 		nextCursor = nil
 		activeSearchName = ""
 		activeSearchSystem = ""
 		frame.SetInfoText("")
-		frame.SetHelpText("Type query in Name and press Search")
+		frame.SetHelpText(i18n.T("Type query in Name and press Search"))
 		app.SetFocus(searchInput)
 	}
 
 	buttonBar := NewButtonBar(app)
-	buttonBar.AddButton("Search", search).
-		AddButton("Clear", clearSearch).
-		AddButton("Back", goBack).
+	buttonBar.AddButton(i18n.T("Search"), search).
+		AddButton(i18n.T("Clear"), clearSearch).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 

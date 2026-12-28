@@ -52,6 +52,7 @@ func TestATR(t *testing.T) {
 		{name: "Ultralight C", atr: ultralightC, contactless: true, kind: nfctag.KindType2},
 		{name: "Classic 1K", atr: atrClassic1K, contactless: true, kind: nfctag.KindClassic1K},
 		{name: "Classic 4K", atr: atrClassic4K, contactless: true, kind: nfctag.KindClassic4K},
+		{name: "Mini", atr: storageATR(0x00, 0x26, 0x4D), contactless: true, kind: nfctag.KindClassicMini},
 		{name: "reader placeholder", atr: atrPlaceholder, contactless: true, kind: nfctag.KindUnknown},
 		{name: "DESFire", atr: atrDESFire, contactless: true, kind: nfctag.KindUnknown},
 		{name: "Type B storage card", atr: typeB, contactless: true, kind: nfctag.KindUnknown},

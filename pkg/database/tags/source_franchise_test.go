@@ -50,6 +50,15 @@ func TestLookupFranchiseResolvesSourceSpellings(t *testing.T) {
 		{raw: "Teenage Mutant Ninja Turtles", want: TagSearchFranchiseTeenageMutantNinjaTurtles},
 		{raw: "Mega Man", want: TagSearchFranchiseMegaMan},
 		{raw: "Rockman", want: TagSearchFranchiseMegaMan},
+		{raw: "Mario Bros.", want: TagSearchFranchiseMario},
+		{raw: "Metroid", want: TagSearchFranchiseMetroid},
+		{raw: "Streets of Rage", want: TagSearchFranchiseStreetsOfRage},
+		{raw: "Bare Knuckle", want: TagSearchFranchiseStreetsOfRage},
+		{raw: "Tales of", want: TagSearchFranchiseTales},
+		{raw: "Samurai Shodown", want: TagSearchFranchiseSamuraiShodown},
+		{raw: "Samurai Spirits", want: TagSearchFranchiseSamuraiShodown},
+		{raw: "Shining", want: TagSearchFranchiseShining},
+		{raw: "Shining Force", want: TagSearchFranchiseShining},
 	} {
 		got, ok := LookupFranchise(tc.raw)
 		if assert.True(t, ok, "%q should resolve", tc.raw) {
@@ -73,7 +82,7 @@ func TestLookupFranchiseRefusesWhatIsNotAFranchise(t *testing.T) {
 func TestEveryFranchiseIsFoundByItsOwnName(t *testing.T) {
 	t.Parallel()
 	count := 0
-	for _, value := range CanonicalTagDefinitions[TagTypeSearch] {
+	for _, value := range CanonicalTagDefinitions()[TagTypeSearch] {
 		name, ok := strings.CutPrefix(string(value), "franchise:")
 		if !ok {
 			continue
@@ -90,7 +99,7 @@ func TestEveryFranchiseIsFoundByItsOwnName(t *testing.T) {
 func TestFranchiseSpellingsDoNotConflict(t *testing.T) {
 	t.Parallel()
 	seen := make(map[string]TagValue)
-	for spelling, value := range franchiseSpellings {
+	for spelling, value := range franchiseSpellings() {
 		assert.True(t, IsCanonicalValue(TagTypeSearch, value), "%q maps to %s", spelling, value)
 		assert.True(t, strings.HasPrefix(string(value), "franchise:"), "%q maps to %s", spelling, value)
 		key := lookupKey(spelling)

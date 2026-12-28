@@ -498,6 +498,27 @@ func TestNotifyMediaIndexingStopped_CarriesLibraryCounts(t *testing.T) {
 	assert.Equal(t, 4, *payload.MissingMedia)
 }
 
+func TestIndexingFailedStatus_CarriesTheError(t *testing.T) {
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("GetLastGenerated").Return(time.Time{}, nil).Maybe()
+	mockMediaDB.On("HasAnyMedia").Return(false, nil).Maybe()
+
+	status := indexingFailedStatus(mockMediaDB, 12, errors.New("reading /media/fat: input/output error"))
+
+	raw, err := json.Marshal(status)
+	require.NoError(t, err)
+	var payload models.IndexingStatusResponse
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	assert.False(t, payload.Indexing)
+	assert.Equal(t, "reading /media/fat: input/output error", payload.Error)
+	require.NotNil(t, payload.TotalFiles)
+	assert.Equal(t, 12, *payload.TotalFiles)
+
+	stopped, err := json.Marshal(&models.IndexingStatusResponse{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(stopped), `"error"`, "a run that did not fail has no error key")
+}
+
 // Helper function to create string pointer
 func stringPtr(s string) *string {
 	return &s

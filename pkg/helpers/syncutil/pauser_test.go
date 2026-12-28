@@ -21,6 +21,7 @@ package syncutil
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -554,4 +555,58 @@ func TestPauser_PauseResumeRapidCycling(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("goroutine did not exit after cancel")
 	}
+}
+
+func TestPauser_WaitPreparedRunsOnceBeforeBlocking(t *testing.T) {
+	t.Parallel()
+	p := NewPauser()
+	p.Pause()
+	prepared := make(chan struct{}, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- p.WaitPrepared(context.Background(), func() error {
+			prepared <- struct{}{}
+			return nil
+		})
+	}()
+
+	<-prepared
+	select {
+	case err := <-done:
+		require.FailNow(t, "the wait ended while paused", "%v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	p.Resume()
+	require.NoError(t, <-done)
+	assert.Empty(t, prepared, "the work is finished once for each wait")
+}
+
+// A pause that ends while the work is being finished does not block, and
+// neither does one that never came.
+func TestPauser_WaitPreparedSeesTheStateAfterPreparing(t *testing.T) {
+	t.Parallel()
+	p := NewPauser()
+	calls := 0
+	prepare := func() error {
+		calls++
+		p.Resume()
+		return nil
+	}
+
+	require.NoError(t, p.WaitPrepared(context.Background(), prepare))
+	assert.Zero(t, calls, "not paused")
+	p.Pause()
+	require.NoError(t, p.WaitPrepared(context.Background(), prepare))
+	assert.Equal(t, 1, calls)
+}
+
+func TestPauser_WaitPreparedReturnsItsError(t *testing.T) {
+	t.Parallel()
+	p := NewPauser()
+	p.Pause()
+	errStop := errors.New("stop")
+	require.ErrorIs(t, p.WaitPrepared(context.Background(), func() error { return errStop }), errStop)
+
+	var none *Pauser
+	require.NoError(t, none.WaitPrepared(context.Background(), func() error { return errStop }))
 }

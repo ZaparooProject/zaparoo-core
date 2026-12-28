@@ -51,7 +51,7 @@ func LookupLanguageWord(raw string) (value TagValue, ok bool) {
 		return TagValue(key), true
 	}
 	key = strings.ReplaceAll(key, " ", "-")
-	for _, tag := range allTagMappings[key] {
+	for _, tag := range allTagMappings()[key] {
 		if tag.Type == TagTypeLang {
 			return tag.Value, true
 		}
@@ -62,7 +62,7 @@ func LookupLanguageWord(raw string) (value TagValue, ok bool) {
 // LookupArcadeBoard resolves a source's arcade hardware name ("CPS2",
 // "Capcom CPS-2", "Neo-Geo MVS") to its canonical arcadeboard value.
 func LookupArcadeBoard(raw string) (value TagValue, ok bool) {
-	value, ok = arcadeBoardAliases[lookupKey(raw)]
+	value, ok = arcadeBoardAliases()[lookupKey(raw)]
 	return value, ok
 }
 
@@ -70,6 +70,6 @@ func LookupArcadeBoard(raw string) (value TagValue, ok bool) {
 // Fighter", "Castlevania / Akumajo Dracula") to its canonical
 // search:franchise value, e.g. "franchise:streetfighter".
 func LookupFranchise(raw string) (value TagValue, ok bool) {
-	value, ok = franchiseAliases[lookupKey(raw)]
+	value, ok = franchiseAliases()[lookupKey(raw)]
 	return value, ok
 }

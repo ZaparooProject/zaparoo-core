@@ -155,7 +155,12 @@ func (s *Service) Create(params *models.NewProfileParams) (*database.Profile, er
 	s.manageMu.Lock()
 	defer s.manageMu.Unlock()
 
-	if err := validateLimitDurations(params.DailyLimit, params.SessionLimit); err != nil {
+	if err := validateLimitDurations(
+		params.DailyLimit, params.SessionLimit, params.BankDeposit, params.BankMax,
+	); err != nil {
+		return nil, err
+	}
+	if err := validateLaunchLimit(params.LaunchLimit); err != nil {
 		return nil, err
 	}
 
@@ -181,11 +186,15 @@ func (s *Service) Create(params *models.NewProfileParams) (*database.Profile, er
 		Name:          params.Name,
 		Role:          role,
 		LimitsEnabled: params.LimitsEnabled,
-		DailyLimit:    params.DailyLimit,
-		SessionLimit:  params.SessionLimit,
+		BankEnabled:   params.BankEnabled,
+		LaunchLimit:   params.LaunchLimit,
 		CreatedAt:     s.now().Unix(),
 		UpdatedAt:     s.now().Unix(),
 	}
+	setDurationOverride(&p.DailyLimit, params.DailyLimit)
+	setDurationOverride(&p.SessionLimit, params.SessionLimit)
+	setDurationOverride(&p.BankDeposit, params.BankDeposit)
+	setDurationOverride(&p.BankMax, params.BankMax)
 
 	if params.PIN != nil && *params.PIN != "" {
 		hash, err := HashPIN(*params.PIN)
@@ -209,7 +218,12 @@ func (s *Service) Update(params *models.UpdateProfileParams) (*database.Profile,
 	s.manageMu.Lock()
 	defer s.manageMu.Unlock()
 
-	if err := validateLimitDurations(params.DailyLimit, params.SessionLimit); err != nil {
+	if err := validateLimitDurations(
+		params.DailyLimit, params.SessionLimit, params.BankDeposit, params.BankMax,
+	); err != nil {
+		return nil, err
+	}
+	if err := validateLaunchLimit(params.LaunchLimit); err != nil {
 		return nil, err
 	}
 
@@ -247,16 +261,24 @@ func (s *Service) Update(params *models.UpdateProfileParams) (*database.Profile,
 		p.LimitsEnabled = nil
 		p.DailyLimit = nil
 		p.SessionLimit = nil
+		p.BankEnabled = nil
+		p.BankDeposit = nil
+		p.BankMax = nil
+		p.LaunchLimit = nil
 	}
 	if params.LimitsEnabled != nil {
 		p.LimitsEnabled = params.LimitsEnabled
 	}
-	if params.DailyLimit != nil {
-		p.DailyLimit = params.DailyLimit
+	if params.BankEnabled != nil {
+		p.BankEnabled = params.BankEnabled
 	}
-	if params.SessionLimit != nil {
-		p.SessionLimit = params.SessionLimit
+	if params.LaunchLimit != nil {
+		p.LaunchLimit = params.LaunchLimit
 	}
+	setDurationOverride(&p.DailyLimit, params.DailyLimit)
+	setDurationOverride(&p.SessionLimit, params.SessionLimit)
+	setDurationOverride(&p.BankDeposit, params.BankDeposit)
+	setDurationOverride(&p.BankMax, params.BankMax)
 	p.UpdatedAt = s.now().Unix()
 
 	if params.RegenerateSwitchID {
@@ -693,7 +715,35 @@ func snapshot(p *database.Profile) *models.ActiveProfile {
 		LimitsEnabled: p.LimitsEnabled,
 		DailyLimit:    p.DailyLimit,
 		SessionLimit:  p.SessionLimit,
+		BankEnabled:   p.BankEnabled,
+		BankDeposit:   p.BankDeposit,
+		BankMax:       p.BankMax,
+		LaunchLimit:   p.LaunchLimit,
 	}
+}
+
+// setDurationOverride applies a requested duration override. Nil leaves the
+// override as it is; an empty string clears it so the global setting applies
+// again. Storing "" instead would read back as a zero duration, which means
+// "no limit", turning a request to inherit into a request for none.
+func setDurationOverride(dst **string, requested *string) {
+	if requested == nil {
+		return
+	}
+	if *requested == "" {
+		*dst = nil
+		return
+	}
+	value := *requested
+	*dst = &value
+}
+
+// validateLaunchLimit rejects a negative launch limit override.
+func validateLaunchLimit(launches *int) error {
+	if launches != nil && *launches < 0 {
+		return fmt.Errorf("invalid launch limit %d: must not be negative", *launches)
+	}
+	return nil
 }
 
 // validateLimitDurations rejects unparseable and negative limit duration

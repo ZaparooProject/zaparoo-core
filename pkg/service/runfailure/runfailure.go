@@ -24,6 +24,7 @@ package runfailure
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -31,6 +32,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
@@ -45,6 +47,9 @@ import (
 type CommandError struct {
 	Err  error
 	Name string
+	// Logged is set when the command runner already logged Err at the level
+	// it deserves, so the run's own failure log must not report it again.
+	Logged bool
 }
 
 func (e *CommandError) Error() string {
@@ -101,6 +106,19 @@ func Classify(err error) (category, message string) {
 	case errors.Is(err, state.ErrLaunchInProgress),
 		errors.Is(err, state.ErrMediaLaunchInProgress):
 		return models.ErrorCategoryBusy, "another launch is in progress"
+	case errors.Is(err, cardmemory.ErrNoCredits):
+		return models.ErrorCategoryBlocked, "no credits left"
+	case errors.Is(err, cardmemory.ErrUntrusted),
+		errors.Is(err, cardmemory.ErrNotWritable):
+		return models.ErrorCategoryBlocked, "card memory cannot be changed here"
+	case errors.Is(err, cardmemory.ErrTooLarge):
+		return models.ErrorCategoryExecutionFailed, "card memory does not fit on the card"
+	case errors.Is(err, cardmemory.ErrWrite):
+		return models.ErrorCategoryExecutionFailed, "could not write card memory"
+	case errors.Is(err, cardmemory.ErrMissingKey):
+		return models.ErrorCategoryInvalidScript, "card memory has no such key"
+	case errors.Is(err, cardmemory.ErrNotNumber):
+		return models.ErrorCategoryInvalidScript, "card memory value is not a number"
 	case errors.Is(err, zapscript.ErrFileNotFound):
 		return models.ErrorCategoryMediaNotFound, "file not found"
 	case errors.Is(err, titles.ErrNoMatch),
@@ -109,9 +127,10 @@ func Classify(err error) (category, message string) {
 	case errors.Is(err, state.ErrRunZapScriptDisabled):
 		return models.ErrorCategoryDisabled, "ZapScript execution is disabled"
 	case errors.Is(err, zapscript.ErrScriptTooLong):
-		// The length error names only the limit and the size, so its own text
-		// is safe and tells the caller which bound was exceeded.
-		return models.ErrorCategoryInvalidScript, err.Error()
+		// The error's own text can name an included file's path, so only the
+		// limit is reported.
+		return models.ErrorCategoryInvalidScript,
+			fmt.Sprintf("zapscript exceeds maximum length (max %d bytes)", zapscript.MaxScriptLength)
 	case errors.Is(err, zapscript.ErrUnknownCommand):
 		return models.ErrorCategoryInvalidScript, "unknown command"
 	case errors.Is(err, systemdefs.ErrUnknownSystem):
@@ -141,6 +160,8 @@ func Classify(err error) (category, message string) {
 		return models.ErrorCategoryExecutionFailed, "no launcher can open this file"
 	case errors.Is(err, platforms.ErrLauncherUnavailable):
 		return models.ErrorCategoryExecutionFailed, "the launcher is unavailable"
+	case errors.Is(err, platforms.ErrConsoleUnavailable):
+		return models.ErrorCategoryUnavailable, "the console could not be shown"
 	case errors.Is(err, playtime.ErrLimitReached):
 		return models.ErrorCategoryPlaytimeLimit, "playtime limit reached"
 	default:

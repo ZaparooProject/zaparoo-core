@@ -579,6 +579,7 @@ func TestTimedExitConditions_ReaderIDRequired(t *testing.T) {
 
 			// Now verify the conditions that timedExit checks
 			lastToken := st.GetLastScanned()
+			require.NotNil(t, lastToken)
 
 			// Condition 1: Source must be SourceReader
 			sourceIsReader := lastToken.Source == tokens.SourceReader

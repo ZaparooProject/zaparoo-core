@@ -27,6 +27,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/windowsinput"
 )
 
+// platformHasGamepad reports whether this platform has a virtual gamepad
+// backend at all.
+const platformHasGamepad = true
+
 func newPlatformKeyboard() (KeyboardDevice, error) {
 	kbd, err := windowsinput.NewKeyboard()
 	if err != nil {

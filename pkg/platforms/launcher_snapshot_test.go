@@ -50,3 +50,50 @@ func TestLauncherSnapshotAsksPlatformOnce(t *testing.T) {
 	none.Get(pl, nil)
 	assert.Equal(t, 3, pl.calls, "a nil snapshot asks every time")
 }
+
+type pathLaunchersPlatform struct {
+	Platform
+	calls int
+}
+
+func (p *pathLaunchersPlatform) Launchers(*config.Instance) []Launcher {
+	p.calls++
+	return []Launcher{{ID: "nes"}, {ID: "snes"}, {ID: "nes-alt"}}
+}
+
+func TestLauncherSnapshotPathMatchesRemembersPerPath(t *testing.T) {
+	t.Parallel()
+	pl := &pathLaunchersPlatform{}
+	snapshot := &LauncherSnapshot{}
+	asked := 0
+	matchNES := func(l *Launcher) bool {
+		asked++
+		return l.ID == "nes" || l.ID == "nes-alt"
+	}
+
+	assert.Equal(t, []int{0, 2}, snapshot.PathMatches(pl, nil, "/games/NES/a.nes", matchNES))
+	assert.Equal(t, 3, asked)
+	assert.Equal(t, []int{0, 2}, snapshot.PathMatches(pl, nil, "/games/NES/a.nes", matchNES))
+	assert.Equal(t, 3, asked, "a repeated path is answered from the snapshot")
+
+	assert.Empty(t, snapshot.PathMatches(pl, nil, "/games/GB/b.gb", func(*Launcher) bool {
+		asked++
+		return false
+	}))
+	assert.Equal(t, 6, asked, "another path is matched again")
+	assert.Equal(t, 1, pl.calls)
+}
+
+func TestLauncherSnapshotPathMatchesNilSnapshot(t *testing.T) {
+	t.Parallel()
+	pl := &pathLaunchersPlatform{}
+	var none *LauncherSnapshot
+	asked := 0
+	match := func(l *Launcher) bool {
+		asked++
+		return l.ID == "snes"
+	}
+	assert.Equal(t, []int{1}, none.PathMatches(pl, nil, "/games/SNES/c.sfc", match))
+	assert.Equal(t, []int{1}, none.PathMatches(pl, nil, "/games/SNES/c.sfc", match))
+	assert.Equal(t, 6, asked, "a nil snapshot matches every time")
+}

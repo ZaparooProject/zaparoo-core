@@ -24,6 +24,8 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,9 +84,9 @@ zapscript = "**launch:data"
 	assert.Equal(t, "exact-value", mappings[0].Pattern)
 	assert.Equal(t, "**launch:exact", mappings[0].Override)
 
-	// glob "*" maps to partial with the asterisk stripped
-	assert.Equal(t, MatchTypePartial, mappings[1].Match)
-	assert.Equal(t, "prefix", mappings[1].Pattern)
+	// a "*" wildcard is anchored: "prefix*" starts with prefix
+	assert.Equal(t, MatchTypeRegex, mappings[1].Match)
+	assert.Equal(t, "^(?s:prefix.*)$", mappings[1].Pattern)
 
 	// "/.../" maps to regex with the delimiters stripped
 	assert.Equal(t, MatchTypeRegex, mappings[2].Match)
@@ -93,4 +95,42 @@ zapscript = "**launch:data"
 	// token_key drives the mapping type
 	assert.Equal(t, MappingTypeValue, mappings[3].Type)
 	assert.Equal(t, MappingTypeData, mappings[4].Type)
+}
+
+func TestCfgWildcardMatchesLikeAGlob(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		pattern string
+		uid     string
+		want    bool
+	}{
+		{"04*", "04:a1:b2", true},
+		{"04*", "a1:04:b2", false},
+		{"*b2", "04:a1:b2", true},
+		{"*b2", "b2:a1:04", false},
+		{"*a1*", "04:a1:b2", true},
+		{"04*b2", "04:a1:b2", true},
+		{"04*b2", "04:a1:b3", false},
+		{"0.*", "0a", false},
+	}
+	for _, tt := range tests {
+		match, pattern := cfgWildcard(tt.pattern, true)
+		m := &database.Mapping{Type: MappingTypeID, Match: match, Pattern: pattern}
+		assert.Equal(t, tt.want, MatchesID(m, &tokens.Token{UID: tt.uid}), "%s against %s", tt.pattern, tt.uid)
+	}
+
+	match, pattern := cfgWildcard("*a1*", true)
+	assert.Equal(t, MatchTypePartial, match, "a contains pattern stays a partial match")
+	assert.Equal(t, "a1", pattern)
+
+	match, pattern = cfgWildcard("Hello*", false)
+	m := &database.Mapping{Type: MappingTypeValue, Match: match, Pattern: pattern}
+	assert.True(t, MatchesValue(m, &tokens.Token{Text: "Hello world"}))
+	assert.True(t, MatchesValue(m, &tokens.Token{Text: "Hello\nworld"}), "a wildcard spans line breaks")
+	assert.False(t, MatchesValue(m, &tokens.Token{Text: "Say Hello"}))
+	assert.False(t, MatchesValue(m, &tokens.Token{Text: "Say\nHello"}), "still anchored at the start")
+
+	match, pattern = cfgWildcard("*", false)
+	m = &database.Mapping{Type: MappingTypeValue, Match: match, Pattern: pattern}
+	assert.True(t, MatchesValue(m, &tokens.Token{Text: "two\nlines"}), "the catch-all matches any text")
 }

@@ -83,6 +83,14 @@ func requireClientError(t *testing.T, err error, contains string) {
 	assert.Contains(t, err.Error(), contains)
 }
 
+func requireCategorizedClientError(t *testing.T, err error, category, contains string) {
+	t.Helper()
+	requireClientError(t, err, contains)
+	var clientErr *models.ClientError
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, category, clientErr.Category)
+}
+
 func TestHandleMediaActiveImage_EmbeddedInline(t *testing.T) {
 	t.Parallel()
 	track := copyTrackFixture(t, "tagged.mp3", t.TempDir())
@@ -168,36 +176,36 @@ func TestHandleMediaActiveImage_ClientErrors(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, tagged, platforms.NativeAudioLauncherID, `{"slot":"background"}`)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "no image for the active media")
+		requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no image for the active media")
 	})
 	t.Run("not native audio", func(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, tagged, "retroarch", `{}`)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "no image for the active media")
+		requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no image for the active media")
 	})
 	t.Run("no art", func(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, noArt, platforms.NativeAudioLauncherID, ``)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "no cover art")
+		requireCategorizedClientError(t, err, models.ErrorCategoryNotFound, "no cover art")
 	})
 	t.Run("local path needs a size", func(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, tagged, platforms.NativeAudioLauncherID, `{"delivery":"localPath"}`)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "maxSize")
+		requireCategorizedClientError(t, err, models.ErrorCategoryInvalidParams, "maxSize")
 	})
 	t.Run("clients never name a path", func(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, tagged, platforms.NativeAudioLauncherID, `{"path":"/etc/passwd"}`)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "invalid params")
+		requireCategorizedClientError(t, err, models.ErrorCategoryInvalidParams, "invalid params")
 	})
 	t.Run("bad slot", func(t *testing.T) {
 		t.Parallel()
 		env := activeImageEnv(t, mediaslot.Primary, tagged, platforms.NativeAudioLauncherID, `{"slot":"side"}`)
 		_, err := HandleMediaActiveImage(env)
-		requireClientError(t, err, "invalid slot")
+		requireCategorizedClientError(t, err, models.ErrorCategoryInvalidParams, "invalid slot")
 	})
 }

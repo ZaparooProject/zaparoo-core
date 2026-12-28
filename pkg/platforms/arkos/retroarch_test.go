@@ -7,9 +7,16 @@
 package arkos
 
 import (
+	"context"
+	"net"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	sharedretroarch "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,4 +90,98 @@ func TestRetroArchControls_NotRetroArch(t *testing.T) {
 	p := newTestPlatform(t, fs, newMockCmd())
 	launch := esLaunch{emulator: "ppsspp", command: "/opt/ppsspp/PPSSPPSDL %ROM%"}
 	assert.Nil(t, p.retroArchControls(&launch))
+}
+
+func TestRetroArchCore(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		launch esLaunch
+		want   string
+	}{
+		{
+			launch: esLaunch{
+				core:    "gw",
+				command: "nice /usr/local/bin/retroarch -L %HOME%/cores/%CORE%_libretro.so %ROM%",
+			},
+			want: frontendHome + "/cores/gw_libretro.so",
+		},
+		{
+			launch: esLaunch{core: "gw", command: "/usr/local/bin/retroarch -L /c/gw_libretro.so %ROM%"},
+			want:   "/c/gw_libretro.so",
+		},
+		{launch: esLaunch{command: "/usr/local/bin/retroarch -L %CORE% %ROM%"}},
+		{launch: esLaunch{command: "/usr/local/bin/retroarch %ROM% -L"}},
+		{launch: esLaunch{command: "/opt/ppsspp/PPSSPPSDL %ROM%"}},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, retroArchCore(&tt.launch), tt.launch.command)
+	}
+}
+
+// fakeRetroArch answers VERSION and GET_STATUS on a UDP port and counts the
+// GET_STATUS queries it receives.
+type fakeRetroArch struct {
+	conn     net.PacketConn
+	version  string
+	statuses atomic.Int32
+}
+
+func newFakeRetroArch(t *testing.T, version string) *fakeRetroArch {
+	t.Helper()
+	conn, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	ra := &fakeRetroArch{conn: conn, version: version}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, from, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var reply string
+			switch strings.TrimSpace(string(buf[:n])) {
+			case "VERSION":
+				reply = ra.version + "\n"
+			case "GET_STATUS":
+				ra.statuses.Add(1)
+				reply = "GET_STATUS PLAYING game_and_watch,Ball,crc32=00000000\n"
+			default:
+				continue
+			}
+			_, _ = conn.WriteTo([]byte(reply), from)
+		}
+	}()
+	return ra
+}
+
+func (ra *fakeRetroArch) port() int {
+	return ra.conn.LocalAddr().(*net.UDPAddr).Port //nolint:forcetypeassert // Always UDP.
+}
+
+func TestRetroArchControls_GuardsStatusByCore(t *testing.T) {
+	t.Parallel()
+
+	ra := newFakeRetroArch(t, "1.22.2")
+	fs := newTestFs(t)
+	cfgDir := filepath.Join(frontendHome, ".config", "retroarch")
+	writeFile(t, fs, filepath.Join(cfgDir, "retroarch.cfg"),
+		"network_cmd_enable = \"true\"\nnetwork_cmd_port = \""+strconv.Itoa(ra.port())+"\"\n")
+	p := newTestPlatform(t, fs, newMockCmd())
+	launch := esLaunch{
+		emulator: "retroarch",
+		core:     "gw",
+		command:  "/usr/local/bin/retroarch -L " + filepath.Join(cfgDir, "cores", "%CORE%_libretro.so") + " %ROM%",
+	}
+
+	pause := p.retroArchControls(&launch)[platforms.ControlPause].Func
+	err := pause(context.Background(), nil, platforms.ControlParams{})
+	require.ErrorIs(t, err, sharedretroarch.ErrStatusUnsafe)
+	assert.Zero(t, ra.statuses.Load(), "a core without a system ID must not be asked for status")
+
+	writeFile(t, fs, filepath.Join(cfgDir, "cores", "gw_libretro.info"), "systemid = \"game_and_watch\"\n")
+	pause = p.retroArchControls(&launch)[platforms.ControlPause].Func
+	require.NoError(t, pause(context.Background(), nil, platforms.ControlParams{}))
+	assert.Equal(t, int32(1), ra.statuses.Load())
 }

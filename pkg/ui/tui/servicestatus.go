@@ -30,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 )
 
 // serviceCondition is what this screen can truthfully say about the service.
@@ -152,29 +153,29 @@ func serviceStatusText(cfg *config.Instance, pl platforms.Platform, condition se
 
 	switch condition {
 	case serviceRunning:
-		return "[" + t.SuccessColorName + "]* RUNNING[-]"
+		return "[" + t.SuccessColorName + "]* " + i18n.T("RUNNING") + "[-]"
 	case serviceStarting:
-		return "[" + t.WarningColorName + "]~ STARTING[-]" +
-			"\nZaparoo is still starting."
+		return "[" + t.WarningColorName + "]~ " + i18n.T("STARTING") + "[-]" +
+			"\n" + i18n.T("Zaparoo is still starting.")
 	case serviceFailed:
-		text := "[" + t.ErrorColorName + "]x NOT WORKING[-]" +
-			"\nZaparoo started but stopped on a problem\nthat needs to be fixed."
+		text := "[" + t.ErrorColorName + "]x " + i18n.T("NOT WORKING") + "[-]" +
+			"\n" + i18n.T("Zaparoo started but stopped on a problem\nthat needs to be fixed.")
 		if reason := lastLoggedError(pl); reason != "" {
 			text += "\n\n" + reason
 		}
-		text += "\n\nOpen " + webUIAddress(cfg) + "\nor press Logs to send a report."
+		text += "\n\n" + i18n.Tf("Open %s\nor press Logs to send a report.", webUIAddress(cfg))
 		return text
 	case serviceStopped:
-		text := "[" + t.ErrorColorName + "]x NOT RUNNING[-]" +
-			"\nService may not have started."
+		text := "[" + t.ErrorColorName + "]x " + i18n.T("NOT RUNNING") + "[-]" +
+			"\n" + i18n.T("Service may not have started.")
 		if reason := lastLoggedError(pl); reason != "" {
 			text += "\n\n" + reason
 		}
 		// Logs is the one button that still works here, and it is where the
 		// answer is, so name it rather than leaving the user to go looking.
-		text += "\n\nPress Logs to send a report."
+		text += "\n\n" + i18n.T("Press Logs to send a report.")
 		return text
 	}
 
-	return "[" + t.ErrorColorName + "]x NOT RUNNING[-]"
+	return "[" + t.ErrorColorName + "]x " + i18n.T("NOT RUNNING") + "[-]"
 }

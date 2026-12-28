@@ -20,15 +20,15 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,22 +42,6 @@ import (
 )
 
 var migrationMutex syncutil.Mutex
-
-// schemaVersionSidecar is the on-disk record of the last successfully
-// applied migration version. The DB file mtime+size act as a tamper check:
-// any change to the live DB file (manual goose run, restored backup,
-// swapped file) invalidates the sidecar and forces a full goose check.
-type schemaVersionSidecar struct {
-	SchemaVersion int64 `json:"schemaVersion"`
-	DBMtimeUnixNs int64 `json:"dbMtimeUnixNs"`
-	DBSizeBytes   int64 `json:"dbSizeBytes"`
-}
-
-// schemaVersionSidecarMaxBytes caps the sidecar read so a malformed or
-// malicious file in the data directory cannot OOM the daemon at boot. The
-// real payload is ~80 bytes; 64 KiB leaves ample headroom while staying far
-// below any plausible memory pressure.
-const schemaVersionSidecarMaxBytes = 64 << 10
 
 // gooseZerologAdapter implements goose.Logger interface to redirect
 // goose output to zerolog instead of stdout
@@ -75,38 +59,18 @@ func (*gooseZerologAdapter) Fatalf(format string, v ...any) {
 // It locks access to goose's global state to prevent race conditions
 // between multiple databases setting their migration filesystems.
 //
-// dbPath and sidecarPath enable a fast path that skips goose's metadata
-// queries (which on a cold SQLite file can cost hundreds of milliseconds)
-// when a previously-written sidecar reports the live DB file is already at
-// the latest embedded migration version. Pass both as empty strings to
-// disable the sidecar fast path (e.g. in tests against in-memory DBs).
-func MigrateUp(
-	db *sql.DB,
-	migrationFiles embed.FS,
-	migrationDir, dbPath, sidecarPath string,
-) error {
-	var (
-		latest    int64
-		latestErr error
-	)
-	if dbPath != "" && sidecarPath != "" {
-		latestStart := time.Now()
-		latest, latestErr = latestEmbeddedVersion(migrationFiles, migrationDir)
-		log.Debug().Int64("duration_ms", time.Since(latestStart).Milliseconds()).
-			Int64("latest", latest).
-			Msg("latestEmbeddedVersion finished (fast path)")
-		if latestErr == nil && latest > 0 {
-			// Strict equality is load-bearing: an older binary running against
-			// a DB last migrated by a newer binary sees v > latest, fails this
-			// check, and falls through to CheckSchemaVersion which raises
-			// ErrSchemaAhead. Do not relax to v >= latest without preserving
-			// downgrade detection elsewhere.
-			if v, ok := loadSchemaVersionSidecar(sidecarPath, dbPath); ok && v == latest {
-				log.Debug().Int64("version", v).Str("path", sidecarPath).
-					Msg("schema version sidecar match, skipping goose")
-				return nil
-			}
-		}
+// When goose's version table already records exactly the embedded
+// migrations as applied, goose has nothing to do and is skipped: on a MiSTer
+// its metadata queries cost tens of milliseconds per database on every start.
+// Any other state, including a table that cannot be read, takes the full
+// goose path. dbPath only labels the database in logs and reports.
+func MigrateUp(db *sql.DB, migrationFiles embed.FS, migrationDir, dbPath string) error {
+	checkStart := time.Now()
+	if migrationsUpToDate(db, migrationFiles, migrationDir) {
+		log.Debug().Str("db", databaseLabel(dbPath)).
+			Int64("duration_ms", time.Since(checkStart).Milliseconds()).
+			Msg("database schema is current, skipping goose")
+		return nil
 	}
 
 	log.Debug().Msg("waiting for migration mutex")
@@ -134,7 +98,7 @@ func MigrateUp(
 
 	// Check if the database schema is ahead of this binary. This happens
 	// when switching from a newer binary (e.g. beta) to an older one.
-	checkStart := time.Now()
+	checkStart = time.Now()
 	if err := CheckSchemaVersion(db, migrationFiles, migrationDir); err != nil {
 		return err
 	}
@@ -158,13 +122,6 @@ func MigrateUp(
 	log.Debug().Int64("duration_ms", time.Since(upStart).Milliseconds()).
 		Msg("goose up migrations finished")
 
-	if dbPath != "" && sidecarPath != "" && latestErr == nil && latest > 0 {
-		if writeErr := writeSchemaVersionSidecar(sidecarPath, dbPath, latest); writeErr != nil {
-			log.Warn().Err(writeErr).Str("path", sidecarPath).
-				Msg("failed to write schema version sidecar")
-		}
-	}
-
 	return nil
 }
 
@@ -185,85 +142,6 @@ func MigrateDownTo(db *sql.DB, migrationFiles embed.FS, migrationDir string, ver
 	}
 	if err := goose.DownTo(db, migrationDir, version); err != nil {
 		return fmt.Errorf("error running migrations down to %d: %w", version, err)
-	}
-	return nil
-}
-
-// loadSchemaVersionSidecar returns the recorded schema version when the
-// sidecar exists and the live DB file's mtime and size match the values
-// captured at write time. Any deviation is treated as "no sidecar" so the
-// caller falls back to the full goose path.
-func loadSchemaVersionSidecar(sidecarPath, dbPath string) (int64, bool) {
-	f, err := os.Open(sidecarPath) //nolint:gosec // path is derived from the DB path
-	if err != nil {
-		return 0, false
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, schemaVersionSidecarMaxBytes))
-	if err != nil {
-		return 0, false
-	}
-	var s schemaVersionSidecar
-	if jsonErr := json.Unmarshal(data, &s); jsonErr != nil {
-		log.Warn().Err(jsonErr).Str("path", sidecarPath).
-			Msg("schema version sidecar malformed, ignoring")
-		return 0, false
-	}
-	info, err := os.Stat(dbPath)
-	if err != nil {
-		return 0, false
-	}
-	if info.ModTime().UnixNano() != s.DBMtimeUnixNs || info.Size() != s.DBSizeBytes {
-		return 0, false
-	}
-	return s.SchemaVersion, true
-}
-
-// writeSchemaVersionSidecar persists the sidecar atomically (temp file +
-// rename) after a successful goose.Up. The DB file's mtime and size are
-// captured *after* goose.Up runs, so a no-op migration still produces a
-// matching sidecar on the next boot.
-func writeSchemaVersionSidecar(sidecarPath, dbPath string, version int64) error {
-	info, err := os.Stat(dbPath)
-	if err != nil {
-		return fmt.Errorf("stat db file: %w", err)
-	}
-	payload := schemaVersionSidecar{
-		SchemaVersion: version,
-		DBMtimeUnixNs: info.ModTime().UnixNano(),
-		DBSizeBytes:   info.Size(),
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal sidecar: %w", err)
-	}
-	dir := filepath.Dir(sidecarPath)
-	if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
-		return fmt.Errorf("create sidecar dir: %w", mkErr)
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(sidecarPath)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("create sidecar temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, writeErr := tmp.Write(data); writeErr != nil {
-		_ = tmp.Close()
-		cleanup()
-		return fmt.Errorf("write sidecar temp file: %w", writeErr)
-	}
-	if syncErr := tmp.Sync(); syncErr != nil {
-		_ = tmp.Close()
-		cleanup()
-		return fmt.Errorf("sync sidecar temp file: %w", syncErr)
-	}
-	if closeErr := tmp.Close(); closeErr != nil {
-		cleanup()
-		return fmt.Errorf("close sidecar temp file: %w", closeErr)
-	}
-	if renameErr := os.Rename(tmpPath, sidecarPath); renameErr != nil {
-		cleanup()
-		return fmt.Errorf("rename sidecar: %w", renameErr)
 	}
 	return nil
 }
@@ -448,4 +326,100 @@ func latestEmbeddedVersion(migrationFiles embed.FS, migrationDir string) (int64,
 	}
 
 	return maxVersion, nil
+}
+
+// migrationsUpToDate reports whether goose's version table records exactly
+// the embedded migrations as applied. That is the one state in which
+// goose.Up applies nothing and CheckSchemaVersion refuses nothing, so the
+// caller may skip both.
+//
+// Goose's own reading of the table decides what counts: up inserts a row
+// with is_applied set, down deletes the row, and the table starts with a row
+// for version 0. Every row must be applied, and the set of versions other
+// than 0 must equal the embedded set. A missing table, an unreadable row, a
+// rolled-back record, a version this binary does not ship (a newer database
+// on an older binary) and a shipped version the table lacks (a fresh
+// database, a pending migration, or one missing below the newest applied)
+// all answer false, and goose then handles them as it always has.
+func migrationsUpToDate(db *sql.DB, migrationFiles embed.FS, migrationDir string) bool {
+	embedded, err := embeddedVersions(migrationFiles, migrationDir)
+	if err != nil {
+		log.Debug().Err(err).Msg("could not list embedded migrations, running goose")
+		return false
+	}
+
+	ctx := context.Background()
+	//nolint:gosec // goose's table name is a package constant, not input
+	rows, err := db.QueryContext(ctx, "SELECT version_id, is_applied FROM "+goose.TableName())
+	if err != nil {
+		// A fresh database has no version table yet.
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+
+	applied := make(map[int64]struct{}, len(embedded))
+	for rows.Next() {
+		var version int64
+		var isApplied bool
+		if scanErr := rows.Scan(&version, &isApplied); scanErr != nil {
+			log.Debug().Err(scanErr).Msg("unreadable migration record, running goose")
+			return false
+		}
+		if !isApplied {
+			return false
+		}
+		if version == 0 {
+			continue
+		}
+		if _, known := embedded[version]; !known {
+			return false
+		}
+		applied[version] = struct{}{}
+	}
+	if rows.Err() != nil {
+		return false
+	}
+	return len(applied) == len(embedded)
+}
+
+// embeddedVersions returns the version of every embedded SQL migration,
+// parsed the way goose parses them. A name goose would reject, or two files
+// with one version, is an error, so goose reports it.
+func embeddedVersions(migrationFiles embed.FS, migrationDir string) (map[int64]struct{}, error) {
+	files, err := fs.Glob(migrationFiles, path.Join(migrationDir, "*.sql"))
+	if err != nil {
+		return nil, fmt.Errorf("listing embedded migrations: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, errors.New("no embedded migrations")
+	}
+	versions := make(map[int64]struct{}, len(files))
+	for _, file := range files {
+		version, parseErr := goose.NumericComponent(file)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parsing migration %s: %w", file, parseErr)
+		}
+		if _, dup := versions[version]; dup {
+			return nil, fmt.Errorf("duplicate migration version %d", version)
+		}
+		versions[version] = struct{}{}
+	}
+	return versions, nil
+}
+
+// RemoveLegacySchemaVersionSidecar deletes the schema version file older
+// builds kept next to a database to skip goose. Nothing reads it any more, and
+// it is never trusted: an older build that finds it after a downgrade only
+// compares it with the database file it describes.
+func RemoveLegacySchemaVersionSidecar(sidecarPath string) {
+	if sidecarPath == "" {
+		return
+	}
+	err := os.Remove(sidecarPath)
+	switch {
+	case err == nil:
+		log.Debug().Str("path", sidecarPath).Msg("removed legacy schema version sidecar")
+	case !errors.Is(err, os.ErrNotExist):
+		log.Debug().Err(err).Str("path", sidecarPath).Msg("failed to remove legacy schema version sidecar")
+	}
 }

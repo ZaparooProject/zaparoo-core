@@ -80,6 +80,7 @@ func TestBatoceraBackupCategorizesAndRestoresUserdata(t *testing.T) {
 		j("saves", "duckstation", "memcards", "shared_card_1.mcd"):                                CategorySaves,
 		j("saves", "dolphin-emu", "GC", "USA", "Card A", "save.gci"):                              CategorySaves,
 		j("saves", "dolphin-emu", "Wii", "title", "00010000", "52534d45", "data", "save.dat"):     CategorySaves,
+		j("saves", "dolphin-emu", "Triforce", "tricard_GGPE01.bin"):                               CategorySaves,
 		j("saves", "mame", "nvram", "sf2", "nvram"):                                               CategorySaves,
 		j("saves", "psvita", "ux0", "user", "00", "savedata", "PCSE0001", "sce_sys", "param.sfo"): CategorySaves,
 		j("saves", "switch", "citron", "nand", "user", "save", "0000000000000000", "save.dat"):    CategorySaves,

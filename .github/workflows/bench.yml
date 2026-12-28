@@ -1,0 +1,74 @@
+name: Benchmarks
+
+# Runs when a pull request carries the "benchmark" label. The benchmarks in the
+# packages the pull request changes run A/B against its base commit on the same
+# runner (scripts/bench-ab.sh). Shared runners vary too much in time to gate on
+# it, so only allocation growth fails the job; times go to the job summary.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Benchmark A/B
+    if: contains(github.event.pull_request.labels.*.name, 'benchmark')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go and dependencies
+        uses: ./.github/actions/go-ci-setup
+        with:
+          os: ubuntu
+          build-cache: "true"
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20260312031701-16a31bc5fbd0
+
+      - name: Compare against the base commit
+        id: compare
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/bench-ab.sh --base "$BASE_SHA" --changed --count 6 --fail-on-alloc 5
+
+      - name: Write job summary
+        if: always()
+        env:
+          COMPARE: ${{ steps.compare.outcome }}
+        run: |
+          r=_build/bench-ab
+          {
+            echo '## Benchmark A/B'
+            if [ -f "$r/no-packages" ]; then
+              echo 'No changed package has benchmarks.'
+            elif [ -f "$r/failed-run.txt" ]; then
+              echo '### A benchmark failed'
+              echo '```'
+              tail -n 60 "$r/failed-run.txt"
+              echo '```'
+            elif [ ! -f "$r/benchstat.txt" ]; then
+              echo "The comparison did not finish (step outcome: ${COMPARE}); see the job log."
+            else
+              if [ -s "$r/alloc-regressions.txt" ]; then
+                echo '### Allocation regressions above 5%'
+                echo '```'
+                cat "$r/alloc-regressions.txt"
+                echo '```'
+              fi
+              echo '```'
+              cat "$r/benchstat.txt"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

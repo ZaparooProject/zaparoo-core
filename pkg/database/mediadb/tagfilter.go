@@ -229,7 +229,7 @@ func buildCandidateTagFilterSQLForRef(
 	}
 
 	for _, f := range notFilters {
-		if dirClause, dirArgs, ok := hiddenDirFilterSQL(f, mediaRef); ok {
+		if dirClause, dirArgs, ok := rowFilterSQL(f, mediaRef); ok {
 			clauses = append(clauses, dirClause)
 			args = append(args, dirArgs...)
 			continue
@@ -356,7 +356,7 @@ func buildTagFilterSQLForRef(filters []zapscript.TagFilter, mediaRef string) (cl
 	// once lets SQLite use the reverse tag indexes instead of repeating correlated
 	// tag joins for every candidate media row.
 	for _, f := range notFilters {
-		if dirClause, dirArgs, ok := hiddenDirFilterSQL(f, mediaRef); ok {
+		if dirClause, dirArgs, ok := rowFilterSQL(f, mediaRef); ok {
 			clauses = append(clauses, dirClause)
 			args = append(args, dirArgs...)
 			continue
@@ -388,6 +388,16 @@ func buildTagFilterSQLForRef(filters []zapscript.TagFilter, mediaRef string) (cl
 	}
 
 	return clauses, args
+}
+
+// rowFilterSQL is the row predicate for an internal NOT filter that is not a
+// tag match: a hidden folder or a missing tag type. ok is false for any other
+// filter.
+func rowFilterSQL(f zapscript.TagFilter, mediaRef string) (clause string, args []any, ok bool) {
+	if clause, args, ok = hiddenDirFilterSQL(f, mediaRef); ok {
+		return clause, args, true
+	}
+	return untaggedFilterSQL(f, mediaRef)
 }
 
 // orGroupInClause is a forward "mediaRef.DBID IN (...)" clause matching media

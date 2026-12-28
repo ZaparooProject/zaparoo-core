@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -230,4 +231,32 @@ func TestReadPlaylistFolder_SkipsAudioPlaylistFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, filepath.Join(dir, "a.mp3"), items[0].ZapScript)
+}
+
+// A source root folder has no file to look up: it is played from the index,
+// and named after its decoded folder name.
+func TestLoadPlaylist_SourceRootFolderPlaysFromTheIndex(t *testing.T) {
+	t.Parallel()
+
+	const folder = "source://root1/Music/Toby%20Fox/UNDERTALE%20%282015%29"
+	mediaDB := testhelpers.NewMockMediaDBI()
+	mediaDB.On("BrowseFiles", mock.Anything, mock.MatchedBy(func(opts *database.BrowseFilesOptions) bool {
+		return opts.PathPrefix == folder+"/"
+	})).Return([]database.SearchResultWithCursor{
+		{Name: "Once Upon a Time", Path: folder + "/01%20Once%20Upon%20a%20Time.flac", MediaID: 1},
+		{Name: "Start Menu", Path: folder + "/02%20Start%20Menu.flac", MediaID: 2},
+	}, nil).Once()
+	env := platforms.CmdEnv{
+		ServiceCtx: t.Context(),
+		Cfg:        &config.Instance{},
+		Database:   &database.Database{MediaDB: mediaDB},
+		Cmd:        zapscript.Command{Name: zapscript.ZapScriptCmdPlaylistOpen, Args: []string{folder + "/"}},
+	}
+
+	pls, err := loadPlaylist(newPlaylistTestPlatform(), env)
+	require.NoError(t, err)
+	assert.Equal(t, "UNDERTALE (2015)", pls.Name)
+	require.Len(t, pls.Items, 2)
+	assert.Equal(t, folder+"/01%20Once%20Upon%20a%20Time.flac", pls.Items[0].ZapScript)
+	mediaDB.AssertExpectations(t)
 }

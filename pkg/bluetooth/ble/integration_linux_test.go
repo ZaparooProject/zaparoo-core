@@ -421,6 +421,7 @@ func newFakeBluez(t *testing.T, addr string) *fakeBluez {
 		"RSSI":             {Value: int16(-61), Writable: true, Emit: prop.EmitTrue},
 		"Connected":        {Value: false, Writable: true, Emit: prop.EmitTrue},
 		"ServicesResolved": {Value: false, Writable: true, Emit: prop.EmitTrue},
+		"Paired":           {Value: false, Writable: true, Emit: prop.EmitTrue},
 	}})
 	require.NoError(t, err)
 	require.NoError(t, conn.Export(&fakeDevice{f: f}, fakeDevicePath, deviceIface))

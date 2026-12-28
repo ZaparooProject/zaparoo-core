@@ -89,6 +89,7 @@ func TestSetActiveCard_DuplicateTokenRefreshesLastScanned(t *testing.T) {
 	})
 
 	lastScanned := state.GetLastScanned()
+	require.NotNil(t, lastScanned)
 	activeToken := state.GetActiveCard()
 	assert.Equal(t, secondScan, lastScanned.ScanTime)
 	assert.Equal(t, secondScan, activeToken.ScanTime)
@@ -122,13 +123,61 @@ func TestSetActiveCard_DuplicateEmptyRemovalDoesNotNotify(t *testing.T) {
 	state.SetActiveCard(tokens.Token{})
 
 	assert.Equal(t, tokens.Token{}, state.GetActiveCard())
-	assert.Equal(t, seedToken, state.GetLastScanned())
+	assert.Equal(t, &seedToken, state.GetLastScanned())
 
 	select {
 	case notification := <-notifications:
 		require.Failf(t, "unexpected notification", "method: %s", notification.Method)
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+func TestClearActiveCardFrom_KeepsACardOnAnotherReader(t *testing.T) {
+	t.Parallel()
+	mockPlatform := mocks.NewMockPlatform()
+	state, notifications := NewState(mockPlatform, "test-boot-uuid")
+
+	onB := tokens.Token{
+		UID: "card-b", Text: "game", ReaderID: "reader-b",
+		ScanTime: time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC),
+	}
+	state.SetActiveCard(onB)
+	<-notifications
+
+	state.ClearActiveCardFrom("reader-a")
+	assert.Equal(t, onB, state.GetActiveCard(), "a lift from reader-a cleared reader-b's card")
+	select {
+	case notification := <-notifications:
+		require.Failf(t, "unexpected notification", "method: %s", notification.Method)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	state.ClearActiveCardFrom("reader-b")
+	assert.Equal(t, tokens.Token{}, state.GetActiveCard())
+	select {
+	case notification := <-notifications:
+		assert.Equal(t, models.NotificationTokensRemoved, notification.Method)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for tokens removed notification")
+	}
+
+	state.ClearActiveCardFrom("reader-b")
+	select {
+	case notification := <-notifications:
+		require.Failf(t, "unexpected notification", "method: %s", notification.Method)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestClearActiveCardFrom_ClearsACardWithNoReader(t *testing.T) {
+	t.Parallel()
+	mockPlatform := mocks.NewMockPlatform()
+	state, notifications := NewState(mockPlatform, "test-boot-uuid")
+
+	state.SetActiveCard(tokens.Token{UID: "api", Text: "run", ScanTime: time.Now()})
+	<-notifications
+	state.ClearActiveCardFrom("reader-a")
+	assert.Equal(t, tokens.Token{}, state.GetActiveCard())
 }
 
 func TestReaderWriteActiveTracksOverlappingWrites(t *testing.T) {
@@ -622,4 +671,74 @@ func TestZapScriptHold(t *testing.T) {
 		st.SetRunZapScript(true)
 		assert.True(t, st.RunZapScriptEnabled())
 	})
+}
+
+func TestReplacingForLaunch(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	st, _ := NewState(mockPlatform, "test-boot-uuid")
+	t.Cleanup(st.StopService)
+
+	assert.False(t, st.ReplacingForLaunch(), "no launch in progress")
+
+	st.SetActiveMedia(models.NewActiveMedia("NES", "NES", "a.nes", "A", "test-launcher"))
+	end := st.BeginPrimaryLaunch()
+	assert.True(t, st.ReplacingForLaunch(), "media stopped now is what the launch replaces")
+
+	st.SetActiveMedia(nil)
+	assert.True(t, st.ReplacingForLaunch())
+
+	st.SetActiveMedia(models.NewActiveMedia("SNES", "SNES", "b.sfc", "B", "test-launcher"))
+	assert.False(t, st.ReplacingForLaunch(), "once the launch's media starts, a stop ends that media")
+
+	end()
+	end()
+	assert.False(t, st.ReplacingForLaunch())
+
+	end = st.BeginPrimaryLaunch()
+	assert.True(t, st.ReplacingForLaunch(), "a new launch starts replacing again")
+	end()
+	assert.False(t, st.ReplacingForLaunch())
+}
+
+func TestGetLastScanned_NilUntilScannedAndReturnsCopy(t *testing.T) {
+	t.Parallel()
+	mockPlatform := mocks.NewMockPlatform()
+	state, _ := NewState(mockPlatform, "test-boot-uuid")
+
+	assert.Nil(t, state.GetLastScanned())
+
+	state.SetActiveCard(tokens.Token{})
+	assert.Nil(t, state.GetLastScanned(), "a removal is not a scan")
+
+	scanTime := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	state.SetActiveCard(tokens.Token{UID: "id", Text: "text", ScanTime: scanTime})
+
+	first := state.GetLastScanned()
+	require.NotNil(t, first)
+	first.UID = "changed"
+	first.Text = "changed"
+
+	second := state.GetLastScanned()
+	require.NotNil(t, second)
+	assert.Equal(t, "id", second.UID)
+	assert.Equal(t, "text", second.Text)
+	assert.Equal(t, scanTime, second.ScanTime)
+}
+
+func TestNewStateWithNotifications_SendsToCallerQueue(t *testing.T) {
+	t.Parallel()
+	ns := make(chan models.Notification, NotificationQueueSize)
+	state := NewStateWithNotifications(mocks.NewMockPlatform(), "test-boot-uuid", ns)
+	t.Cleanup(state.StopService)
+
+	state.SetActiveCard(tokens.Token{UID: "id", ScanTime: time.Now()})
+
+	select {
+	case notification := <-ns:
+		assert.Equal(t, models.NotificationTokensAdded, notification.Method)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for tokens added notification")
+	}
 }

@@ -54,6 +54,16 @@ func lastInputInjected(inputAt, injectedAt time.Time) bool {
 	return diff >= -keyboardInjectionTolerance && diff <= keyboardInjectionTolerance
 }
 
+// hidInputActive reports whether an idle counter reading shows input since
+// the previous one that Core did not cause itself. now is when idle was read,
+// so now-idle is when the last input happened.
+func hidInputActive(tracker *IdleTracker, idle, every time.Duration, now, keyboardInjectedAt time.Time) bool {
+	if !tracker.Observe(idle) && idle >= every {
+		return false
+	}
+	return !lastInputInjected(now.Add(-idle), keyboardInjectedAt)
+}
+
 // lastInputFromCore reports whether the system's last input, stamped inputAt,
 // was caused by Core. A key injection moves it within a few ticks. A virtual
 // gamepad report can move it too (the system counts game controller input as

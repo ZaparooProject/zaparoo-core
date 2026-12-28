@@ -157,6 +157,7 @@ func TestSettingsAuthLinkRomM_RequiresURL(t *testing.T) {
 		_, err := HandleSettingsAuthLink(env, nil)
 		var clientErr *models.ClientError
 		require.ErrorAs(t, err, &clientErr, u)
+		assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 	}
 	assert.Nil(t, activeAuthLink)
 }

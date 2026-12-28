@@ -77,12 +77,10 @@ func requirePoolWait(t *testing.T, sqlDB *sql.DB, failureMessage string) {
 	}
 }
 
-// TestBeginTransactionAppliesIndexingCacheBoost forces pool-wide pragma setup
-// onto a different connection from the writer. The writer retains a temp table,
-// reproducing SQLite's rejection when temp_store is changed after BeginTx.
-// Cancelling the database context ends the writer's transaction and closes
-// its connection underneath it, so releasing the boosted writer afterwards
-// finds nothing left to close. That is shutdown, not a rollback failure.
+// TestRollbackTransactionAfterCancelSucceeds cancels the database context
+// under an open transaction. database/sql then rolls the transaction back on
+// its own goroutine, so the rollback that follows finds it already ended.
+// That is shutdown, not a rollback failure.
 func TestRollbackTransactionAfterCancelSucceeds(t *testing.T) {
 	t.Parallel()
 	for _, boosted := range []bool{true, false} {
@@ -94,17 +92,14 @@ func TestRollbackTransactionAfterCancelSucceeds(t *testing.T) {
 			mediaDB.SetIndexingCacheSize(boosted)
 
 			require.NoError(t, mediaDB.BeginTransaction(false))
-			sqlDB := mediaDB.sql.Load()
-			open := sqlDB.Stats().OpenConnections
+			writer := mediaDB.txConn
+			require.False(t, sqliteTransactionEnded(writer))
 			cancel()
-			// database/sql rolls the transaction back and discards its
-			// connection on its own goroutine; wait for that so the rollback
-			// below always follows it. The pool's count is watched, not the
-			// writer itself: sql.Conn checks that it is still open before
-			// it takes its lock, so a call that lands while the connection
-			// is being closed dereferences a connection that is gone.
+			// Wait for database/sql's rollback so the one below always
+			// follows it. go-sqlite3 validates connections, so database/sql
+			// keeps the writer after a clean rollback instead of closing it.
 			require.Eventually(t, func() bool {
-				return sqlDB.Stats().OpenConnections < open
+				return sqliteTransactionEnded(writer)
 			}, 5*time.Second, time.Millisecond)
 
 			require.NoError(t, mediaDB.RollbackTransaction())

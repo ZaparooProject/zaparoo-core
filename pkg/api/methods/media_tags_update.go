@@ -48,11 +48,11 @@ func HandleMediaTagsUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 
 	var params models.MediaTagsUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	if len(params.Add) == 0 && len(params.Remove) == 0 {
-		return nil, models.ClientErrf("invalid params: add or remove is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: add or remove is required")
 	}
 	mediaRef := mediaRefParam{
 		MediaID: params.MediaID,
@@ -60,16 +60,16 @@ func HandleMediaTagsUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 		Path:    params.Path,
 	}
 	if err := validateMediaRef(mediaRef); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	add, err := parseMutableUserTags(params.Add)
 	if err != nil {
-		return nil, models.ClientErrf("invalid add tags: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid add tags: %w", err)
 	}
 	remove, err := parseMutableUserTags(params.Remove)
 	if err != nil {
-		return nil, models.ClientErrf("invalid remove tags: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid remove tags: %w", err)
 	}
 
 	// Record changed preferences before their disposable projection. Adds win
@@ -77,7 +77,7 @@ func HandleMediaTagsUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 	// UserDB clears a flag the model forbids beside a requested one.
 	changes, err := requestedUserFlagChanges(add, remove)
 	if err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	if response, handled, dirErr := updateHiddenDirectory(&env, mediaRef, changes); handled || dirErr != nil {
@@ -96,7 +96,7 @@ func HandleMediaTagsUpdate(env requests.RequestEnv) (any, error) { //nolint:gocr
 		if len(resolved) == 1 && resolved[0].Err != nil {
 			return nil, resolved[0].Err
 		}
-		return nil, models.ClientErrf("media not found")
+		return nil, models.ClientErrf(models.ErrorCategoryMediaNotFound, "media not found")
 	}
 
 	row := resolved[0].Row
@@ -253,7 +253,9 @@ func updateHiddenDirectory(
 		return nil, false, nil
 	}
 	if hidden && !hiddenDirectoryIsListed(env, dirPath) {
-		return nil, true, models.ClientErrf("folder is not inside a library folder: %s", ref.Path)
+		return nil, true, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "folder is not inside a library folder: %s", ref.Path,
+		)
 	}
 
 	changed, err := database.ApplyDirectoryHidden(env.Context, env.Database, system.SystemID, dirPath, hidden)

@@ -327,17 +327,32 @@ func versionGroupsFromKeys(keys []versionKeyRow) map[int64]int64 {
 	return groups
 }
 
-func resolveSystemDBIDs(ctx context.Context, conn sqlQueryable, systemIDs []string) ([]int64, error) {
+// resolveSystemDBIDs returns the DBIDs of the named systems that the library
+// holds, and how many systems it holds in all.
+func resolveSystemDBIDs(
+	ctx context.Context, conn sqlQueryable, systemIDs []string,
+) (dbids []int64, total int, err error) {
 	args := make([]any, 0, len(systemIDs))
 	for _, id := range systemIDs {
 		args = append(args, id)
 	}
-	dbids, err := queryInt64s(ctx, conn, `SELECT DBID FROM Systems WHERE SystemID IN (`+
+	rows, err := conn.QueryContext(ctx, `SELECT DBID, (SELECT COUNT(*) FROM Systems) FROM Systems WHERE SystemID IN (`+
 		prepareVariadic("?", ",", len(systemIDs))+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("resolve systems: %w", err)
+		return nil, 0, fmt.Errorf("resolve systems: %w", err)
 	}
-	return dbids, nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var dbid int64
+		if err := rows.Scan(&dbid, &total); err != nil {
+			return nil, 0, fmt.Errorf("resolve systems: %w", err)
+		}
+		dbids = append(dbids, dbid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("resolve systems: %w", err)
+	}
+	return dbids, total, nil
 }
 
 // RecomputeVersionGroups rebuilds MediaTitles.VersionGroup for the given
@@ -349,17 +364,25 @@ func (db *MediaDB) RecomputeVersionGroups(ctx context.Context, systemIDs []strin
 		return ErrNullSQL
 	}
 	defer func() { db.NoteCorruption(retErr) }()
+	groupStarted := time.Now()
 
 	var scope versionKeyScope
 	if len(systemIDs) > 0 {
-		dbids, err := resolveSystemDBIDs(ctx, conn, systemIDs)
+		dbids, systemCount, err := resolveSystemDBIDs(ctx, conn, systemIDs)
 		if err != nil {
 			return fmt.Errorf("recompute version groups: %w", err)
 		}
 		if len(dbids) == 0 {
 			return nil
 		}
-		scope.systems = dbids
+		// A list naming every system, as a full index passes, is read
+		// unscoped: the scoped read probes every title of the listed systems
+		// for an ID, where the unscoped one walks only the titles holding
+		// one. On the MiSTer test device that was most of the 20 s regroup
+		// at the end of an unchanged update.
+		if len(dbids) < systemCount {
+			scope.systems = dbids
+		}
 	}
 
 	keys, err := sqlLoadVersionKeys(ctx, conn, scope)
@@ -378,7 +401,7 @@ func (db *MediaDB) RecomputeVersionGroups(ctx context.Context, systemIDs []strin
 		return fmt.Errorf("recompute version groups: %w", err)
 	}
 	log.Debug().Int("keys", len(keys)).Int("grouped", len(wanted)).Int("changed", changed).
-		Msg("recomputed version groups")
+		Dur("elapsed", time.Since(groupStarted)).Msg("recomputed version groups")
 
 	// Counts follow groups and media: a system is counted again when an
 	// index reconciled its media or a group above changed.
@@ -392,6 +415,68 @@ func (db *MediaDB) RecomputeVersionGroups(ctx context.Context, systemIDs []strin
 			Msg("recomputed version counts")
 	}
 	return nil
+}
+
+// RecomputeVersionCounts counts again the given systems, or every system when
+// none are given, whose version counts are missing or stale, without
+// regrouping them first.
+func (db *MediaDB) RecomputeVersionCounts(ctx context.Context, systemIDs []string) (retErr error) {
+	conn := db.sql.Load()
+	if conn == nil {
+		return ErrNullSQL
+	}
+	defer func() { db.NoteCorruption(retErr) }()
+
+	var systems []int64
+	if len(systemIDs) > 0 {
+		dbids, _, err := resolveSystemDBIDs(ctx, conn, systemIDs)
+		if err != nil {
+			return fmt.Errorf("recompute version counts: %w", err)
+		}
+		if len(dbids) == 0 {
+			return nil
+		}
+		systems = dbids
+	}
+	started := time.Now()
+	counted, written, err := sqlRecomputeVersionCounts(ctx, conn, systems)
+	if err != nil {
+		return fmt.Errorf("recompute version counts: %w", err)
+	}
+	if counted > 0 {
+		log.Info().Int("systems", counted).Int("changed", written).Dur("elapsed", time.Since(started)).
+			Msg("recomputed version counts")
+	}
+	return nil
+}
+
+// MetadataWrites counts the calls that may have written media tags,
+// properties or version keys: scrape writes, tag and property edits, user
+// field syncs and linked-media syncs that changed something. Two equal
+// readings mean none of them ran in between, so nothing a regroup reads was
+// changed through them. A call counts whether or not it changed a row.
+func (db *MediaDB) MetadataWrites() uint64 {
+	return db.metadataWrites.Load()
+}
+
+// versionInputTagType reports whether a regroup reads media tags of tagType;
+// see sqlLoadVersionKeys. Writers of only other tag types leave the groups as
+// they were, so they do not count as a metadata write.
+func versionInputTagType(tagType string) bool {
+	return tagType == string(tags.TagTypeMameParent)
+}
+
+func versionInputTagRefs(refs []database.MediaTagRef) bool {
+	for _, ref := range refs {
+		if versionInputTagType(ref.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+func (db *MediaDB) noteMetadataWrite() {
+	db.metadataWrites.Add(1)
 }
 
 // sqlStoreVersionGroups writes the titles whose version group differs from

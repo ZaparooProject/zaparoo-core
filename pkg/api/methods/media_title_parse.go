@@ -37,7 +37,7 @@ func HandleMediaTitleParse(
 ) (any, error) {
 	var params models.MediaTitleParseParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	mediaType := slugs.MediaTypeGame

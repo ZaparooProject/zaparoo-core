@@ -179,7 +179,8 @@ scan_mode = "hold"
       `[readers.drivers.PN532]` configures the `pn532` driver, and a connect
       entry with `driver = "PN532"` opens.
 - [ ] `settings.update` rejects a `scanMode` that is neither `tap` nor `hold`,
-      and stores any accepted spelling canonically.
+      or `track` on a `readersConnect` entry, and stores any accepted spelling
+      canonically.
 
 ### Two readers at once
 
@@ -192,6 +193,81 @@ decides what another reader's report means.
       again, does not stop the first reader's removal from exiting its media.
 - [ ] The same card presented to both readers is two presences: removing it
       from one does not clear the other.
+
+### Track mode
+
+A reader in track mode only records which card rests on it. It suits a slot
+that holds a card for a long time, such as the cartridge slots of a cabinet:
+placing a card picks a game, and a playlist decides when it plays. Only a
+`[[readers.connect]]` entry can set it; `readers.scan.mode` and
+`[readers.drivers.<id>]` keep to `tap` and `hold`.
+
+An optional `name` on a `[[readers.connect]]` entry labels the reader, so a
+`readers://` playlist can list it. Reader IDs are built from the reader's
+path, so a name also keeps a slot's place when a reader is plugged into
+another port. Names hold letters, digits, `-`, `_` and `.`, and must differ
+regardless of case.
+
+```toml
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB0"
+scan_mode = "track"
+name = "slot1"
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB1"
+scan_mode = "track"
+name = "slot2"
+```
+
+- [ ] Placing a card on a track reader runs nothing: no ZapScript, no
+      `on_scan` or `on_remove` hook, no launch guard, no history and no
+      `tokens.added`. It does not count as activity for an idle playlist.
+- [ ] A track card is never the active token, so lifting it never exits
+      media, whatever another reader is holding.
+- [ ] Placing, swapping and lifting a card sends `readers.tokens`. The
+      `readers` method reports the card on each reader, and the `tokens`
+      method lists it with every other card resting on a reader.
+- [ ] A pending write still writes the card placed on a track reader, and
+      a card written while it rests on one is reported with its new contents
+      at once, without lifting it.
+
+### Readers playlists
+
+A playlist source of `readers://` followed by reader names or reader IDs,
+separated by commas, lists the games on the cards resting on those readers:
+
+```
+**playlist.play:readers://slot1,slot2,slot3?idle=90
+```
+
+The items are the card contents in the order the readers are listed. An
+empty reader, a reader that is not connected and a blank card are skipped,
+and a card whose contents another listed reader already holds is listed once,
+at its first reader. The source works wherever a playlist source does,
+including `playlist.load`, `playlist.open` and `launch.random`. The listed
+readers can be in any mode; track mode keeps placing a card from launching
+it. Items run with the trust of whoever opened the playlist.
+
+While the playlist is open it follows the cards on its readers:
+
+- [ ] Placing, swapping or lifting a card updates the items in place without
+      launching anything, and keeps the current item where it is in the list.
+- [ ] Lifting the card of the game that is running does not stop it through
+      the playlist. The playlist moves on to the next card still in place. A
+      listed reader in hold mode still stops the game its own card started,
+      as hold mode does anywhere.
+- [ ] With every reader empty the playlist stays open with no items, and the
+      next card placed fills it again.
+- [ ] A playlist opened with every reader empty waits: it is armed when it
+      has `idle=`, and paused otherwise.
+
+Updating the playlist never stops a game. Use track mode for the listed
+readers so lifting a card stops nothing at all. A client that wants a lifted
+card to stop its game can watch `readers.tokens` with `media.started` and
+`playlists.changed`, and run `**stop` itself.
 
 ---
 
@@ -237,6 +313,124 @@ token rather than a step in running it:
 - [ ] Under hold mode, removing the card that started a playlist clears it, so
       scanning that card again starts the playlist from its first item. Moving
       through a playlist by scanning its card again is tap-mode behavior.
+
+---
+
+## Toy traits
+
+A toy-to-life figure has no ZapScript on it, so Core reads what figure it is and
+attaches that to the token as traits. A mapping of type `traits` can then run a
+script for every figure that matches, and `scanned.traits` and
+`last_scanned.traits` expose the same values to expressions.
+
+| Family           | Token type       | Readers                         |
+| ---------------- | ---------------- | ------------------------------- |
+| Amiibo           | `Amiibo`         | PN532, libnfc, PC/SC (`ccid`)   |
+| LEGO Dimensions  | `LegoDimensions` | PN532, libnfc, PC/SC (`ccid`)   |
+| Skylanders       | `Skylanders`     | PN532, libnfc, PC/SC (`ccid`)   |
+| Disney Infinity  | `DisneyInfinity` | PN532, libnfc, PC/SC (`ccid`)   |
+
+Trait keys, shared between families where the meaning is the same:
+
+| Key             | Families                     | Value                                                   |
+| --------------- | ---------------------------- | ------------------------------------------------------- |
+| `toy`           | all                          | `amiibo`, `lego_dimensions`, `skylanders` or `disney_infinity` |
+| `name`          | all                          | The figure's name, such as `Isabelle - Winter`          |
+| `character`     | all                          | The character, without the variant                      |
+| `type`          | all                          | The kind of figure, such as `Figure`, `Card` or `Vehicle` |
+| `game_series`   | Amiibo                       | The character's franchise                               |
+| `series`        | Amiibo, Disney Infinity      | The product line or franchise                           |
+| `game`          | Skylanders                   | The game the figure was released for                    |
+| `element`       | Skylanders                   | The figure's element                                    |
+| `variant`       | Amiibo, Skylanders           | The variant number the tag stores                       |
+| `amiibo_id`     | Amiibo                       | The 16-digit hex ID                                     |
+| `skylander_id`  | Skylanders                   | The toy ID number                                       |
+| `dimensions_id` | LEGO Dimensions              | The character or vehicle ID number                      |
+| `infinity_id`   | Disney Infinity              | The figure number                                       |
+
+`toy` and the ID keys are always set on a recognised figure. The names come
+from a table built into Core, so a figure the table does not know carries only
+those. Reader traits win over a trait of the same name declared in ZapScript.
+
+### `traits` mappings
+
+The pattern is ZapScript trait syntax, and a token matches when it has every
+key in the pattern with a matching value:
+
+```text
+#toy=amiibo #game_series="Super Smash Bros."
+#character=spyro
+#amiibo_id=01000000000b0002
+```
+
+- Names compare as slugs, so case, spacing and punctuation do not matter:
+  `#game_series=super_smash_bros` matches `Super Smash Bros.`.
+- ID keys compare exactly, ignoring case. Numbers compare by value.
+- A list matches any of its members: `#character=[Mario,Luigi]`.
+- The match type is ignored and stored as `exact`. An invalid pattern is
+  rejected when the mapping is created or changed.
+- Only traits the reader read are matched, never ones a script declared.
+
+When several mappings match a token, the most specific wins: `uid`, then `data`,
+then `text`, then `traits`. Among `traits` mappings, the one
+with more keys wins. A tie goes to the first, database mappings before those in
+the `mappings` folder. In a TOML mapping file, use `token_key = "traits"`.
+
+- [ ] Scanning a figure reports its traits in `tokens.added`.
+- [ ] A `traits` mapping for a figure's character launches its script.
+- [ ] A UID mapping for the same figure wins over the `traits` mapping.
+- [ ] NTAG and MIFARE Classic cards written by Zaparoo still read as before.
+
+---
+
+## Launch modifier cards
+
+A `**launch` card with no path and only modifier arguments changes how other
+cards launch instead of launching anything itself. The modifier arguments are
+`launcher`, `set_name`, `set_name_same_dir` and `action` (`run` or `details`),
+and one card can carry several, separated by `&`:
+
+```text
+**launch?launcher=RetroArch
+**launch?action=details
+**launch?set_name=GBC&set_name_same_dir=yes
+```
+
+A `**launch` card that has a path keeps its arguments to its own game and never
+sets a modifier. A no-path card carrying any other argument is an ordinary launch
+and fails for the missing path.
+
+- [ ] A modifier with an unknown launcher, an action other than `run` or
+      `details`, or an empty value is refused when its card is scanned, with the
+      fail sound.
+- [ ] A modifier only applies to launches from reader scans (`**launch`,
+      `**launch.random`, `**launch.search`, `**launch.title`, `**launch.last`
+      and plain paths), never to API, hook or playlist launches. Its values
+      replace the launching card's own values for the same arguments.
+
+How long a modifier lasts follows the card's scan mode, settled the same way as
+any other token's (trait, then reader, then `readers.scan.mode`):
+
+- [ ] In tap mode, or on a reader that cannot detect removal, the modifier
+      applies to the next launch only, and expires unused after 5 minutes.
+- [ ] In hold mode on a reader that detects removal, the modifier applies to
+      every launch while its card stays on the reader. With two readers, leave
+      the modifier card on one and scan games on the other.
+- [ ] Lifting a hold-mode modifier card that has applied at least once ends it.
+      Lifting it before any launch turns it into a one-shot modifier for the next
+      launch, so a single reader still works: place the modifier, lift it, place
+      the game.
+- [ ] A read error or disconnect on the modifier card's reader ends its held
+      modifier. A one-shot modifier waiting for its launch is kept.
+- [ ] Modifier cards on several readers stack. For each of `launcher`, `action`
+      and the `set_name` pair, the newest card that sets it wins. `set_name` and
+      `set_name_same_dir` always come together from one card; a card setting
+      only one of them leaves the other unset.
+- [ ] A pending one-shot modifier wins over held ones for the launch that uses
+      it, and a new one-shot replaces an older unused one.
+- [ ] The [`tokens`](./api/methods.md#tokens) method lists active modifiers, and
+      the [`tokens.modifiers`](./api/notifications.md#tokensmodifiers)
+      notification is sent whenever the list changes.
 
 ---
 

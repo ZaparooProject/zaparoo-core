@@ -25,9 +25,27 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/events"
 )
 
 var errUIServiceUnavailable = errors.New("UI event service is unavailable")
+
+// uiEventErrorCategory picks the client error category for a failed UI
+// event response or shown report.
+func uiEventErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, events.ErrClosed):
+		return models.ErrorCategoryUnavailable
+	case errors.Is(err, events.ErrNoActiveEvent),
+		errors.Is(err, events.ErrEventNotActive),
+		errors.Is(err, events.ErrEventExpired):
+		return models.ErrorCategoryConflict
+	case errors.Is(err, events.ErrChoiceNotFound):
+		return models.ErrorCategoryNotFound
+	default:
+		return models.ErrorCategoryInvalidParams
+	}
+}
 
 //nolint:gocritic // single-use parameter in API handler
 func HandleUI(env requests.RequestEnv) (any, error) {
@@ -45,10 +63,10 @@ func HandleUIRespond(env requests.RequestEnv) (any, error) {
 
 	var params models.UIRespondParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := env.UI.Respond(params.ID, params.Action, params.ChoiceID); err != nil {
-		return nil, models.ClientErrf("UI response failed: %w", err)
+		return nil, models.ClientErrf(uiEventErrorCategory(err), "UI response failed: %w", err)
 	}
 	return NoContent{}, nil
 }
@@ -61,10 +79,10 @@ func HandleUIShown(env requests.RequestEnv) (any, error) {
 
 	var params models.UIShownParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := env.UI.Shown(params.ID); err != nil {
-		return nil, models.ClientErrf("UI shown report failed: %w", err)
+		return nil, models.ClientErrf(uiEventErrorCategory(err), "UI shown report failed: %w", err)
 	}
 	return NoContent{}, nil
 }

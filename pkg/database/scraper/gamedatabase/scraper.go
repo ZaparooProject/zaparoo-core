@@ -225,15 +225,15 @@ func (s *scraperImpl) scrapeSystem(
 	}
 	state := sourceState(src)
 	// An index-triggered run ends here when the system's rows are as its last
-	// completed run left them; every run over whole systems records the state
-	// it finishes in.
+	// completed run left them; every fill-missing or forced run over whole
+	// systems records the state it finishes in.
 	if opts.FillMissing && scraper.SystemUnchanged(ctx, s.db, scraperID, systemID, fingerprintVersion, state) {
 		log.Debug().Str("system", systemID).Msg("gamedatabase: data and library unchanged, system skipped")
 		ch <- scraper.ScrapeUpdate{SystemID: systemID, TotalSteps: steps, CurrentStep: step + 1}
 		return matchStats{}, nil
 	}
 	defer func() {
-		if err != nil {
+		if err != nil || !scraper.ReadsEveryRow(opts) {
 			return
 		}
 		if rememberErr := scraper.RememberSystem(
@@ -528,7 +528,7 @@ func (s *scraperImpl) buildTargets(
 		done bool
 	}
 	chosen := make(map[int64]choice)
-	titleWritten := make(map[int64]struct{})
+	titleTags := make(map[int64][]database.TagInfo)
 	for i := range rows {
 		row := &rows[i]
 		rec := bySetRow[i]
@@ -548,9 +548,14 @@ func (s *scraperImpl) buildTargets(
 			continue
 		}
 		b := newWriteBuilder(opts.RunID, s.unmapped)
-		if _, written := titleWritten[row.titleDBID]; !written {
-			titleWritten[row.titleDBID] = struct{}{}
+		// The title's properties are written once, but every row carries its
+		// tags: each row's write claims them, and a row that left them out
+		// would withdraw what it claimed before.
+		if written, ok := titleTags[row.titleDBID]; ok {
+			b.write.TitleTags = slices.Clone(written)
+		} else {
 			b.addTitle(&rec.row, &rec.parsed)
+			titleTags[row.titleDBID] = b.write.TitleTags
 		}
 		if bySetRow[i] != nil {
 			b.addSet(&rec.parsed)
@@ -580,7 +585,7 @@ func (s *scraperImpl) titleRegions(
 	if len(mediaIDs) == 0 {
 		return regions, nil
 	}
-	tagsByMedia, err := s.db.GetMediaTagsByMediaDBIDs(ctx, mediaIDs)
+	tagsByMedia, err := s.db.GetMediaTagsOfType(ctx, mediaIDs, string(tags.TagTypeRegion))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			return nil, ctxErr

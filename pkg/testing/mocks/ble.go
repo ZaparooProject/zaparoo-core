@@ -21,6 +21,7 @@ package mocks
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 
@@ -356,6 +357,10 @@ type FakeDevice struct {
 	connected   bool
 }
 
+// ErrFakeLinkDropped is what Connect returns for a FakeDevice whose link
+// was dropped.
+var ErrFakeLinkDropped = errors.New("fake device: link dropped")
+
 func NewFakeDevice(address string) *FakeDevice {
 	return &FakeDevice{
 		chars:        make(map[string]*FakeCharacteristic),
@@ -380,6 +385,13 @@ func (d *FakeDevice) Address() string { return d.Addr }
 func (d *FakeDevice) Connect(_ context.Context) error {
 	if d.ConnectErr != nil {
 		return d.ConnectErr
+	}
+	// A dropped device stays down, like one that went out of range, so a
+	// reader retries at its pace instead of relinking to it in a busy loop.
+	select {
+	case <-d.disconnected:
+		return ErrFakeLinkDropped
+	default:
 	}
 	d.mu.Lock()
 	d.connected = true

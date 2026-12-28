@@ -26,6 +26,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/client"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -168,7 +169,7 @@ func ShowInfoModal(
 	dialog := NewDialog().
 		SetText(message).
 		SetTitle(title).
-		AddButtons([]string{"OK"}).
+		AddButtons([]string{i18n.T("OK")}).
 		SetDoneFunc(func(_ int) {
 			pages.HidePage(infoModalPage)
 			pages.RemovePage(infoModalPage)
@@ -186,7 +187,7 @@ func ShowInfoModal(
 func ShowErrorModal(pages *tview.Pages, app *tview.Application, message string, onDismiss func()) {
 	dialog := NewDialog().
 		SetText(message).
-		AddButtons([]string{"OK"}).
+		AddButtons([]string{i18n.T("OK")}).
 		SetDoneFunc(func(_ int) {
 			pages.HidePage(errorModalPage)
 			pages.RemovePage(errorModalPage)
@@ -203,7 +204,7 @@ func ShowErrorModal(pages *tview.Pages, app *tview.Application, message string, 
 func ShowConfirmModal(pages *tview.Pages, app *tview.Application, message string, onYes, onNo func()) {
 	dialog := NewDialog().
 		SetText(message).
-		AddButtons([]string{"Yes", "No"}).
+		AddButtons([]string{i18n.T("Yes"), i18n.T("No")}).
 		SetDoneFunc(func(buttonIndex int) {
 			pages.HidePage(confirmModalPage)
 			pages.RemovePage(confirmModalPage)
@@ -232,13 +233,10 @@ func ShowErrorReportingPrompt(
 ) {
 	dialog := NewDialog().
 		SetText(
-			"Help improve Zaparoo?\n\n" +
-				"Anonymous error reports help fix bugs faster.\n" +
-				"Only sent when errors occur. No personal data collected.\n" +
-				"You can change this in Settings at any time.",
+			i18n.T("Help improve Zaparoo?\n\nAnonymous error reports help fix bugs faster.\nOnly sent when errors occur. No personal data collected.\nYou can change this in Settings at any time."), //nolint:revive // a msgid must be a single literal
 		).
-		SetTitle("Error Reporting").
-		AddButtons([]string{"Enable", "Not Now", "Don't Ask Again"}).
+		SetTitle(i18n.T("Error Reporting")).
+		AddButtons([]string{i18n.T("Enable"), i18n.T("Not Now"), i18n.T("Don't Ask Again")}).
 		SetDoneFunc(func(buttonIndex int) {
 			pages.HidePage(errorReportingPromptPage)
 			pages.RemovePage(errorReportingPromptPage)
@@ -272,15 +270,10 @@ func ShowEncryptionPrompt(
 ) {
 	dialog := NewDialog().
 		SetText(
-			"Right now, anyone on your network can send\n" +
-				"Zaparoo commands to this device. Securing it\n" +
-				"means only phones and apps you approve can\n" +
-				"connect to Zaparoo, each with its own level\n" +
-				"of access.\n\n" +
-				"You can change this in Settings at any time.",
+			i18n.T("Right now, anyone on your network can send\nZaparoo commands to this device. Securing it\nmeans only phones and apps you approve can\nconnect to Zaparoo, each with its own level\nof access.\n\nYou can change this in Settings at any time."), //nolint:revive // a msgid must be a single literal
 		).
-		SetTitle("Secure Zaparoo?").
-		AddButtons([]string{"Secure Now", "Not Now", "Don't Ask Again"}).
+		SetTitle(i18n.T("Secure Zaparoo?")).
+		AddButtons([]string{i18n.T("Secure Now"), i18n.T("Not Now"), i18n.T("Don't Ask Again")}).
 		SetDoneFunc(func(buttonIndex int) {
 			pages.HidePage(encryptionPromptPage)
 			pages.RemovePage(encryptionPromptPage)
@@ -308,7 +301,7 @@ func ShowEncryptionPrompt(
 func ShowWaitingModal(pages *tview.Pages, app *tview.Application, message string, onCancel func()) func() {
 	dialog := NewDialog().
 		SetText(message).
-		AddButtons([]string{"Cancel"}).
+		AddButtons([]string{i18n.T("Cancel")}).
 		SetDoneFunc(func(_ int) {
 			pages.HidePage(waitingModalPage)
 			pages.RemovePage(waitingModalPage)
@@ -375,7 +368,7 @@ func SetBoxTitle(box interface{ SetTitle(string) *tview.Box }, title string) {
 func NewLabel(text string) *tview.TextView {
 	t := CurrentTheme()
 	return tview.NewTextView().
-		SetText(text + ":").
+		SetText(i18n.Tf("%s:", text)).
 		SetTextColor(t.LabelColor).
 		SetTextStyle(tcell.StyleDefault.Bold(true))
 }
@@ -385,7 +378,7 @@ func NewLabel(text string) *tview.TextView {
 func SetInputLabel(input *tview.InputField, text string) *tview.InputField {
 	t := CurrentTheme()
 	return input.
-		SetLabel(text + ": ").
+		SetLabel(i18n.Tf("%s:", text) + " ").
 		SetLabelColor(t.LabelColor).
 		SetLabelStyle(tcell.StyleDefault.Bold(true))
 }
@@ -394,7 +387,7 @@ func SetInputLabel(input *tview.InputField, text string) *tview.InputField {
 // Use this for inline labels in dynamic text (e.g., status displays).
 func FormatLabel(text string) string {
 	t := CurrentTheme()
-	return "[" + colorToHex(t.LabelColor) + "::b]" + text + ":[-::-]"
+	return "[" + colorToHex(t.LabelColor) + "::b]" + i18n.Tf("%s:", text) + "[-::-]"
 }
 
 // colorToHex converts a tcell.Color to a hex string for tview markup.
@@ -424,8 +417,8 @@ func WriteTagWithModal(
 	ctx, ctxCancel := tagReadContext()
 
 	dialog := NewDialog().
-		SetText("Place token on reader...").
-		AddButtons([]string{"Cancel"}).
+		SetText(i18n.T("Place token on reader...")).
+		AddButtons([]string{i18n.T("Cancel")}).
 		SetDoneFunc(func(_ int) {
 			ctxCancel()
 			// Cancel the write operation on the server (fire and forget)
@@ -452,7 +445,7 @@ func WriteTagWithModal(
 			log.Warn().Err(err).Msg("error writing tag")
 			app.QueueUpdateDraw(func() {
 				pages.RemovePage(writeModalPage)
-				ShowErrorModal(pages, app, "Write failed: "+err.Error(), func() {
+				ShowErrorModal(pages, app, i18n.Tf("Write failed: %s", err.Error()), func() {
 					if onComplete != nil {
 						onComplete(false)
 					}
@@ -464,8 +457,8 @@ func WriteTagWithModal(
 		app.QueueUpdateDraw(func() {
 			pages.RemovePage(writeModalPage)
 			successDialog := NewDialog().
-				SetText("Token written successfully!").
-				AddButtons([]string{"OK"}).
+				SetText(i18n.T("Token written successfully!")).
+				AddButtons([]string{i18n.T("OK")}).
 				SetDoneFunc(func(_ int) {
 					pages.RemovePage(successModalPage)
 					if onComplete != nil {

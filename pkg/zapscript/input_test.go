@@ -44,6 +44,7 @@ type sequenceRecorder struct {
 	sequenceErr   error
 	sequenceArgs  []string
 	sequenceDelay time.Duration
+	gamepadTarget platforms.GamepadTarget
 }
 
 type sequenceMockPlatform struct {
@@ -76,7 +77,12 @@ func newGamepadSequenceMockPlatform() *gamepadSequenceMockPlatform {
 	}
 }
 
-func (p *gamepadSequenceMockPlatform) GamepadPressSequence(args []string, interKeyDelay time.Duration) error {
+func (p *gamepadSequenceMockPlatform) GamepadPressSequence(
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
+	p.recorder.gamepadTarget = target
 	p.recorder.sequenceArgs = append([]string(nil), args...)
 	p.recorder.sequenceDelay = interKeyDelay
 	return p.recorder.sequenceErr
@@ -186,6 +192,109 @@ mode = "unrestricted"
 	// Not applied on embedded
 	assert.NoError(t, checkInputKey(cfg, platformids.Mister, "{ctrl+alt+t}"))
 	assert.NoError(t, checkInputKey(cfg, platformids.Mister, "{super}"))
+}
+
+func TestCheckInputKey_AliasesCannotBypassBlockList(t *testing.T) {
+	t.Parallel()
+
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+`)
+
+	// The block list names keys, but a key can be spelled several ways. Every
+	// spelling that presses a blocked key or combo stays blocked.
+	for _, key := range []string{
+		"{win}", "{lwin}", "{rwin}", "{WIN}",
+		"{lmeta}", "{leftmeta}", "{rmeta}", "{rightmeta}",
+		"{win+r}", "{ctrl+rwin}", "{press:lwin}", "{hold:rmeta}",
+		"{lalt+f4}", "{ralt+f4}", "{f4+alt}",
+		"{rctrl+alt+delete}", "{alt+ctrl+del}", "{lctrl+ralt+t}",
+	} {
+		err := checkInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+		err = CheckAPIInputKey(cfg, platformids.Windows, key)
+		require.ErrorIs(t, err, ErrInputBlocked, key)
+	}
+
+	// A refused key is the setting working, so it stays out of error logs.
+	assert.True(t, IsExpectedRunError(checkInputKey(cfg, platformids.Windows, "{win}")))
+	assert.True(t, IsExpectedRunError(checkInputKey(newCfgFromTOML(t, `
+[zapscript.input]
+allow = ["{f1}"]
+`), platformids.Windows, "{f2}")))
+
+	// Keys that share part of a blocked combo are not blocked by it.
+	for _, key := range []string{"{alt}", "{f4}", "{ctrl+t}", "{ctrl+alt+f8}", "a"} {
+		assert.NoError(t, checkInputKey(cfg, platformids.Windows, key), key)
+	}
+}
+
+func TestCheckInputKey_ShiftedCharactersKeepTheirCase(t *testing.T) {
+	t.Parallel()
+
+	// An upper-case letter in a combo presses Shift, so {ctrl+M} is the same
+	// keys as {ctrl+shift+m} and a different combo from {ctrl+m}.
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{ctrl+shift+m}"]
+`)
+	for _, key := range []string{"{ctrl+shift+m}", "{ctrl+M}", "{CTRL+M}", "{M+ctrl}"} {
+		require.ErrorIs(t, checkInputKey(cfg, platformids.Linux, key), ErrInputBlocked, key)
+	}
+	require.NoError(t, checkInputKey(cfg, platformids.Linux, "{ctrl+m}"))
+
+	cfg = newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{ctrl+M}"]
+`)
+	for _, key := range []string{"{ctrl+M}", "{ctrl+shift+m}", "{shift+m+ctrl}"} {
+		require.ErrorIs(t, checkInputKey(cfg, platformids.Linux, key), ErrInputBlocked, key)
+	}
+	for _, key := range []string{"{ctrl+m}", "{m+ctrl}", "{CTRL+m}"} {
+		assert.NoError(t, checkInputKey(cfg, platformids.Linux, key), key)
+	}
+}
+
+func TestCmdGamepad_KeyboardBlockListDoesNotReadButtonsAsKeys(t *testing.T) {
+	t.Parallel()
+
+	// Gamepad button A is not the keyboard's Shift+A, so blocking {shift}
+	// leaves it alone. The block list still matches a button by its name.
+	cfg := newCfgFromTOML(t, `
+[zapscript.input]
+mode = "unrestricted"
+block = ["{shift}", "{select}"]
+`)
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return(platformids.Linux)
+	mockPlatform.On("GamepadPress", "A").Return(nil).Once()
+	_, err := cmdGamepad(mockPlatform, platforms.CmdEnv{
+		Cmd: gozapscript.Command{
+			Name:    gozapscript.ZapScriptCmdInputGamepad,
+			Args:    []string{"A"},
+			AdvArgs: gozapscript.NewAdvArgs(map[string]string{"speed": "1ns"}),
+		},
+		Cfg: cfg,
+	})
+	require.NoError(t, err)
+	mockPlatform.AssertExpectations(t)
+
+	_, err = cmdGamepad(mockPlatform, platforms.CmdEnv{
+		Cmd: gozapscript.Command{
+			Name: gozapscript.ZapScriptCmdInputGamepad,
+			Args: []string{"{SELECT}"},
+		},
+		Cfg: cfg,
+	})
+	require.ErrorIs(t, err, ErrInputBlocked)
+
+	require.NoError(t, CheckAPIGamepadButton(cfg, platformids.Linux, "A"))
+	require.ErrorIs(t, CheckAPIGamepadButton(cfg, platformids.Linux, "{select}"), ErrInputBlocked)
+	require.ErrorIs(t, CheckAPIInputKey(cfg, platformids.Linux, "A"), ErrInputBlocked)
 }
 
 func TestCheckInputKey_ControlTokensCannotBypassBlockList(t *testing.T) {
@@ -467,7 +576,7 @@ func TestInsertCoinAmount(t *testing.T) {
 				},
 			}
 
-			_, err := insertCoin(mockPlatform, env, "5")
+			_, err := insertCoin(mockPlatform, env, 1, "5")
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 			} else {
@@ -608,7 +717,7 @@ func TestPressGamepadSequence_UsesPlatformSequencer(t *testing.T) {
 	mockPlatform := newGamepadSequenceMockPlatform()
 	args := []string{"{press:up}", "{release:up}"}
 
-	err := PressGamepadSequence(mockPlatform, args, 7*time.Millisecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, args, 7*time.Millisecond)
 
 	require.NoError(t, err)
 	assert.Equal(t, args, mockPlatform.recorder.sequenceArgs)
@@ -621,7 +730,7 @@ func TestPressGamepadSequence_SequencerErrorIsWrapped(t *testing.T) {
 	mockPlatform := newGamepadSequenceMockPlatform()
 	mockPlatform.recorder.sequenceErr = errors.New("device failed")
 
-	err := PressGamepadSequence(mockPlatform, []string{"a"}, time.Nanosecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, []string{"a"}, time.Nanosecond)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gamepad sequence")
@@ -635,7 +744,7 @@ func TestPressGamepadSequence_PressesButtons(t *testing.T) {
 	mockPlatform.On("GamepadPress", "a").Return(nil).Once()
 	mockPlatform.On("GamepadPress", "start").Return(nil).Once()
 
-	err := PressGamepadSequence(mockPlatform, []string{"a", "start"}, time.Nanosecond)
+	err := PressGamepadSequence(mockPlatform, platforms.GamepadAuto, []string{"a", "start"}, time.Nanosecond)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "start"}, mockPlatform.GetGamepadPresses())

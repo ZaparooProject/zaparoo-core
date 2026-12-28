@@ -20,6 +20,7 @@
 package zapscript
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -131,9 +132,12 @@ type playlistEntry struct {
 // playlist file that no other launcher takes has its items read in its
 // place, so playlist files nest.
 type playlistFileReader struct {
+	ctx      context.Context //nolint:containedctx // lives for one playlist read
 	cfg      *config.Instance
 	pl       platforms.Platform
 	pathRoot string
+	// sources lists source root folders, when the platform has them.
+	sources platforms.SourceRootReader
 	// reading is the chain of playlist files being read, outermost first,
 	// as resolved by playlistChainKey.
 	reading   []string
@@ -145,12 +149,18 @@ type playlistFileReader struct {
 // readPlaylistFile reads the items of a .pls, .m3u or .m3u8 file. Relative
 // entries are found next to the playlist, then under the token's path root.
 func readPlaylistFile(pl platforms.Platform, env *platforms.CmdEnv, path string) ([]playlists.PlaylistItem, error) {
-	r := &playlistFileReader{pl: pl}
+	r := &playlistFileReader{ctx: context.Background(), pl: pl}
 	if env != nil {
 		r.cfg = env.Cfg
+		if env.ServiceCtx != nil {
+			r.ctx = env.ServiceCtx
+		}
 		if filepath.IsAbs(env.PathRoot) {
 			r.pathRoot = env.PathRoot
 		}
+	}
+	if reader, ok := pl.(platforms.SourceRootReader); ok {
+		r.sources = &sourceDirCache{SourceRootReader: reader, dirs: make(map[string][]platforms.SourceEntry)}
 	}
 	if err := r.read(path); err != nil {
 		return nil, err
@@ -161,14 +171,36 @@ func readPlaylistFile(pl platforms.Platform, env *platforms.CmdEnv, path string)
 	return r.items, nil
 }
 
+// sourceDirCache lists each source root folder once, since every entry of a
+// playlist is looked up from its root down, mostly through the same folders.
+type sourceDirCache struct {
+	platforms.SourceRootReader
+	dirs map[string][]platforms.SourceEntry
+}
+
+func (c *sourceDirCache) ReadSourceDir(ctx context.Context, path string) ([]platforms.SourceEntry, error) {
+	if entries, ok := c.dirs[path]; ok {
+		return entries, nil
+	}
+	entries, err := c.SourceRootReader.ReadSourceDir(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("read source folder: %w", err)
+	}
+	c.dirs[path] = entries
+	return entries, nil
+}
+
 func (r *playlistFileReader) read(path string) error {
 	r.reads++
+	content, err := r.content(path)
+	if err != nil {
+		return err
+	}
 	var entries []playlistEntry
-	var err error
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".m3u" || ext == ".m3u8" {
-		entries, err = readM3UFile(path)
+		entries, err = parseM3U(path, content)
 	} else {
-		entries, err = readPlsFile(path)
+		entries, err = parsePls(path, content)
 	}
 	if err != nil {
 		return err
@@ -187,6 +219,26 @@ func (r *playlistFileReader) read(path string) error {
 		r.add(path, e)
 	}
 	return nil
+}
+
+// content reads a playlist file. One in a source root is read through the
+// platform.
+func (r *playlistFileReader) content(path string) ([]byte, error) {
+	if !platforms.IsSourcePath(path) {
+		return readBoundedFile(path)
+	}
+	reader, ok := r.pl.(platforms.SourceFileReader)
+	if !ok {
+		return nil, fmt.Errorf("failed to read playlist file '%s': %w", path, platforms.ErrNotSupported)
+	}
+	content, err := reader.ReadSourceFile(r.ctx, path, maxPlaylistFileBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read playlist file '%s': %w", path, err)
+	}
+	if len(content) > maxPlaylistFileBytes {
+		return nil, fmt.Errorf("%w: %s", errPlaylistFileTooLarge, path)
+	}
+	return content, nil
 }
 
 // add turns one entry into playlist items.
@@ -226,6 +278,11 @@ func (r *playlistFileReader) add(playlistPath string, e playlistEntry) {
 		r.readNested(found)
 		return
 	}
+	if !ok && platforms.IsSourcePath(playlistPath) && namesSourceFile(e) {
+		log.Warn().Str("path", playlistPath).Str("entry", loc).
+			Msg("playlist entry has no such file in its folder, skipping it")
+		return
+	}
 	script := found
 	if !e.script {
 		script = literalLaunch(found)
@@ -233,11 +290,35 @@ func (r *playlistFileReader) add(playlistPath string, e playlistEntry) {
 	r.items = append(r.items, playlists.PlaylistItem{Name: e.title, ZapScript: script})
 }
 
+// namesSourceFile reports whether an entry of a playlist in a source root can
+// only mean a file beside it. Run as written, one that is missing would be
+// looked up as a title and could start other media. An m3u entry is always a
+// file, and a pls entry is one when it has an audio or playlist extension and
+// is not a command.
+func namesSourceFile(e playlistEntry) bool {
+	if strings.HasPrefix(e.location, "/") {
+		return false
+	}
+	if !e.script {
+		return true
+	}
+	file, _, _ := splitEntryArgs(e.location)
+	if strings.HasPrefix(file, "**") {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(file))
+	return slices.Contains(audio.SupportedExtensions, ext) || slices.Contains(audio.PlaylistExtensions, ext)
+}
+
 // isNestedPlaylist reports whether a found entry is a playlist file to read
 // in place of the entry.
 func (r *playlistFileReader) isNestedPlaylist(path string) bool {
 	if !isPlaylistFileExt(path) {
 		return false
+	}
+	// find only returns a source root path that names a file.
+	if platforms.IsSourcePath(path) {
+		return !claimedByOtherLauncher(r.cfg, r.pl, path)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
@@ -270,6 +351,10 @@ func (r *playlistFileReader) isReading(path string) bool {
 // path with symlinks resolved, so a symlinked folder cannot lead back to a
 // file already being read under a longer path.
 func playlistChainKey(path string) string {
+	// A source root path has one canonical spelling.
+	if platforms.IsSourcePath(path) {
+		return path
+	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}
@@ -280,6 +365,9 @@ func playlistChainKey(path string) string {
 // written when absolute, otherwise next to the playlist and then under the
 // token's path root. An entry with no such file is returned as written.
 func (r *playlistFileReader) find(playlistPath, entry string) (string, bool) {
+	if platforms.IsSourcePath(playlistPath) {
+		return r.findSource(playlistPath, entry)
+	}
 	if filepath.IsAbs(entry) {
 		return entry, pathExists(entry)
 	}
@@ -296,6 +384,39 @@ func (r *playlistFileReader) find(playlistPath, entry string) (string, bool) {
 		// One track of a multi-track chiptune file is <file>/<n>.
 		if file, _, ok := audio.SplitTrackPath(candidate); ok && pathExists(file) {
 			return candidate, true
+		}
+	}
+	return entry, false
+}
+
+// findSource resolves an entry of a playlist in a source root to the file, or
+// track of a file, it names next to the playlist. An absolute entry names a
+// place on some other filesystem and is returned as written.
+func (r *playlistFileReader) findSource(playlistPath, entry string) (string, bool) {
+	rel := strings.ReplaceAll(entry, `\`, "/")
+	if r.sources == nil || strings.HasPrefix(rel, "/") {
+		return entry, false
+	}
+	find := func(rel string) (string, bool) {
+		path, err := platforms.SourcePathBeside(playlistPath, rel)
+		if err != nil {
+			return "", false
+		}
+		found, exists, err := platforms.FindSourceFile(r.ctx, r.sources, path)
+		if err != nil {
+			log.Warn().Err(err).Str("path", playlistPath).Msg("look up playlist entry")
+			return "", false
+		}
+		return found, exists
+	}
+	if found, ok := find(rel); ok {
+		return found, true
+	}
+	// One track of a multi-track file is <file>/<n>.
+	if _, _, ok := audio.SplitTrackPath(rel); ok {
+		cut := strings.LastIndex(rel, "/")
+		if found, ok := find(rel[:cut]); ok {
+			return found + rel[cut:], true
 		}
 	}
 	return entry, false
@@ -353,14 +474,10 @@ func readBoundedFile(path string) ([]byte, error) {
 	return content, nil
 }
 
-// readM3UFile reads an m3u playlist: one entry per line, # lines are
+// parseM3U reads the m3u playlist at path: one entry per line, # lines are
 // comments, and #EXTINF:<duration>,<title> names the entry after it. An HLS
 // manifest, marked by #EXT-X- tags, is refused.
-func readM3UFile(path string) ([]playlistEntry, error) {
-	content, err := readBoundedFile(path)
-	if err != nil {
-		return nil, err
-	}
+func parseM3U(path string, content []byte) ([]playlistEntry, error) {
 	content = []byte(strings.TrimPrefix(string(content), "\xef\xbb\xbf"))
 
 	entries := make([]playlistEntry, 0)
@@ -391,9 +508,9 @@ func readM3UFile(path string) ([]playlistEntry, error) {
 }
 
 // zapScriptSpecials are the characters that mean something to the ZapScript
-// parser in a launch: arguments, commands, expressions, titles, JSON and
-// traits.
-const zapScriptSpecials = "^?&=|*[]{}@#:,\"'"
+// parser in a launch: arguments, commands, expressions, titles, JSON,
+// traits and memory.
+const zapScriptSpecials = "^?&=|*[]{}@#$:,\"'"
 
 // literalLaunch escapes a file path or URL so it runs as a launch of exactly
 // that location. A stream URL keeps its query string instead of having it
@@ -419,7 +536,7 @@ func startPlaylistFile(pl platforms.Platform, env *platforms.CmdEnv, path string
 	if err != nil {
 		return platforms.CmdResult{}, err
 	}
-	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	name := playlistName(path)
 	slot, err := commandSlot(env)
 	if err != nil {
 		return platforms.CmdResult{}, err

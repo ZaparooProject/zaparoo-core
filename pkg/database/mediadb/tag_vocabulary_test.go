@@ -78,6 +78,7 @@ func offVocabularyWrite() *database.ScrapeWrite {
 			{Type: string(tags.TagTypeGenre), Tag: "shootem-up"},
 			{Type: "gamefamily", Tag: "mario"},
 			{Type: string(tags.TagTypeDeveloper), Tag: "t-and-e-soft", Label: "T&E Soft"},
+			{Type: string(tags.TagTypeDirector), Tag: "pedro-almodovar", Label: "Pedro Almodóvar"},
 		},
 		MediaTags: []database.TagInfo{
 			{Type: string(tags.TagTypeRegion), Tag: "usa"},
@@ -88,7 +89,7 @@ func offVocabularyWrite() *database.ScrapeWrite {
 
 func requireOnlyAcceptedTagsStored(t *testing.T, mediaDB *mediadb.MediaDB, mediaID, titleID int64) {
 	t.Helper()
-	assert.Equal(t, []string{"developer:t-and-e-soft", "genre:shmup:v"},
+	assert.Equal(t, []string{"developer:t-and-e-soft", "director:pedro-almodovar", "genre:shmup:v"},
 		storedTags(t, mediaDB, "MediaTitleTags", "MediaTitleDBID", titleID))
 	assert.Equal(t, []string{"region:us", "scraper.test:scraped"},
 		storedTags(t, mediaDB, "MediaTags", "MediaDBID", mediaID))
@@ -99,6 +100,9 @@ func requireOnlyAcceptedTagsStored(t *testing.T, mediaDB *mediadb.MediaDB, media
 	assert.Equal(t, 1, countRows(t, mediaDB,
 		"SELECT COUNT(*) FROM Tags WHERE Tag = 't-and-e-soft' AND DisplayName = 'T&E Soft'"),
 		"a free-text tag keeps its label")
+	assert.Equal(t, 1, countRows(t, mediaDB,
+		"SELECT COUNT(*) FROM Tags WHERE Tag = 'pedro-almodovar' AND DisplayName = 'Pedro Almodóvar'"),
+		"a person name is free text and keeps its label")
 	assert.Zero(t, countRows(t, mediaDB,
 		"SELECT COUNT(*) FROM Tags WHERE Tag = 'shmup:v' AND DisplayName != ''"),
 		"a closed tag is shared by every title, so one source's label must not name it")
@@ -151,7 +155,7 @@ func TestUpsertMediaTitleTagsKeepsOnlyVocabularyTags(t *testing.T) {
 	_, titleID := vocabularyTestMedia(t, mediaDB)
 
 	require.NoError(t, mediaDB.UpsertMediaTitleTags(context.Background(), titleID, offVocabularyWrite().TitleTags))
-	assert.Equal(t, []string{"developer:t-and-e-soft", "genre:shmup:v"},
+	assert.Equal(t, []string{"developer:t-and-e-soft", "director:pedro-almodovar", "genre:shmup:v"},
 		storedTags(t, mediaDB, "MediaTitleTags", "MediaTitleDBID", titleID))
 }
 

@@ -201,6 +201,11 @@ func (c *Classic) UID() []byte {
 	return append([]byte(nil), c.uid...)
 }
 
+// SetUID replaces the UID, for tags whose keys derive from a 7-byte one.
+func (c *Classic) SetUID(uid []byte) {
+	c.uid = append([]byte(nil), uid...)
+}
+
 // Format gives sectors 1 and up the NDEF key, as a tag Zaparoo has written.
 func (c *Classic) Format() {
 	for sector := 1; sector < c.sectors; sector++ {

@@ -49,6 +49,30 @@ func TestNormalizeTagValue(t *testing.T) {
 			want:    "coktel-vision",
 		},
 		{
+			name:    "cast keeps a leading article",
+			tagType: string(TagTypeArtist),
+			input:   "The Who",
+			want:    "the-who",
+		},
+		{
+			name:    "director accents",
+			tagType: string(TagTypeDirector),
+			input:   "Pedro Almodóvar",
+			want:    "pedro-almodovar",
+		},
+		{
+			name:    "album keeps brackets and drops apostrophes",
+			tagType: string(TagTypeAlbum),
+			input:   "Sgt. Pepper's Lonely Hearts Club Band (Remastered)",
+			want:    "sgt-peppers-lonely-hearts-club-band-remastered",
+		},
+		{
+			name:    "music style ampersand and slash",
+			tagType: string(TagTypeMusicStyle),
+			input:   "Drum & Bass/Jungle",
+			want:    "drum-and-bass-jungle",
+		},
+		{
 			name:    "generic tag value",
 			tagType: string(TagTypeGenre),
 			input:   "Action RPG",

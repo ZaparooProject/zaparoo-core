@@ -24,8 +24,11 @@ when telemetry is disabled, except for explicitly injected offline test sinks.
 - Shared hooks cover handler execution, WebSocket database admission and image
   slots, response building, response queueing, response writing, and callbacks.
   Search/browse also measure concurrency admission and database work. Browse's
-  explicit connection acquisition has a separate `database_pool` phase. Other
-  methods initially have shared envelope timings, not exhaustive internal spans.
+  explicit connection acquisition has a separate `database_pool` phase.
+  `systems` and `launchers` add `launcher_cache`, plus `media_counts` or
+  `launcher_details`; `media.meta.update` adds `media_resolve`, `user_data`, and
+  `metadata_refresh`. Other methods have shared envelope timings, not exhaustive
+  internal spans.
 - WebSocket `response_write` includes encryption/session-lock work and Melody
   frame enqueueing. It does **not** establish socket delivery or client receipt.
 

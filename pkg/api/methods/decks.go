@@ -57,11 +57,11 @@ func HandleDecks(env requests.RequestEnv) (any, error) {
 	var params models.DecksParams
 	if len(env.Params) > 0 && !bytes.Equal(bytes.TrimSpace(env.Params), []byte("null")) {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 	if (params.System == nil) != (params.Path == nil) {
-		return nil, models.ClientErrf("invalid params: system and path go together")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: system and path go together")
 	}
 	var contains map[string][]int64
 	if params.System != nil {
@@ -107,7 +107,7 @@ func HandleDecksGet(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received decks get request")
 	var params models.DecksGetParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	env.State.NotifyLibraryDecksAccessed()
 	deck, err := loadDeck(&env, params.DeckID)
@@ -127,7 +127,7 @@ func HandleDecksNew(env requests.RequestEnv) (any, error) {
 	}
 	var params models.DecksNewParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	items, err := buildDeckItems(&env, params.Items, false)
 	if err != nil {
@@ -145,7 +145,7 @@ func HandleDecksNew(env requests.RequestEnv) (any, error) {
 		Items:       items,
 	}
 	if deck.Name == "" {
-		return nil, models.ClientErrf("invalid params: name is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name is required")
 	}
 	if err := env.Database.UserDB.CreateDeck(deck); err != nil {
 		return nil, deckError(err)
@@ -166,7 +166,7 @@ func HandleDecksUpdate(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received decks update request")
 	var params models.DecksUpdateParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	deck, err := loadDeck(&env, params.DeckID)
 	if err != nil {
@@ -178,14 +178,14 @@ func HandleDecksUpdate(env requests.RequestEnv) (any, error) {
 		return lockedDeckResponse(&env, deck)
 	}
 	if !deck.Owned {
-		return nil, models.ClientErr(database.ErrDeckReadOnly)
+		return nil, models.ClientErr(models.ErrorCategoryForbidden, database.ErrDeckReadOnly)
 	}
 
 	var name, description *string
 	if params.Name != nil {
 		trimmed := strings.TrimSpace(*params.Name)
 		if trimmed == "" {
-			return nil, models.ClientErrf("invalid params: name cannot be empty")
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: name cannot be empty")
 		}
 		name = &trimmed
 	}
@@ -258,18 +258,18 @@ func HandleDecksDelete(env requests.RequestEnv) (any, error) {
 	}
 	var params models.DecksDeleteParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	deckID, err := database.NormalizeDeckID(params.DeckID)
 	if err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	existed, err := env.Database.UserDB.DeleteDeck(deckID)
 	if err != nil {
 		return nil, deckError(err)
 	}
 	if !existed {
-		return nil, models.ClientErr(database.ErrDeckNotFound)
+		return nil, models.ClientErr(models.ErrorCategoryNotFound, database.ErrDeckNotFound)
 	}
 	pruneDeckCovers(&env)
 	env.Database.QueueDeckTags(deckID)
@@ -286,7 +286,7 @@ func HandleDecksOpen(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received decks open request")
 	var params models.DecksOpenParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	deck, err := loadDeck(&env, params.DeckID)
 	if err != nil {
@@ -329,7 +329,7 @@ func storeDeckCover(
 		return err
 	}
 	if locked {
-		return models.ClientErr(database.ErrDeckReadOnly)
+		return models.ClientErr(models.ErrorCategoryForbidden, database.ErrDeckReadOnly)
 	}
 	if cover.Kind == models.DeckCoverKindNone {
 		return commit("")
@@ -393,7 +393,7 @@ func loadDeck(env *requests.RequestEnv, rawID string) (*database.Deck, error) {
 	}
 	deckID, err := database.NormalizeDeckID(rawID)
 	if err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	deck, err := env.Database.UserDB.GetDeck(deckID)
 	if err != nil {
@@ -406,13 +406,16 @@ func loadDeck(env *requests.RequestEnv, rawID string) (*database.Deck, error) {
 func deckError(err error) error {
 	switch {
 	case errors.Is(err, database.ErrDeckNotFound),
-		errors.Is(err, database.ErrDeckLimit),
-		errors.Is(err, database.ErrDeckItemLimit),
-		errors.Is(err, database.ErrDeckItemNotFound),
-		errors.Is(err, database.ErrDeckItemRepeated),
-		errors.Is(err, database.ErrDeckReadOnly),
+		errors.Is(err, database.ErrDeckItemNotFound):
+		return models.ClientErr(models.ErrorCategoryNotFound, err)
+	case errors.Is(err, database.ErrDeckLimit),
+		errors.Is(err, database.ErrDeckItemLimit):
+		return models.ClientErr(models.ErrorCategoryTooLarge, err)
+	case errors.Is(err, database.ErrDeckItemRepeated),
 		errors.Is(err, database.ErrInvalidDeckID):
-		return models.ClientErr(err)
+		return models.ClientErr(models.ErrorCategoryInvalidParams, err)
+	case errors.Is(err, database.ErrDeckReadOnly):
+		return models.ClientErr(models.ErrorCategoryForbidden, err)
 	default:
 		return fmt.Errorf("deck operation failed: %w", err)
 	}
@@ -503,7 +506,14 @@ func buildDeckItems(
 			item, err = buildDeckItem(env, input)
 		}
 		if err != nil {
-			return nil, models.ClientErrf("invalid item %d: %w", i+1, err)
+			// A media item that does not resolve already carries its own
+			// category; keep it rather than calling it a bad parameter.
+			category := models.ErrorCategoryInvalidParams
+			var itemErr *models.ClientError
+			if errors.As(err, &itemErr) && itemErr.Category != "" {
+				category = itemErr.Category
+			}
+			return nil, models.ClientErrf(category, "invalid item %d: %w", i+1, err)
 		}
 		items = append(items, item)
 	}
@@ -578,7 +588,7 @@ func buildMediaDeckItem(env *requests.RequestEnv, input *models.DeckItemInput) (
 		if len(resolved) == 1 && resolved[0].Err != nil {
 			return database.DeckItem{}, resolved[0].Err
 		}
-		return database.DeckItem{}, errors.New("media not found")
+		return database.DeckItem{}, models.ClientErr(models.ErrorCategoryMediaNotFound, errors.New("media not found"))
 	}
 	row := resolved[0].Row
 	item, err := decks.ComposeMediaItem(env.Context, env.Database.MediaDB, row.System.SystemID, row.Path)

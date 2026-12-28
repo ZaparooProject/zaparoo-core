@@ -74,7 +74,8 @@ type bleTestRigOptions struct {
 	pairing     *PairingManager
 	notifBroker *broker.Broker
 	// bonder, when set, is served in place of a plain fake peripheral.
-	bonder *fakeBonder
+	bonder       *fakeBonder
+	clientEvents ClientEvents
 }
 
 func newBLETestRig(t *testing.T, opts bleTestRigOptions) *bleTestRig {
@@ -96,12 +97,13 @@ func newBLETestRig(t *testing.T, opts bleTestRigOptions) *bleTestRig {
 
 	clock := clockwork.NewFakeClock()
 	transport := newBLETransport(&bleTransportDeps{
-		core:        &requestDeps{cfg: cfg, st: st},
-		methodMap:   methodMap,
-		encGateway:  encGateway,
-		pairing:     opts.pairing,
-		notifBroker: opts.notifBroker,
-		clock:       clock,
+		core:         &requestDeps{cfg: cfg, st: st},
+		methodMap:    methodMap,
+		encGateway:   encGateway,
+		pairing:      opts.pairing,
+		notifBroker:  opts.notifBroker,
+		clock:        clock,
+		clientEvents: opts.clientEvents,
 	})
 	peripheral := mocks.NewFakePeripheral()
 	if opts.bonder != nil {
@@ -1117,6 +1119,32 @@ func TestBLESession_AuthenticatedIdleTimeout(t *testing.T) {
 	require.NotNil(t, client.session())
 	rig.clock.Advance(2 * time.Second)
 	client.waitClosed(t)
+}
+
+func TestBLESession_ClientEvents(t *testing.T) {
+	t.Parallel()
+
+	first := newTestEncryptionFirstFrameFor(t, apimiddleware.TransportBLE)
+	rec := &clientEventRecorder{}
+	rig := newBLETestRig(t, bleTestRigOptions{
+		methodMap: versionMethodMap(t), encGateway: first.gateway, clientEvents: rec,
+	})
+
+	// A session that never authenticates reports nothing, even when it ends.
+	pending := rig.client("AA:BB:CC:DD:EE:FF", 3, 185)
+	pending.openPending(t)
+	require.NotNil(t, pending.session())
+	rig.clock.Advance(blePendingIdleTimeout + time.Second)
+	pending.waitClosed(t)
+
+	client := rig.client("11:22:33:44:55:66", 7, 185)
+	client.authenticate(t, first)
+	assert.Equal(t, []clientEvent{{"connected", ClientInfo{}}}, rec.recorded())
+
+	rig.peripheral.Handler().OnDisconnect(client.peer)
+	client.waitClosed(t)
+	require.Eventually(t, func() bool { return len(rec.recorded()) == 2 }, bleTestTimeout, 5*time.Millisecond)
+	assert.Equal(t, []clientEvent{{"connected", ClientInfo{}}, {"disconnected", ClientInfo{}}}, rec.recorded())
 }
 
 // blePairingClient is the phone side of the PAKE exchange over BLE.

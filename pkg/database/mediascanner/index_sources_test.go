@@ -182,10 +182,15 @@ func TestIndexSourceCollector_ReportsLauncherThatAcceptsAnyFile(t *testing.T) {
 	none := platforms.Launcher{
 		ID: "none", SystemID: systemdefs.SystemNES, Folders: []string{dir}, Extensions: []string{".sfc"},
 	}
-	collector.record(systemdefs.SystemNES, files, &nes, nil, false)
-	collector.record(systemdefs.SystemNES, files, &none, nil, false)
+	bin := platforms.Launcher{
+		ID: "bin", SystemID: systemdefs.SystemNES, Folders: []string{dir}, Extensions: []string{".bin"},
+	}
+	// The .bin launcher matches the first file and the .nes one only the
+	// third, but sources follow launcher order, not the order files matched.
+	collector.record(systemdefs.SystemNES, files, []*platforms.Launcher{&none, &nes, &bin}, nil, false)
 
 	require.Equal(t, []IndexedSource{
 		{LauncherID: "nes", SystemID: systemdefs.SystemNES, HasFiles: true},
+		{LauncherID: "bin", SystemID: systemdefs.SystemNES, HasFiles: true},
 	}, collector.sources)
 }

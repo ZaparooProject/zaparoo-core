@@ -155,6 +155,7 @@ func TestLoadArtworkRecords_ScreenPackKeepsItsTypeAndLeavesMetadataToTheBoxPack(
 	got, err = loadSourceRecords(context.Background(), fs, source, nil)
 	require.NoError(t, err)
 	assert.Len(t, got.GameInfo, 2)
+	assert.False(t, got.GameInfoFailed)
 	assert.Equal(t, "A game.", got.Synopsis["Game (USA)"])
 }
 
@@ -180,6 +181,7 @@ func TestLoadArtworkRecords_SkipsMalformedOptionalMetadata(t *testing.T) {
 	assert.Empty(t, got.GameInfo)
 	assert.Empty(t, got.Synopsis)
 	assert.Equal(t, 2, got.RowErrors)
+	assert.True(t, got.GameInfoFailed)
 }
 
 func TestLoadArtworkRecords_KeepsFirstOfDuplicateOptionalMetadataKeys(t *testing.T) {

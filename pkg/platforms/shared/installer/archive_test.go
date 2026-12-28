@@ -430,7 +430,7 @@ func TestExtractZipRejectsSymlink(t *testing.T) {
 	t.Parallel()
 
 	zipPath := writeZip(t, []zipEntry{{name: "link", body: "/etc/passwd", mode: fs.ModeSymlink | 0o777}})
-	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1<<20)
+	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1<<20, nil)
 	require.ErrorIs(t, err, ErrUnsafeArchive)
 }
 
@@ -438,7 +438,7 @@ func TestExtractZipRejectsDuplicateEntry(t *testing.T) {
 	t.Parallel()
 
 	zipPath := writeZip(t, []zipEntry{{name: "a.bin", body: "1"}, {name: "a.bin", body: "2"}})
-	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1<<20)
+	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1<<20, nil)
 	require.Error(t, err)
 }
 
@@ -449,7 +449,7 @@ func TestExtractZipStopsAtBudget(t *testing.T) {
 		{name: "a.bin", body: string(bytes.Repeat([]byte("x"), 600))},
 		{name: "b.bin", body: string(bytes.Repeat([]byte("y"), 600))},
 	})
-	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1000)
+	err := extractZip(context.Background(), zipPath, filepath.Join(t.TempDir(), "out"), 1000, nil)
 	require.ErrorIs(t, err, errArchiveTooLarge)
 }
 
@@ -459,7 +459,7 @@ func TestExtractZipHonoursCancellation(t *testing.T) {
 	zipPath := writeZip(t, []zipEntry{{name: "a.bin", body: "1"}})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := extractZip(ctx, zipPath, filepath.Join(t.TempDir(), "out"), 1<<20)
+	err := extractZip(ctx, zipPath, filepath.Join(t.TempDir(), "out"), 1<<20, nil)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

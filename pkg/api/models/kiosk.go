@@ -74,6 +74,9 @@ type KioskResponse struct {
 	// UnlockUntil is when a temporary unlock ends, in RFC 3339. Present only
 	// while State is "unlocked".
 	UnlockUntil *string `json:"unlockUntil,omitempty"`
+	// LastIdleReset is when the idle reset last stopped media since Core
+	// started, in RFC 3339. Absent if it has not, or kiosk mode is off.
+	LastIdleReset *string `json:"lastIdleReset,omitempty"`
 	// Settings is present whenever kiosk mode is on.
 	Settings *KioskSettings `json:"settings,omitempty"`
 	// State is "off", "locked" or "unlocked".

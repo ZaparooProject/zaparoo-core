@@ -151,6 +151,8 @@ func TestHandleSettingsUpdate_AdminFieldsRefusedForOtherClients(t *testing.T) {
 		`"internetCheck":false`,
 		`"serviceOnBoot":"**echo:x"`,
 		`"serviceOnReady":"**echo:x"`,
+		`"serviceOnClientConnect":"**echo:x"`,
+		`"serviceOnClientDisconnect":"**echo:x"`,
 		`"publishersMqtt":[{"index":0,"enabled":false}]`,
 		`"publishersPixelcade":[{"index":0,"enabled":false}]`,
 	}

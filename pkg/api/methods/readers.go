@@ -40,6 +40,29 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// ReaderTracksOnly reports whether readerID is a connected reader whose
+// [[readers.connect]] entry sets track scan mode.
+func ReaderTracksOnly(cfg *config.Instance, st *state.State, readerID string) bool {
+	if readerID == "" || !cfg.HasTrackReaders() {
+		return false
+	}
+	r, ok := st.GetReader(readerID)
+	if !ok || r == nil {
+		return false
+	}
+	return cfg.TrackModeForReader(readers.DriverIDs(r), r.Path())
+}
+
+// RecordWrittenToken records a completed write. On a track reader the
+// written card stays in its slot, so its new contents are recorded as the
+// card resting there, which a readers:// playlist then follows.
+func RecordWrittenToken(cfg *config.Instance, st *state.State, written *tokens.Token) {
+	st.SetWroteToken(written)
+	if written != nil && ReaderTracksOnly(cfg, st, written.ReaderID) {
+		st.RewriteReaderToken(written)
+	}
+}
+
 func HandleReaderWrite(
 	params json.RawMessage,
 	allReaders []readers.Reader,
@@ -49,7 +72,7 @@ func HandleReaderWrite(
 ) (any, error) {
 	var p models.ReaderWriteParams
 	if err := validation.ValidateAndUnmarshal(params, &p); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
 	var writeActivity func(string, bool)
@@ -64,7 +87,6 @@ func HandleReaderWrite(
 		r, err = readers.SelectWriterStrict(allReaders, *p.ReaderID)
 	} else {
 		var prefs []string
-		// TODO: remove IsZero check when lastScanned is token pointer in state
 		if lastScanned != nil && !lastScanned.ScanTime.IsZero() && lastScanned.ReaderID != "" {
 			prefs = []string{lastScanned.ReaderID}
 		}
@@ -72,9 +94,11 @@ func HandleReaderWrite(
 	}
 	if err != nil {
 		if errors.Is(err, readers.ErrNoWritableReader) {
-			return nil, fmt.Errorf("failed to select writer: %w", models.QuietClientErr(err))
+			return nil, fmt.Errorf("failed to select writer: %w", models.QuietClientErr(
+				models.ErrorCategoryNotFound, err,
+			))
 		}
-		return nil, models.ClientErrf("failed to select writer: %w", err)
+		return nil, models.ClientErrf(selectReaderErrorCategory(err), "failed to select writer: %w", err)
 	}
 	readerID := r.ReaderID()
 	if writeActivity != nil {
@@ -96,7 +120,11 @@ func HandleReaderWrite(
 		default:
 			log.Error().Err(err).Msg("error writing to reader")
 		}
-		return nil, fmt.Errorf("%w", models.QuietClientErr(errors.New("error writing to reader")))
+		category := models.ErrorCategoryExecutionFailed
+		if errors.Is(err, context.Canceled) {
+			category = models.ErrorCategoryCancelled
+		}
+		return nil, fmt.Errorf("%w", models.QuietClientErr(category, errors.New("error writing to reader")))
 	}
 
 	if t != nil {
@@ -116,14 +144,14 @@ func HandleReaderWriteCancel(
 	var p models.ReaderWriteCancelParams
 	if len(params) > 0 && !bytes.Equal(bytes.TrimSpace(params), []byte("null")) {
 		if err := validation.ValidateAndUnmarshal(params, &p); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
 	if p.ReaderID != nil && *p.ReaderID != "" {
 		r, err := readers.SelectWriterStrict(allReaders, *p.ReaderID)
 		if err != nil {
-			return nil, models.ClientErrf("failed to select reader: %w", err)
+			return nil, models.ClientErrf(selectReaderErrorCategory(err), "failed to select reader: %w", err)
 		}
 		r.CancelWrite()
 	} else {
@@ -180,6 +208,11 @@ func HandleReaders(cfg *config.Instance, st *state.State, allReaders []readers.R
 			Source:       source,
 			Connected:    r.Connected(),
 			Capabilities: capabilityStrings,
+			Name:         cfg.ReaderName(readers.DriverIDs(r), r.Path()),
+		}
+		if t, ok := st.ReaderToken(r.ReaderID()); ok {
+			resp := redactedTokenResponse(&t)
+			readerInfo.Token = &resp
 		}
 
 		readerInfos = append(readerInfos, readerInfo)
@@ -211,6 +244,7 @@ func HandleReaders(cfg *config.Instance, st *state.State, allReaders []readers.R
 			Path:         entry.Path,
 			Source:       models.ReaderSourceConnect,
 			ScanMode:     cfg.ScanModeForReader([]string{entry.Driver}, entry.Path),
+			Name:         cfg.ReaderName([]string{entry.Driver}, entry.Path),
 			Error:        connectErr,
 			Capabilities: []string{},
 		})
@@ -281,7 +315,7 @@ func HandleReadersPorts(env requests.RequestEnv) (any, error) {
 	var params models.ReadersPortsParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		log.Warn().Err(err).Msg("invalid params")
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	want := readers.NormalizeDriverID(params.Driver)
 
@@ -298,7 +332,7 @@ func HandleReadersPorts(env requests.RequestEnv) (any, error) {
 		ports, err = listReaderPorts(r)
 	})
 	if !found {
-		return nil, models.ClientErrf("unknown driver: %s", params.Driver)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown driver: %s", params.Driver)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list ports for %s: %w", params.Driver, err)
@@ -348,5 +382,19 @@ func forEachSupportedReader(pl platforms.Platform, cfg *config.Instance, fn func
 		if err := r.Close(); err != nil {
 			log.Debug().Err(err).Msg("error closing unused reader")
 		}
+	}
+}
+
+// selectReaderErrorCategory classifies a failure to select a named reader: a
+// reader that exists but cannot write is unsupported, one that is not
+// connected is unavailable, and an unknown ID is not found.
+func selectReaderErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, readers.ErrReaderCannotWrite):
+		return models.ErrorCategoryUnsupported
+	case errors.Is(err, readers.ErrReaderNotConnected):
+		return models.ErrorCategoryUnavailable
+	default:
+		return models.ErrorCategoryNotFound
 	}
 }

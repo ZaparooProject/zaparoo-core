@@ -412,3 +412,21 @@ func TestHandleSystems_UnavailableDatabaseIsNotAnError(t *testing.T) {
 	assert.Contains(t, buf.String(), `"level":"warn"`)
 	assert.NotContains(t, buf.String(), `"level":"error"`)
 }
+
+func TestApplySystemCategoryIDs(t *testing.T) {
+	t.Parallel()
+
+	system := models.System{
+		Category:   "Console",
+		Categories: []string{"Console", "Favorite Systems", "handheld"},
+	}
+	applySystemCategoryIDs(&system)
+
+	assert.Equal(t, "console", system.CategoryID)
+	assert.Equal(t, []string{"console", "", "handheld"}, system.CategoryIDs)
+
+	userOnly := models.System{Category: "Kids"}
+	applySystemCategoryIDs(&userOnly)
+	assert.Empty(t, userOnly.CategoryID)
+	assert.Nil(t, userOnly.CategoryIDs)
+}

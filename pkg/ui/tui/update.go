@@ -28,6 +28,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/updater"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rs/zerolog/log"
 )
 
@@ -67,21 +68,21 @@ func formatUpdateStatus(status *models.UpdateCheckResponse) string {
 	if status.LastResult != nil {
 		switch status.LastResult.Outcome {
 		case updater.OutcomeRolledBack:
-			return fmt.Sprintf("%s (update to %s was rolled back)", current, status.LastResult.ToVersion)
+			return i18n.Tf("%s (update to %s was rolled back)", current, status.LastResult.ToVersion)
 		case updater.OutcomeRollbackBlocked:
-			return current + " (update failed and could not be undone)"
+			return i18n.Tf("%s (update failed and could not be undone)", current)
 		case updater.OutcomeRecoveryRequired:
-			return current + " (an interrupted update needs attention)"
+			return i18n.Tf("%s (an interrupted update needs attention)", current)
 		}
 	}
 
 	switch {
 	case status.UpdateAvailable && status.RolloutHeld:
-		return fmt.Sprintf("%s (%s available, rolling out gradually)", current, status.LatestVersion)
+		return i18n.Tf("%s (%s available, rolling out gradually)", current, status.LatestVersion)
 	case status.UpdateAvailable:
-		return fmt.Sprintf("%s (%s available)", current, status.LatestVersion)
+		return i18n.Tf("%s (%s available)", current, status.LatestVersion)
 	case status.Eligibility == updater.EligibilityManaged:
-		return current + " (managed externally)"
+		return i18n.Tf("%s (managed externally)", current)
 	default:
 		return current
 	}

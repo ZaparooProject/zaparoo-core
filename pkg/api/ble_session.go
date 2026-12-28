@@ -121,6 +121,7 @@ var (
 var bleDroppableNotifications = map[string]bool{
 	models.NotificationMediaIndexing: true,
 	models.NotificationMediaScraping: true,
+	models.NotificationUIUpdated:     true,
 }
 
 type bleAuthState uint8
@@ -148,6 +149,7 @@ type bleSession struct {
 	outbound      chan []byte
 	acks          chan struct{}
 	cs            *apimiddleware.ClientSession
+	presence      *clientPresence
 	reasm         *apigatt.Reassembler
 	t             *bleTransport
 	peer          ble.Peer
@@ -186,6 +188,8 @@ func newBLESession(t *bleTransport, peer ble.Peer, p ble.Peripheral) *bleSession
 		cancel:      cancel,
 		peer:        peer,
 		mtu:         apigatt.DefaultMTU,
+		// A Bluetooth client sends no User-Agent and is never on the device.
+		presence: newClientPresence(t.clientEvents, ClientInfo{}),
 	}
 	s.dispatcher = newSessionDispatcher(ctx, s, t.core.platform)
 	s.idleTimer = t.clock.AfterFunc(blePendingIdleTimeout, func() {
@@ -463,6 +467,7 @@ func (s *bleSession) handleMessage(msg []byte) {
 		cs = frame.session
 		s.t.keepBond(s.peer)
 		log.Info().Str("peer", s.peer.Address).Msg("bluetooth client authenticated")
+		s.presence.connect()
 	case frameUnsupportedVersion:
 		// The usual answer to this takes the place of the closing notice.
 		if data, marshalErr := unsupportedEncryptionVersionResponse(); marshalErr == nil {
@@ -857,6 +862,7 @@ func (s *bleSession) shutdownWith(reason string, disconnect bool) {
 		s.t.wg.Add(1)
 		s.t.forget(s)
 		notificationClientDisconnected(s.t.core.st)
+		s.presence.disconnect()
 		if disconnect {
 			s.t.refuse(s.peer)
 		}

@@ -94,20 +94,20 @@ func validateBrowsePosition(params *models.BrowseParams) error {
 		return nil
 	}
 	if params.Offset != nil && params.AnchorPath != nil {
-		return models.ClientErrf("offset cannot be combined with anchorPath")
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "offset cannot be combined with anchorPath")
 	}
 	if params.Cursor != nil && *params.Cursor != "" {
-		return models.ClientErrf("%s cannot be combined with cursor", name)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s cannot be combined with cursor", name)
 	}
 	if params.Letter != nil {
-		return models.ClientErrf("%s cannot be combined with letter", name)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s cannot be combined with letter", name)
 	}
 	if params.Live {
-		return models.ClientErrf("%s cannot be combined with live", name)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s cannot be combined with live", name)
 	}
 	if (params.Path == nil || *params.Path == "") &&
 		(params.RootView == nil || *params.RootView != browseRootViewContents) {
-		return models.ClientErrf("%s requires a path or rootView contents", name)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%s requires a path or rootView contents", name)
 	}
 	return nil
 }

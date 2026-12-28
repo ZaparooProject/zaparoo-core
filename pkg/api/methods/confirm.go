@@ -20,6 +20,9 @@
 package methods
 
 import (
+	"context"
+	"errors"
+
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/rs/zerolog/log"
@@ -33,16 +36,35 @@ func HandleConfirm(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	select {
 	case env.ConfirmQueue <- result:
 	case <-env.Context.Done():
-		return nil, models.ClientErrf("confirm cancelled: %w", env.Context.Err())
+		return nil, models.ClientErrf(
+			contextErrorCategory(env.Context.Err()), "confirm cancelled: %w", env.Context.Err(),
+		)
 	}
 
 	select {
 	case err := <-result:
 		if err != nil {
-			return nil, models.ClientErrf("confirm failed: %w", err)
+			// The service shutting down ends the wait with its context error;
+			// anything else means no token was staged for confirmation.
+			category := models.ErrorCategoryConflict
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				category = models.ErrorCategoryUnavailable
+			}
+			return nil, models.ClientErrf(category, "confirm failed: %w", err)
 		}
 		return NoContent{}, nil
 	case <-env.Context.Done():
-		return nil, models.ClientErrf("confirm cancelled: %w", env.Context.Err())
+		return nil, models.ClientErrf(
+			contextErrorCategory(env.Context.Err()), "confirm cancelled: %w", env.Context.Err(),
+		)
 	}
+}
+
+// contextErrorCategory reports a request context ending as a timeout when its
+// deadline passed and as a cancellation otherwise.
+func contextErrorCategory(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return models.ErrorCategoryTimeout
+	}
+	return models.ErrorCategoryCancelled
 }

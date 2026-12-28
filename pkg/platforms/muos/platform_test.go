@@ -84,7 +84,15 @@ func TestTrivialReturns(t *testing.T) {
 	require.NoError(t, p.ScanHook(nil))
 	assert.False(t, p.ManagedByPackageManager())
 	assert.Equal(t, platforms.NoOpConsoleManager{}, p.ConsoleManager())
-	assert.Len(t, p.Scrapers(nil), 5)
+	scrapers := p.Scrapers(nil)
+	assert.Len(t, scrapers, 15)
+	assert.Contains(t, scrapers, "hasheous")
+	assert.Contains(t, scrapers, "mame")
+	assert.Contains(t, scrapers, "arcadedb")
+	assert.Contains(t, scrapers, "launchbox")
+	assert.Contains(t, scrapers, "retroachievements")
+	assert.Contains(t, scrapers, "steamgriddb")
+	assert.Contains(t, scrapers, "vps")
 	p.SetTrackedProcess(nil)
 }
 

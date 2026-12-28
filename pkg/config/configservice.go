@@ -54,6 +54,10 @@ type Service struct {
 	APIListen     string `toml:"api_listen,omitempty"`
 	OnBoot        string `toml:"on_boot,omitempty"`
 	OnReady       string `toml:"on_ready,omitempty"`
+	// OnClientConnect and OnClientDisconnect run when an API client's
+	// session starts and ends, with the client in the hook's expression env.
+	OnClientConnect    string `toml:"on_client_connect,omitempty"`
+	OnClientDisconnect string `toml:"on_client_disconnect,omitempty"`
 	// AllowRun is the list of allowed run patterns.
 	AllowRun       []string `toml:"allow_run,omitempty,multiline"`
 	allowRunRe     []*regexp.Regexp
@@ -123,6 +127,18 @@ func (c *Instance) ServiceOnReady() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.vals.Service.OnReady
+}
+
+func (c *Instance) ServiceOnClientConnect() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Service.OnClientConnect
+}
+
+func (c *Instance) ServiceOnClientDisconnect() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vals.Service.OnClientDisconnect
 }
 
 // apiPortLocked returns the API port. Caller must hold mu.

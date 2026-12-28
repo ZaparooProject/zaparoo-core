@@ -608,3 +608,53 @@ func TestTrackDispatchesUntrackedWhenPersistenceFails(t *testing.T) {
 	require.True(t, dispatched, "a bookkeeping failure must not block the launch itself")
 	require.Empty(t, store.sessionOrder)
 }
+
+// Android never says a launched app ended, so the user coming back to Zaparoo
+// is what tells the service it can resume the music it paused.
+func TestReturnAfterALaunchRunsTheMenuHook(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	platform := trackedPlatform(ctx, t, &fakeHost{state: &defaultForegroundState}, &sessionStoreProbe{})
+	returns := 0
+	platform.SetOnReturnToMenu(func() { returns++ })
+	launch := func(err error) {
+		_ = platform.track(ctx, testDefinition(), "GameNative.Steam", "source://test/PC/game.steam",
+			func() error { return err })
+	}
+	launchedMs := defaultForegroundState.ElapsedMs
+	after := HostReturn{ReturnedElapsedMs: launchedMs + 1}
+
+	require.True(t, platform.AtMenu())
+	platform.returnedToMenu(after)
+	require.Zero(t, returns, "opening Zaparoo is not a return from a launch")
+
+	launch(nil)
+	require.False(t, platform.AtMenu())
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: launchedMs - 1})
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: launchedMs})
+	platform.returnedToMenu(HostReturn{})
+	require.Zero(t, returns, "a return from before the launch, or none, leaves the user in the app")
+	require.False(t, platform.AtMenu())
+
+	// The wall clock was set back during the game; only the monotonic one counts.
+	platform.returnedToMenu(HostReturn{ReturnedWallMs: 1, ReturnedElapsedMs: launchedMs + 1})
+	platform.returnedToMenu(after)
+	require.Equal(t, 1, returns, "one return per launch")
+	require.True(t, platform.AtMenu())
+
+	launch(&HostError{Reason: FailureNotInstalled})
+	require.True(t, platform.AtMenu(), "nothing started, so the user never left")
+	launch(&HostError{Reason: FailureOutcomeUnknown})
+	require.False(t, platform.AtMenu(), "the app may have started")
+}
+
+func TestReturnAfterAnUntrackedLaunchRunsTheMenuHook(t *testing.T) {
+	t.Parallel()
+	platform := &Platform{}
+	returns := 0
+	platform.SetOnReturnToMenu(func() { returns++ })
+	require.NoError(t, platform.track(t.Context(), testDefinition(), "id", "source://test/PC/game.steam",
+		func() error { return nil }))
+	platform.returnedToMenu(HostReturn{ReturnedElapsedMs: 1})
+	require.Equal(t, 1, returns, "a launch that could not be timed still ends with a return")
+}

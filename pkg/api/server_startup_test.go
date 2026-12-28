@@ -94,7 +94,7 @@ func TestWebSocketRouteRejectsNonUpgradeRequest(t *testing.T) {
 	serverErr := make(chan error, 1)
 	go func() {
 		serverErr <- StartWithReady(
-			platform, cfg, st, make(chan tokens.Token, 1), nil, db,
+			platform, cfg, st, make(chan *tokens.Token, 1), nil, db,
 			nil, nil, notifBroker, nil, nil, nil, nil, nil, nil, ready, nil,
 		)
 	}()
@@ -138,7 +138,7 @@ func TestStartWithReadyReportsBindFailure(t *testing.T) {
 		UserDB:  helpers.NewMockUserDBI(),
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	ready := make(chan error, 1)
 
 	serverErr := make(chan error, 1)
@@ -200,7 +200,7 @@ func TestServerStartupConcurrency(t *testing.T) {
 				MediaDB: helpers.NewMockMediaDBI(),
 			}
 
-			tokenQueue := make(chan tokens.Token, 1)
+			tokenQueue := make(chan *tokens.Token, 1)
 
 			// Start server in a separate goroutine
 			serverDone := make(chan struct{})
@@ -285,7 +285,7 @@ func TestServerStartupImmediateConnection(t *testing.T) {
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 
 	// Start server in a separate goroutine
 	serverDone := make(chan struct{})
@@ -369,7 +369,7 @@ func TestServerListenContextCancellation(t *testing.T) {
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	defer close(tokenQueue) // Safe here since context is already cancelled
 
 	// This should return quickly because the context is already cancelled.
@@ -838,7 +838,7 @@ func TestServerTrustsOwnHostnameOrigins(t *testing.T) {
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 
 	serverDone := make(chan struct{})
 	serverErr := make(chan error, 1)
@@ -920,7 +920,7 @@ func TestServerBindFailureStopsService(t *testing.T) {
 		UserDB:  helpers.NewMockUserDBI(),
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
-	tokenQueue1 := make(chan tokens.Token, 1)
+	tokenQueue1 := make(chan *tokens.Token, 1)
 
 	// Start first server
 	server1Done := make(chan struct{})
@@ -966,7 +966,7 @@ func TestServerBindFailureStopsService(t *testing.T) {
 		UserDB:  helpers.NewMockUserDBI(),
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
-	tokenQueue2 := make(chan tokens.Token, 1)
+	tokenQueue2 := make(chan *tokens.Token, 1)
 
 	// Start second server - it should fail to bind and call StopService
 	server2Done := make(chan struct{})
@@ -1242,7 +1242,7 @@ func TestSSE_ReceivesNotifications(t *testing.T) {
 		MediaDB: helpers.NewMockMediaDBI(),
 	}
 
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 
 	serverDone := make(chan struct{})
 	serverErr := make(chan error, 1)
@@ -1361,7 +1361,7 @@ func TestWebSocketSilentListenerReceivesNotifications(t *testing.T) {
 	st, notifCh := state.NewState(platform, "test-boot-uuid")
 	notifBroker := newTestBroker(st.GetContext(), notifCh)
 	db := &database.Database{UserDB: helpers.NewMockUserDBI(), MediaDB: helpers.NewMockMediaDBI()}
-	tokenQueue := make(chan tokens.Token, 1)
+	tokenQueue := make(chan *tokens.Token, 1)
 	ready := make(chan error, 1)
 	serverErr := make(chan error, 1)
 	go func() {

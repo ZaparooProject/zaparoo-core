@@ -52,8 +52,8 @@ func (db *MediaDB) UpsertMediaBlob(ctx context.Context, contentType string, data
 	if db.sql.Load() == nil {
 		return 0, ErrNullSQL
 	}
-	// TODO: If blob hashing shows up in scraper benchmarks, evaluate faster
-	// hashes with collision handling instead of relying on UNIQUE(Hash) alone.
+	// The hash is stored in MediaBlobs.Hash, so changing the algorithm needs a
+	// migration.
 	hash := mediaBlobHash(contentType, data)
 
 	_, err := db.sql.Load().ExecContext(ctx, `

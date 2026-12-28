@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/validation"
@@ -45,7 +46,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	var params models.SystemsParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -55,7 +56,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		var err error
 		tagFilters, err = filters.ParseTagFilters(*params.Tags)
 		if err != nil {
-			return nil, models.ClientErrf("failed to parse tag filters: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
 		}
 		tagged = len(tagFilters) > 0
 	}
@@ -63,6 +64,8 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	scope, kioskCapped := kioskScope(&env)
 	excludeHidden := kioskCapped || !filters.IncludesHidden(tagFilters, params.IncludeHidden)
 	countsStarted := time.Now()
+	endCounts := apidiag.Begin(env.Context, apidiag.MediaCounts)
+	defer endCounts()
 	mediaCounts := make(map[string]int)
 	mediaCountsAvailable := false
 	var indexed []string
@@ -106,6 +109,7 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	}
 
 	countsDuration := time.Since(countsStarted)
+	endCounts()
 	if len(indexed) == 0 {
 		log.Debug().Msg("no indexed systems found")
 	}
@@ -133,7 +137,9 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 	}
 
 	if env.LauncherCache != nil {
+		endCache := apidiag.Begin(env.Context, apidiag.LauncherCache)
 		launchers := env.LauncherCache.GetAllLaunchers()
+		endCache()
 		for i := range launchers {
 			if !params.All && !launchers[i].Available {
 				continue
@@ -168,6 +174,9 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 			}
 			if sm.Manufacturer != "" {
 				sr.Manufacturer = &sm.Manufacturer
+			}
+			if sm.ManufacturerID != "" {
+				sr.ManufacturerID = &sm.ManufacturerID
 			}
 		}
 		applyOrdinarySystemCategories(&sr, categoryResolver, system.ID)
@@ -241,6 +250,7 @@ func applyOrdinarySystemCategories(
 	systemID string,
 ) {
 	system.Categories = resolver.ForSystem(systemID, system.Category)
+	applySystemCategoryIDs(system)
 }
 
 func applyVirtualSystemCategories(
@@ -249,4 +259,19 @@ func applyVirtualSystemCategories(
 	additional []string,
 ) {
 	system.Category, system.Categories = resolver.VirtualSystem(system.Category, additional)
+	applySystemCategoryIDs(system)
+}
+
+// applySystemCategoryIDs fills the translation keys for Category and
+// Categories from their English names.
+func applySystemCategoryIDs(system *models.System) {
+	system.CategoryID = config.BuiltInCategoryID(system.Category)
+	if len(system.Categories) == 0 {
+		system.CategoryIDs = nil
+		return
+	}
+	system.CategoryIDs = make([]string, len(system.Categories))
+	for i, category := range system.Categories {
+		system.CategoryIDs[i] = config.BuiltInCategoryID(category)
+	}
 }

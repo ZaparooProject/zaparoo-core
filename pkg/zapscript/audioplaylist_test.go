@@ -149,6 +149,8 @@ func TestLiteralLaunchParsesAsLaunchOfTheLocation(t *testing.T) {
 		"@SNES/Super Mario World",
 		"{\"x\":1}",
 		"#trait",
+		"$A",
+		"/music/$track=1 $x.mp3",
 	} {
 		script, err := zapscript.NewParser(literalLaunch(entry)).ParseScript()
 		require.NoError(t, err, entry)

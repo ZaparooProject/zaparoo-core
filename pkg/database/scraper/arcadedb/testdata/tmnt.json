@@ -1,0 +1,41 @@
+{
+  "release": 6,
+  "result": [
+    {
+      "index": 1,
+      "url": "https://adb.arcadeitalia.net/?mame=tmnt",
+      "game_name": "tmnt",
+      "title": "Teenage Mutant Ninja Turtles (World 4 Players, version X)",
+      "cloneof": "",
+      "manufacturer": "Konami",
+      "url_image_ingame": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/ingame",
+      "url_image_title": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/title",
+      "url_image_marquee": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/marquee",
+      "url_image_cabinet": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/cabinet",
+      "url_image_flyer": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/flyer",
+      "url_icon": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/icon",
+      "genre": "Fighter / 2.5D",
+      "players": 4,
+      "year": "1989",
+      "status": "GOOD",
+      "history": "Arcade Video game published 40 years ago:\r\n\r\nTeenage Mutant Ninja Turtles (World 4 Players, version X) test history.\r\nSecond line.\r\n",
+      "history_copyright_long": "Information provided by\nArcade History\nhttp://www.arcade-history.com\n(C) Copyright Alexis Bousiges",
+      "history_copyright_short": "(C) arcade-history.com",
+      "youtube_video_id": "pZ8NktknAqI",
+      "url_video_shortplay": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/video",
+      "url_video_shortplay_hd": "https://adb.arcadeitalia.net/media/mame/machines/tmnt/video-hd",
+      "emulator_id": 1034,
+      "emulator_name": "Mame 0.289 (jul-31 2026)",
+      "languages": "English",
+      "rate": 70,
+      "short_title": "Teenage Mutant Ninja Turtles",
+      "nplayers": "4P sim",
+      "input_controls": "joystick (8-way)",
+      "input_buttons": 2,
+      "buttons_colors": "P1_COIN:White:;P1_START:White:;P1_BUTTON1:Blue:Jump;P1_BUTTON2:Blue:Attack;P1_JOYSTICK:Blue:;P2_COIN:White:;P2_START:White:;P2_BUTTON1:Yellow:;P2_BUTTON2:Yellow:;P2_JOYSTICK:Yellow:;P3_COIN:White:;P3_START:White:;P3_BUTTON1:Blue:;P3_BUTTON2:Blue:;P3_JOYSTICK:Purple:;P4_COIN:White:;P4_START:White:;P4_BUTTON1:Red:;P4_BUTTON2:Red:;P4_JOYSTICK:Red:;P1_JOYSTICK_RIGHT:Blue:Right;P1_JOYSTICK_LEFT:Blue:Left;P1_JOYSTICK_DOWN:Blue:Down;P1_JOYSTICK_UP:Blue:Up",
+      "serie": "Teenage Mutant Ninja Turtles",
+      "screen_orientation": "Horizontal",
+      "screen_resolution": "320x224px @59.185606Hz"
+    }
+  ]
+}

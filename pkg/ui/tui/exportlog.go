@@ -30,6 +30,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
 )
@@ -48,8 +49,8 @@ func BuildExportLogModal(
 	goBack func(),
 ) {
 	frame := NewPageFrame(app).
-		SetTitle("Export Logs").
-		SetHelpText("View, upload, or copy log files")
+		SetTitle(i18n.T("Export Logs")).
+		SetHelpText(i18n.T("View, upload, or copy log files"))
 
 	frame.SetOnEscape(goBack)
 
@@ -65,7 +66,7 @@ func BuildExportLogModal(
 		logPath := path.Join(pl.Settings().LogDir, config.LogFile)
 		content, err := readLastLines(logPath, 50)
 		if err != nil {
-			logViewer.SetText(fmt.Sprintf("Error reading log file: %v", err))
+			logViewer.SetText(i18n.Tf("Error reading log file: %v", err))
 		} else {
 			formatted := formatLogContent(content)
 			logViewer.SetText(formatted)
@@ -75,36 +76,36 @@ func BuildExportLogModal(
 	loadLogContent()
 
 	helpTexts := []string{
-		"Reload log contents from disk",
-		"Upload log file and display URL",
+		i18n.T("Reload log contents from disk"),
+		i18n.T("Upload log file and display URL"),
 	}
 	if logDestPath != "" {
-		helpTexts = append(helpTexts, "Copy log file to "+logDestName)
+		helpTexts = append(helpTexts, i18n.Tf("Copy log file to %s", logDestName))
 	}
-	helpTexts = append(helpTexts, "Return to main screen")
+	helpTexts = append(helpTexts, i18n.T("Return to main screen"))
 
 	buttonBar := NewButtonBar(app)
 
-	buttonBar.AddButtonWithHelp("Refresh", helpTexts[0], func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Refresh"), helpTexts[0], func() {
 		loadLogContent()
-		frame.SetHelpText("Log refreshed")
+		frame.SetHelpText(i18n.T("Log refreshed"))
 	})
 
-	buttonBar.AddButtonWithHelp("Upload", helpTexts[1], func() {
+	buttonBar.AddButtonWithHelp(i18n.T("Upload"), helpTexts[1], func() {
 		outcome := uploadLog(pl, exportPages, app)
-		ShowInfoModal(exportPages, app, "Upload Log File", outcome, frame.FocusButtonBar)
+		ShowInfoModal(exportPages, app, i18n.T("Upload Log File"), outcome, frame.FocusButtonBar)
 	})
 
 	helpIdx := 2
 	if logDestPath != "" {
-		buttonBar.AddButtonWithHelp("Copy", helpTexts[helpIdx], func() {
+		buttonBar.AddButtonWithHelp(i18n.T("Copy"), helpTexts[helpIdx], func() {
 			outcome := copyLogToSd(pl, logDestPath, logDestName)
-			ShowInfoModal(exportPages, app, "Copy Log File", outcome, frame.FocusButtonBar)
+			ShowInfoModal(exportPages, app, i18n.T("Copy Log File"), outcome, frame.FocusButtonBar)
 		})
 		helpIdx++
 	}
 
-	buttonBar.AddButtonWithHelp("Back", helpTexts[helpIdx], goBack)
+	buttonBar.AddButtonWithHelp(i18n.T("Back"), helpTexts[helpIdx], goBack)
 	buttonBar.SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)
@@ -133,19 +134,19 @@ func copyLogToSd(pl platforms.Platform, logDestPath, logDestName string) string 
 	data, err := helpers.ReadLogBundle(pl, 0)
 	if err != nil {
 		log.Error().Err(err).Msg("error reading log file")
-		return fmt.Sprintf("Unable to copy log file to %s.", logDestName)
+		return i18n.Tf("Unable to copy log file to %s.", logDestName)
 	}
 	if err := os.WriteFile(logDestPath, data, 0o600); err != nil {
 		log.Error().Err(err).Msgf("error copying log file")
-		return fmt.Sprintf("Unable to copy log file to %s.", logDestName)
+		return i18n.Tf("Unable to copy log file to %s.", logDestName)
 	}
-	return fmt.Sprintf("Copied %s to %s.", config.LogFile, logDestName)
+	return i18n.Tf("Copied %s to %s.", config.LogFile, logDestName)
 }
 
 func uploadLog(pl platforms.Platform, pages *tview.Pages, app *tview.Application) string {
 	loadingDialog := NewDialog().
-		SetText("Uploading log file...").
-		SetTitle("Log upload")
+		SetText(i18n.T("Uploading log file...")).
+		SetTitle(i18n.T("Log upload"))
 	pages.AddPage("temp_upload", loadingDialog, true, true)
 	app.SetFocus(loadingDialog)
 	app.ForceDraw()
@@ -157,7 +158,7 @@ func uploadLog(pl platforms.Platform, pages *tview.Pages, app *tview.Application
 		return helpers.DescribeUploadFailure(err)
 	}
 
-	return "Log file URL:\n\n" + url
+	return i18n.Tf("Log file URL:\n\n%s", url)
 }
 
 // readLastLines reads the last n lines from a file

@@ -119,9 +119,12 @@ type installOptions struct {
 	progress   *progressReporter
 	// binary is how the install and its unwind move the executable around. The
 	// zero value does the real thing.
-	binary             installBinaryOps
-	payload            payloadInstallOps
-	TargetPath         string
+	binary     installBinaryOps
+	payload    payloadInstallOps
+	TargetPath string
+	// BundleExecutable makes this a bundle install: TargetPath is the app
+	// bundle directory and this is the executable inside it.
+	BundleExecutable   string
 	DataDir            string
 	PreviousVersion    string
 	PlatformID         string
@@ -155,6 +158,12 @@ func installStaged(ctx context.Context, opts *installOptions) (retErr error) {
 	}
 	if pending != nil {
 		return fmt.Errorf("an update to %s is still unresolved", pending.TargetVersion)
+	}
+	if opts.BundleExecutable != "" {
+		if opts.binary.bundle == nil {
+			opts.binary.bundle = &bundleBinaryOps{}
+		}
+		return installStagedBundle(ctx, opts, dir, payloadOps)
 	}
 
 	backupPath := installSidecarPath(opts.TargetPath, installBackupSuffix)
@@ -571,10 +580,11 @@ func abortInstallWithOps(
 	if m == nil {
 		return nil
 	}
+	binary = binary.forMarker(m)
 	payloadOps = payloadOps.withDefaults()
 	fileOps := defaultWatchdogFileOps()
 	fileOps.fs = payloadOps.fs
-	fileOps.binary = binary
+	fileOps.binary = &binary
 	fileOps.replace = payloadOps.replace
 	fileOps.syncDirectory = payloadOps.syncDirectory
 	fileOps.marker.save = payloadOps.saveMarker
@@ -604,6 +614,9 @@ func abortInstallWithOps(
 // where the device has no executable — to install a copy of what is already
 // there.
 func restoreBinaryAfterFailedInstall(m *pendingMarker, binary installBinaryOps) error {
+	if m.isBundle() {
+		return restoreBundleAfterFailedInstall(m, binary.forMarker(m))
+	}
 	_, targetErr := os.Stat(m.TargetPath)
 	if targetErr != nil && !errors.Is(targetErr, os.ErrNotExist) {
 		return fmt.Errorf("checking the binary after a failed install: %w", targetErr)
@@ -645,16 +658,21 @@ func removeInstallArtifacts(
 	if len(payloadOptions) > 0 {
 		payloadOps = payloadOptions[0].withDefaults()
 	}
+	removeBackup, removeCandidate := os.Remove, os.Remove
 	if m != nil {
+		binary = binary.forMarker(m)
 		binary.sweep(m.TargetPath)
+		if m.isBundle() {
+			removeBackup, removeCandidate = unusedBundleBackupRemover(m.TargetPath), removeTree
+		}
 	}
 	if m != nil && m.BackupPath != "" {
-		if err := os.Remove(m.BackupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeBackup(m.BackupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn().Err(err).Str("path", m.BackupPath).Msg("could not remove unused binary backup")
 		}
 	}
 	if candidatePath != "" {
-		if err := os.Remove(candidatePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeCandidate(candidatePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn().Err(err).Str("path", candidatePath).Msg("could not remove update install candidate")
 		}
 	}

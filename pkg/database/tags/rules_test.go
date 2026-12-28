@@ -74,7 +74,7 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 	for name, tagType := range declared {
 		_, hasRule := TagRules[tagType]
 		assert.True(t, hasRule, "%s (%q) has no entry in TagRules", name, tagType)
-		_, hasDefinition := CanonicalTagDefinitions[tagType]
+		_, hasDefinition := CanonicalTagDefinitions()[tagType]
 		assert.True(t, hasDefinition, "%s (%q) has no entry in CanonicalTagDefinitions", name, tagType)
 	}
 
@@ -86,7 +86,7 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 		_, ok := values[tagType]
 		assert.True(t, ok, "TagRules names %q, which is not a declared TagType", tagType)
 	}
-	for tagType := range CanonicalTagDefinitions {
+	for tagType := range CanonicalTagDefinitions() {
 		_, ok := values[tagType]
 		assert.True(t, ok, "CanonicalTagDefinitions names %q, which is not a declared TagType", tagType)
 	}
@@ -96,11 +96,12 @@ func TestEveryTagTypeHasARuleAndADefinition(t *testing.T) {
 	}
 }
 
-// TestFreeTextTypesAreOnlyCompanyNames is a tripwire. Tags are meant to be
-// stable, so free text is limited to company names, which cannot be listed.
-// If this fails because a type was added, that is a design change: agree it,
-// then update this test and the "Tag rules" section of docs/scraper.md.
-func TestFreeTextTypesAreOnlyCompanyNames(t *testing.T) {
+// TestFreeTextTypesAreOnlyNames is a tripwire. Tags are meant to be stable,
+// so free text is limited to names that cannot be listed: companies, people,
+// artists, albums and music styles. If this fails because a type was added,
+// that is a design change: agree it, then update this test, FreeTextTypes
+// and the "Tag rules" section of docs/scraper.md.
+func TestFreeTextTypesAreOnlyNames(t *testing.T) {
 	t.Parallel()
 	var free []string
 	for tagType, rule := range TagRules {
@@ -109,7 +110,17 @@ func TestFreeTextTypesAreOnlyCompanyNames(t *testing.T) {
 		}
 	}
 	sort.Strings(free)
-	assert.Equal(t, []string{"credit", "developer", "publisher"}, free)
+	assert.Equal(t, []string{
+		"album", "albumartist", "artist", "cast", "collection", "composer", "credit", "designer",
+		"developer", "director", "musicstyle", "producer", "publisher", "writer",
+	}, free)
+
+	listed := make([]string, 0, len(FreeTextTypes()))
+	for _, tagType := range FreeTextTypes() {
+		listed = append(listed, string(tagType))
+	}
+	sort.Strings(listed)
+	assert.Equal(t, free, listed, "FreeTextTypes must list every free-text type")
 }
 
 // TestClosedTypesListTheirValues keeps a closed type from being declared with
@@ -119,7 +130,7 @@ func TestClosedTypesListTheirValues(t *testing.T) {
 	for tagType, rule := range TagRules {
 		switch rule.Kind {
 		case KindClosed:
-			assert.NotEmpty(t, CanonicalTagDefinitions[tagType], "closed type %q lists no values", tagType)
+			assert.NotEmpty(t, CanonicalTagDefinitions()[tagType], "closed type %q lists no values", tagType)
 		case KindFormat:
 			assert.NotNil(t, rule.Format, "format type %q has no format rule", tagType)
 		case KindFreeText:
@@ -132,7 +143,7 @@ func TestClosedTypesListTheirValues(t *testing.T) {
 // listed value its own rule refuses could never be stored.
 func TestEveryCanonicalValueIsAccepted(t *testing.T) {
 	t.Parallel()
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		for _, value := range values {
 			require.NoError(t, ValidateTagValue(tagType, string(value)))
 			require.NoError(t, ValidateTagValue(tagType, PadTagValue(string(value))),
@@ -202,6 +213,12 @@ func TestValidateTagValue(t *testing.T) {
 		{TagTypeExtension, ".sfc", false},
 		{TagTypeMameParent, "sf2", true},
 		{TagTypeMameParent, "SF2", false},
+		{TagTypeMameStatus, "good", true},
+		{TagTypeMameStatus, "imperfect", true},
+		{TagTypeMameStatus, "preliminary", true},
+		{TagTypeMameStatus, "broken", false},
+		{TagTypeInput, "buttons:16", true},
+		{TagTypeInput, "buttons:17", false},
 		{TagTypeUser, "favorite", true},
 		{TagTypeUser, "deck:0123456789ab", true},
 		{TagTypeUser, "deck:", false},
@@ -255,6 +272,26 @@ func FuzzNormalizeCompanyNameIsAccepted(f *testing.F) {
 		}
 		if err := ValidateTagValue(TagTypeDeveloper, value); err != nil {
 			t.Fatalf("NormalizeCompanyName(%q) = %q, refused: %v", raw, value, err)
+		}
+	})
+}
+
+// FuzzNormalizePersonNameIsAccepted checks that the people and artist
+// normaliser only ever produces values the free-text types accept.
+func FuzzNormalizePersonNameIsAccepted(f *testing.F) {
+	for _, seed := range []string{
+		"The Who", "Beyoncé", "AC/DC", "Guns N' Roses", "坂本龍一", "Sigur Rós", //nolint:gosmopolitan // CJK name
+		"  ", "Earth, Wind & Fire", "Ｆｕｌｌｗｉｄｔｈ", "R&B",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		value := string(NormalizePersonName(raw))
+		if value == "" {
+			return
+		}
+		if err := ValidateTagValue(TagTypeCast, value); err != nil {
+			t.Fatalf("NormalizePersonName(%q) = %q, refused: %v", raw, value, err)
 		}
 	})
 }

@@ -86,7 +86,7 @@ func TestEveryEmbeddedValueIsCovered(t *testing.T) {
 
 	forEachRow(t, func(_ string, row *gdb.Row) {
 		for _, field := range strings.Fields(row.Tags) {
-			if _, ok := tokenRecoveries[field]; ok {
+			if _, ok := tokenRecoveries()[field]; ok {
 				tokensUsed.mark(field)
 			}
 		}
@@ -147,7 +147,7 @@ func TestEveryEmbeddedValueIsCovered(t *testing.T) {
 			}
 		}
 
-		if _, ok := idRecoveries[row.ID]; ok {
+		if _, ok := idRecoveries()[row.ID]; ok {
 			idsUsed.mark(row.ID)
 		}
 		if _, ok := datasetID(row.ID); !ok {
@@ -164,12 +164,12 @@ func TestEveryEmbeddedValueIsCovered(t *testing.T) {
 	assert.Empty(t, unknownDates, "release dates with no readable year: list them in dateSkips")
 	assert.Empty(t, unknownIDs, "IDs Core cannot store: repair them in idRecoveries or list them in idSkips")
 
-	requireAllUsed(t, "tokenRecoveries", tokenRecoveries, tokensUsed)
+	requireAllUsed(t, "tokenRecoveries", tokenRecoveries(), tokensUsed)
 	requireAllUsed(t, "valueRenames", valueRenames, renamesUsed)
 	requireAllUsed(t, "valueRecoveries", valueRecoveries, recoveriesUsed)
 	requireAllUsed(t, "bareValues", bareValues, bareUsed)
 	requireAllUsed(t, "bareSkips", bareSkips, bareSkipsUsed)
-	requireAllUsed(t, "idRecoveries", idRecoveries, idsUsed)
+	requireAllUsed(t, "idRecoveries", idRecoveries(), idsUsed)
 	requireAllUsed(t, "idSkips", idSkips, idSkipsUsed)
 	requireAllUsed(t, "dateSkips", dateSkips, datesUsed)
 	requireAllUsed(t, "regionWords", regionWords, regionWordsUsed)
@@ -197,11 +197,11 @@ func TestTableTargetsAreCoreValues(t *testing.T) {
 	for _, value := range regionWords {
 		valid(typedValue{Type: tags.TagTypeRegion, Value: value})
 	}
-	for raw, id := range idRecoveries {
+	for raw, id := range idRecoveries() {
 		assert.True(t, validDatasetID(id), "%q repairs to %q", raw, id)
 		assert.False(t, validDatasetID(raw), "%q needs no repair", raw)
 	}
-	for raw, fixed := range tokenRecoveries {
+	for raw, fixed := range tokenRecoveries() {
 		_, ok := parseToken(raw)
 		assert.False(t, ok, "%q is already well formed", raw)
 		for _, replacement := range fixed {
@@ -259,7 +259,7 @@ func TestEveryEmbeddedRowBuildsAValidWrite(t *testing.T) {
 func TestEveryBundleServesASystemAndEverySystemExists(t *testing.T) {
 	t.Parallel()
 	served := map[string]struct{}{arcadeBundle: {}}
-	for systemID, src := range consoleSources {
+	for systemID, src := range consoleSources() {
 		_, err := systemdefs.GetSystem(systemID)
 		require.NoError(t, err, "%s is not a Core system", systemID)
 		for _, bundle := range slices.Concat(src.primary, src.secondary) {

@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !darwin
 
 // Zaparoo Core
 // Copyright (c) 2026 The Zaparoo Project Contributors.

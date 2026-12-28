@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rs/zerolog/log"
@@ -54,41 +55,41 @@ func kioskActive(state *models.KioskResponse) bool {
 // closed. A lock that leaves the host reachable is said to do so.
 func kioskSealText(seal *models.KioskSeal) string {
 	if seal.Sealed {
-		return "Sealed: nothing outside Zaparoo can be reached on this device"
+		return i18n.T("Sealed: nothing outside Zaparoo can be reached on this device")
 	}
 	reasons := make([]string, 0, len(seal.Unsealed))
 	for _, reason := range seal.Unsealed {
 		switch reason {
 		case platforms.KioskUnsealedHostMenus:
-			reasons = append(reasons, "this device's own menus are not locked")
+			reasons = append(reasons, i18n.T("this device's own menus are not locked"))
 		case platforms.KioskUnsealedMainLock:
-			reasons = append(reasons, "this MiSTer's menu cannot be locked")
+			reasons = append(reasons, i18n.T("this MiSTer's menu cannot be locked"))
 		case platforms.KioskUnsealedMainControls:
-			reasons = append(reasons, "keyboard and button shortcuts can still leave a game")
+			reasons = append(reasons, i18n.T("keyboard and button shortcuts can still leave a game"))
 		case platforms.KioskUnsealedFrontend:
-			reasons = append(reasons, "the frontend still shows its settings")
+			reasons = append(reasons, i18n.T("the frontend still shows its settings"))
 		case platforms.KioskUnsealedIdleReset:
-			reasons = append(reasons, "idle reset is not supported here")
+			reasons = append(reasons, i18n.T("idle reset is not supported here"))
 		default:
 			reasons = append(reasons, reason)
 		}
 	}
-	return "Zaparoo is locked, but " + strings.Join(reasons, "; ")
+	return i18n.Tf("Zaparoo is locked, but %s", strings.Join(reasons, "; "))
 }
 
 func kioskStateText(state *models.KioskResponse) string {
 	switch state.State {
 	case string(kiosk.StateLocked):
-		return "Locked"
+		return i18n.T("Locked")
 	case string(kiosk.StateUnlocked):
 		if state.UnlockUntil != nil {
 			if until, err := time.Parse(time.RFC3339, *state.UnlockUntil); err == nil {
-				return "Unlocked until " + until.In(time.Now().Location()).Format("15:04")
+				return i18n.Tf("Unlocked until %s", until.In(time.Now().Location()).Format("15:04"))
 			}
 		}
-		return "Unlocked"
+		return i18n.T("Unlocked")
 	default:
-		return "Off"
+		return i18n.T("Off")
 	}
 }
 
@@ -101,7 +102,7 @@ func promptKioskUnlock(
 	profiles, err := svc.GetProfiles(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load profiles", onCancel)
+		ShowErrorModal(pages, app, i18n.T("Failed to load profiles"), onCancel)
 		return
 	}
 	admins := make([]models.ProfileResponse, 0, len(profiles.Profiles))
@@ -111,7 +112,7 @@ func promptKioskUnlock(
 		}
 	}
 	if len(admins) == 0 {
-		ShowErrorModal(pages, app, "No administrator profile exists", onCancel)
+		ShowErrorModal(pages, app, i18n.T("No administrator profile exists"), onCancel)
 		return
 	}
 
@@ -122,7 +123,7 @@ func promptKioskUnlock(
 			unlockCancel()
 			if unlockErr != nil {
 				log.Warn().Err(unlockErr).Msg("kiosk unlock refused")
-				ShowErrorModal(pages, app, "Administrator PIN was not accepted", onCancel)
+				ShowErrorModal(pages, app, i18n.T("Administrator PIN was not accepted"), onCancel)
 				return
 			}
 			onUnlocked()
@@ -151,7 +152,7 @@ func promptKioskUnlock(
 			unlockAs(&admin)
 		})
 	}
-	menu.List.SetBorder(true).SetTitle(" Unlock as ")
+	menu.List.SetBorder(true).SetTitle(" " + i18n.T("Unlock as") + " ")
 	pages.AddPage(modalPage, CenterWidget(40, len(admins)+2, menu.List), true, true)
 	app.SetFocus(menu.List)
 }
@@ -165,17 +166,17 @@ func buildKioskSettingsMenu(
 	state, err := svc.GetKiosk(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load kiosk mode", func() {
+		ShowErrorModal(pages, app, i18n.T("Failed to load kiosk mode"), func() {
 			pages.SwitchToPage(PageSettingsMain)
 		})
 		return
 	}
 
-	frame := NewPageFrame(app).SetTitle("Settings", "Kiosk mode")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Kiosk mode"))
 	goBack := func() { pages.SwitchToPage(PageSettingsMain) }
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -200,8 +201,7 @@ func buildKioskSettingsMenu(
 			enableCancel()
 			if enableErr != nil && strings.Contains(enableErr.Error(), kiosk.ErrNothingAllowed.Error()) {
 				ShowConfirmModal(pages, app,
-					"A profile is limited to allowed content, but nothing is allowed for it yet. "+
-						"Nothing will launch on that profile. Lock anyway?",
+					i18n.T("A profile is limited to allowed content, but nothing is allowed for it yet. Nothing will launch on that profile. Lock anyway?"), //nolint:revive // a msgid must be a single literal
 					func() {
 						retryCtx, retryCancel := tuiContext()
 						_, retryErr := svc.EnableKiosk(retryCtx, preset, true)
@@ -222,63 +222,58 @@ func buildKioskSettingsMenu(
 		}, rebuild)
 	}
 
-	menu.AddValueAction("State", "The lock's current state", func() string {
+	menu.AddValueAction(i18n.T("State"), i18n.T("The lock's current state"), func() string {
 		return kioskStateText(state)
 	}, func() {})
 
 	if !kioskActive(state) {
-		menu.AddAction("Turn on: Family",
-			"Kids play only what you allow, with an administrator PIN to unlock on this device",
+		menu.AddAction(i18n.T("Turn on: Family"),
+			i18n.T("Kids play only what you allow, with an administrator PIN to unlock on this device"),
 			func() {
 				enable(kiosk.PresetFamily,
-					"Lock this device for family use?\n\n"+
-						"Settings, card writing and profile management will need an administrator PIN. "+
-						"Each profile launches only what you have allowed for it. "+
-						"Clients that are not paired will be disconnected.")
+					i18n.T("Lock this device for family use?\n\nSettings, card writing and profile management will need an administrator PIN. Each profile launches only what you have allowed for it. Clients that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
 			})
-		menu.AddAction("Turn on: Public",
-			"For an unattended device: no unlock on the device, only from a paired administrator app",
+		menu.AddAction(i18n.T("Turn on: Public"),
+			i18n.T("For an unattended device: no unlock on the device, only from a paired administrator app"),
 			func() {
 				enable(kiosk.PresetPublic,
-					"Lock this device for public use?\n\n"+
-						"It can only be unlocked from an app paired as administrator. "+
-						"Clients that are not paired will be disconnected.")
+					i18n.T("Lock this device for public use?\n\nIt can only be unlocked from an app paired as administrator. Clients that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
 			})
 	} else {
-		menu.AddValueAction("Seal", "Whether this device's own menus are closed too", func() string {
+		menu.AddValueAction(i18n.T("Seal"), i18n.T("Whether this device's own menus are closed too"), func() string {
 			if state.Seal.Sealed {
-				return "Sealed"
+				return i18n.T("Sealed")
 			}
-			return "Not sealed"
+			return i18n.T("Not sealed")
 		}, func() {
-			ShowInfoModal(pages, app, "Seal", kioskSealText(&state.Seal), func() {
+			ShowInfoModal(pages, app, i18n.T("Seal"), kioskSealText(&state.Seal), func() {
 				app.SetFocus(menu.List)
 			})
 		})
-		menu.AddAction("Lock now", "End the temporary unlock and lock this device again", func() {
+		menu.AddAction(i18n.T("Lock now"), i18n.T("End the temporary unlock and lock this device again"), func() {
 			lockCtx, lockCancel := tuiContext()
 			_, lockErr := svc.LockKiosk(lockCtx)
 			lockCancel()
 			if lockErr != nil {
-				ShowErrorModal(pages, app, "Failed to lock", rebuild)
+				ShowErrorModal(pages, app, i18n.T("Failed to lock"), rebuild)
 				return
 			}
 			toMain()
 		})
-		menu.AddAction("Turn off", "Turn kiosk mode off and remove the lock", func() {
-			ShowConfirmModal(pages, app, "Turn kiosk mode off?", func() {
+		menu.AddAction(i18n.T("Turn off"), i18n.T("Turn kiosk mode off and remove the lock"), func() {
+			ShowConfirmModal(pages, app, i18n.T("Turn kiosk mode off?"), func() {
 				offCtx, offCancel := tuiContext()
 				_, offErr := svc.DisableKiosk(offCtx)
 				offCancel()
 				if offErr != nil {
-					ShowErrorModal(pages, app, "Failed to turn kiosk mode off", rebuild)
+					ShowErrorModal(pages, app, i18n.T("Failed to turn kiosk mode off"), rebuild)
 					return
 				}
 				rebuild()
 			}, rebuild)
 		})
 	}
-	menu.AddNavAction("Allowed content", "Choose what each profile may launch while locked", func() {
+	menu.AddNavAction(i18n.T("Allowed content"), i18n.T("Choose what each profile may launch while locked"), func() {
 		buildKioskContentMenu(svc, pages, app, rebuild)
 	})
 
@@ -292,11 +287,11 @@ func kioskEnableError(err error) string {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, kiosk.ErrNoAdminProfile.Error()):
-		return "Create an administrator profile first. Its PIN is what unlocks this device."
+		return i18n.T("Create an administrator profile first. Its PIN is what unlocks this device.")
 	case strings.Contains(msg, kiosk.ErrNoAdminClient.Error()):
-		return "Pair an app as administrator first. Without one, nothing could unlock this device."
+		return i18n.T("Pair an app as administrator first. Without one, nothing could unlock this device.")
 	default:
-		return "Failed to turn kiosk mode on"
+		return i18n.T("Failed to turn kiosk mode on")
 	}
 }
 
@@ -306,14 +301,14 @@ func buildKioskContentMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 	profiles, err := svc.GetProfiles(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load profiles", goBack)
+		ShowErrorModal(pages, app, i18n.T("Failed to load profiles"), goBack)
 		return
 	}
 
-	frame := NewPageFrame(app).SetTitle("Settings", "Kiosk mode", "Allowed content")
+	frame := NewPageFrame(app).SetTitle(i18n.T("Settings"), i18n.T("Kiosk mode"), i18n.T("Allowed content"))
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -325,8 +320,8 @@ func buildKioskContentMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 		})
 	rebuild := func() { buildKioskContentMenu(svc, pages, app, goBack) }
 
-	menu.AddNavAction("Shared profile", "What launches when no profile is active", func() {
-		buildKioskProfileContent(svc, pages, app, "", "Shared profile", rebuild)
+	menu.AddNavAction(i18n.T("Shared profile"), i18n.T("What launches when no profile is active"), func() {
+		buildKioskProfileContent(svc, pages, app, "", i18n.T("Shared profile"), rebuild)
 	})
 	for i := range profiles.Profiles {
 		profile := profiles.Profiles[i]
@@ -334,7 +329,7 @@ func buildKioskContentMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 			// A locked device is never left on an administrator profile.
 			continue
 		}
-		menu.AddNavAction(profile.Name, "What "+profile.Name+" may launch", func() {
+		menu.AddNavAction(profile.Name, i18n.Tf("What %s may launch", profile.Name), func() {
 			buildKioskProfileContent(svc, pages, app, profile.ProfileID, profile.Name, rebuild)
 		})
 	}
@@ -345,7 +340,9 @@ func buildKioskContentMenu(svc SettingsService, pages *tview.Pages, app *tview.A
 	pages.AddAndSwitchToPage(PageSettingsKioskContent, frame, true)
 }
 
-var kioskModeOptions = []string{"Device default", "Everything except denied", "Only what is allowed"}
+func kioskModeOptions() []string {
+	return []string{i18n.T("Device default"), i18n.T("Everything except denied"), i18n.T("Only what is allowed")}
+}
 
 func kioskModeIndex(mode string) int {
 	switch mode {
@@ -432,14 +429,14 @@ func buildKioskProfileContent(
 	content, err := svc.GetProfileContent(ctx, profileID)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load allowed content", goBack)
+		ShowErrorModal(pages, app, i18n.T("Failed to load allowed content"), goBack)
 		return
 	}
 
-	frame := NewPageFrame(app).SetTitle("Kiosk mode", "Allowed content", profileName)
+	frame := NewPageFrame(app).SetTitle(i18n.T("Kiosk mode"), i18n.T("Allowed content"), profileName)
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app).
-		AddButton("Back", goBack).
+		AddButton(i18n.T("Back"), goBack).
 		SetupNavigation(goBack)
 	frame.SetButtonBar(buttonBar)
 
@@ -452,28 +449,28 @@ func buildKioskProfileContent(
 	rebuild := func() { buildKioskProfileContent(svc, pages, app, profileID, profileName, goBack) }
 
 	modeIndex := kioskModeIndex(content.Mode)
-	menu.AddCycle("Mode", "Whether this profile launches everything or only what is allowed",
-		kioskModeOptions, &modeIndex, func(_ string, index int) {
+	menu.AddCycle(i18n.T("Mode"), i18n.T("Whether this profile launches everything or only what is allowed"),
+		kioskModeOptions(), &modeIndex, func(_ string, index int) {
 			saved, saveErr := saveKioskContent(svc, profileID, func(current *models.ProfilesContentResponse) {
 				current.Mode = kioskModeValue(index)
 			})
 			if saveErr != nil {
-				ShowErrorModal(pages, app, "Failed to save mode", rebuild)
+				ShowErrorModal(pages, app, i18n.T("Failed to save mode"), rebuild)
 				return
 			}
 			*content = *saved
 		})
-	menu.AddValueAction("Allowed systems", "Systems this profile may launch from", func() string {
+	menu.AddValueAction(i18n.T("Allowed systems"), i18n.T("Systems this profile may launch from"), func() string {
 		count := len(allowedSystemIDs(content.Entries))
 		if count == 0 {
-			return "None"
+			return i18n.T("None")
 		}
-		return fmt.Sprintf("%d selected", count)
+		return i18n.Tn("%d selected", "%d selected", count, count)
 	}, func() {
 		buildKioskSystemsPage(svc, pages, app, profileID, profileName, content, rebuild)
 	})
 	if other := len(content.Entries) - len(allowedSystemIDs(content.Entries)); other > 0 {
-		menu.AddValueAction("Other entries", "Deck, single-game and deny entries set through the API",
+		menu.AddValueAction(i18n.T("Other entries"), i18n.T("Deck, single-game and deny entries set through the API"),
 			func() string { return strconv.Itoa(other) }, func() {})
 	}
 
@@ -491,11 +488,12 @@ func buildKioskSystemsPage(
 	systems, err := svc.GetSystems(ctx)
 	cancel()
 	if err != nil {
-		ShowErrorModal(pages, app, "Failed to load systems list", goBack)
+		ShowErrorModal(pages, app, i18n.T("Failed to load systems list"), goBack)
 		return
 	}
 	items := make([]SystemItem, len(systems))
-	for i, sys := range systems {
+	for i := range systems {
+		sys := &systems[i]
 		label := sys.Name
 		if label == "" {
 			label = sys.ID
@@ -504,8 +502,8 @@ func buildKioskSystemsPage(
 	}
 
 	frame := NewPageFrame(app).
-		SetTitle("Allowed content", profileName, "Systems").
-		SetHelpText("Select the systems this profile may launch from")
+		SetTitle(i18n.T("Allowed content"), profileName, i18n.T("Systems")).
+		SetHelpText(i18n.T("Select the systems this profile may launch from"))
 	frame.SetOnEscape(goBack)
 	buttonBar := NewButtonBar(app)
 
@@ -521,15 +519,15 @@ func buildKioskSystemsPage(
 		})
 		if saveErr != nil {
 			log.Warn().Err(saveErr).Msg("error saving allowed systems")
-			ShowErrorModal(pages, app, "Failed to save allowed systems", func() {
+			ShowErrorModal(pages, app, i18n.T("Failed to save allowed systems"), func() {
 				app.SetFocus(selector)
 			})
 			return
 		}
 		goBack()
 	}
-	buttonBar.AddButtonWithHelp("Done", "Save allowed systems and return", save).
-		AddButtonWithHelp("Back", "Discard changes and return", goBack).
+	buttonBar.AddButtonWithHelp(i18n.T("Done"), i18n.T("Save allowed systems and return"), save).
+		AddButtonWithHelp(i18n.T("Back"), i18n.T("Discard changes and return"), goBack).
 		SetupNavigation(goBack)
 	buttonBar.SetHelpCallback(func(help string) {
 		frame.SetHelpText(help)

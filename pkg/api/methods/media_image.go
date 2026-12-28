@@ -924,6 +924,17 @@ var imageTypeTags = map[string]string{
 	"map":        tags.PropertyTypeTag(tags.TagPropertyImageMap),
 	"marquee":    tags.PropertyTypeTag(tags.TagPropertyImageMarquee),
 	"fanart":     tags.PropertyTypeTag(tags.TagPropertyImageFanart),
+	"bezel":      tags.PropertyTypeTag(tags.TagPropertyImageBezel),
+	"mix":        tags.PropertyTypeTag(tags.TagPropertyImageMix),
+	"physical":   tags.PropertyTypeTag(tags.TagPropertyImagePhysical),
+	"flyer":      tags.PropertyTypeTag(tags.TagPropertyImageFlyer),
+	"cabinet":    tags.PropertyTypeTag(tags.TagPropertyImageCabinet),
+	"poster":     tags.PropertyTypeTag(tags.TagPropertyImagePoster),
+	"banner":     tags.PropertyTypeTag(tags.TagPropertyImageBanner),
+	"clearart":   tags.PropertyTypeTag(tags.TagPropertyImageClearart),
+	"square":     tags.PropertyTypeTag(tags.TagPropertyImageSquare),
+	"icon":       tags.PropertyTypeTag(tags.TagPropertyImageIcon),
+	"landscape":  tags.PropertyTypeTag(tags.TagPropertyImageLandscape),
 }
 
 // rawMediaImage carries raw image bytes and metadata before base64-encoding.
@@ -987,13 +998,27 @@ func resizeImageIfNeeded(binary []byte, contentType string, maxSize int) (resize
 func resizeImageWithColor(
 	binary []byte, contentType string, maxSize int,
 ) (resized []byte, resizedType string, avgColor *uint32) {
+	return resizeSourceImage("", binary, contentType, maxSize)
+}
+
+// resizeSourceImage is resizeImageWithColor for an image with a thumbnail
+// source key: the decoded original is kept for a moment (decodedFrames) so
+// the next size asked for the same cover skips the decode.
+func resizeSourceImage(
+	sourceKey string, binary []byte, contentType string, maxSize int,
+) (resized []byte, resizedType string, avgColor *uint32) {
 	if maxSize <= 0 || len(binary) == 0 {
 		return binary, contentType, nil
 	}
 	decodeStart := time.Now()
-	src, err := decodeResizableImage(binary, contentType)
-	if err != nil {
-		return binary, contentType, nil
+	src, held := decodedFrames.get(sourceKey)
+	if !held {
+		var err error
+		src, err = decodeResizableImage(binary, contentType)
+		if err != nil {
+			return binary, contentType, nil
+		}
+		decodedFrames.put(sourceKey, src)
 	}
 	decodeDur := time.Since(decodeStart)
 	scaleStart := time.Now()
@@ -1056,6 +1081,7 @@ func resizeImageWithColor(
 		Int("inputBytes", len(binary)).
 		Int("resizedBytes", len(out)).
 		Dur("decode", decodeDur).
+		Bool("decodedHeld", held).
 		Dur("scale", scaleDur).
 		Dur("encode", encodeDur).
 		Msg("media.image: resized image")
@@ -1332,11 +1358,11 @@ func mediaImageNoImageError(row *database.MediaFullRow, fileBackedCandidatesChec
 		path:                        row.Path,
 		fileBackedCandidatesChecked: fileBackedCandidatesChecked,
 	}
-	return fmt.Errorf("%w", models.QuietClientErr(noImage))
+	return fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryNotFound, noImage))
 }
 
 func cachedMediaImageNoImageError(err error) error {
-	return fmt.Errorf("%w", models.QuietClientErr(err))
+	return fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryNotFound, err))
 }
 
 func isCacheableMediaImageNoImageError(err error) bool {
@@ -1464,11 +1490,13 @@ func validateMediaImageDelivery(delivery string, ref mediaRefParam) error {
 		return nil
 	case MediaImageDeliveryLocalPath:
 		if ref.MaxSize == nil || *ref.MaxSize <= 0 {
-			return models.ClientErrf("media.image: localPath delivery requires a positive maxSize")
+			return models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "media.image: localPath delivery requires a positive maxSize",
+			)
 		}
 		return nil
 	default:
-		return models.ClientErrf("media.image: unsupported delivery %q", delivery)
+		return models.ClientErrf(models.ErrorCategoryInvalidParams, "media.image: unsupported delivery %q", delivery)
 	}
 }
 
@@ -1597,7 +1625,7 @@ func HandleMediaImage(env requests.RequestEnv) (result any, resultErr error) {
 			return nil, env.Context.Err()
 		}
 		var avgColor *uint32
-		binary, contentType, avgColor = resizeImageWithColor(binary, contentType, maxSize)
+		binary, contentType, avgColor = resizeSourceImage(raw.sourceKey, binary, contentType, maxSize)
 		<-resizeSem
 		if cache != nil {
 			writeStart := time.Now()
@@ -1814,17 +1842,16 @@ func coverRecordEligible(env *requests.RequestEnv, raw *rawMediaImage, prefs []s
 		env.Database != nil && env.Database.MediaDB != nil
 }
 
-// recordCoverThumb records the cover's resolved type and average colour.
-// Failures are logged and ignored: the record is an optimisation.
+// recordCoverThumb queues the cover's resolved type and average colour to be
+// recorded after the response (see coverRecorder). The record is an
+// optimisation, so a failure to write it is logged and ignored.
 func recordCoverThumb(env *requests.RequestEnv, raw *rawMediaImage, prefs []string, avgColor *uint32) {
 	if !coverRecordEligible(env, raw, prefs) {
 		return
 	}
-	if err := env.Database.MediaDB.PutMediaCoverThumb(
-		context.WithoutCancel(env.Context), raw.mediaDBID, raw.typeTag, raw.sourceKey, avgColor,
-	); err != nil {
-		log.Debug().Err(err).Int64("mediaDBID", raw.mediaDBID).Msg("media.image: failed to record cover thumb")
-	}
+	coverRecorder.add(env.Database.MediaDB, database.MediaCoverThumbRecord{
+		MediaDBID: raw.mediaDBID, TypeTag: raw.typeTag, SourceKey: raw.sourceKey, Color: avgColor,
+	})
 }
 
 // recordCachedCoverThumb records a cover whose thumbnail was already on disk,
@@ -1854,20 +1881,22 @@ func parseMediaImageRequest(raw json.RawMessage) (mediaRefParam, string, error) 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	ref := mediaRefParam{
 		MediaID: params.MediaID, MaxSize: params.MaxSize, System: params.System,
 		Path: params.Path, ImageTypes: params.ImageTypes,
 	}
 	if err := validateDirectoryMediaRef(ref); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validateImageTypes(ref.ImageTypes); err != nil {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: %w", err)
+		return mediaRefParam{}, "", models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if ref.MaxSize != nil && (*ref.MaxSize <= 0 || *ref.MaxSize > 8192) {
-		return mediaRefParam{}, "", models.ClientErrf("invalid params: maxSize must be between 1 and 8192")
+		return mediaRefParam{}, "", models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "invalid params: maxSize must be between 1 and 8192",
+		)
 	}
 	return ref, params.Delivery, nil
 }
@@ -1882,7 +1911,7 @@ func loadRawMediaImageSinglePath(
 	db := env.Database.MediaDB
 	system, err := db.FindSystemBySystemID(ref.System)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, models.ClientErrf("system not found: %s", ref.System)
+		return nil, models.ClientErrf(models.ErrorCategoryNotFound, "system not found: %s", ref.System)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve system: %w", err)
@@ -2124,13 +2153,16 @@ func readOpenedMediaFile(file *os.File, info os.FileInfo, maxBytes int64) ([]byt
 func mediaImageReadError(path string, err error) error {
 	var tooLarge *mediaBinaryTooLargeError
 	if errors.As(err, &tooLarge) {
-		return models.ClientErrf("media.image: image file too large: %s", tooLarge.Error())
+		return models.ClientErrf(
+			models.ErrorCategoryTooLarge, "media.image: image file too large: %s", tooLarge.Error(),
+		)
 	}
 	return fmt.Errorf("media.image: read image file %q: %w", path, err)
 }
 
 func mediaImageBlobTooLargeError(prop *database.MediaProperty, maxBytes int64) error {
 	return models.ClientErrf(
+		models.ErrorCategoryTooLarge,
 		"media.image: image blob too large for %s: %d bytes exceeds %d byte limit",
 		prop.TypeTag, prop.BlobSize, maxBytes,
 	)
@@ -2256,7 +2288,9 @@ func loadRawMediaImageProperty(
 		sourceKey = dataThumbSourceKey(contentType, binary)
 	case prop.BlobDBID != nil:
 		if prop.BlobSize <= 0 {
-			return nil, false, models.ClientErrf("media.image: image blob has unknown size for %s", prop.TypeTag)
+			return nil, false, models.ClientErrf(
+				models.ErrorCategoryInternal, "media.image: image blob has unknown size for %s", prop.TypeTag,
+			)
 		}
 		if prop.BlobSize > maxBytes {
 			return nil, false, mediaImageBlobTooLargeError(prop, maxBytes)

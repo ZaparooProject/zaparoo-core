@@ -50,6 +50,11 @@ func BenchmarkApplyScrapeResults_CompanionBatch_10(b *testing.B) {
 		target.Write.TitleProps = benchTitleProps(target.MediaTitleDBID)
 	})
 	benchApplyScrapeResultsCompanionBatch(b, "sentinel-only", func(_ *database.ScrapeWriteTarget) {})
+	benchApplyScrapeResultsCompanionBatch(b, "source-owned", func(target *database.ScrapeWriteTarget) {
+		target.Write.TagSource = "bench"
+		target.Write.TitleTags = benchTitleTags(target.MediaTitleDBID)
+		target.Write.TitleProps = benchTitleProps(target.MediaTitleDBID)
+	})
 }
 
 func benchApplyScrapeResultsCompanionBatch(

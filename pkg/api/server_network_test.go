@@ -155,7 +155,7 @@ func startAPITestServer(
 		option(&opts)
 	}
 	go func() {
-		server.done <- StartWithListener(opts, platform, cfg, st, make(chan tokens.Token), nil, db,
+		server.done <- StartWithListener(opts, platform, cfg, st, make(chan *tokens.Token), nil, db,
 			nil, nil, broker, nil, nil, nil, nil, nil, nil, ready, nil)
 	}()
 	select {

@@ -21,6 +21,7 @@ package gamedatabase
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/arcadenames"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -44,53 +45,55 @@ type source struct {
 // a bundle where Core indexes one platform's games under more than one system
 // (a 2-player or MSU variant of the same core), and one upstream file covers
 // several where upstream groups hardware Core separates.
-var consoleSources = map[string]source{
-	systemdefs.SystemNES:    {primary: []string{"nes"}},
-	systemdefs.SystemFDS:    {primary: []string{"fds"}},
-	systemdefs.SystemSufami: {primary: []string{"sufami"}},
+var consoleSources = sync.OnceValue(func() map[string]source {
+	return map[string]source{
+		systemdefs.SystemNES:    {primary: []string{"nes"}},
+		systemdefs.SystemFDS:    {primary: []string{"fds"}},
+		systemdefs.SystemSufami: {primary: []string{"sufami"}},
 
-	systemdefs.SystemSNES:     {primary: []string{"snes", "satellaview"}},
-	systemdefs.SystemSNESMSU1: {primary: []string{"snes", "satellaview"}},
+		systemdefs.SystemSNES:     {primary: []string{"snes", "satellaview"}},
+		systemdefs.SystemSNESMSU1: {primary: []string{"snes", "satellaview"}},
 
-	systemdefs.SystemGameboy:      {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
-	systemdefs.SystemGameboy2P:    {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
-	systemdefs.SystemSuperGameboy: {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
-	systemdefs.SystemSGBMSU1:      {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
-	systemdefs.SystemGameboyColor: {primary: []string{"gameboycolor"}, secondary: []string{"gameboy"}},
+		systemdefs.SystemGameboy:      {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
+		systemdefs.SystemGameboy2P:    {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
+		systemdefs.SystemSuperGameboy: {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
+		systemdefs.SystemSGBMSU1:      {primary: []string{"gameboy"}, secondary: []string{"gameboycolor"}},
+		systemdefs.SystemGameboyColor: {primary: []string{"gameboycolor"}, secondary: []string{"gameboy"}},
 
-	systemdefs.SystemGBA:   {primary: []string{"gba"}},
-	systemdefs.SystemGBA2P: {primary: []string{"gba"}},
+		systemdefs.SystemGBA:   {primary: []string{"gba"}},
+		systemdefs.SystemGBA2P: {primary: []string{"gba"}},
 
-	systemdefs.SystemNintendo64: {primary: []string{"n64", "n64dd"}},
-	systemdefs.SystemVirtualBoy: {primary: []string{"virtualboy"}},
+		systemdefs.SystemNintendo64: {primary: []string{"n64", "n64dd"}},
+		systemdefs.SystemVirtualBoy: {primary: []string{"virtualboy"}},
 
-	systemdefs.SystemTurboGrafx16:   {primary: []string{"pcengine"}},
-	systemdefs.SystemSuperGrafx:     {primary: []string{"pcengine"}},
-	systemdefs.SystemTurboGrafx16CD: {primary: []string{"pcenginecd"}},
-	systemdefs.SystemPCFX:           {primary: []string{"pcfx"}},
+		systemdefs.SystemTurboGrafx16:   {primary: []string{"pcengine"}},
+		systemdefs.SystemSuperGrafx:     {primary: []string{"pcengine"}},
+		systemdefs.SystemTurboGrafx16CD: {primary: []string{"pcenginecd"}},
+		systemdefs.SystemPCFX:           {primary: []string{"pcfx"}},
 
-	systemdefs.SystemSG1000:       {primary: []string{"sg1000"}},
-	systemdefs.SystemMultivision:  {primary: []string{"sg1000"}},
-	systemdefs.SystemMasterSystem: {primary: []string{"mastersystem"}},
-	systemdefs.SystemGenesis:      {primary: []string{"megadrive"}},
-	systemdefs.SystemGenesisMSU:   {primary: []string{"megadrive"}},
-	systemdefs.SystemGenesisPlus:  {primary: []string{"megadrive"}},
-	systemdefs.SystemMegaCD:       {primary: []string{"megacd"}},
-	systemdefs.SystemSega32X:      {primary: []string{"sega32x"}},
-	systemdefs.SystemGameGear:     {primary: []string{"gamegear"}},
-	systemdefs.SystemGameGear2P:   {primary: []string{"gamegear"}},
-	systemdefs.SystemSaturn:       {primary: []string{"saturn"}},
+		systemdefs.SystemSG1000:       {primary: []string{"sg1000"}},
+		systemdefs.SystemMultivision:  {primary: []string{"sg1000"}},
+		systemdefs.SystemMasterSystem: {primary: []string{"mastersystem"}},
+		systemdefs.SystemGenesis:      {primary: []string{"megadrive"}},
+		systemdefs.SystemGenesisMSU:   {primary: []string{"megadrive"}},
+		systemdefs.SystemGenesisPlus:  {primary: []string{"megadrive"}},
+		systemdefs.SystemMegaCD:       {primary: []string{"megacd"}},
+		systemdefs.SystemSega32X:      {primary: []string{"sega32x"}},
+		systemdefs.SystemGameGear:     {primary: []string{"gamegear"}},
+		systemdefs.SystemGameGear2P:   {primary: []string{"gamegear"}},
+		systemdefs.SystemSaturn:       {primary: []string{"saturn"}},
 
-	systemdefs.SystemNeoGeoPocket:      {primary: []string{"neogeopocket"}},
-	systemdefs.SystemNeoGeoPocketColor: {primary: []string{"neogeopocket"}},
+		systemdefs.SystemNeoGeoPocket:      {primary: []string{"neogeopocket"}},
+		systemdefs.SystemNeoGeoPocketColor: {primary: []string{"neogeopocket"}},
 
-	systemdefs.SystemLaserActive: {primary: []string{"laseractive"}},
-}
+		systemdefs.SystemLaserActive: {primary: []string{"laseractive"}},
+	}
+})
 
 // sourceFor returns the bundles for a system. ok is false for a system the
 // data does not cover.
 func sourceFor(systemID string) (src source, ok bool) {
-	if src, ok = consoleSources[systemID]; ok {
+	if src, ok = consoleSources()[systemID]; ok {
 		return src, true
 	}
 	if arcadenames.IsArcadeSystem(systemID) {
@@ -101,12 +104,12 @@ func sourceFor(systemID string) (src source, ok bool) {
 
 // SupportedSystems lists every system the data covers, sorted.
 func SupportedSystems() []string {
-	ids := make([]string, 0, len(consoleSources)+32)
-	for id := range consoleSources {
+	ids := make([]string, 0, len(consoleSources())+32)
+	for id := range consoleSources() {
 		ids = append(ids, id)
 	}
 	for _, system := range systemdefs.AllSystems() {
-		if _, console := consoleSources[system.ID]; !console && arcadenames.IsArcadeSystem(system.ID) {
+		if _, console := consoleSources()[system.ID]; !console && arcadenames.IsArcadeSystem(system.ID) {
 			ids = append(ids, system.ID)
 		}
 	}

@@ -60,6 +60,6 @@ def build(stage, image, binary, scenario):
         text(stage / '_Console/SNES_20260905.rbf', 'Synthetic RBF; never program an FPGA.\n')
         text(stage / 'menu.rbf', 'Synthetic Menu.\n')
         text(stage / 'fixtures/missing.mgl', '''<mistergamedescription><rbf>_Console/SNES</rbf>
-<file delay="2" type="f" index="0" path="../../../../../media/fat/games/SNES/Missing.sfc"/>
+<file delay="2" type="f" index="1" path="../../../../../media/fat/games/SNES/Missing.sfc"/>
 </mistergamedescription>''')
     ext4(stage, image, max(128 * 1024 * 1024, binary.stat().st_size * 2 + 32 * 1024 * 1024))

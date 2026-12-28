@@ -112,12 +112,15 @@ var streamedLaunchers = map[string]bool{
 	"HybridDVDPlayer": true,
 }
 
-// coreAliases names the catalog core that loads a launcher's media when the
-// launcher's own system has no catalog entry.
+// coreAliases names, by launcher ID, the catalog core that loads a launcher's
+// media when the launcher's own system has no catalog entry. It is keyed by
+// launcher rather than system because launchers sharing a system can load
+// different cores: DOS loads ao486, but Z486 and PC110 are also DOS.
 //
 //nolint:gochecknoglobals // static table
 var coreAliases = map[string]string{
 	"NeoGeoMVS": "NeoGeo",
+	"DOS":       "ao486",
 }
 
 // coreReadiness decides when a launched FPGA core is ready for input and
@@ -159,17 +162,7 @@ func newCoreReadiness() *coreReadiness {
 		stat:      os.Stat,
 		readMGL:   mgls.ReadMgl,
 		loadsSent: mgls.LoadsSent,
-		coreName: func() (string, time.Time, error) {
-			data, err := os.ReadFile(misterconfig.CoreNameFile)
-			if err != nil {
-				return "", time.Time{}, fmt.Errorf("read core name: %w", err)
-			}
-			info, err := os.Stat(misterconfig.CoreNameFile)
-			if err != nil {
-				return "", time.Time{}, fmt.Errorf("stat core name: %w", err)
-			}
-			return strings.TrimSpace(string(data)), info.ModTime(), nil
-		},
+		coreName:  coreNameWritten,
 	}
 }
 
@@ -184,7 +177,7 @@ func withCoreReadiness(pl platforms.Platform, ls []platforms.Launcher) []platfor
 			continue
 		}
 		coreID := ls[i].SystemID
-		if alias, ok := coreAliases[coreID]; ok {
+		if alias, ok := coreAliases[ls[i].ID]; ok {
 			coreID = alias
 		}
 		core, err := cores.GetCore(coreID)

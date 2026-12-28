@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediadb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -48,6 +50,16 @@ func TestParseTitleLaunch(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "SNES", system.ID)
 	assert.Equal(t, "Super Mario World (unlicensed:hack)", game)
+
+	// A backslash separates the system on Windows only.
+	system, game, ok = decks.ParseTitleLaunch(`**launch.title:SNES\Super Mario World`)
+	if runtime.GOOS == "windows" {
+		require.True(t, ok)
+		assert.Equal(t, "SNES", system.ID)
+		assert.Equal(t, "Super Mario World", game)
+	} else {
+		assert.False(t, ok)
+	}
 
 	for _, script := range []string{
 		"**launch.random:SNES",
@@ -99,12 +111,44 @@ type projectFixture struct {
 	idByPath map[string]int64
 }
 
+// slugCacheGate stands in front of the media database for title resolution.
+// A resolution caches its match from a detached goroutine, so a write can
+// still be running when a test returns. Closing the gate waits for that write
+// and turns later ones away, before the database closes and its directory is
+// removed.
+type slugCacheGate struct {
+	*mediadb.MediaDB
+	mu     syncutil.RWMutex
+	closed bool
+}
+
+func (g *slugCacheGate) SetCachedSlugResolution(
+	ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter, resolution database.SlugResolution,
+) error {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.closed {
+		return errors.New("test finished")
+	}
+	//nolint:wrapcheck // passes the database's own error through
+	return g.MediaDB.SetCachedSlugResolution(ctx, systemID, slug, tagFilters, resolution)
+}
+
+func (g *slugCacheGate) close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closed = true
+}
+
 func newProjectFixture(t *testing.T, paths ...string) *projectFixture {
 	t.Helper()
 	mediaDB, cleanup := testhelpers.NewInMemoryMediaDB(t)
 	t.Cleanup(cleanup)
 	userDB, userCleanup := testhelpers.NewInMemoryUserDB(t)
 	t.Cleanup(userCleanup)
+	// Registered last, so it runs before the databases close.
+	gate := &slugCacheGate{MediaDB: mediaDB}
+	t.Cleanup(gate.close)
 	cfg, err := testhelpers.NewTestConfig(nil, t.TempDir())
 	require.NoError(t, err)
 	scantest.IndexMediaPaths(t, mediaDB, "NES", paths...)
@@ -117,7 +161,7 @@ func newProjectFixture(t *testing.T, paths ...string) *projectFixture {
 		userDB:   userDB,
 		db:       &database.Database{MediaDB: mediaDB, UserDB: userDB, DeckTags: tagQueue},
 		tagQueue: tagQueue,
-		deps:     &decks.ResolveDeps{MediaDB: mediaDB, UserDB: userDB, Cfg: cfg},
+		deps:     &decks.ResolveDeps{MediaDB: gate, UserDB: userDB, Cfg: cfg},
 		pathByID: make(map[int64]string),
 		idByPath: make(map[string]int64),
 	}
@@ -308,7 +352,7 @@ func TestProjectDeckIgnoresCachedWeakMatch(t *testing.T) {
 	nes, err := systemdefs.GetSystem("NES")
 	require.NoError(t, err)
 	launched, err := titles.ResolveTitle(f.ctx, &titles.ResolveParams{
-		MediaDB: f.mediaDB, Cfg: f.deps.Cfg, SystemID: nes.ID, GameName: game, MediaType: nes.GetMediaType(),
+		MediaDB: f.deps.MediaDB, Cfg: f.deps.Cfg, SystemID: nes.ID, GameName: game, MediaType: nes.GetMediaType(),
 	})
 	require.NoError(t, err)
 	require.Less(t, launched.Confidence, titles.ConfidenceAcceptable)
@@ -362,7 +406,7 @@ func TestProjectDeckKeepsTagsWhenLookupFails(t *testing.T) {
 	require.NoError(t, f.userDB.SetDeckItemAnchor(stored.Items[0].DBID, &database.DeckItemAnchor{}))
 
 	failing := *f.deps
-	failing.MediaDB = failingSlugSearch{MediaDBI: f.mediaDB}
+	failing.MediaDB = failingSlugSearch{MediaDBI: f.deps.MediaDB}
 	_, err = decks.ProjectDeck(f.ctx, &failing, deck.DeckID)
 	require.ErrorContains(t, err, "disk I/O error")
 	assert.Equal(t, []string{contra}, f.taggedPaths(t, deck.DeckID))

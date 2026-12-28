@@ -44,19 +44,27 @@ const (
 	// not there yet, such as one on a USB drive that mounts late, before it
 	// looks once more.
 	musicAutoplayRetryDelay = 10 * time.Second
+	// musicAutoplayLaunchPoll is how often autoplay looks again while another
+	// launch, such as a card scanned at boot, is still under way.
+	musicAutoplayLaunchPoll = 250 * time.Millisecond
 )
 
 // musicAutoplay starts the background playlist restored from the last run
 // on the first Core start of a boot, when [audio] music_autoplay is on.
 type musicAutoplay struct {
-	svc *ServiceContext
+	clock clockwork.Clock
+	fs    afero.Fs
+	svc   *ServiceContext
 	// waitReady blocks until Core is ready to launch: the launcher cache is
 	// filled and the platform reports the service ready.
-	waitReady  func(ctx context.Context)
-	clock      clockwork.Clock
-	fs         afero.Fs
+	waitReady func(ctx context.Context)
+	// sent is the play request autoplay last queued, until the playlist queue
+	// takes it. A request the queue refuses because another launch got there
+	// first is tried again once that launch is over.
+	sent       atomic.Pointer[playlists.Playlist]
 	settle     time.Duration
 	retryDelay time.Duration
+	launchPoll time.Duration
 	// pending is set when a game was running at startup with music paused
 	// for games, so the music starts once the game exits instead.
 	pending atomic.Bool
@@ -70,6 +78,7 @@ func newMusicAutoplay(svc *ServiceContext, waitReady func(ctx context.Context)) 
 		fs:         afero.NewOsFs(),
 		settle:     musicAutoplaySettle,
 		retryDelay: musicAutoplayRetryDelay,
+		launchPoll: musicAutoplayLaunchPoll,
 	}
 }
 
@@ -87,6 +96,9 @@ func (a *musicAutoplay) run(ctx context.Context) {
 // start plays the restored background playlist, or leaves it for later when
 // a game is running and music pauses for games.
 func (a *musicAutoplay) start(ctx context.Context) {
+	if !a.waitForLaunches(ctx) {
+		return
+	}
 	pls, ok := a.playable()
 	if !ok {
 		return
@@ -111,10 +123,47 @@ func (a *musicAutoplay) start(ctx context.Context) {
 	}
 
 	log.Info().Str("playlist", pls.ID).Msg("music autoplay: starting background playlist")
+	req := playlists.Play(*pls)
+	a.sent.Store(req)
 	select {
-	case a.svc.PlaylistQueue <- playlists.Play(*pls):
+	case a.svc.PlaylistQueue <- req:
 	case <-ctx.Done():
+		a.sent.CompareAndSwap(req, nil)
 	}
+}
+
+// waitForLaunches waits until no launch is under way, so the decision
+// between playing now and waiting for a game sees the game that launch
+// starts. It returns false when ctx ends first.
+func (a *musicAutoplay) waitForLaunches(ctx context.Context) bool {
+	for a.svc.State.LauncherManager().Launching() {
+		if !sleepOnClock(ctx, a.clock, a.launchPoll) {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// claim reports whether pls is the play request autoplay queued, and stops
+// tracking it. The playlist queue calls it once per update it receives.
+func (a *musicAutoplay) claim(pls *playlists.Playlist) bool {
+	return a != nil && pls != nil && a.sent.CompareAndSwap(pls, nil)
+}
+
+// refused starts autoplay over after the playlist queue refused its request
+// because another launch was under way: once that launch is over, the music
+// plays, or waits for the game it started.
+func (a *musicAutoplay) refused() {
+	log.Info().Msg("music autoplay: another launch was under way, trying again when it finishes")
+	if a.svc.BackgroundWG != nil {
+		a.svc.BackgroundWG.Add(1)
+	}
+	go func() {
+		if a.svc.BackgroundWG != nil {
+			defer a.svc.BackgroundWG.Done()
+		}
+		a.start(a.svc.State.GetContext())
+	}()
 }
 
 // playable returns the background playlist to start, or false when there is
@@ -128,12 +177,33 @@ func (a *musicAutoplay) playable() (*playlists.Playlist, bool) {
 	if pls.Playing {
 		return nil, false
 	}
-	if a.svc.State.ActiveMedia() != nil && a.svc.Config.AudioPauseOnLaunch() {
-		log.Info().Msg("music autoplay: a game is running, music starts when it exits")
-		a.pending.Store(true)
-		return nil, false
+	blocked := a.heldBy()
+	if blocked == "" {
+		return pls, true
 	}
-	return pls, true
+	log.Info().Msg("music autoplay: " + blocked)
+	a.pending.Store(true)
+	// A game that stopped, or a menu that came back, before pending was set
+	// found nothing to start. Unless its hook took pending since, start now.
+	if a.heldBy() == "" && a.pending.CompareAndSwap(true, false) {
+		return pls, true
+	}
+	return nil, false
+}
+
+// heldBy says what the music waits for before it starts, or "" when it can
+// start now.
+func (a *musicAutoplay) heldBy() string {
+	if !a.svc.Config.AudioPauseOnLaunch() {
+		return ""
+	}
+	if a.svc.State.ActiveMedia() != nil {
+		return "a game is running, music starts when it exits"
+	}
+	if menu, ok := a.svc.Platform.(platforms.MenuReporter); ok && !menu.AtMenu() {
+		return "a core is running, music starts at the menu"
+	}
+	return ""
 }
 
 // missingTrack reports the current track of pls when it is a launched file
@@ -175,10 +245,10 @@ func launchPath(script string) (string, bool) {
 	return cmd.Args[0], true
 }
 
-// mediaStopped starts music left pending by a game that was running at
-// startup. It waits to settle first: a stop that is part of one game
-// replacing another leaves the new game running by then, and the music stays
-// pending for it.
+// mediaStopped starts music left pending by a game or core that was running
+// at startup, once that game stops or the platform is back at its menu. It
+// waits to settle first: a stop that is part of one game replacing another
+// leaves the new game running by then, and the music stays pending for it.
 func (a *musicAutoplay) mediaStopped() {
 	if a == nil || !a.pending.CompareAndSwap(true, false) {
 		return

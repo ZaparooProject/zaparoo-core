@@ -87,7 +87,7 @@ func TestDetectFindsPluggedUnopenedDevices(t *testing.T) {
 
 	r := NewReaderWithHub(nil, hub)
 	assert.Equal(t, "sim:a", r.Detect(nil))
-	assert.Equal(t, "sim:b", r.Detect([]string{"sim:a"}))
+	assert.Equal(t, "sim:b", r.Detect([]string{"a"}))
 	assert.Empty(t, r.Detect([]string{"a", "b"}))
 
 	newTestReader(t, hub, "a")
@@ -389,4 +389,62 @@ func TestNewReaderUsesDefaultHub(t *testing.T) {
 	meta := r.Metadata()
 	assert.Equal(t, DriverID, meta.ID)
 	assert.True(t, meta.DefaultAutoDetect)
+}
+
+func TestTapCarriesTraits(t *testing.T) {
+	t.Parallel()
+	hub := NewHub()
+	d, err := hub.Add("r", DeviceOptions{})
+	require.NoError(t, err)
+	_, iq := newTestReader(t, hub, "r")
+
+	traits := map[string]any{"toy": "amiibo", "name": "Mario"}
+	_, err = d.Tap(&Tag{Type: "Amiibo", Traits: traits}, 0)
+	require.NoError(t, err)
+
+	s := nextScan(t, iq)
+	require.NotNil(t, s.Token)
+	assert.Equal(t, traits, s.Token.ReaderTraits)
+
+	traits["name"] = "Luigi"
+	assert.Equal(t, "Mario", s.Token.ReaderTraits["name"], "the token keeps its own copy")
+}
+
+func TestTapCopiesNestedTraits(t *testing.T) {
+	t.Parallel()
+	hub := NewHub()
+	d, err := hub.Add("r", DeviceOptions{})
+	require.NoError(t, err)
+	_, iq := newTestReader(t, hub, "r")
+
+	tags := []any{"red", "plumber"}
+	extra := map[string]any{"colour": "red"}
+	_, err = d.Tap(&Tag{Type: "Amiibo", Traits: map[string]any{"tags": tags, "extra": extra}}, 0)
+	require.NoError(t, err)
+
+	s := nextScan(t, iq)
+	require.NotNil(t, s.Token)
+
+	tags[0] = "green"
+	extra["colour"] = "green"
+	assert.Equal(t, []any{"red", "plumber"}, s.Token.ReaderTraits["tags"])
+	assert.Equal(t, map[string]any{"colour": "red"}, s.Token.ReaderTraits["extra"])
+}
+
+func TestHubHotplugTokenTracksDevices(t *testing.T) {
+	t.Parallel()
+	h := NewHub()
+	empty := h.HotplugToken()
+	d, err := h.Add("r1", DeviceOptions{})
+	require.NoError(t, err)
+	added := h.HotplugToken()
+	assert.NotEqual(t, empty, added, "adding a device changes the token")
+	assert.Equal(t, added, h.HotplugToken(), "nothing changed, same token")
+	d.Unplug()
+	unplugged := h.HotplugToken()
+	assert.NotEqual(t, added, unplugged, "unplugging changes it")
+	d.Plug()
+	assert.Equal(t, added, h.HotplugToken(), "plugging back returns to the plugged token")
+	require.NoError(t, h.Remove("r1"))
+	assert.Equal(t, empty, h.HotplugToken(), "removing the device changes it back")
 }

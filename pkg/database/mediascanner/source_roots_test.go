@@ -364,3 +364,33 @@ func TestSourceRootBareSchemeBucketListsEachGrantedRoot(t *testing.T) {
 	require.NoError(t, fx.db.MediaDB.PopulateBrowseCache(t.Context()))
 	check(t, "rebuilt cache")
 }
+
+// Music in a source root is indexed as Audio, though native audio is Core's
+// own launcher rather than the platform's.
+func TestSourceRootMusicIsIndexedAsAudio(t *testing.T) {
+	fx := sourceIndexFixture(t)
+	pl, db := fx.pl, fx.db
+	root := pl.roots[0]
+	pl.tree[root] = append(pl.tree[root], folder("Music"))
+	album := mustSourcePath(t, root, "Music", "Artist", "Album")
+	pl.tree[mustSourcePath(t, root, "Music")] = []platforms.SourceEntry{folder("Artist")}
+	pl.tree[mustSourcePath(t, root, "Music", "Artist")] = []platforms.SourceEntry{folder("Album")}
+	pl.tree[album] = []platforms.SourceEntry{file("01 Track.flac"), file("cover.jpg")}
+	cache := &helpers.LauncherCache{}
+	cache.InitializeFromSlice(append(pl.Launchers(nil), platforms.NativeAudioLauncher(nil, nil, nil, nil)))
+	helpers.GlobalLauncherCache = cache
+	cfg, err := testhelpers.NewTestConfig(testhelpers.NewMemoryFS(), t.TempDir())
+	require.NoError(t, err)
+
+	_, err = NewNamesIndex(t.Context(), pl, cfg,
+		[]systemdefs.System{{ID: systemdefs.SystemAudio}}, db, func(IndexStatus) {}, nil)
+	require.NoError(t, err)
+
+	rows, err := db.MediaDB.GetMediaBySystemID(systemdefs.SystemAudio)
+	require.NoError(t, err)
+	paths := make([]string, 0, len(rows))
+	for _, row := range rows {
+		paths = append(paths, row.Path)
+	}
+	assert.Equal(t, []string{mustSourcePath(t, root, "Music", "Artist", "Album", "01 Track.flac")}, paths)
+}

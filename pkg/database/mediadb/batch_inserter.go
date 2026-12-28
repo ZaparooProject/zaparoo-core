@@ -107,7 +107,6 @@ func NewBatchInserterWithOptions(
 		columns:      columns,
 		batchSize:    batchSize,
 		columnCount:  len(columns),
-		buffer:       make([]any, 0, batchSize*len(columns)),
 		currentCount: 0,
 		orIgnore:     orIgnore,
 		stmtCache:    make(map[int]*sql.Stmt),
@@ -133,7 +132,13 @@ func (b *BatchInserter) Add(values ...any) error {
 		)
 	}
 
-	// Add values to buffer
+	// The buffer is sized for a full batch on first use rather than when the
+	// inserter is made: a batch transaction creates every inserter, and most
+	// of them never see a row, so allocating up front cost about 3.4 MB of
+	// garbage per transaction.
+	if b.buffer == nil {
+		b.buffer = make([]any, 0, b.batchSize*b.columnCount)
+	}
 	b.buffer = append(b.buffer, values...)
 	b.currentCount++
 

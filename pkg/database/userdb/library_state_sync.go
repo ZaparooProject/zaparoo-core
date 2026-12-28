@@ -33,6 +33,20 @@ const libraryStateSyncColumns = `IdentityKey, MediaType, SystemID, CoreSlug, Var
 	Favorite, Intent, Reaction, PreferredTags, SentPreferredTags, Revision, Deleted, Unmatched, RejectedCode,
 	RejectedHash, UpdatedAt`
 
+// LibraryStateGeneration returns a counter that changes whenever a Library
+// sync state pass's inputs may have changed in this process: any write to
+// MediaUserData or LibraryStateSync, whatever its outcome, and any swap of the
+// database handle, as a restore or recovery does. A write advances it after
+// the write has finished, so a reader that saw the old value is always told
+// again. Only this process writes the user database.
+func (db *UserDB) LibraryStateGeneration() uint64 {
+	return db.libraryState.Load()
+}
+
+func (db *UserDB) noteLibraryStateChange() {
+	db.libraryState.Add(1)
+}
+
 // ListLibraryStateSync returns every personal state base row.
 func (db *UserDB) ListLibraryStateSync() ([]database.LibraryStateSyncRow, error) {
 	conn := db.sql.Load()
@@ -74,6 +88,7 @@ func (db *UserDB) ListLibraryStateSync() ([]database.LibraryStateSyncRow, error)
 // UpsertLibraryStateSync stores personal state base rows, replacing rows
 // with the same identity.
 func (db *UserDB) UpsertLibraryStateSync(rows []database.LibraryStateSyncRow) error {
+	defer db.noteLibraryStateChange()
 	if len(rows) == 0 {
 		return nil
 	}
@@ -112,6 +127,7 @@ func (db *UserDB) UpsertLibraryStateSync(rows []database.LibraryStateSyncRow) er
 
 // DeleteLibraryStateSync removes the base rows for the given identities.
 func (db *UserDB) DeleteLibraryStateSync(identityKeys []string) error {
+	defer db.noteLibraryStateChange()
 	if len(identityKeys) == 0 {
 		return nil
 	}
@@ -145,6 +161,7 @@ func (db *UserDB) DeleteLibraryStateSync(identityKeys []string) error {
 
 // ClearLibraryStateSync removes every personal state base row.
 func (db *UserDB) ClearLibraryStateSync() error {
+	defer db.noteLibraryStateChange()
 	conn := db.sql.Load()
 	if conn == nil {
 		return ErrNullSQL

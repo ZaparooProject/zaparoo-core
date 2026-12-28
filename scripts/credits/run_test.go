@@ -155,6 +155,7 @@ ENV LIBNFC_COMMIT="3fa0751ad58fb0053d3de2e61bbbd4066259104c"
 	}
 	write(filepath.Join(textsDir, "eff-wordlist.txt"), "EFF attribution")
 	write("internal/vdfbinary/LICENSE", mitText)
+	write("pkg/toys/LICENSE", "Toy-to-life figure names")
 	write("pkg/helpers/wuffspng/LICENSE-MIT", mitText)
 	write("pkg/helpers/wuffspng/LICENSE-APACHE", "Apache License Version 2.0")
 	write("pkg/database/gamedatabase/LICENSE", "GameDataBase by PigSaint is licensed under CC BY 4.0")
@@ -313,6 +314,10 @@ func TestExtrasFailWhenInputsAreMissing(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.Remove(filepath.Join(
 				c.root, "pkg", "audio", "nativedec", "third_party", "faad2", "COPYING")))
+		}},
+		{name: "toy names attribution", want: "pkg/toys/LICENSE", mutate: func(t *testing.T, c *fakeCheckout) {
+			t.Helper()
+			require.NoError(t, os.Remove(filepath.Join(c.root, "pkg", "toys", "LICENSE")))
 		}},
 		{name: "EFF attribution", want: "eff-wordlist.txt", mutate: func(t *testing.T, c *fakeCheckout) {
 			t.Helper()

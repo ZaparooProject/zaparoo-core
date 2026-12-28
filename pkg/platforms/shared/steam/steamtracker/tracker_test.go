@@ -33,6 +33,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// fakePID is above Linux's highest process ID (1<<22). The scanner watches the
+// machine's own process with a given ID for its exit, so an ID in use there
+// would end the mock process with it.
+const fakePID = 1 << 23
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -78,14 +83,14 @@ func TestTracker_DetectsNewGame(t *testing.T) {
 	assert.False(t, startCalled.Load())
 
 	// Add a reaper process
-	createMockProcess(t, procDir, 12345, "reaper",
+	createMockProcess(t, procDir, fakePID, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=348550\x00--\x00game.exe")
 
 	// Wait for poll cycle to detect the game
 	require.Eventually(t, startCalled.Load, time.Second, 10*time.Millisecond, "callback should be called")
 
 	assert.Equal(t, int32(348550), gotAppID.Load())
-	assert.Equal(t, int32(12345), gotPID.Load())
+	assert.Equal(t, int32(fakePID), gotPID.Load())
 }
 
 func TestTracker_TrackedGames(t *testing.T) {
@@ -94,9 +99,9 @@ func TestTracker_TrackedGames(t *testing.T) {
 	procDir := t.TempDir()
 
 	// Create a reaper process before starting tracker
-	createMockProcess(t, procDir, 12345, "reaper",
+	createMockProcess(t, procDir, fakePID, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=100\x00--\x00game")
-	createMockProcess(t, procDir, 12346, "reaper",
+	createMockProcess(t, procDir, fakePID+1, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=200\x00--\x00game")
 
 	scanner := procscanner.New(
@@ -154,7 +159,7 @@ func TestTracker_DeduplicatesByAppID(t *testing.T) {
 	defer tracker.Stop()
 
 	// Add same AppID with different PIDs (shouldn't happen in real life, but test dedup)
-	createMockProcess(t, procDir, 12345, "reaper",
+	createMockProcess(t, procDir, fakePID, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=100\x00--\x00game")
 
 	// Wait for first detection
@@ -163,7 +168,7 @@ func TestTracker_DeduplicatesByAppID(t *testing.T) {
 	}, time.Second, 10*time.Millisecond, "first game should be detected")
 
 	// Add another process with same AppID
-	createMockProcess(t, procDir, 12346, "reaper",
+	createMockProcess(t, procDir, fakePID+1, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=100\x00--\x00game")
 
 	// Verify dedup: callback count should NOT increase (stays at 1)
@@ -193,7 +198,7 @@ func TestTracker_ConcurrentAccess(t *testing.T) {
 
 	// Pre-create mock processes (must be done in main goroutine due to require)
 	for i := range 10 {
-		createMockProcess(t, procDir, 10000+i, "reaper",
+		createMockProcess(t, procDir, fakePID+i, "reaper",
 			"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId="+
 				string(rune('0'+i/10))+string(rune('0'+i%10))+"\x00--\x00game")
 	}
@@ -233,7 +238,7 @@ func TestTracker_NilCallbacks(t *testing.T) {
 	tracker.Start()
 
 	// Add a reaper
-	createMockProcess(t, procDir, 12345, "reaper",
+	createMockProcess(t, procDir, fakePID, "reaper",
 		"/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=100\x00--\x00game")
 
 	// Wait for game to be tracked
@@ -257,7 +262,7 @@ func TestSteamReaperMatcher(t *testing.T) {
 		{
 			name: "valid reaper process",
 			proc: procscanner.ProcessInfo{
-				PID:     12345,
+				PID:     fakePID,
 				Comm:    "reaper",
 				Cmdline: "/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00AppId=100\x00--\x00game",
 			},
@@ -266,7 +271,7 @@ func TestSteamReaperMatcher(t *testing.T) {
 		{
 			name: "non-reaper process",
 			proc: procscanner.ProcessInfo{
-				PID:     12345,
+				PID:     fakePID,
 				Comm:    "bash",
 				Cmdline: "/bin/bash",
 			},
@@ -275,7 +280,7 @@ func TestSteamReaperMatcher(t *testing.T) {
 		{
 			name: "reaper without SteamLaunch",
 			proc: procscanner.ProcessInfo{
-				PID:     12345,
+				PID:     fakePID,
 				Comm:    "reaper",
 				Cmdline: "/some/other/reaper\x00--flag",
 			},
@@ -284,7 +289,7 @@ func TestSteamReaperMatcher(t *testing.T) {
 		{
 			name: "reaper without AppId",
 			proc: procscanner.ProcessInfo{
-				PID:     12345,
+				PID:     fakePID,
 				Comm:    "reaper",
 				Cmdline: "/home/user/.steam/ubuntu12_32/reaper\x00SteamLaunch\x00--\x00game",
 			},

@@ -610,7 +610,8 @@ func (m *Manager) validateManifestPolicy(manifest *Manifest) error {
 		return fmt.Errorf("backup platform %q does not match %q", manifest.Platform, m.pl.ID())
 	}
 	userDBFiles := 0
-	for _, file := range manifest.Files {
+	for i := range manifest.Files {
+		file := &manifest.Files[i]
 		if file.Category == CategoryZaparoo && file.RestorePath == config.UserDbFile &&
 			file.ArchivePath == zaparooArchive(config.UserDbFile) {
 			userDBFiles++
@@ -627,9 +628,10 @@ func (m *Manager) validateManifestPolicy(manifest *Manifest) error {
 	// uses, so the two policies cannot drift. user.db is the one
 	// constructed entry, allowed by its exact name.
 	zaparooDefinitions := m.zaparooRestoreDefinitions()
-	for _, file := range manifest.Files {
+	for i := range manifest.Files {
+		file := &manifest.Files[i]
 		if file.Category == CategoryZaparoo {
-			if file.RestorePath != config.UserDbFile && !allowedRestorePath(&file, zaparooDefinitions) {
+			if file.RestorePath != config.UserDbFile && !allowedRestorePath(file, zaparooDefinitions) {
 				return fmt.Errorf("backup path is not collected by Zaparoo policy: %s", file.RestorePath)
 			}
 			if file.ArchivePath != zaparooArchive(file.RestorePath) {
@@ -640,7 +642,7 @@ func (m *Manager) validateManifestPolicy(manifest *Manifest) error {
 		if file.ArchivePath != platformArchive(file.RestorePath) {
 			return fmt.Errorf("backup archive path does not match restore path: %s", file.ArchivePath)
 		}
-		if !allowedRestorePath(&file, definitions) {
+		if !allowedRestorePath(file, definitions) {
 			return fmt.Errorf("backup path is not collected by platform policy: %s", file.RestorePath)
 		}
 	}

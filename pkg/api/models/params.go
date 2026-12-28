@@ -22,23 +22,42 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/ZaparooProject/go-zapscript"
 )
 
 type SearchParams struct {
-	Systems       *[]string `json:"systems" validate:"omitempty,dive,min=1"`
-	FuzzySystem   *bool     `json:"fuzzySystem,omitempty"`
-	PathPrefix    *string   `json:"pathPrefix,omitempty"`
-	MaxResults    *int      `json:"maxResults" validate:"omitempty,gt=0,max=1000"`
-	Cursor        *string   `json:"cursor,omitempty"`
-	Tags          *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
-	Letter        *string   `json:"letter,omitempty" validate:"omitempty,letter"`
-	Sort          *string   `json:"sort,omitempty" validate:"omitempty,oneof=name-asc name-desc filename-asc filename-desc added-desc"`
-	Query         *string   `json:"query"`
-	GroupBy       *string   `json:"groupBy,omitempty" validate:"omitempty,oneof=title"`
-	TitleID       *int64    `json:"titleId,omitempty" validate:"omitempty,gt=0"`
+	Systems     *[]string `json:"systems" validate:"omitempty,dive,min=1"`
+	FuzzySystem *bool     `json:"fuzzySystem,omitempty"`
+	PathPrefix  *string   `json:"pathPrefix,omitempty"`
+	MaxResults  *int      `json:"maxResults" validate:"omitempty,gt=0,max=1000"`
+	Cursor      *string   `json:"cursor,omitempty"`
+	Tags        *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
+	Letter      *string   `json:"letter,omitempty" validate:"omitempty,letter"`
+	Sort        *string   `json:"sort,omitempty" validate:"omitempty,oneof=name-asc name-desc filename-asc filename-desc added-desc"`
+	Query       *string   `json:"query"`
+	GroupBy     *string   `json:"groupBy,omitempty" validate:"omitempty,oneof=title"`
+	TitleID     *int64    `json:"titleId,omitempty" validate:"omitempty,gt=0"`
+	// Untagged keeps media carrying no tag of each listed type, at media or
+	// title level. It combines with Tags as one more AND filter.
+	Untagged      *[]string `json:"untagged,omitempty" validate:"omitempty,dive,min=1"`
 	IncludeHidden bool      `json:"includeHidden,omitempty"`
+}
+
+// MediaTagsParams lists the tags in use. With Tags or Untagged set, it
+// lists the tags of the media those filters match instead, counted per media.
+type MediaTagsParams struct {
+	Systems     *[]string `json:"systems" validate:"omitempty,dive,min=1"`
+	FuzzySystem *bool     `json:"fuzzySystem,omitempty"`
+	Tags        *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
+	Untagged    *[]string `json:"untagged,omitempty" validate:"omitempty,dive,min=1"`
+	// Types narrows the tags returned to these types.
+	Types *[]string `json:"types,omitempty" validate:"omitempty,dive,min=1"`
+	// Rollup counts each value under its first segment. Needs Tags or
+	// Untagged.
+	Rollup        bool `json:"rollup,omitempty"`
+	IncludeHidden bool `json:"includeHidden,omitempty"`
 }
 
 type BrowseParams struct {
@@ -128,7 +147,7 @@ type AllMappingsParams struct {
 
 type AddMappingParams struct {
 	Label    string `json:"label" validate:"max=255"`
-	Type     string `json:"type" validate:"required,oneof=id value data uid text"`
+	Type     string `json:"type" validate:"required,oneof=id value data traits uid text"`
 	Match    string `json:"match" validate:"required,oneof=exact partial regex"`
 	Pattern  string `json:"pattern" validate:"required"`
 	Override string `json:"override"`
@@ -142,7 +161,7 @@ type DeleteMappingParams struct {
 type UpdateMappingParams struct {
 	Label    *string `json:"label" validate:"omitempty,max=255"`
 	Enabled  *bool   `json:"enabled"`
-	Type     *string `json:"type" validate:"omitempty,oneof=id value data uid text"`
+	Type     *string `json:"type" validate:"omitempty,oneof=id value data traits uid text"`
 	Match    *string `json:"match" validate:"omitempty,oneof=exact partial regex"`
 	Pattern  *string `json:"pattern" validate:"omitempty,min=1"`
 	Override *string `json:"override"`
@@ -158,12 +177,44 @@ type BackupNameParams struct {
 	Name string `json:"name" validate:"required"`
 }
 
+// BackupRestoreParams names a local backup to restore and which side keeps
+// account-owned library data where the backup and the linked account differ.
+type BackupRestoreParams struct {
+	Name string `json:"name" validate:"required"`
+	// LibrarySync is "account" (the default) or "backup".
+	LibrarySync string `json:"librarySync,omitempty"`
+}
+
 type BackupRemoteRestoreParams struct {
+	ID string `json:"id" validate:"required"`
+	// LibrarySync is "account" (the default) or "backup".
+	LibrarySync string `json:"librarySync,omitempty"`
+}
+
+type BackupRemoteInspectParams struct {
 	ID string `json:"id" validate:"required"`
 }
 
 type SettingsAuthStatusParams struct {
 	URL string `json:"url,omitempty" validate:"omitempty,url"`
+	// Provider asks for a login-based provider's state instead of a URL
+	// probe. Only "screenscraper", "retroachievements" and "steamgriddb" are
+	// accepted.
+	Provider string `json:"provider,omitempty"`
+}
+
+// SettingsAuthLoginParams saves a username and password for a service that
+// has no link flow. The password is write-only: no method returns it.
+type SettingsAuthLoginParams struct {
+	Provider string `json:"provider"`
+	Username string `json:"username"`
+	Password string `json:"password"` //nolint:gosec // G117: write-only credential param
+}
+
+// SettingsAuthUnlinkParams selects what settings.auth.unlink removes. An
+// empty provider, or "zaparoo", unlinks the Online account as before.
+type SettingsAuthUnlinkParams struct {
+	Provider string `json:"provider,omitempty"`
 }
 
 type SettingsAuthLinkParams struct {
@@ -195,18 +246,13 @@ type TokensResolveParams struct {
 }
 
 type ReaderConnection struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	// Features replaces the driver's reader features for this reader. Absent
-	// keeps the driver's; an empty list turns them all off. See
-	// config.ReaderFeatures.
+	Enabled  *bool     `json:"enabled,omitempty"`
 	Features *[]string `json:"features,omitempty"`
+	Name     *string   `json:"name,omitempty"`
 	Driver   string    `json:"driver" validate:"required,min=1"`
 	Path     string    `json:"path"`
 	IDSource string    `json:"idSource,omitempty"`
-	// ScanMode is validated by the handler rather than by a tag, so it accepts
-	// the same spellings a config file does ("HOLD", " hold ") and stores the
-	// canonical one. See config.NormalizeScanMode.
-	ScanMode string `json:"scanMode,omitempty"`
+	ScanMode string    `json:"scanMode,omitempty"`
 }
 
 type SystemDefault struct {
@@ -271,6 +317,14 @@ type UpdateSettingsParams struct {
 	MediaImageDir *string `json:"mediaImageDir" validate:"omitempty,max=4096"`
 	// MediaThumbCacheMaxMB is [media] thumb_cache_max_mb; 0 restores the default.
 	MediaThumbCacheMaxMB *int `json:"mediaThumbCacheMaxMb" validate:"omitempty,gte=0,lte=1048576"`
+	// ScraperMedia is [scraper] media, the kinds downloading scrapers fetch.
+	// An empty list downloads nothing.
+	ScraperMedia *[]string `json:"scraperMedia,omitempty" validate:"omitempty,max=32,dive,required,max=32"`
+	// ScraperMediaReset restores the default [scraper] media when true.
+	ScraperMediaReset *bool `json:"scraperMediaReset,omitempty"`
+	// ScraperMaxImageSize is [scraper] max_image_size in pixels, 64-4096; 0
+	// restores the default.
+	ScraperMaxImageSize *int `json:"scraperMaxImageSize,omitempty" validate:"omitempty,gte=0,lte=4096"`
 	AdminSettingsParams
 }
 
@@ -281,6 +335,23 @@ type UpdatePlaytimeLimitsParams struct {
 	SessionReset *string   `json:"sessionReset" validate:"omitempty,duration"`
 	Warnings     *[]string `json:"warnings" validate:"omitempty,dive,duration"`
 	Retention    *int      `json:"retention" validate:"omitempty,gte=0"`
+	// Launches is how many games can be started each day; 0 for no limit.
+	Launches *int `json:"launches" validate:"omitempty,gte=0,lte=1000"`
+	// Bank turns the time bank on or off.
+	Bank *bool `json:"bank"`
+	// BankDeposit is added to the time bank each day; "" for none.
+	BankDeposit *string `json:"bankDeposit" validate:"omitempty,duration"`
+	// BankMax is the most the time bank can hold; "" for no cap.
+	BankMax *string `json:"bankMax" validate:"omitempty,duration"`
+}
+
+// SetPlaytimeBankParams sets a time bank's balance.
+type SetPlaytimeBankParams struct {
+	// ProfileID is the profile whose bank is set; omitted or "" is the
+	// shared profile.
+	ProfileID string `json:"profileId" validate:"omitempty,max=128"`
+	// Balance is the new balance, in Go duration format.
+	Balance string `json:"balance" validate:"required,duration"`
 }
 
 // ExtendPlaytimeParams asks for extra time on the session currently being
@@ -289,13 +360,16 @@ type UpdatePlaytimeLimitsParams struct {
 // aimed at somebody else's session.
 type ExtendPlaytimeParams struct {
 	// Duration is the time to add, in Go duration format. Required for
-	// mode "duration" and ignored for "today".
+	// mode "duration" and ignored otherwise.
 	Duration *string `json:"duration" validate:"omitempty,duration"`
+	// Launches adds launches for today. Required for mode "launches",
+	// optional for "duration" and not allowed for "today".
+	Launches *int `json:"launches" validate:"omitempty,min=1,max=100"`
 	// RequestID makes a grant idempotent across retries. Repeating a
 	// request ID reports the original grant instead of adding more time.
 	RequestID string `json:"requestId" validate:"omitempty,max=128"`
-	// Mode is "duration" or "today".
-	Mode string `json:"mode" validate:"required,oneof=duration today"`
+	// Mode is "duration", "today" or "launches".
+	Mode string `json:"mode" validate:"required,oneof=duration today launches"`
 }
 
 type NewClientParams struct {
@@ -320,21 +394,30 @@ type NewProfileParams struct {
 	LimitsEnabled *bool   `json:"limitsEnabled"`
 	DailyLimit    *string `json:"dailyLimit" validate:"omitempty,duration"`
 	SessionLimit  *string `json:"sessionLimit" validate:"omitempty,duration"`
+	BankEnabled   *bool   `json:"bankEnabled"`
+	BankDeposit   *string `json:"bankDeposit" validate:"omitempty,duration"`
+	BankMax       *string `json:"bankMax" validate:"omitempty,duration"`
+	LaunchLimit   *int    `json:"launchLimit" validate:"omitempty,min=0,max=1000"`
 	Name          string  `json:"name" validate:"required,min=1,max=255"`
 	Role          string  `json:"role" validate:"omitempty,oneof=admin member"`
 }
 
-// UpdateProfileParams updates a profile. Omitted fields are unchanged.
-// ClearPIN removes the PIN; ClearLimits resets all limit overrides back to
-// inheriting global config before any limit fields in the same request are
-// applied (clear-then-set); RegenerateSwitchID issues a new switch ID
-// (lost-card replacement).
+// UpdateProfileParams updates a profile. Omitted fields are unchanged; an
+// empty duration string clears that override back to inheriting global
+// config. ClearPIN removes the PIN; ClearLimits resets all limit overrides
+// back to inheriting global config before any limit fields in the same
+// request are applied (clear-then-set); RegenerateSwitchID issues a new
+// switch ID (lost-card replacement).
 type UpdateProfileParams struct {
 	Name               *string `json:"name" validate:"omitempty,min=1,max=255"`
 	PIN                *string `json:"pin" validate:"omitempty,numeric,min=4,max=8"`
 	LimitsEnabled      *bool   `json:"limitsEnabled"`
 	DailyLimit         *string `json:"dailyLimit" validate:"omitempty,duration"`
 	SessionLimit       *string `json:"sessionLimit" validate:"omitempty,duration"`
+	BankEnabled        *bool   `json:"bankEnabled"`
+	BankDeposit        *string `json:"bankDeposit" validate:"omitempty,duration"`
+	BankMax            *string `json:"bankMax" validate:"omitempty,duration"`
+	LaunchLimit        *int    `json:"launchLimit" validate:"omitempty,min=0,max=1000"`
 	Role               *string `json:"role" validate:"omitempty,oneof=admin member"`
 	ProfileID          string  `json:"profileId" validate:"required,min=1"`
 	ClearPIN           bool    `json:"clearPin"`
@@ -505,6 +588,9 @@ const (
 	MediaStopReasonStopped = "stopped"
 	// MediaStopReasonReplaced means other media took its place.
 	MediaStopReasonReplaced = "replaced"
+	// MediaStopReasonIdle means Core stopped the media because a locked
+	// kiosk device was left untouched for its idle timeout.
+	MediaStopReasonIdle = "idle"
 )
 
 type MediaHistoryParams struct {
@@ -737,7 +823,28 @@ type InputKeyboardParams struct {
 }
 
 type InputGamepadParams struct {
-	Buttons string `json:"buttons" validate:"required,min=1"`
+	// Player is the player the buttons are pressed as, a number from 1 or
+	// "virtual" for the virtual gamepad. Empty presses as player 1 where the
+	// platform can, and on the virtual gamepad otherwise.
+	Player  GamepadPlayer `json:"player,omitempty"`
+	Buttons string        `json:"buttons" validate:"required,min=1"`
+}
+
+// GamepadPlayer is a player argument given as a JSON number or string.
+type GamepadPlayer string
+
+func (p *GamepadPlayer) UnmarshalJSON(data []byte) error {
+	var number json.Number
+	if err := json.Unmarshal(data, &number); err == nil {
+		*p = GamepadPlayer(number.String())
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return fmt.Errorf("player must be a number or a string: %w", err)
+	}
+	*p = GamepadPlayer(text)
+	return nil
 }
 
 type MediaTitleParseParams struct {

@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/rs/zerolog/log"
 )
@@ -186,7 +187,7 @@ func runTrackedProcess(
 		Msgf("%s: starting console launcher", logPrefix)
 
 	// Start process non-blocking
-	if err := cmd.Start(); err != nil {
+	if err := command.Start(cmd); err != nil {
 		close(done) // Signal immediate completion on error
 		restoreFunc()
 		return nil, fmt.Errorf("failed to start %s: %w", logPrefix, err)

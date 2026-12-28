@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ func NewContext(launcherIDs []string) *Context {
 // NewValidator creates a new Validator with registered custom validators.
 func NewValidator() *Validator {
 	v := validator.New(validator.WithRequiredStructEnabled())
+	// Name fields as the request spells them, so an error's field param is
+	// the JSON key a client sent.
+	v.RegisterTagNameFunc(jsonFieldName)
 
 	// Register custom validators for types that can't use built-ins
 	_ = v.RegisterValidation("letter", validateLetter)
@@ -75,6 +79,18 @@ func NewValidator() *Validator {
 	_ = v.RegisterValidationCtx("launcher", validateLauncher)
 
 	return &Validator{validate: v}
+}
+
+// jsonFieldName returns a struct field's JSON key, or its Go name when it has
+// none.
+//
+//nolint:gocritic // validator.TagNameFunc takes the field by value
+func jsonFieldName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" || name == "-" {
+		return field.Name
+	}
+	return name
 }
 
 // DefaultValidator is a shared validator instance for API use.
@@ -111,9 +127,31 @@ func ValidateAndUnmarshalCtx[T any](ctx context.Context, params json.RawMessage,
 		return ErrMissingParams
 	}
 	if err := json.Unmarshal(params, dest); err != nil {
-		return ErrInvalidParams
+		return decodeError{err: err}
 	}
 	return DefaultValidator.ValidateCtx(ctx, dest, vctx)
+}
+
+// decodeError is params that are not valid JSON for the request. It matches
+// ErrInvalidParams, and its text says what was wrong without repeating
+// "invalid params", which every caller already prefixes.
+type decodeError struct {
+	err error
+}
+
+func (e decodeError) Error() string {
+	if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](e.err); ok && typeErr.Field != "" {
+		return fmt.Sprintf("%s must be %s", typeErr.Field, typeErr.Type.Kind())
+	}
+	return "params must be a JSON object matching the method"
+}
+
+func (decodeError) Is(target error) bool {
+	return target == ErrInvalidParams
+}
+
+func (e decodeError) Unwrap() error {
+	return e.err
 }
 
 // validateLetter checks alphabetic letter format (A-Z, 0-9, #).

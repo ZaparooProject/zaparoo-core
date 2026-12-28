@@ -83,11 +83,11 @@ func TestSendNotification_NilPayload(t *testing.T) {
 
 	ns := make(chan models.Notification, 1)
 
-	TokensRemoved(ns)
+	MediaHistoryChanged(ns)
 
 	select {
 	case notification := <-ns:
-		assert.Equal(t, models.NotificationTokensRemoved, notification.Method)
+		assert.Equal(t, models.NotificationMediaHistoryChanged, notification.Method)
 		assert.Nil(t, notification.Params)
 	case <-time.After(testTimeout):
 		t.Fatal("expected notification was not sent")
@@ -338,6 +338,48 @@ func TestPlaytimeLimitWarning_Payload(t *testing.T) {
 	assert.Contains(t, string(notification.Params), "5 minutes")
 }
 
+func TestUIUpdated_Payload(t *testing.T) {
+	t.Parallel()
+
+	var notification models.Notification
+	pct := 45
+	UIUpdated(func(published models.Notification) {
+		notification = published
+	}, &models.UIEvent{
+		ID:   "event-1",
+		Kind: models.UIEventKindLoader,
+		Progress: &models.UIProgress{
+			Stage:      models.UIProgressStageDownload,
+			BytesDone:  45,
+			BytesTotal: 100,
+			Percent:    &pct,
+		},
+	})
+
+	assert.Equal(t, models.NotificationUIUpdated, notification.Method)
+	require.NotNil(t, notification.Params)
+	assert.JSONEq(t, `{"event":{"createdAt":"0001-01-01T00:00:00Z","id":"event-1","kind":"loader",`+
+		`"dismissible":false,"progress":{"stage":"download","bytesDone":45,"bytesTotal":100,"percent":45}}}`,
+		string(notification.Params))
+}
+
+func TestUIUpdated_OmitsUnknownTotal(t *testing.T) {
+	t.Parallel()
+
+	var notification models.Notification
+	UIUpdated(func(published models.Notification) {
+		notification = published
+	}, &models.UIEvent{
+		ID:       "event-1",
+		Kind:     models.UIEventKindLoader,
+		Progress: &models.UIProgress{Stage: models.UIProgressStageDownload, BytesDone: 7},
+	})
+
+	var received map[string]map[string]any
+	require.NoError(t, json.Unmarshal(notification.Params, &received))
+	assert.Equal(t, map[string]any{"stage": "download", "bytesDone": float64(7)}, received["event"]["progress"])
+}
+
 func TestUIChanged_Payload(t *testing.T) {
 	t.Parallel()
 
@@ -481,4 +523,31 @@ func TestMediaPlayback_Payload(t *testing.T) {
 	assert.Len(t, envelope, 2)
 	assert.Contains(t, envelope, "method")
 	assert.Contains(t, envelope, "params")
+}
+
+func TestIsPrimarySlot(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		params string
+		want   bool
+	}{
+		{name: "no params", params: "", want: true},
+		{name: "no slot", params: `{"systemId":"SNES"}`, want: true},
+		{name: "primary", params: `{"slot":"primary"}`, want: true},
+		{name: "background", params: `{"slot":"background"}`, want: false},
+		{name: "background alias", params: `{"slot":"bg"}`, want: false},
+		{name: "unreadable", params: `{"slot":`, want: true},
+		{name: "unknown slot", params: `{"slot":"side"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			notif := models.Notification{Method: models.NotificationStarted}
+			if tc.params != "" {
+				notif.Params = json.RawMessage(tc.params)
+			}
+			assert.Equal(t, tc.want, IsPrimarySlot(notif))
+		})
+	}
 }

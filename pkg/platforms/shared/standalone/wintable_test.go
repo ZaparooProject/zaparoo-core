@@ -27,6 +27,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -124,7 +125,7 @@ func TestBuildWindowsCommand(t *testing.T) {
 		return []byte("rompath bios\n"), nil
 	}
 
-	command, err := BuildWindowsCommand(emu, system, installInfo, game, showConfig)
+	command, err := BuildWindowsCommand(emu, system, installInfo, game, "", showConfig)
 	require.NoError(t, err)
 	assert.Equal(t, []*platforms.LaunchCommand{{
 		Executable: installInfo.Exe, Args: []string{"-showconfig"}, Dir: install,
@@ -135,12 +136,13 @@ func TestBuildWindowsCommand(t *testing.T) {
 		Dir:        install,
 	}, command)
 
-	_, err = BuildWindowsCommand(emu, system, installInfo, filepath.Join(t.TempDir(), "missing.zip"), showConfig)
+	_, err = BuildWindowsCommand(emu, system, installInfo, filepath.Join(t.TempDir(), "missing.zip"), "",
+		showConfig)
 	require.ErrorContains(t, err, "stat media path")
 
 	emu, system = findWindowsSystem(t, "DuckStation")
 	game = writeFile(t, filepath.Join(t.TempDir(), "PSX", "game.chd"), "chd")
-	command, err = BuildWindowsCommand(emu, system, installInfo, game, showConfig)
+	command, err = BuildWindowsCommand(emu, system, installInfo, game, "", showConfig)
 	require.NoError(t, err)
 	assert.Len(t, asked, 1, "only MAME builds are asked for their settings")
 	assert.Empty(t, command.Dir, "only emulators that need it run from their folder")
@@ -156,8 +158,8 @@ func TestWindowsLaunchersOnlyForInstalledEmulators(t *testing.T) {
 	installs := map[string]WindowsInstall{"Dolphin": {Exe: exe, Dir: install}}
 	prepared := 0
 	launchers := WindowsLaunchers(emulators, installs,
-		func(id string) bool { return id == "DolphinWii" },
-		func(*exec.Cmd) { prepared++ })
+		func(id string) bool { return id == "DolphinWii" || id == "DolphinTriforce" },
+		&WindowsLaunchEnv{Prepare: func(*exec.Cmd) { prepared++ }})
 
 	require.Len(t, launchers, 1)
 	launcher := launchers[0]
@@ -201,4 +203,72 @@ func TestJgenesisOpensFullscreenWithoutChangingSettings(t *testing.T) {
 	assert.Equal(t, []string{
 		"--no-gui", "--config-override", "common.launch_in_fullscreen=true", "--file-path", path,
 	}, args)
+}
+
+func TestWindowsLaunchersFindArcadeCards(t *testing.T) {
+	t.Parallel()
+
+	root := cardTestRoot(t)
+	fs := afero.NewMemMapFs()
+	dolphinDir := filepath.Join(root, "Dolphin")
+	flycastDir := filepath.Join(root, "Flycast")
+	mameDir := filepath.Join(root, "MAME")
+	cardsDir := filepath.Join(root, "cards")
+	userDir := filepath.Join(root, "DolphinUser")
+	installs := map[string]WindowsInstall{
+		"Dolphin": {Exe: filepath.Join(dolphinDir, "Dolphin.exe"), Dir: dolphinDir},
+		"Flycast": {Exe: filepath.Join(flycastDir, "flycast.exe"), Dir: flycastDir},
+		"MAME":    {Exe: filepath.Join(mameDir, "mame.exe"), Dir: mameDir},
+	}
+	game := filepath.Join(root, "roms", "fzero.iso")
+	require.NoError(t, afero.WriteFile(fs, game, triforceImage("GG"), 0o600))
+
+	launchers := WindowsLaunchers(WindowsEmulators(), installs, nil, &WindowsLaunchEnv{
+		FS:             fs,
+		DolphinUserDir: func(WindowsInstall) (string, bool) { return userDir, true },
+		CardsDir:       cardsDir,
+	})
+	byID := make(map[string]platforms.Launcher, len(launchers))
+	for i := range launchers {
+		byID[launchers[i].ID] = launchers[i]
+	}
+
+	triforce, ok := byID["DolphinTriforce"]
+	require.True(t, ok)
+	assert.Equal(t, systemdefs.SystemTriforce, triforce.SystemID)
+	require.NotNil(t, triforce.ArcadeCards)
+	target, found, err := triforce.ArcadeCards(nil, game)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []platforms.ArcadeCardFile{
+		{Path: filepath.Join(userDir, "Triforce", "tricard_GGGJ6E.bin")},
+	}, target.Files)
+
+	naomi := byID["FlycastNaomi"]
+	require.NotNil(t, naomi.ArcadeCards)
+	target, found, err = naomi.ArcadeCards(nil, "roms/naomi/initd.zip")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []platforms.ArcadeCardFile{
+		{Path: filepath.Join(flycastDir, "data", "initd.zip.card")},
+	}, target.Files)
+	assert.Equal(t, FlycastInsertHint, target.InsertHint)
+
+	mame := byID["MAME"]
+	require.NotNil(t, mame.ArcadeCards)
+	target, found, err = mame.ArcadeCards(nil, "roms/arcade/orleg2.zip")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []platforms.ArcadeCardFile{
+		{Path: filepath.Join(cardsDir, "mame", "orleg2-p1.pg2")},
+	}, target.Files)
+
+	assert.Nil(t, byID["DolphinGameCube"].ArcadeCards, "only arcade systems have cards")
+
+	plain := WindowsLaunchers(WindowsEmulators(), installs, nil, nil)
+	for i := range plain {
+		if plain[i].ID == "MAME" || plain[i].ID == "DolphinTriforce" {
+			assert.Nil(t, plain[i].ArcadeCards, "%s without a card folder or user folder", plain[i].ID)
+		}
+	}
 }

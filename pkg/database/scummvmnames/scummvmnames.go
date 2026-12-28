@@ -30,10 +30,11 @@ import (
 	"bytes"
 	_ "embed"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/zstdembed"
 	"github.com/rs/zerolog/log"
 )
@@ -46,18 +47,43 @@ type game struct {
 	title  string
 }
 
+// The catalog is loaded on first use and dropped by Release, since only
+// indexing and scraping read it.
 var (
-	loadOnce sync.Once
-	games    map[string][]game
-	version  string
+	catalog atomic.Pointer[map[string][]game]
+	loadMu  syncutil.Mutex
+	version string
 )
 
-func load() {
+// loaded returns the catalog, loading it if needed.
+func loaded() map[string][]game {
+	if games := catalog.Load(); games != nil {
+		return *games
+	}
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	if games := catalog.Load(); games != nil {
+		return *games
+	}
+	games, catalogVersion := load()
+	version = catalogVersion
+	catalog.Store(&games)
+	return games
+}
+
+// Release drops the loaded catalog. The next lookup loads it again.
+func Release() {
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	catalog.Store(nil)
+}
+
+func load() (games map[string][]game, version string) {
 	games = make(map[string][]game)
 	zr, err := zstdembed.NewReader(bytes.NewReader(embedded))
 	if err != nil {
 		log.Error().Err(err).Msg("ScummVM names catalog unreadable")
-		return
+		return games, ""
 	}
 	defer func() { _ = zr.Close() }()
 	scanner := bufio.NewScanner(zr)
@@ -76,6 +102,7 @@ func load() {
 	if err := scanner.Err(); err != nil {
 		log.Error().Err(err).Msg("ScummVM names catalog truncated")
 	}
+	return games, version
 }
 
 // Title finds ScummVM's full title for a game ID, ignoring case. An
@@ -84,7 +111,7 @@ func load() {
 // the name of the folder the game sits in; ties keep the catalog's order.
 // The first call loads the catalog (about 11,700 games).
 func Title(target, hint string) (string, bool) {
-	loadOnce.Do(load)
+	games := loaded()
 	target = strings.ToLower(strings.TrimSpace(target))
 	engine, id, qualified := strings.Cut(target, ":")
 	if !qualified {
@@ -123,7 +150,15 @@ func Title(target, hint string) (string, bool) {
 
 // Version is the ScummVM release the catalog was generated from.
 func Version() string {
-	loadOnce.Do(load)
+	loadMu.Lock()
+	known := version
+	loadMu.Unlock()
+	if known != "" {
+		return known
+	}
+	loaded()
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	return version
 }
 

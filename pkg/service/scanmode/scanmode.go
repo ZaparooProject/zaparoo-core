@@ -76,7 +76,12 @@ func resolve(cfg *config.Instance, lookup readerLookup, t *tokens.Token, keepRem
 			return config.ScanModeHold
 		}
 		if ok && r != nil {
-			return cfg.ScanModeForReader(readers.DriverIDs(r), r.Path())
+			// A track reader's cards never run, so nothing they launched can
+			// be held. Should one reach here, it is not hold.
+			if mode := cfg.ScanModeForReader(readers.DriverIDs(r), r.Path()); mode != config.ScanModeTrack {
+				return mode
+			}
+			return config.ScanModeTap
 		}
 	}
 

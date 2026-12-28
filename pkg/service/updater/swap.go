@@ -83,6 +83,16 @@ type swapOps struct {
 type installBinaryOps struct {
 	replaceRunning  func(source, target string) error
 	sweepSuperseded func(targetPath string)
+	// bundle is set when the install target is an app bundle directory rather
+	// than a binary.
+	bundle *bundleBinaryOps
+}
+
+// bundleBinaryOps moves app bundles instead of binaries. Its zero value is the
+// real thing.
+type bundleBinaryOps struct {
+	replace func(source, target string) error
+	sweep   func(targetPath string)
 }
 
 func defaultInstallBinaryOps() installBinaryOps {
@@ -92,7 +102,21 @@ func defaultInstallBinaryOps() installBinaryOps {
 	}
 }
 
+// forMarker returns the ops for the install a marker describes.
+func (o installBinaryOps) forMarker(m *pendingMarker) installBinaryOps {
+	if m != nil && m.isBundle() && o.bundle == nil {
+		o.bundle = &bundleBinaryOps{}
+	}
+	return o
+}
+
 func (o installBinaryOps) replace(source, target string) error {
+	if o.bundle != nil {
+		if o.bundle.replace == nil {
+			return replaceBundleDir(source, target)
+		}
+		return o.bundle.replace(source, target)
+	}
 	if o.replaceRunning == nil {
 		return replaceRunningBinary(source, target)
 	}
@@ -100,6 +124,14 @@ func (o installBinaryOps) replace(source, target string) error {
 }
 
 func (o installBinaryOps) sweep(targetPath string) {
+	if o.bundle != nil {
+		if o.bundle.sweep == nil {
+			sweepSupersededBundles(targetPath)
+			return
+		}
+		o.bundle.sweep(targetPath)
+		return
+	}
 	if o.sweepSuperseded == nil {
 		sweepSupersededBinary(targetPath)
 		return

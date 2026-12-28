@@ -233,7 +233,7 @@ func TestHandleMediaLookup_InvalidSystem(t *testing.T) {
 	}
 
 	_, err := HandleMediaLookup(env)
-	require.Error(t, err)
+	assertClientErrCategory(t, err, models.ErrorCategoryNotFound)
 }
 
 func TestHandleMediaLookup_EmptyName(t *testing.T) {

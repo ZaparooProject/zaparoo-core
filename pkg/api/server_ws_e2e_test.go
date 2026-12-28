@@ -155,7 +155,7 @@ func TestWSInjectsPlaybackManager(t *testing.T) {
 	db := &database.Database{UserDB: helpers.NewMockUserDBI(), MediaDB: helpers.NewMockMediaDBI()}
 	m := newWebSocketSession()
 	m.HandleMessage(handleWSMessage(
-		methodMap, platform, cfg, st, make(chan tokens.Token, 1), make(chan chan error, 1), db,
+		methodMap, platform, cfg, st, make(chan *tokens.Token, 1), make(chan chan error, 1), db,
 		nil, nil, nil, playbackManager, nil, nil, nil, nil, nil, nil, false,
 	))
 
@@ -207,7 +207,7 @@ func TestWSNoContentResultIsNull(t *testing.T) {
 	db := &database.Database{UserDB: helpers.NewMockUserDBI(), MediaDB: helpers.NewMockMediaDBI()}
 	m := newWebSocketSession()
 	m.HandleMessage(handleWSMessage(
-		methodMap, platform, cfg, st, make(chan tokens.Token, 1), make(chan chan error, 1), db,
+		methodMap, platform, cfg, st, make(chan *tokens.Token, 1), make(chan chan error, 1), db,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, false,
 	))
 

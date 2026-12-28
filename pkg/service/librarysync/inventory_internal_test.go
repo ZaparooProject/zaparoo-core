@@ -37,8 +37,10 @@ var testTime = time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
 func TestPageIdentitiesKeepsOnlySyncedMediaTypes(t *testing.T) {
 	t.Parallel()
 	mediaDB := testhelpers.NewMockMediaDBI()
-	mediaDB.On("GetMediaTagsByMediaDBIDs", mock.Anything, []int64{1, 4, 5}).Return(map[int64][]database.TagInfo{
+	// Only the rows kept as games are asked for.
+	mediaDB.On("LibraryMediaIdentityTags", mock.Anything, []int64{1, 4, 5}).Return(map[int64][]database.TagInfo{
 		1: {{Type: "region", Tag: "us"}},
+		2: {{Type: "genre", Tag: "rock"}},
 		4: {{Type: "region", Tag: "us"}},
 	}, nil).Once()
 

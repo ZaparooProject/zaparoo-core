@@ -5,7 +5,6 @@ Optimize fuzzy matching performance. Priority #2 — worst-case full scan exceed
 MiSTer target: < 100ms per query (on the tap path as search fallback)
 MiSTer baseline (best case, match found): ~44ms at 129k titles — within target
 MiSTer baseline (worst case, no match): ~331ms at 129k titles — 3x over target
-x86 CI threshold: < 2.1ms (100ms / 47x search multiplier)
 Gap: Worst case is ~3x over target. Exceeds 100ms above ~296k titles even in best case.
 
 ## The Problem
@@ -49,15 +48,13 @@ The `FindFuzzyMatches()` function. The goal is to reduce the number of Jaro-Wink
 # Primary benchmarks
 go test -run='^$' -bench='BenchmarkFindFuzzyMatches' -benchmem -count=6 ./pkg/database/matcher/
 
-# Full comparison
-go test -run='^$' -bench='Benchmark' -benchmem -count=6 ./pkg/database/matcher/ \
-  | grep -E '^(Benchmark|goos:|goarch:|pkg:|cpu:)' > /tmp/bench-current.txt
-benchstat testdata/benchmarks/baseline.txt /tmp/bench-current.txt
+# A/B against origin/main, interleaved on this machine
+task bench-compare -- --bench 'Benchmark' --count 10 ./pkg/database/matcher/
 ```
 
 ## Success Criteria
 
-- Worst case (no match) at 129k titles: < 2.1ms on x86 (currently ~9.5ms)
+- Worst case (no match) at 129k titles: < 100ms on MiSTer, measured on the device; on x86, a significant improvement in the same-machine A/B (`task bench-compare`)
 - Best case (match found) must not regress
 - Match quality unchanged — same results for same inputs
 - All existing tests pass

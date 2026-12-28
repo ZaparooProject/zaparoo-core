@@ -297,14 +297,14 @@ func HandleUpdateApply(
 	}
 
 	if env.Platform.Settings().DisableSelfUpdate {
-		return nil, models.ClientErrf("updates are managed by the host application")
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "updates are managed by the host application")
 	}
 
 	var params models.UpdateApplyParams
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -324,7 +324,7 @@ func HandleUpdateApply(
 			Str("reason", decision.Reason).
 			Bool("forceable", decision.Forceable).
 			Msg("refused an update the device is not ready for")
-		return nil, models.ClientErrf("%s", decision.Message)
+		return nil, models.ClientErrf(models.ErrorCategoryBusy, "%s", decision.Message)
 	}
 
 	releaseBeforeRestart := true
@@ -348,23 +348,23 @@ func HandleUpdateApply(
 
 	newVersion, err := applyFn(env.Context, opts)
 	if errors.Is(err, updater.ErrDevelopmentVersion) {
-		return nil, models.ClientErrf("cannot apply updates on development builds")
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "cannot apply updates on development builds")
 	}
 	if errors.Is(err, updater.ErrUpdateInProgress) {
-		return nil, models.ClientErrf("update already in progress")
+		return nil, models.ClientErrf(models.ErrorCategoryBusy, "update already in progress")
 	}
 	if errors.Is(err, updater.ErrInsufficientSpace) {
 		// The error names the directory and the shortfall, which is the only
 		// part the user can act on.
-		return nil, models.ClientErrf("%s", err.Error())
+		return nil, models.ClientErrf(models.ErrorCategoryExecutionFailed, "%s", err.Error())
 	}
 	if errors.Is(err, updater.ErrPlatformUnsupported) {
 		// The error already says what to do instead.
-		return nil, models.ClientErrf("%s", err.Error())
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "%s", err.Error())
 	}
 	var gateErr *updater.GateError
 	if errors.As(err, &gateErr) {
-		return nil, models.ClientErrf("%s", gateErr.Message)
+		return nil, models.ClientErrf(models.ErrorCategoryBusy, "%s", gateErr.Message)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("update apply failed: %w", err)

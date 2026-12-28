@@ -31,7 +31,7 @@ import (
 func TestTagMappingsReferenceValidCanonicalTags(t *testing.T) {
 	// Build a set of all valid canonical tags from CanonicalTagDefinitions
 	validTags := make(map[string]bool)
-	for tagType, values := range CanonicalTagDefinitions {
+	for tagType, values := range CanonicalTagDefinitions() {
 		for _, value := range values {
 			// Build the full canonical tag string
 			canonicalTag := CanonicalTag{Type: tagType, Value: value}
@@ -43,7 +43,7 @@ func TestTagMappingsReferenceValidCanonicalTags(t *testing.T) {
 	var invalidRefs []string
 
 	// Check every canonical tag in allTagMappings
-	for filenameTag, canonicalTags := range allTagMappings {
+	for filenameTag, canonicalTags := range allTagMappings() {
 		for _, ct := range canonicalTags {
 			fullTag := ct.String()
 
@@ -110,7 +110,7 @@ func TestAllTagMappingsValid(t *testing.T) {
 	}
 
 	for _, tagType := range requiredTypes {
-		values, exists := CanonicalTagDefinitions[tagType]
+		values, exists := CanonicalTagDefinitions()[tagType]
 		assert.True(t, exists, "CanonicalTagDefinitions must include tag type: %s", tagType)
 		// Extension can be empty (it's dynamically populated)
 		if tagType != TagTypeExtension {
@@ -119,7 +119,7 @@ func TestAllTagMappingsValid(t *testing.T) {
 	}
 
 	// TagTypeMameParent should be in CanonicalTagDefinitions but may be empty (values are dynamic ROM names)
-	_, exists := CanonicalTagDefinitions[TagTypeMameParent]
+	_, exists := CanonicalTagDefinitions()[TagTypeMameParent]
 	assert.True(t, exists, "TagTypeMameParent should be in CanonicalTagDefinitions (even if empty)")
 }
 

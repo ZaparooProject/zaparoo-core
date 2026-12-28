@@ -20,17 +20,21 @@
 package zapscript
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/inputmacro"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/linuxinput/keyboardmap"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
 )
 
@@ -94,6 +98,78 @@ func isKeyInList(key string, list []string) bool {
 	return false
 }
 
+// sameSideModifier folds right-hand modifiers onto their left-hand codes, so
+// a block list entry naming one side covers both.
+var sameSideModifier = map[int]int{
+	97:  29,  // rctrl -> ctrl
+	54:  42,  // rshift -> shift
+	100: 56,  // ralt -> alt
+	126: 125, // rmeta -> meta
+}
+
+// foldKeyNameCase lowercases the named keys in a braced key or combo, so
+// {CTRL+Q} reads as {ctrl+q}. Single characters keep their case: an upper-case
+// letter presses Shift, so {ctrl+M} is a different combo from {ctrl+m}.
+func foldKeyNameCase(key string) string {
+	if len(key) < 2 || key[0] != '{' || key[len(key)-1] != '}' {
+		return key
+	}
+	parts := strings.Split(key[1:len(key)-1], "+")
+	for i, part := range parts {
+		if len(part) > 1 {
+			parts[i] = strings.ToLower(part)
+		}
+	}
+	return "{" + strings.Join(parts, "+") + "}"
+}
+
+// physicalKeys resolves a key or combo to the set of physical keys it presses,
+// so aliases ({win}, {lwin}, {super}) and either-side modifiers compare equal.
+func physicalKeys(key string) (map[int]struct{}, bool) {
+	codes, _, err := keyboardmap.ParseKeyCombo(foldKeyNameCase(key))
+	if err != nil {
+		return nil, false
+	}
+	set := make(map[int]struct{}, len(codes)+1)
+	for _, code := range keyboardmap.ExpandShift(codes) {
+		if left, ok := sameSideModifier[code]; ok {
+			code = left
+		}
+		set[code] = struct{}{}
+	}
+	return set, true
+}
+
+// isKeyBlocked matches a keyboard key against the block list by the keys it
+// presses, not by how it is spelled. An entry for a combo blocks that exact
+// combo under any alias; an entry for a single key also blocks every combo that
+// includes it, so blocking {super} blocks {win+r}. A key or entry that names no
+// keyboard key falls back to comparing names.
+func isKeyBlocked(key string, list []string) bool {
+	pressed, keyParsed := physicalKeys(key)
+	for _, item := range list {
+		blocked, itemParsed := physicalKeys(item)
+		if !keyParsed || !itemParsed {
+			if strings.EqualFold(key, item) {
+				return true
+			}
+			continue
+		}
+		if len(blocked) == 1 {
+			for code := range blocked {
+				if _, hit := pressed[code]; hit {
+					return true
+				}
+			}
+			continue
+		}
+		if maps.Equal(blocked, pressed) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkInputKey returns an error if the key is not permitted under the current
 // input config. Precedence: allow list → block list → mode check.
 //
@@ -101,13 +177,23 @@ func isKeyInList(key string, list []string) bool {
 // wrapping a key in a press, release, or hold macro cannot slip it past the
 // lists or the mode.
 func checkInputKey(cfg *config.Instance, platformID, key string) error {
+	return checkInput(cfg, platformID, key, isKeyBlocked)
+}
+
+// checkGamepadButton is checkInputKey for a gamepad button. A button name such
+// as A is not the keyboard's Shift+A, so the block list matches it by name.
+func checkGamepadButton(cfg *config.Instance, platformID, button string) error {
+	return checkInput(cfg, platformID, button, isKeyInList)
+}
+
+func checkInput(cfg *config.Instance, platformID, key string, blocked func(string, []string) bool) error {
 	key, named := inputmacro.KeyForToken(key)
 	if !named {
 		// Delay tokens carry a duration rather than a key.
 		return nil
 	}
 
-	settled, err := checkInputKeyLists(cfg, platformID, key)
+	settled, err := checkInputKeyLists(cfg, platformID, key, blocked)
 	if err != nil {
 		return err
 	}
@@ -126,17 +212,32 @@ func checkInputKey(cfg *config.Instance, platformID, key string) error {
 // Both lists are the same [zapscript.input] allow and block config the
 // ZapScript path uses, so clearing one clears it everywhere.
 func CheckAPIInputKey(cfg *config.Instance, platformID, key string) error {
+	return checkAPIInput(cfg, platformID, key, isKeyBlocked)
+}
+
+// CheckAPIGamepadButton is CheckAPIInputKey for a gamepad button, matched
+// against the block list by name rather than as a keyboard key.
+func CheckAPIGamepadButton(cfg *config.Instance, platformID, button string) error {
+	return checkAPIInput(cfg, platformID, button, isKeyInList)
+}
+
+func checkAPIInput(cfg *config.Instance, platformID, key string, blocked func(string, []string) bool) error {
 	key, named := inputmacro.KeyForToken(key)
 	if !named {
 		return nil
 	}
-	_, err := checkInputKeyLists(cfg, platformID, key)
+	_, err := checkInputKeyLists(cfg, platformID, key, blocked)
 	return err
 }
 
-// checkInputKeyLists applies the allow list then the block list. A matched
-// allow list entry settles the question and no further check should run.
-func checkInputKeyLists(cfg *config.Instance, platformID, key string) (settled bool, err error) {
+// checkInputKeyLists applies the allow list then the block list, using blocked
+// to match the block list. A matched allow list entry settles the question and
+// no further check should run.
+func checkInputKeyLists(
+	cfg *config.Instance,
+	platformID, key string,
+	blocked func(string, []string) bool,
+) (settled bool, err error) {
 	// 1. Strict allow mode — overrides everything
 	allowList := cfg.InputAllowList()
 	if len(allowList) > 0 {
@@ -152,7 +253,7 @@ func checkInputKeyLists(cfg *config.Instance, platformID, key string) (settled b
 	if blockList == nil && isDesktopPlatform(platformID) {
 		blockList = defaultDesktopBlockList
 	}
-	if isKeyInList(key, blockList) {
+	if blocked(key, blockList) {
 		return false, fmt.Errorf("%w: %s", ErrInputBlocked, key)
 	}
 
@@ -217,7 +318,7 @@ type keyboardSequencer interface {
 }
 
 type gamepadSequencer interface {
-	GamepadPressSequence(args []string, interKeyDelay time.Duration) error
+	GamepadPressSequence(target platforms.GamepadTarget, args []string, interKeyDelay time.Duration) error
 }
 
 // PressKeyboardSequence is shared between ZapScript commands and API handlers.
@@ -245,16 +346,27 @@ func PressKeyboardSequence(pl platforms.Platform, args []string, interKeyDelay t
 }
 
 // PressGamepadSequence is shared between ZapScript commands and API handlers.
-// interKeyDelay sets the gap between button presses; pass 0 to use the default.
-func PressGamepadSequence(pl platforms.Platform, args []string, interKeyDelay time.Duration) error {
+// target picks the player the buttons are pressed as, or the virtual gamepad.
+// interKeyDelay sets the gap between button presses; pass 0 to use the
+// default.
+func PressGamepadSequence(
+	pl platforms.Platform,
+	target platforms.GamepadTarget,
+	args []string,
+	interKeyDelay time.Duration,
+) error {
 	if interKeyDelay == 0 {
 		interKeyDelay = defaultInterKeyDelay
 	}
 	if gs, ok := pl.(gamepadSequencer); ok {
-		if err := gs.GamepadPressSequence(args, interKeyDelay); err != nil {
+		if err := gs.GamepadPressSequence(target, args, interKeyDelay); err != nil {
 			return fmt.Errorf("gamepad sequence: %w", err)
 		}
 		return nil
+	}
+	// Without a sequencer the platform has only its virtual gamepad.
+	if target > 0 {
+		return fmt.Errorf("player %d: %w", target, platforms.ErrPlayerInputUnsupported)
 	}
 	for _, name := range args {
 		if err := pl.GamepadPress(name); err != nil {
@@ -270,7 +382,7 @@ func PressGamepadSequence(pl platforms.Platform, args []string, interKeyDelay ti
 //
 //nolint:gocritic // single-use parameter in command handler
 func parseSpeedArg(env platforms.CmdEnv) time.Duration {
-	s := env.Cmd.AdvArgs.Get("speed")
+	s := env.Cmd.AdvArgs.Get(zapscript.KeySpeed)
 	if s == "" {
 		return 0
 	}
@@ -310,14 +422,19 @@ func cmdGamepad(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResul
 	}
 
 	for _, btn := range env.Cmd.Args {
-		if err := checkInputKey(env.Cfg, pl.ID(), btn); err != nil {
+		if err := checkGamepadButton(env.Cfg, pl.ID(), btn); err != nil {
 			return platforms.CmdResult{}, err
 		}
 	}
 
-	log.Info().Int("button_count", len(env.Cmd.Args)).Msg("gamepad input")
+	target, err := platforms.ParseGamepadTarget(env.Cmd.AdvArgs.Get(zapscript.KeyPlayer))
+	if err != nil {
+		return platforms.CmdResult{}, fmt.Errorf("gamepad input: %w", err)
+	}
 
-	if err := PressGamepadSequence(pl, env.Cmd.Args, parseSpeedArg(env)); err != nil {
+	log.Info().Int("button_count", len(env.Cmd.Args)).Int("target", int(target)).Msg("gamepad input")
+
+	if err := PressGamepadSequence(pl, target, env.Cmd.Args, parseSpeedArg(env)); err != nil {
 		return platforms.CmdResult{}, err
 	}
 
@@ -345,10 +462,14 @@ func cmdInputText(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdRes
 	return platforms.CmdResult{}, nil
 }
 
+// coinGap separates consecutive coins, so a game sees each as its own press.
+const coinGap = 100 * time.Millisecond
+
 //nolint:gocritic // single-use parameter in command handler
 func insertCoin(
 	pl platforms.Platform,
 	env platforms.CmdEnv,
+	player int,
 	key string,
 ) (platforms.CmdResult, error) {
 	const maxAmount = 99
@@ -371,35 +492,93 @@ func insertCoin(
 			)
 		}
 	}
+	if amount == 0 {
+		return platforms.CmdResult{}, nil
+	}
 
-	for range amount {
-		_ = pl.KeyboardPress(key)
-		time.Sleep(100 * time.Millisecond)
+	coin := coinInserter(pl, &env, player, key)
+	ctx := env.LauncherCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i := range amount {
+		if i > 0 {
+			if err := sleepContext(ctx, coinGap); err != nil {
+				return platforms.CmdResult{}, err
+			}
+		}
+		if err := coin(ctx); err != nil {
+			return platforms.CmdResult{}, fmt.Errorf("insert coin %d of %d for player %d: %w", i+1, amount, player, err)
+		}
 	}
 
 	return platforms.CmdResult{}, nil
 }
 
+// coinInserter picks how a coin goes in: the running launcher's insert_coin
+// control, then the platform's own way, then the arcade keyboard coin key.
+// Inside a control script the launcher's control is skipped, so an
+// insert_coin control that runs input.coinpN does not call itself.
+func coinInserter(
+	pl platforms.Platform,
+	env *platforms.CmdEnv,
+	player int,
+	key string,
+) func(context.Context) error {
+	if env.Source != tokens.SourceControl {
+		if control, ok := activeLauncherControl(env, platforms.ControlInsertCoin); ok {
+			params := platforms.ControlParams{
+				Args: map[string]string{platforms.ControlArgPlayer: strconv.Itoa(player)},
+			}
+			return func(context.Context) error {
+				return runLauncherControl(pl, env, control, params)
+			}
+		}
+	}
+	if coins, ok := pl.(platforms.CoinInserter); ok {
+		return func(ctx context.Context) error {
+			return coins.InsertCoin(ctx, player)
+		}
+	}
+	return func(context.Context) error {
+		if err := pl.KeyboardPress(key); err != nil {
+			return fmt.Errorf("press coin key %s: %w", key, err)
+		}
+		return nil
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("canceled: %w", ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
+
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP1(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 1: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "5")
+	return insertCoin(pl, env, 1, "5")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP2(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 2: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "6")
+	return insertCoin(pl, env, 2, "6")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP3(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 3: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "7")
+	return insertCoin(pl, env, 3, "7")
 }
 
 //nolint:gocritic // single-use parameter in command handler
 func cmdCoinP4(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult, error) {
 	log.Info().Msgf("inserting coin for player 4: %v", env.Cmd.Args)
-	return insertCoin(pl, env, "8")
+	return insertCoin(pl, env, 4, "8")
 }

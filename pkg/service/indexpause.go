@@ -23,12 +23,12 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
@@ -47,6 +47,7 @@ func watchGameForIndexPause(
 	st *state.State,
 	cfg *config.Instance,
 	ns chan<- models.Notification,
+	mediaDB database.MediaDBI,
 	pauser *syncutil.Pauser,
 ) {
 	notifChan, subID := b.Subscribe(32, models.NotificationStarted, models.NotificationStopped)
@@ -55,7 +56,7 @@ func watchGameForIndexPause(
 	primaryActive := func() bool { return activeMediaPausesMediaWork(st.ActiveMedia()) }
 	resolvePolicy := func() config.MediaPausePolicy { return cfg.ResolveMediaPausePolicy(activeSystemID(st)) }
 	handleIndexPauseNotifications(
-		ctx, notifChan, ns, pauser, primaryActive(), methods.IsIndexing, resolvePolicy, primaryActive,
+		ctx, notifChan, ns, mediaDB, pauser, primaryActive(), methods.IsIndexing, resolvePolicy, primaryActive,
 	)
 }
 
@@ -134,6 +135,7 @@ func handleIndexPauseNotifications(
 	ctx context.Context,
 	notifChan <-chan models.Notification,
 	ns chan<- models.Notification,
+	mediaDB database.MediaDBI,
 	pauser *syncutil.Pauser,
 	gameAlreadyActive bool,
 	isActive func() bool,
@@ -143,7 +145,7 @@ func handleIndexPauseNotifications(
 	handleMediaPauseNotifications(
 		ctx, notifChan, pauser, gameAlreadyActive, isActive, "media indexing",
 		func(paused, throttled bool) {
-			sendIndexPauseNotification(ns, paused, throttled)
+			methods.PublishIndexPauseStatus(ns, mediaDB, paused, throttled)
 		}, resolvePolicy, primaryActive...,
 	)
 }
@@ -178,28 +180,6 @@ func activeMediaPausesMediaWork(media *models.ActiveMedia) bool {
 	return slot == mediaslot.Primary
 }
 
-func notificationIsPrimarySlot(notif models.Notification) bool {
-	if len(notif.Params) == 0 {
-		return true
-	}
-
-	var payload struct {
-		Slot string `json:"slot"`
-	}
-	if err := json.Unmarshal(notif.Params, &payload); err != nil {
-		log.Warn().Err(err).Str("method", notif.Method).Msg("media pause notification has invalid payload")
-		return true
-	}
-
-	slot, err := mediaslot.Normalize(payload.Slot)
-	if err != nil {
-		log.Warn().Err(err).Str("method", notif.Method).Str("slot", payload.Slot).
-			Msg("media pause notification has invalid slot")
-		return true
-	}
-	return slot == mediaslot.Primary
-}
-
 func primaryActiveFunc(primaryActive []func() bool) func() bool {
 	if len(primaryActive) == 0 || primaryActive[0] == nil {
 		return nil
@@ -211,14 +191,14 @@ func shouldPauseForMediaStarted(notif models.Notification, primaryActive ...func
 	if isPrimaryActive := primaryActiveFunc(primaryActive); isPrimaryActive != nil {
 		return isPrimaryActive()
 	}
-	return notificationIsPrimarySlot(notif)
+	return notifications.IsPrimarySlot(notif)
 }
 
 func shouldResumeForMediaStopped(notif models.Notification, primaryActive ...func() bool) bool {
 	if isPrimaryActive := primaryActiveFunc(primaryActive); isPrimaryActive != nil {
 		return !isPrimaryActive()
 	}
-	return notificationIsPrimarySlot(notif)
+	return notifications.IsPrimarySlot(notif)
 }
 
 func handleMediaPauseNotifications(
@@ -286,18 +266,6 @@ func handleMediaPauseNotifications(
 			return
 		}
 	}
-}
-
-func sendIndexPauseNotification(
-	ns chan<- models.Notification,
-	paused bool,
-	throttled bool,
-) {
-	notifications.MediaIndexing(ns, &models.IndexingStatusResponse{
-		Indexing:  true,
-		Paused:    paused,
-		Throttled: throttled,
-	})
 }
 
 func sendScrapePauseNotification(

@@ -38,7 +38,7 @@ func mediaBusyError(message string, cause error) error {
 	if cause == nil {
 		cause = errors.New(message)
 	}
-	return models.CategorizedErr(models.ErrorCategoryBusy, message, models.ClientErr(cause))
+	return models.CategorizedErr(models.ErrorCategoryBusy, message, models.ClientErr(models.ErrorCategoryBusy, cause))
 }
 
 func mediaWriteClientError(err error, requested database.MediaWriteOperation) error {

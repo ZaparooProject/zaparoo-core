@@ -65,7 +65,7 @@ func TestMediaLookupCandidatesTransports(t *testing.T) {
 	st, notifications := state.NewState(platform, "candidate-transport-test")
 	userDB := helpers.NewMockUserDBI()
 	db := &database.Database{UserDB: userDB, MediaDB: mediaDB}
-	queue := make(chan tokens.Token, 1)
+	queue := make(chan *tokens.Token, 1)
 	ready, stopped := make(chan error, 1), make(chan error, 1)
 	go func() {
 		stopped <- StartWithReady(platform, cfg, st, queue, nil, db,

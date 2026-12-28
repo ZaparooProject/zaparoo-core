@@ -23,6 +23,7 @@ package validation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -418,6 +419,28 @@ func TestValidateAndUnmarshal(t *testing.T) {
 	}
 }
 
+// Every method prefixes a params error with "invalid params", so a decode
+// error must say what was wrong instead of repeating that phrase.
+func TestValidateAndUnmarshalDecodeErrorText(t *testing.T) {
+	t.Parallel()
+
+	type testParams struct {
+		Count int `json:"count"`
+	}
+
+	for input, want := range map[string]string{
+		`{"count": "five"}`: "count must be int",
+		`{invalid}`:         "params must be a JSON object matching the method",
+		`[1]`:               "params must be a JSON object matching the method",
+	} {
+		var params testParams
+		err := ValidateAndUnmarshal(json.RawMessage(input), &params)
+		require.ErrorIs(t, err, ErrInvalidParams, input)
+		assert.Equal(t, want, err.Error(), input)
+		assert.Equal(t, "invalid params: "+want, fmt.Errorf("invalid params: %w", err).Error())
+	}
+}
+
 func TestValidateRegexPattern(t *testing.T) {
 	t.Parallel()
 
@@ -536,4 +559,26 @@ func TestErrorEmptyFields(t *testing.T) {
 	// Test Error.Error() with empty fields
 	err := &Error{Fields: []FieldError{}}
 	assert.Equal(t, "validation failed", err.Error())
+}
+
+func TestFieldErrorNamesJSONKey(t *testing.T) {
+	t.Parallel()
+
+	type testStruct struct {
+		Untagged   string `validate:"required"`
+		MaxResults int    `json:"maxResults,omitempty" validate:"max=10"`
+		Count      int64  `json:"total" validate:"gt=0"`
+	}
+
+	err := NewValidator().Validate(&testStruct{MaxResults: 20})
+	var vErr *Error
+	require.ErrorAs(t, err, &vErr)
+	require.Len(t, vErr.Fields, 3)
+	assert.Equal(t, "Untagged", vErr.Fields[0].Field)
+	assert.Equal(t, "maxResults", vErr.Fields[1].Field)
+	assert.Equal(t, "10", vErr.Fields[1].Param)
+	assert.Equal(t, "maxresults must be at most 10", vErr.Fields[1].Message)
+	// The message keeps naming the Go field even when the JSON key differs.
+	assert.Equal(t, "total", vErr.Fields[2].Field)
+	assert.Equal(t, "count must be greater than 0", vErr.Fields[2].Message)
 }

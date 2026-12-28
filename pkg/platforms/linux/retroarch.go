@@ -30,6 +30,7 @@ func linuxRetroArchOptions() sharedretroarch.Options {
 		),
 		AppendConfigPath: linuxemu.DesktopRetroArchConfigPath(),
 		NetworkCmdAddr:   retroArchNetworkAddr,
+		InfoDirs:         linuxemu.FlatpakRetroArchInfoDirs(),
 		Preflight: sharedretroarch.MemoizePreflight(func(_ string) error {
 			if !launchers.IsFlatpakInstalled(retroArchFlatpakID) {
 				return errors.New("RetroArch Flatpak is not installed")

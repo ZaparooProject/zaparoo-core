@@ -23,6 +23,7 @@ package lakka
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/command"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
 )
@@ -86,10 +88,18 @@ const (
 	loadUnsupported
 )
 
+// statusChecker reports whether GET_STATUS is safe to send; see
+// retroarch.StatusGuard.
+type statusChecker interface {
+	Check(ctx context.Context) error
+}
+
 // frontend drives Lakka's RetroArch, which is both the menu and the emulator.
 type frontend struct {
-	exec         command.Executor
-	clock        clockwork.Clock
+	exec  command.Executor
+	clock clockwork.Clock
+	// guard, when set, is asked before every GET_STATUS.
+	guard        statusChecker
 	addr         string
 	launchedPath string
 	queryTimeout time.Duration
@@ -276,7 +286,8 @@ func (f *frontend) stop(ctx context.Context) error {
 	// RetroArch does not answer while it loads content, so silence after a
 	// launch of Core's may be that launch still loading. Wait for it rather
 	// than let the next launch start over a game about to appear.
-	for err != nil && launched != "" && f.unitActive(ctx, retroArchService) {
+	for err != nil && !errors.Is(err, retroarch.ErrStatusUnsafe) &&
+		launched != "" && f.unitActive(ctx, retroArchService) {
 		if f.clock.Since(start) >= closeTimeout {
 			return fmt.Errorf("%w: retroarch is not answering: %w", platforms.ErrStopFailed, err)
 		}
@@ -286,6 +297,15 @@ func (f *frontend) stop(ctx context.Context) error {
 		case <-f.clock.After(pollInterval):
 		}
 		status, err = f.status(ctx)
+	}
+	if errors.Is(err, retroarch.ErrStatusUnsafe) {
+		// Whether content is loaded cannot be asked, and closing with nothing
+		// loaded does nothing, so close without confirming.
+		if sendErr := f.send(ctx, commandCloseContent); sendErr != nil {
+			return fmt.Errorf("%w: %w", platforms.ErrStopFailed, sendErr)
+		}
+		f.clearLaunch(launched)
+		return nil
 	}
 	if err != nil || !isLoaded(status) {
 		f.clearLaunch(launched)
@@ -380,10 +400,17 @@ func (f *frontend) clearLaunch(path string) {
 }
 
 // status asks RetroArch for GET_STATUS. RetroArch only answers while its
-// network command interface is enabled and its main loop is running.
+// network command interface is enabled and its main loop is running. A
+// RetroArch the guard says could crash on it is not asked.
 func (f *frontend) status(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, f.queryTimeout)
 	defer cancel()
+
+	if f.guard != nil {
+		if err := f.guard.Check(ctx); err != nil {
+			return "", fmt.Errorf("check retroarch status is safe: %w", err)
+		}
+	}
 
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "udp", f.addr)

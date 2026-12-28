@@ -871,3 +871,24 @@ func TestBackgroundTracker_PollingInterval(t *testing.T) {
 	assert.Equal(t, "Test Game", capturedMedia.Name)
 	mediaMu.RUnlock()
 }
+
+// While nothing runs, the tracker still polls ES every 2 seconds but looks
+// for an externally started Kodi only every kodiIdleProbeInterval.
+func TestKodiIdleProbeDueThrottlesIdleProbes(t *testing.T) {
+	t.Parallel()
+
+	fakeClock := clockwork.NewFakeClock()
+	platform := &Platform{opts: testOptions(), clock: fakeClock}
+
+	assert.True(t, platform.kodiIdleProbeDue(), "the first idle poll probes Kodi")
+	probes := 1
+	for range 4 {
+		fakeClock.Advance(2 * time.Second)
+		if platform.kodiIdleProbeDue() {
+			probes++
+		}
+	}
+	assert.Equal(t, 1, probes, "four more polls inside the interval do not probe")
+	fakeClock.Advance(2 * time.Second)
+	assert.True(t, platform.kodiIdleProbeDue(), "the poll at the interval probes again")
+}

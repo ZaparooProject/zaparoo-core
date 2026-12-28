@@ -228,15 +228,15 @@ func sqlIndexedSystems(ctx context.Context, db *sql.DB) ([]string, error) {
 func buildNegativeOnlySystemMediaCountsQuery(
 	tags []zapscript.TagFilter,
 ) (query string, args []any) {
-	// A hidden folder is a path exclusion, not a tag: it keeps its media out of
-	// both the totals and the excluded counts.
+	// A hidden folder or a missing tag type is a row exclusion, not a tag
+	// match: it keeps its media out of both the totals and the excluded counts.
 	var dirClauses strings.Builder
 	var dirArgs []any
 	// A media is excluded when it carries any of the tags, whatever their
 	// types, so they form one OR group rather than one per type.
 	forbidden := make([]zapscript.TagFilter, 0, len(tags))
 	for i := range tags {
-		if clause, clauseArgs, ok := hiddenDirFilterSQL(tags[i], "Media"); ok {
+		if clause, clauseArgs, ok := rowFilterSQL(tags[i], "Media"); ok {
 			_, _ = dirClauses.WriteString(" AND " + clause)
 			dirArgs = append(dirArgs, clauseArgs...)
 			continue

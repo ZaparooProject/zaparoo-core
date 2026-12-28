@@ -41,12 +41,19 @@ func TestGamepadPress_DisabledReturnsError(t *testing.T) {
 	// Attempt to press a button
 	err := input.GamepadPress("a")
 
-	// Should return error indicating gamepad is disabled
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "virtual gamepad is disabled")
+	require.ErrorIs(t, err, wantGamepadOffErr())
 }
 
-// TestGamepadPress_AllButtonsWhenDisabled tests various button names all return the disabled error
+// wantGamepadOffErr is the error for a gamepad that was not created: disabled
+// where the platform has one, unsupported where it has none.
+func wantGamepadOffErr() error {
+	if platformHasGamepad {
+		return ErrGamepadDisabled
+	}
+	return ErrInputUnsupported
+}
+
+// TestGamepadPress_AllButtonsWhenDisabled tests various button names all return the same error
 func TestGamepadPress_AllButtonsWhenDisabled(t *testing.T) {
 	t.Parallel()
 
@@ -57,8 +64,7 @@ func TestGamepadPress_AllButtonsWhenDisabled(t *testing.T) {
 		t.Run(button, func(t *testing.T) {
 			t.Parallel()
 			err := input.GamepadPress(button)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "virtual gamepad is disabled")
+			require.ErrorIs(t, err, wantGamepadOffErr())
 		})
 	}
 }
@@ -117,6 +123,8 @@ func TestInitDevices_GamepadDisabledByDefault(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, gamepadCreated, "gamepad factory should not be called when disabled by default")
+	assert.Equal(t, DefaultInputDelay, input.gamepadDelay,
+		"player input presses gamepad buttons without the virtual gamepad")
 }
 
 // TestInitDevices_KeyboardError tests error handling when keyboard creation fails
@@ -131,6 +139,11 @@ func TestInitDevices_KeyboardError(t *testing.T) {
 	input := &InputManager{
 		NewKeyboard: func() (KeyboardDevice, error) {
 			return nil, expectedErr
+		},
+		// The gamepad is created beside the keyboard, so without a mock this
+		// would make a real uinput gamepad on the test machine.
+		NewGamepad: func() (GamepadDevice, error) {
+			return &mockGamepad{}, nil
 		},
 	}
 

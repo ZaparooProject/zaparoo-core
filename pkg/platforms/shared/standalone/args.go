@@ -44,6 +44,9 @@ type Context struct {
 	InstallDir string
 	// Exe is the emulator executable, when known.
 	Exe string
+	// CardsDir is Core's arcade card folder, for emulators that read a card
+	// file Core names. Empty turns card files off.
+	CardsDir string
 }
 
 // ArgsFunc builds the emulator arguments for one launch.

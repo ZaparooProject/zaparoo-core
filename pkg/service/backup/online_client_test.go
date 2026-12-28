@@ -166,8 +166,8 @@ func TestOnlineClientRetryRateLimited(t *testing.T) {
 func TestRemoteStatusErrorKeepsSentinels(t *testing.T) {
 	t.Parallel()
 	for code, sentinel := range map[string]error{
-		"not_available":      errRemoteNotAvailable,
-		"quota_exceeded":     errRemoteQuotaExceeded,
+		"not_available":      ErrRemoteNotAvailable,
+		"quota_exceeded":     ErrRemoteQuotaExceeded,
 		"payload_too_large":  errRemotePayloadTooLarge,
 		"missing_objects":    errRemoteMissingObjects,
 		"backup_too_large":   errRemoteBackupTooLarge,

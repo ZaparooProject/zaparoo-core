@@ -41,22 +41,50 @@ type UIChoice struct {
 	Media *UIChoiceMedia `json:"media,omitempty"`
 	ID    string         `json:"id"`
 	Label string         `json:"label"`
+	// Key is the translation key for Label, set only on choices Core writes
+	// itself. Its placeholders come from the event's params.
+	Key string `json:"key,omitempty"`
 	// Current marks the choice standing for what is open now, such as the
 	// playing item of a playlist. Host widgets mark it; API clients get the
 	// initial selection from selectedChoiceId instead.
 	Current bool `json:"-"`
 }
 
+// UIProgress is how far the work behind an event has got, such as a
+// download behind a loader.
+type UIProgress struct {
+	// Percent is omitted when BytesTotal is unknown.
+	Percent *int   `json:"percent,omitempty"`
+	Stage   string `json:"stage"`
+	// BytesTotal is omitted when the size is unknown.
+	BytesTotal int64 `json:"bytesTotal,omitempty"`
+	BytesDone  int64 `json:"bytesDone"`
+}
+
+// UIUpdatedParams is the payload of ui.updated: the active event after a
+// progress update.
+type UIUpdatedParams struct {
+	Event UIEvent `json:"event"`
+}
+
 type UIEvent struct {
 	CreatedAt        time.Time   `json:"createdAt"`
 	ExpiresAt        *time.Time  `json:"expiresAt,omitempty"`
+	Progress         *UIProgress `json:"progress,omitempty"`
 	ID               string      `json:"id"`
 	Kind             UIEventKind `json:"kind"`
 	Title            string      `json:"title,omitempty"`
 	Message          string      `json:"message,omitempty"`
 	SelectedChoiceID string      `json:"selectedChoiceId,omitempty"`
-	Choices          []UIChoice  `json:"choices,omitempty"`
-	Dismissible      bool        `json:"dismissible"`
+	// TitleKey and MessageKey are translation keys for Title and Message,
+	// set only on events Core raises itself. Params fills their {name}
+	// placeholders and those of choice keys. Title and Message stay the
+	// English text to show when a client has no translation.
+	TitleKey    string            `json:"titleKey,omitempty"`
+	MessageKey  string            `json:"messageKey,omitempty"`
+	Params      map[string]string `json:"params,omitempty"`
+	Choices     []UIChoice        `json:"choices,omitempty"`
+	Dismissible bool              `json:"dismissible"`
 }
 
 type UIResolution struct {
@@ -187,7 +215,10 @@ type SearchResults struct {
 }
 
 type TagsResponse struct {
-	Tags []database.TagInfo `json:"tags"`
+	// Untagged is set on a scoped request that names types: per type, how
+	// many matching media carry no tag of it.
+	Untagged map[string]int     `json:"untagged,omitempty"`
+	Tags     []database.TagInfo `json:"tags"`
 }
 
 type BrowseEntry struct {
@@ -293,29 +324,35 @@ type SettingsResponse struct {
 	LauncherPreference      []string           `json:"launcherPreference"`
 	// RestartRequired names the fields whose value waits for Core to
 	// restart. Empty after a restart.
-	RestartRequired           []string `json:"restartRequired"`
-	AudioVolume               int      `json:"audioVolume"`
-	AudioMusicVolume          int      `json:"audioMusicVolume"`
-	MediaThumbCacheMaxMB      int      `json:"mediaThumbCacheMaxMb"`
-	LaunchGuardTimeout        float32  `json:"launchGuardTimeout"`
-	LaunchGuardDelay          float32  `json:"launchGuardDelay"`
-	ReadersScanExitDelay      float32  `json:"readersScanExitDelay"`
-	RunZapScript              bool     `json:"runZapScript"`
-	DebugLogging              bool     `json:"debugLogging"`
-	AudioScanFeedback         bool     `json:"audioScanFeedback"`
-	AudioMusicAutoplay        bool     `json:"audioMusicAutoplay"`
-	AudioNormalize            bool     `json:"audioNormalize"`
-	AudioMusicPauseOnLaunch   bool     `json:"audioMusicPauseOnLaunch"`
-	ReadersAutoDetect         bool     `json:"readersAutoDetect"`
-	ErrorReporting            bool     `json:"errorReporting"`
-	Encryption                bool     `json:"encryption"`
-	BLEEnabled                bool     `json:"bleEnabled"`
-	LaunchGuardEnabled        bool     `json:"launchGuardEnabled"`
-	LaunchGuardRequireConfirm bool     `json:"launchGuardRequireConfirm"`
-	ProfilesRequireForLaunch  bool     `json:"profilesRequireForLaunch"`
-	ProfilesSwapData          bool     `json:"profilesSwapData"`
-	UpdateCheck               bool     `json:"updateCheck"`
-	UpdateInstall             bool     `json:"updateInstall"`
+	RestartRequired []string `json:"restartRequired"`
+	// ScraperMedia is the effective [scraper] media list.
+	ScraperMedia []string `json:"scraperMedia"`
+	// ScraperMediaKinds lists every value scraperMedia accepts.
+	ScraperMediaKinds    []string `json:"scraperMediaKinds"`
+	AudioVolume          int      `json:"audioVolume"`
+	AudioMusicVolume     int      `json:"audioMusicVolume"`
+	MediaThumbCacheMaxMB int      `json:"mediaThumbCacheMaxMb"`
+	// ScraperMaxImageSize is the effective [scraper] max_image_size.
+	ScraperMaxImageSize       int     `json:"scraperMaxImageSize"`
+	LaunchGuardTimeout        float32 `json:"launchGuardTimeout"`
+	LaunchGuardDelay          float32 `json:"launchGuardDelay"`
+	ReadersScanExitDelay      float32 `json:"readersScanExitDelay"`
+	RunZapScript              bool    `json:"runZapScript"`
+	DebugLogging              bool    `json:"debugLogging"`
+	AudioScanFeedback         bool    `json:"audioScanFeedback"`
+	AudioMusicAutoplay        bool    `json:"audioMusicAutoplay"`
+	AudioNormalize            bool    `json:"audioNormalize"`
+	AudioMusicPauseOnLaunch   bool    `json:"audioMusicPauseOnLaunch"`
+	ReadersAutoDetect         bool    `json:"readersAutoDetect"`
+	ErrorReporting            bool    `json:"errorReporting"`
+	Encryption                bool    `json:"encryption"`
+	BLEEnabled                bool    `json:"bleEnabled"`
+	LaunchGuardEnabled        bool    `json:"launchGuardEnabled"`
+	LaunchGuardRequireConfirm bool    `json:"launchGuardRequireConfirm"`
+	ProfilesRequireForLaunch  bool    `json:"profilesRequireForLaunch"`
+	ProfilesSwapData          bool    `json:"profilesSwapData"`
+	UpdateCheck               bool    `json:"updateCheck"`
+	UpdateInstall             bool    `json:"updateInstall"`
 }
 
 type PlaytimeLimitsResponse struct {
@@ -323,8 +360,18 @@ type PlaytimeLimitsResponse struct {
 	Session      *string  `json:"session,omitempty"`
 	SessionReset *string  `json:"sessionReset,omitempty"`
 	Retention    *int     `json:"retention,omitempty"`
+	BankDeposit  *string  `json:"bankDeposit,omitempty"`
+	BankMax      *string  `json:"bankMax,omitempty"`
+	Launches     *int     `json:"launches,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
 	Enabled      bool     `json:"enabled"`
+	Bank         bool     `json:"bank"`
+}
+
+// PlaytimeBankResponse reports a time bank's balance.
+type PlaytimeBankResponse struct {
+	ProfileID string `json:"profileId,omitempty"`
+	Balance   string `json:"balance"`
 }
 
 type PlaytimeStatusResponse struct {
@@ -338,37 +385,75 @@ type PlaytimeStatusResponse struct {
 	// SessionExtension is the time granted on top of the configured session
 	// limit for the current session. Omitted when nothing was granted.
 	SessionExtension *string `json:"sessionExtension,omitempty"`
-	// SessionExtendedUntil is when a session-limit waiver lapses, RFC3339.
-	// While it is set the session limit is not enforced and
-	// sessionRemaining is omitted; the daily limit still applies.
+	// SessionExtendedUntil is when a day waiver lapses, RFC3339. While it
+	// is set the session limit, the launch limit and the time bank are not
+	// enforced and sessionRemaining is omitted; the daily limit still
+	// applies.
 	SessionExtendedUntil *string `json:"sessionExtendedUntil,omitempty"`
-	State                string  `json:"state"`
-	SessionActive        bool    `json:"sessionActive"`
-	LimitsEnabled        bool    `json:"limitsEnabled"`
+	// DailyExtension is the time granted on top of the daily limit for the
+	// rest of today, already included in dailyRemaining. Omitted when
+	// nothing was granted.
+	DailyExtension *string `json:"dailyExtension,omitempty"`
+	// BankBalance is what is left in the time bank. Omitted when the time
+	// bank is off.
+	BankBalance *string `json:"bankBalance,omitempty"`
+	// BankMax is the most the time bank can hold. Omitted when it has no
+	// cap or is off.
+	BankMax *string `json:"bankMax,omitempty"`
+	// LaunchLimit is how many games can be started today, launches granted
+	// for today included. Omitted when there is no launch limit or a day
+	// waiver lifts it.
+	LaunchLimit *int `json:"launchLimit,omitempty"`
+	// LaunchesToday is how many games were started today. Omitted when no
+	// launch limit is set or the clock is unreliable.
+	LaunchesToday *int `json:"launchesToday,omitempty"`
+	// LaunchesRemaining is how many more games can be started today.
+	// Omitted with launchLimit.
+	LaunchesRemaining *int `json:"launchesRemaining,omitempty"`
+	// LaunchExtension is the launches granted for today. Omitted when none
+	// were granted.
+	LaunchExtension *int   `json:"launchExtension,omitempty"`
+	State           string `json:"state"`
+	SessionActive   bool   `json:"sessionActive"`
+	LimitsEnabled   bool   `json:"limitsEnabled"`
 }
 
+// System describes a system. Name, Category, Categories and Manufacturer are
+// English display text; ID, CategoryID, CategoryIDs and ManufacturerID are
+// the stable keys a client translates from.
 type System struct {
-	ReleaseDate  *string  `json:"releaseDate,omitempty"`
-	Manufacturer *string  `json:"manufacturer,omitempty"`
-	MediaCount   *int     `json:"mediaCount,omitempty"`
-	ID           string   `json:"id,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	Category     string   `json:"category,omitempty"`
-	ZapScript    string   `json:"zapScript,omitempty"`
-	Categories   []string `json:"categories,omitempty"`
+	ReleaseDate    *string  `json:"releaseDate,omitempty"`
+	Manufacturer   *string  `json:"manufacturer,omitempty"`
+	ManufacturerID *string  `json:"manufacturerId,omitempty"`
+	MediaCount     *int     `json:"mediaCount,omitempty"`
+	ID             string   `json:"id,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Category       string   `json:"category,omitempty"`
+	CategoryID     string   `json:"categoryId,omitempty"`
+	ZapScript      string   `json:"zapScript,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	// CategoryIDs parallels Categories: the built-in category key at the same
+	// index, or "" for a user-configured category, which has no key.
+	CategoryIDs []string `json:"categoryIds,omitempty"`
 }
 
 type SystemsResponse struct {
 	Systems []System `json:"systems"`
 }
 
+// HistoryResponseEntry is one recorded token run. Source, ReaderID and the
+// failure fields are absent on entries recorded before Core stored them.
 type HistoryResponseEntry struct {
-	Time    time.Time `json:"time"`
-	Type    string    `json:"type"`
-	UID     string    `json:"uid"`
-	Text    string    `json:"text"`
-	Data    string    `json:"data"`
-	Success bool      `json:"success"`
+	Time            time.Time `json:"time"`
+	Type            string    `json:"type"`
+	UID             string    `json:"uid"`
+	Text            string    `json:"text"`
+	Data            string    `json:"data"`
+	Source          string    `json:"source,omitempty"`
+	ReaderID        string    `json:"readerId,omitempty"`
+	FailureCategory string    `json:"failureCategory,omitempty"`
+	FailureMessage  string    `json:"failureMessage,omitempty"`
+	Success         bool      `json:"success"`
 }
 
 type HistoryResponse struct {
@@ -395,12 +480,25 @@ type MappingResponse struct {
 }
 
 type TokenResponse struct {
-	ScanTime time.Time `json:"scanTime"`
-	Type     string    `json:"type"`
-	UID      string    `json:"uid"`
-	Text     string    `json:"text"`
-	Data     string    `json:"data"`
-	ReaderID string    `json:"readerId,omitempty"`
+	// Traits describe a recognised toy-to-life figure, as the reader read
+	// them off it. Absent for every other token.
+	Traits   map[string]any `json:"traits,omitempty"`
+	ScanTime time.Time      `json:"scanTime"`
+	Type     string         `json:"type"`
+	UID      string         `json:"uid"`
+	Text     string         `json:"text"`
+	Data     string         `json:"data"`
+	ReaderID string         `json:"readerId,omitempty"`
+}
+
+// ReaderTokenParams is the payload of the readers.tokens notification, sent
+// when a card is placed on or lifted off a reader that reports removal, in
+// any scan mode, and when such a reader disconnects with a card on it. Token
+// is the card now on the reader, or absent when the reader is empty. Unlike
+// tokens.added and tokens.removed, it says nothing about the active card.
+type ReaderTokenParams struct {
+	Token    *TokenResponse `json:"token,omitempty"`
+	ReaderID string         `json:"readerId"`
 }
 
 type PlaytimeLimitReachedParams struct {
@@ -425,6 +523,18 @@ type RunFailedParams struct {
 	PlaylistID    string `json:"playlistId,omitempty"`
 }
 
+// ArcadeCardParams is the payload of the cards.arcade notification.
+type ArcadeCardParams struct {
+	// State is pending, saved or failed.
+	State string `json:"state"`
+	// Game names the games the card belongs to, such as "Initial D".
+	Game string `json:"game,omitempty"`
+	// ReaderID is the reader the Zaparoo card was scanned from.
+	ReaderID string `json:"readerId,omitempty"`
+	// Message says why a failed card failed.
+	Message string `json:"message,omitempty"`
+}
+
 type PlaytimeLimitWarningParams struct {
 	Interval  string `json:"interval"`
 	Remaining string `json:"remaining"`
@@ -441,10 +551,17 @@ type PlaytimeExtendedParams struct {
 	Expires string `json:"expires,omitempty"`
 	// SessionExtension is the session's accumulated duration grant.
 	SessionExtension string `json:"sessionExtension,omitempty"`
+	// DailyExtension is the time granted on top of today's daily limit.
+	DailyExtension string `json:"dailyExtension,omitempty"`
+	// BankBalance is the time bank's balance after the grant, when its
+	// time went into the bank.
+	BankBalance string `json:"bankBalance,omitempty"`
 	// ProfileID is the recipient. Empty is the shared profile.
 	ProfileID string `json:"profileId,omitempty"`
 	// GrantedBy is the profile that authorized the grant.
 	GrantedBy string `json:"grantedBy,omitempty"`
+	// Launches is the launches this grant added for today.
+	Launches int `json:"launches,omitempty"`
 }
 
 // ExtendPlaytimeResponse reports what a playtime.extend request granted.
@@ -453,7 +570,10 @@ type ExtendPlaytimeResponse struct {
 	Duration         string `json:"duration,omitempty"`
 	Expires          string `json:"expires,omitempty"`
 	SessionExtension string `json:"sessionExtension,omitempty"`
+	DailyExtension   string `json:"dailyExtension,omitempty"`
+	BankBalance      string `json:"bankBalance,omitempty"`
 	ProfileID        string `json:"profileId,omitempty"`
+	Launches         int    `json:"launches,omitempty"`
 	// Replayed is true when a repeated requestId matched an earlier grant
 	// and no additional time was added.
 	Replayed bool `json:"replayed"`
@@ -475,11 +595,14 @@ type IndexingStatusResponse struct {
 	// Scan reports a system's folder scan while it runs. A scan can take many
 	// minutes on a large library, and without it nothing visibly moves.
 	// Absent outside a scan.
-	Scan       *IndexingScanResponse `json:"scan,omitempty"`
-	Exists     bool                  `json:"exists"`
-	Indexing   bool                  `json:"indexing"`
-	Optimizing bool                  `json:"optimizing"`
-	Paused     bool                  `json:"paused"`
+	Scan *IndexingScanResponse `json:"scan,omitempty"`
+	// Error is why indexing failed, on the final notification of a failed
+	// run only.
+	Error      string `json:"error,omitempty"`
+	Exists     bool   `json:"exists"`
+	Indexing   bool   `json:"indexing"`
+	Optimizing bool   `json:"optimizing"`
+	Paused     bool   `json:"paused"`
 	// Throttled reports that indexing is running at reduced speed while
 	// media plays.
 	Throttled bool `json:"throttled,omitempty"`
@@ -642,9 +765,13 @@ type MediaMetaResponse struct {
 	Media MediaMetaMediaResponse `json:"media"`
 }
 
+// MediaMetaBatchItemResponse is one item of a batch media.meta response. A
+// failed item has Error, the English message, and ErrorCategory, its stable
+// key (one of the ErrorCategory constants).
 type MediaMetaBatchItemResponse struct {
-	Media *MediaMetaMediaResponse `json:"media,omitempty"`
-	Error *string                 `json:"error,omitempty"`
+	Media         *MediaMetaMediaResponse `json:"media,omitempty"`
+	Error         *string                 `json:"error,omitempty"`
+	ErrorCategory *string                 `json:"errorCategory,omitempty"`
 }
 
 type MediaMetaBatchResponse struct {
@@ -1004,6 +1131,27 @@ type MediaResponse struct {
 type TokensResponse struct {
 	Last   *TokenResponse  `json:"last,omitempty"`
 	Active []TokenResponse `json:"active"`
+	// Modifiers are the launch modifiers that will change the next launch
+	// from a reader, oldest first. Empty when none are armed.
+	Modifiers []LaunchModifierResponse `json:"modifiers"`
+}
+
+// LaunchModifierResponse is one armed launch modifier: a launch card with no
+// path whose advanced arguments are applied to launches from readers. A
+// sticky modifier stays in effect while its card rests on its reader; any
+// other modifier applies to the next launch only.
+type LaunchModifierResponse struct {
+	CreatedAt time.Time         `json:"createdAt"`
+	Args      map[string]string `json:"args"`
+	ReaderID  string            `json:"readerId,omitempty"`
+	UID       string            `json:"uid,omitempty"`
+	Sticky    bool              `json:"sticky"`
+}
+
+// LaunchModifiersParams is the payload of the tokens.modifiers notification:
+// every armed launch modifier, oldest first, empty when none are armed.
+type LaunchModifiersParams struct {
+	Modifiers []LaunchModifierResponse `json:"modifiers"`
 }
 
 type ClientResponse struct {
@@ -1089,6 +1237,7 @@ type CustomLauncher struct {
 	Execute    string            `json:"execute,omitempty"`
 	Lifecycle  string            `json:"lifecycle,omitempty"`
 	LoadPath   string            `json:"loadPath,omitempty"`
+	Base       string            `json:"base,omitempty"`
 	Source     string            `json:"source,omitempty"`
 	Categories []string          `json:"categories,omitempty"`
 	MediaDirs  []string          `json:"mediaDirs,omitempty"`
@@ -1139,16 +1288,21 @@ const (
 )
 
 type ReaderInfo struct {
-	ID       string `json:"id"`
-	ReaderID string `json:"readerId"`
-	Driver   string `json:"driver"`
-	Info     string `json:"info"`
-	ScanMode string `json:"scanMode"`
+	// Token is the card resting on the reader, for readers that report
+	// removal. Absent when the reader is empty.
+	Token    *TokenResponse `json:"token,omitempty"`
+	ID       string         `json:"id"`
+	ReaderID string         `json:"readerId"`
+	Driver   string         `json:"driver"`
+	Info     string         `json:"info"`
+	ScanMode string         `json:"scanMode"`
 	// Path is the port, device or address the reader is on.
 	Path string `json:"path"`
 	// Source is "connect" for a readers.connect entry and "auto" for a
 	// reader auto-detect found.
 	Source string `json:"source"`
+	// Name is the name its readers.connect entry gives the reader.
+	Name string `json:"name,omitempty"`
 	// Error is why a readers.connect entry is not connected.
 	Error        string   `json:"error,omitempty"`
 	Capabilities []string `json:"capabilities"`
@@ -1288,6 +1442,10 @@ type ProfileResponse struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	LastUsedAt    *int64  `json:"lastUsedAt,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
@@ -1322,6 +1480,10 @@ type ActiveProfile struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
 	Role          string  `json:"role"`
@@ -1435,7 +1597,73 @@ type SettingsAuthClaimResponse struct {
 }
 
 type SettingsAuthStatusResponse struct {
-	Linked bool `json:"linked"`
+	// ScreenScraper is set when the request named that provider.
+	ScreenScraper *ScreenScraperAuthStatus `json:"screenscraper,omitempty"`
+	// RetroAchievements is set when the request named that provider.
+	RetroAchievements *RetroAchievementsAuthStatus `json:"retroachievements,omitempty"`
+	// SteamGridDB is set when the request named that provider.
+	SteamGridDB *SteamGridDBAuthStatus `json:"steamgriddb,omitempty"`
+	Linked      bool                   `json:"linked"`
+}
+
+// SteamGridDBAuthStatus reports whether a SteamGridDB API key is saved and
+// what the server last said about it. It never carries the key.
+type SteamGridDBAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until a
+	// login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether an API key is saved.
+	Set bool `json:"set"`
+}
+
+// RetroAchievementsAuthStatus is the saved RetroAchievements username and
+// what the server last said about it. It never carries the web API key.
+type RetroAchievementsAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until
+	// a login check or a scrape has run since Core started.
+	CheckedAt *string `json:"checkedAt,omitempty"`
+	Username  string  `json:"username,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether a username and web API key are saved.
+	Set bool `json:"set"`
+}
+
+// ScreenScraperQuota is the request allowance ScreenScraper reported.
+type ScreenScraperQuota struct {
+	Level             int `json:"level"`
+	MaxThreads        int `json:"maxThreads"`
+	MaxRequestsPerMin int `json:"maxRequestsPerMin"`
+	MaxRequestsPerDay int `json:"maxRequestsPerDay"`
+	RequestsToday     int `json:"requestsToday"`
+	MaxFailedPerDay   int `json:"maxFailedPerDay"`
+	FailedToday       int `json:"failedToday"`
+}
+
+// ScreenScraperAuthStatus is the saved ScreenScraper login and what the
+// server last said about it. It never carries the password.
+type ScreenScraperAuthStatus struct {
+	// CheckedAt is when the server last answered, RFC3339; omitted until
+	// a login check or a scrape has run since Core started.
+	CheckedAt *string             `json:"checkedAt,omitempty"`
+	Quota     *ScreenScraperQuota `json:"quota,omitempty"`
+	Username  string              `json:"username,omitempty"`
+	// Error is why the last check failed, if it did.
+	Error string `json:"error,omitempty"`
+	// Set reports whether a login is saved.
+	Set bool `json:"set"`
+	// DevCredentials reports whether this build can reach ScreenScraper
+	// at all.
+	DevCredentials bool `json:"devCredentials"`
+}
+
+// SettingsAuthLoginResponse confirms a saved login.
+type SettingsAuthLoginResponse struct {
+	Quota    *ScreenScraperQuota `json:"quota,omitempty"`
+	Provider string              `json:"provider"`
+	Username string              `json:"username"`
 }
 
 // OnlineFeatureCloudBackup is the account feature that allows remote
@@ -1466,6 +1694,15 @@ const (
 	AuthLinkProviderRomM     = "romm"
 	AuthLinkProviderPlex     = "plex"
 	AuthLinkProviderJellyfin = "jellyfin"
+	// AuthLinkProviderScreenScraper is a username and password login
+	// (settings.auth.login), not a link flow.
+	AuthLinkProviderScreenScraper = "screenscraper"
+	// AuthLinkProviderRetroAchievements is a username and web API key
+	// login (settings.auth.login); the key goes in the password field.
+	AuthLinkProviderRetroAchievements = "retroachievements"
+	// AuthLinkProviderSteamGridDB is an API key login (settings.auth.login);
+	// the key goes in the password field and the username is unused.
+	AuthLinkProviderSteamGridDB = "steamgriddb"
 )
 
 // Auth link session statuses (settings.auth.link).

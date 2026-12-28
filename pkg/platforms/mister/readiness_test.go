@@ -592,11 +592,28 @@ func TestWithCoreReadiness_CoversArcadeOnlyAndAliasedLaunchers(t *testing.T) {
 		{ID: "CPS1", SystemID: "CPS1", Extensions: []string{".mra"}, Launch: launch},
 		{ID: "NeoGeoMVS", SystemID: "NeoGeoMVS", Extensions: []string{".neo"}, Launch: launch},
 		{ID: "Unknown", SystemID: "NoSuchSystem", Extensions: []string{".bin"}, Launch: launch},
+		{ID: "DOS", SystemID: "DOS", Extensions: []string{".vhd"}, Launch: launch},
+		{ID: "Z486", SystemID: "DOS", Extensions: []string{".vhd"}, Launch: launch},
 	})
 
 	assert.NotNil(t, ls[0].WaitForReady, "an MRA-only system has no catalog core but still launches MRAs")
 	assert.NotNil(t, ls[1].WaitForReady, "MVS loads through the NeoGeo core")
 	assert.Nil(t, ls[2].WaitForReady, "no core and no MRA: nothing to wait for")
+	assert.NotNil(t, ls[3].WaitForReady, "DOS loads through the ao486 core")
+	assert.Nil(t, ls[4].WaitForReady, "the alias is the DOS launcher's, not every DOS launcher's")
+}
+
+func TestCoreReadiness_TargetOfADOSDiskIsTheMountedImage(t *testing.T) {
+	t.Parallel()
+	h := newReadyHarness(t)
+	disk := "/media/fat/games/AO486/Myst.vhd"
+	h.files[disk] = 600 << 20
+
+	file, streamed, err := h.r.target(mustCore(t, coreAliases["DOS"]), "DOS", disk)
+
+	require.NoError(t, err)
+	assert.Equal(t, disk, file)
+	assert.False(t, streamed, "ao486 mounts its hard disk image")
 }
 
 func TestCoreReadiness_StreamedGameHeldOpenAndIdleIsHandedOver(t *testing.T) {

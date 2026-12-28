@@ -29,7 +29,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/container"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
@@ -783,16 +785,18 @@ func clearMediaTagsForTagDBIDs(ctx context.Context, db *sql.DB, tagDBIDs []int64
 	if _, err := db.ExecContext(ctx, `DELETE FROM MediaTags WHERE TagDBID IN (`+placeholders+`)`, args...); err != nil {
 		return fmt.Errorf("failed to delete media tag links: %w", err)
 	}
+	// The tags removed here are scrape run markers, which the canonical
+	// vocabulary never holds, so its seeding stamp stays valid. Dropping it
+	// after every scrape made the next index seed and prune the whole
+	// vocabulary again: 6 s of each update on the MiSTer test device.
 	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders.
-	res, err := db.ExecContext(ctx, `
+	if _, err := db.ExecContext(ctx, `
 		DELETE FROM Tags
 		WHERE DBID IN (`+placeholders+`)
 		  AND NOT EXISTS (SELECT 1 FROM MediaTags WHERE MediaTags.TagDBID = Tags.DBID)
-	`, args...)
-	if err != nil {
+	`, args...); err != nil {
 		return fmt.Errorf("failed to delete unreferenced tags: %w", err)
 	}
-	invalidateCanonicalTagVocabStampIfDeleted(ctx, db, res)
 	return nil
 }
 
@@ -927,6 +931,7 @@ func (db *MediaDB) UpsertMediaTags(ctx context.Context, mediaDBID int64, tagInfo
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	err := upsertTags(ctx, db.sql.Load(), tagInfos, func(tx *sql.Tx, typeDBID int64) error {
 		_, err := tx.ExecContext(ctx,
 			`DELETE FROM MediaTags WHERE MediaDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`,
@@ -954,6 +959,7 @@ func (db *MediaDB) UpsertMediaTitleTags(ctx context.Context, mediaTitleDBID int6
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	err := upsertTags(ctx, db.sql.Load(), tagInfos, func(tx *sql.Tx, typeDBID int64) error {
 		const q = `DELETE FROM MediaTitleTags` +
 			` WHERE MediaTitleDBID = ? AND TagDBID IN (SELECT DBID FROM Tags WHERE TypeDBID = ?)`
@@ -990,6 +996,9 @@ const (
 	// that outlives the request budget.
 	batchLookupIDsPerQuery  = 200
 	aliasCandidatesPerQuery = 200
+	// aliasStreamMinFiles is the file count above which a singleton alias
+	// candidate is read on its own with an early stop.
+	aliasStreamMinFiles = 32
 )
 
 // scrapeLinkStats counts the statements and rows of one tag link table.
@@ -1166,7 +1175,7 @@ func (c *scrapeWriteTxContext) resolvePropertyTypeTag(ctx context.Context, typeT
 	if cached, ok := c.propertyTypeTags[typeTag]; ok {
 		return cached, nil
 	}
-	tagDBID, err := resolvePropertyTypeTag(ctx, c.tx, typeTag)
+	tagDBID, err := ensurePropertyTypeTag(ctx, c.tx, typeTag)
 	if err != nil {
 		return 0, err
 	}
@@ -1654,6 +1663,7 @@ func (db *MediaDB) UpsertMediaTitleProperties(
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	invalidateCoverIndex := containsImageProperty(props)
 	if invalidateCoverIndex {
 		clearCoverAvailabilityCacheFor(db.sql.Load())
@@ -1684,7 +1694,7 @@ func upsertMediaTitleProperties(
 	ctx context.Context, q sqlQueryable, mediaTitleDBID int64, props []database.MediaProperty,
 ) error {
 	for _, p := range props {
-		typeTagDBID, err := resolvePropertyTypeTag(ctx, q, p.TypeTag)
+		typeTagDBID, err := ensurePropertyTypeTag(ctx, q, p.TypeTag)
 		if err != nil {
 			return fmt.Errorf("failed to resolve property type tag %q: %w", p.TypeTag, err)
 		}
@@ -1748,6 +1758,7 @@ func (db *MediaDB) UpsertMediaProperties(ctx context.Context, mediaDBID int64, p
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	invalidateCoverIndex := containsImageProperty(props)
 	if invalidateCoverIndex {
 		clearCoverAvailabilityCacheFor(db.sql.Load())
@@ -1786,6 +1797,10 @@ func (db *MediaDB) SearchMediaByProperty(
 		return nil, ErrNullSQL
 	}
 	typeTagDBID, err := resolvePropertyTypeTag(ctx, db.sql.Load(), tags.PropertyTypeTag(tags.TagValue(property)))
+	if errors.Is(err, errPropertyTypeTagNotFound) {
+		// Not seeded yet (first index after an upgrade), so no media holds it.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve property %q: %w", property, err)
 	}
@@ -1836,6 +1851,9 @@ func (db *MediaDB) HasMediaPropertyForPath(ctx context.Context, systemID, path, 
 	path = pathutil.CanonicalMediaPath(path)
 
 	typeTagDBID, err := resolvePropertyTypeTag(ctx, db.conn(), tags.PropertyTypeTag(tags.TagValue(property)))
+	if errors.Is(err, errPropertyTypeTagNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("failed to resolve property %q: %w", property, err)
 	}
@@ -1854,6 +1872,43 @@ LIMIT 1`, systemID, path, typeTagDBID).Scan(&exists)
 		return false, fmt.Errorf("failed to check media property %q: %w", property, err)
 	}
 	return true, nil
+}
+
+// PropertyTextsWithPrefix returns every distinct media, title and directory
+// property text that starts with prefix. A scraper uses it to find which of
+// its stored files rows still point at. The texts have no index, so this
+// scans the property tables; call it once per run, not per row.
+func (db *MediaDB) PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	if db.sql.Load() == nil {
+		return nil, ErrNullSQL
+	}
+	if prefix == "" {
+		return nil, errors.New("property text prefix is empty")
+	}
+	n := utf8.RuneCountInString(prefix)
+	rows, err := db.conn().QueryContext(ctx, `
+SELECT Text FROM MediaProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM MediaTitleProperties WHERE substr(Text, 1, ?) = ?
+UNION
+SELECT Text FROM DirectoryProperties WHERE substr(Text, 1, ?) = ?`,
+		n, prefix, n, prefix, n, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list property texts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, fmt.Errorf("failed to scan property text: %w", err)
+		}
+		out = append(out, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate property texts: %w", err)
+	}
+	return out, nil
 }
 
 // deleteChangedCoverThumbRecords drops the cover thumbnail records of media
@@ -2094,6 +2149,7 @@ func (db *MediaDB) ApplyScrapeResult(
 		return err
 	}
 	target = accepted[0]
+	defer db.noteMetadataWrite()
 
 	tx, err := db.sql.Load().BeginTx(ctx, nil)
 	if err != nil {
@@ -2107,10 +2163,22 @@ func (db *MediaDB) ApplyScrapeResult(
 	}()
 
 	writeCtx := newScrapeWriteTxContext(tx)
-	if err := applyScrapeWriteTarget(ctx, writeCtx, target); err != nil {
+	dropped, err := applyWithScrapeTagClaims(ctx, writeCtx, []database.ScrapeWriteTarget{target}, func() error {
+		return applyScrapeWriteTarget(ctx, writeCtx, target)
+	})
+	if err != nil {
 		return err
 	}
 	if err := replaceScrapeVersionKeys(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
+	if err := dropScrapeMediaProperties(ctx, tx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
+	if err := dropScrapeOwnArt(ctx, writeCtx, []database.ScrapeWriteTarget{target}); err != nil {
+		return fmt.Errorf("ApplyScrapeResult: %w", err)
+	}
+	if err := dropScrapeStaleArt(ctx, writeCtx, []database.ScrapeWriteTarget{target}); err != nil {
 		return fmt.Errorf("ApplyScrapeResult: %w", err)
 	}
 	if err := deleteChangedCoverThumbRecords(ctx, writeCtx); err != nil {
@@ -2126,7 +2194,7 @@ func (db *MediaDB) ApplyScrapeResult(
 	// Scraped media tags can change which tags distinguish a title's variants
 	// (see scrapeDisambiguationTitles). Refresh after commit (the scrape ran on
 	// its own tx, not db.tx). Non-fatal.
-	if !writesDisambiguatingTag(target.Write) {
+	if !writesDisambiguatingTag(target.Write) && len(dropped) == 0 {
 		return nil
 	}
 	if disErr := db.RecomputeTitleDisambiguation(ctx, []int64{mediaTitleDBID}); disErr != nil {
@@ -2156,6 +2224,7 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	if len(targets) == 0 {
 		return nil
 	}
+	defer db.noteMetadataWrite()
 
 	beginStart := time.Now()
 	tx, err := db.sql.Load().BeginTx(ctx, nil)
@@ -2171,11 +2240,25 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	}()
 
 	writeCtx := newScrapeWriteTxContext(tx)
-	stats, err := applyScrapeWriteTargetsBulk(ctx, writeCtx, targets)
+	var stats scrapeBatchSQLStats
+	dropped, err := applyWithScrapeTagClaims(ctx, writeCtx, targets, func() error {
+		var applyErr error
+		stats, applyErr = applyScrapeWriteTargetsBulk(ctx, writeCtx, targets)
+		return applyErr
+	})
 	if err != nil {
 		return err
 	}
 	if err := replaceScrapeVersionKeys(ctx, tx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeMediaProperties(ctx, tx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeOwnArt(ctx, writeCtx, targets); err != nil {
+		return fmt.Errorf("ApplyScrapeResults: %w", err)
+	}
+	if err := dropScrapeStaleArt(ctx, writeCtx, targets); err != nil {
 		return fmt.Errorf("ApplyScrapeResults: %w", err)
 	}
 	stats.Begin = beginDuration
@@ -2199,6 +2282,11 @@ func (db *MediaDB) ApplyScrapeResults(ctx context.Context, targets []database.Sc
 	// Refresh the affected titles after commit (the batch ran on its own tx).
 	// Non-fatal.
 	titleIDs := scrapeDisambiguationTitles(targets)
+	for _, id := range dropped {
+		if !slices.Contains(titleIDs, id) {
+			titleIDs = append(titleIDs, id)
+		}
+	}
 	stats.DisambiguationTitles = len(titleIDs)
 	if len(titleIDs) > 0 {
 		disambiguationStart := time.Now()
@@ -2330,6 +2418,230 @@ func validateScrapeWriteTarget(method string, target database.ScrapeWriteTarget)
 	if target.Write == nil {
 		return fmt.Errorf("%s: write is nil", method)
 	}
+	for _, typeTag := range target.Write.DropMediaProps {
+		if tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: cannot drop art property %q", method, typeTag)
+		}
+	}
+	if p := target.Write.DropOwnArt; p != "" && !validOwnArtFolder(p) {
+		return fmt.Errorf("%s: art folder %q is not images://<name>/", method, p)
+	}
+	for _, typeTag := range target.Write.DropOwnArtTypes {
+		if !tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: %q is not an art property", method, typeTag)
+		}
+	}
+	for i := range target.Write.DropStaleArt {
+		if typeTag := target.Write.DropStaleArt[i].TypeTag; !tags.IsArtPropertyTypeTag(typeTag) {
+			return fmt.Errorf("%s: stale %q is not an art property", method, typeTag)
+		}
+	}
+	return nil
+}
+
+// validOwnArtFolder reports whether p names one top-level images:// folder,
+// so an own-art drop can never reach another source's files.
+func validOwnArtFolder(p string) bool {
+	name, ok := strings.CutSuffix(p, "/")
+	if !ok {
+		return false
+	}
+	name = strings.TrimPrefix(name, config.ImagePath(""))
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		return false
+	}
+	for _, c := range name {
+		if c < 0x21 || c > 0x7e {
+			return false
+		}
+	}
+	return config.ImagePath(name)+"/" == p
+}
+
+// dropScrapeOwnArt deletes the art each target's write withdraws with
+// DropOwnArt: art properties of the media row stored under the write's own
+// folder, of a type in DropOwnArtTypes the write does not carry.
+// FillMissing and SkipImages writes withdraw nothing.
+func dropScrapeOwnArt(
+	ctx context.Context, writeCtx *scrapeWriteTxContext, targets []database.ScrapeWriteTarget,
+) error {
+	byFolder := make(map[string][]int64)
+	var order []string
+	carried := make(map[int64]database.ScrapeWrite, len(targets))
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.DropOwnArt == "" || len(write.DropOwnArtTypes) == 0 ||
+			write.FillMissing || write.SkipImages {
+			continue
+		}
+		if _, seen := byFolder[write.DropOwnArt]; !seen {
+			order = append(order, write.DropOwnArt)
+		}
+		byFolder[write.DropOwnArt] = append(byFolder[write.DropOwnArt], mediaID)
+		carried[mediaID] = *write
+	}
+	type owned struct{ mediaID, typeID int64 }
+	var drop []owned
+	for _, folder := range order {
+		err := forEachTitleChunk(byFolder[folder], func(chunk []int64) error {
+			//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?".
+			rows, err := writeCtx.tx.QueryContext(ctx, `
+				SELECT mp.MediaDBID, mp.TypeTagDBID, tt.Type, t.Tag
+				FROM MediaProperties mp
+				JOIN Tags t ON t.DBID = mp.TypeTagDBID
+				JOIN TagTypes tt ON tt.DBID = t.TypeDBID
+				WHERE mp.MediaDBID IN (`+prepareVariadic("?", ",", len(chunk))+`)
+					AND substr(mp.Text, 1, ?) = ?`,
+				append(int64Args(chunk), len(folder), folder)...)
+			if err != nil {
+				return fmt.Errorf("list own art under %q: %w", folder, err)
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var o owned
+				var tagType, tag string
+				if err := rows.Scan(&o.mediaID, &o.typeID, &tagType, &tag); err != nil {
+					return fmt.Errorf("scan own art: %w", err)
+				}
+				typeTag := tagType + ":" + tag
+				if !tags.IsArtPropertyTypeTag(typeTag) {
+					continue
+				}
+				write := carried[o.mediaID]
+				if write.DropOwnArt != folder || !slices.Contains(write.DropOwnArtTypes, typeTag) {
+					continue
+				}
+				carries := func(p database.MediaProperty) bool { return p.TypeTag == typeTag }
+				if slices.ContainsFunc(write.MediaProps, carries) {
+					continue
+				}
+				drop = append(drop, o)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterate own art: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for _, o := range drop {
+		if _, err := writeCtx.tx.ExecContext(ctx,
+			`DELETE FROM MediaProperties WHERE MediaDBID = ? AND TypeTagDBID = ?`,
+			o.mediaID, o.typeID,
+		); err != nil {
+			return fmt.Errorf("drop own art: %w", err)
+		}
+		writeCtx.changedImageMediaIDs[o.mediaID] = struct{}{}
+	}
+	return nil
+}
+
+// dropScrapeStaleArt deletes the art each target's write names in
+// DropStaleArt, while the media row still stores that exact text, and marks
+// the row's images changed so its cover caches follow.
+func dropScrapeStaleArt(
+	ctx context.Context, writeCtx *scrapeWriteTxContext, targets []database.ScrapeWriteTarget,
+) error {
+	var stmt *sql.Stmt
+	defer func() {
+		if stmt != nil {
+			_ = stmt.Close()
+		}
+	}()
+	typeIDs := make(map[string]int64)
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.FillMissing || write.SkipImages {
+			continue
+		}
+		for _, stale := range write.DropStaleArt {
+			carries := func(p database.MediaProperty) bool { return p.TypeTag == stale.TypeTag }
+			if slices.ContainsFunc(write.MediaProps, carries) {
+				continue
+			}
+			typeID, known := typeIDs[stale.TypeTag]
+			if !known {
+				var err error
+				typeID, err = resolvePropertyTypeTag(ctx, writeCtx.tx, stale.TypeTag)
+				if errors.Is(err, errPropertyTypeTagNotFound) {
+					typeIDs[stale.TypeTag] = 0
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("resolve stale art %q: %w", stale.TypeTag, err)
+				}
+				typeIDs[stale.TypeTag] = typeID
+			}
+			if typeID == 0 {
+				continue
+			}
+			if stmt == nil {
+				var err error
+				stmt, err = writeCtx.tx.PrepareContext(ctx,
+					`DELETE FROM MediaProperties WHERE MediaDBID = ? AND TypeTagDBID = ? AND Text = ?`)
+				if err != nil {
+					return fmt.Errorf("prepare stale art drop: %w", err)
+				}
+			}
+			res, err := stmt.ExecContext(ctx, mediaID, typeID, stale.Text)
+			if err != nil {
+				return fmt.Errorf("drop stale art %q: %w", stale.TypeTag, err)
+			}
+			if n, err := res.RowsAffected(); err == nil && n > 0 {
+				writeCtx.changedImageMediaIDs[mediaID] = struct{}{}
+			}
+		}
+	}
+	return nil
+}
+
+// dropScrapeMediaProperties deletes the properties each target's write
+// withdraws from its media row. A property the write also carries in
+// MediaProps stays, and FillMissing writes withdraw nothing.
+func dropScrapeMediaProperties(ctx context.Context, tx sqlQueryable, targets []database.ScrapeWriteTarget) error {
+	media := make(map[string][]int64)
+	var order []string
+	for i := range targets {
+		mediaID, write := targets[i].MediaDBID, targets[i].Write
+		if write == nil || write.FillMissing {
+			continue
+		}
+		for _, typeTag := range write.DropMediaProps {
+			if slices.ContainsFunc(write.MediaProps, func(p database.MediaProperty) bool {
+				return p.TypeTag == typeTag
+			}) {
+				continue
+			}
+			if _, seen := media[typeTag]; !seen {
+				order = append(order, typeTag)
+			}
+			media[typeTag] = append(media[typeTag], mediaID)
+		}
+	}
+	for _, typeTag := range order {
+		typeDBID, err := resolvePropertyTypeTag(ctx, tx, typeTag)
+		if errors.Is(err, errPropertyTypeTagNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("resolve dropped property %q: %w", typeTag, err)
+		}
+		err = forEachTitleChunk(media[typeTag], func(chunk []int64) error {
+			_, execErr := tx.ExecContext(ctx,
+				`DELETE FROM MediaProperties WHERE TypeTagDBID = ? AND MediaDBID IN (`+
+					prepareVariadic("?", ",", len(chunk))+`)`,
+				append([]any{typeDBID}, int64Args(chunk)...)...)
+			if execErr != nil {
+				return fmt.Errorf("drop property %q: %w", typeTag, execErr)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -2420,7 +2732,7 @@ func upsertMediaTitleTagsWithContext(
 
 func upsertMediaProperties(ctx context.Context, q sqlQueryable, mediaDBID int64, props []database.MediaProperty) error {
 	for _, p := range props {
-		typeTagDBID, err := resolvePropertyTypeTag(ctx, q, p.TypeTag)
+		typeTagDBID, err := ensurePropertyTypeTag(ctx, q, p.TypeTag)
 		if err != nil {
 			return fmt.Errorf("failed to resolve property type tag %q: %w", p.TypeTag, err)
 		}
@@ -2478,6 +2790,7 @@ func (db *MediaDB) DeleteMediaTitleProperty(ctx context.Context, mediaTitleDBID,
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	defer clearCoverAvailabilityCacheFor(db.sql.Load())
 	_, err := db.sql.Load().ExecContext(ctx,
@@ -2498,6 +2811,7 @@ func (db *MediaDB) DeleteMediaProperty(ctx context.Context, mediaDBID, typeTagDB
 	if db.sql.Load() == nil {
 		return ErrNullSQL
 	}
+	defer db.noteMetadataWrite()
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	defer clearCoverAvailabilityCacheFor(db.sql.Load())
 	_, err := db.sql.Load().ExecContext(ctx,
@@ -2521,12 +2835,46 @@ func containsImageProperty(props []database.MediaProperty) bool {
 	return false
 }
 
-// resolvePropertyTypeTag looks up the DBID of the Tags row for the given full
-// tag string (e.g. "property:description"). The tag must already exist in the DB
-// (seeded by SeedCanonicalTags). Returns an error if not found.
 // errPropertyTypeTagNotFound reports a property type tag the Tags table does
 // not hold.
 var errPropertyTypeTagNotFound = errors.New("property type tag not found")
+
+// ensurePropertyTypeTag resolves a property type tag for a write, creating
+// the Tags row when the value is canonical but not seeded yet. Seeding only
+// runs at the start of an index, so a release that adds a property must not
+// fail every write until the user reindexes. Unknown values stay errors.
+func ensurePropertyTypeTag(ctx context.Context, q sqlQueryable, typeTag string) (int64, error) {
+	tagDBID, err := resolvePropertyTypeTag(ctx, q, typeTag)
+	if !errors.Is(err, errPropertyTypeTagNotFound) {
+		return tagDBID, err
+	}
+	tagType, value, ok := strings.Cut(typeTag, ":")
+	if !ok || tags.TagType(tagType) != tags.TagTypeProperty ||
+		!tags.IsCanonicalValue(tags.TagTypeProperty, tags.TagValue(value)) {
+		return 0, err
+	}
+	if _, insErr := q.ExecContext(ctx,
+		`INSERT OR IGNORE INTO TagTypes (Type, IsExclusive) VALUES (?, ?)`,
+		tagType, tags.IsExclusiveType(tags.TagTypeProperty),
+	); insErr != nil {
+		return 0, fmt.Errorf("failed to create tag type %q: %w", tagType, insErr)
+	}
+	if _, insErr := q.ExecContext(ctx, `
+		INSERT INTO Tags (TypeDBID, Tag)
+		SELECT tt.DBID, ? FROM TagTypes tt
+		WHERE tt.Type = ?
+		AND NOT EXISTS (SELECT 1 FROM Tags t WHERE t.TypeDBID = tt.DBID AND t.Tag = ?)`,
+		tags.PadTagValue(value), tagType, tags.PadTagValue(value),
+	); insErr != nil {
+		return 0, fmt.Errorf("failed to create property type tag %q: %w", typeTag, insErr)
+	}
+	return resolvePropertyTypeTag(ctx, q, typeTag)
+}
+
+// resolvePropertyTypeTag looks up the DBID of the Tags row for the given full
+// tag string (e.g. "property:description"). Returns a wrapped
+// errPropertyTypeTagNotFound when the row does not exist; writes go through
+// ensurePropertyTypeTag instead.
 
 func resolvePropertyTypeTag(ctx context.Context, db sqlQueryable, typeTag string) (int64, error) {
 	// typeTag format: "type:value" — split on first colon.
@@ -2548,7 +2896,7 @@ func resolvePropertyTypeTag(ctx context.Context, db sqlQueryable, typeTag string
 	`, tagType, tagValue, unpadded).Scan(&tagDBID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf(
-			"property type tag %q not found in Tags table (run SeedCanonicalTags first): %w",
+			"property type tag %q not found in Tags table: %w",
 			typeTag, errPropertyTypeTagNotFound,
 		)
 	}
@@ -3626,6 +3974,41 @@ func (db *MediaDB) scanContainerDirRows(
 	return scanned, nil
 }
 
+// scanLargeContainerDir reads one candidate directory's direct media rows
+// until they settle that it has no launch target, and returns nil then. A
+// directory that may still be one game is read in full.
+func (db *MediaDB) scanLargeContainerDir(
+	ctx context.Context, systemDBID int64, childDir string,
+) (dirRows []database.Media, read int, err error) {
+	rows, err := db.sql.Load().QueryContext(ctx, `
+		SELECT DBID, MediaTitleDBID, SystemDBID, Path, ParentDir, IsMissing
+		FROM Media
+		WHERE SystemDBID = ? AND IsMissing = 0 AND ParentDir = ?`, systemDBID, childDir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("resolve singleton aliases query: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var sel container.LaunchSelector
+	for rows.Next() {
+		var m database.Media
+		if scanErr := rows.Scan(
+			&m.DBID, &m.MediaTitleDBID, &m.SystemDBID, &m.Path, &m.ParentDir, &m.IsMissing,
+		); scanErr != nil {
+			return nil, read, fmt.Errorf("resolve singleton aliases scan: %w", scanErr)
+		}
+		read++
+		sel.Add(&m)
+		if sel.Decided() {
+			return nil, read, nil
+		}
+		dirRows = append(dirRows, m)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, read, fmt.Errorf("resolve singleton aliases rows: %w", rowsErr)
+	}
+	return dirRows, read, nil
+}
+
 // ResolveSingletonContainerAliases implements MediaDBI.
 // It fetches the direct media rows of the candidate child directories in
 // aliasCandidatesPerQuery-sized ParentDir IN queries and returns one
@@ -3688,6 +4071,30 @@ func (db *MediaDB) ResolveSingletonContainerAliases(
 	// query and left no budget for the lookups that follow it.
 	childDirRows := make(map[string][]database.Media, len(childDirs))
 	inScanStart := time.Now()
+	// A directory with many files is read on its own and only until its rows
+	// rule out every launch target: a folder of 20,000 demo disks took about
+	// 4.7 s to read in full on a MiSTer, every time its parent was browsed,
+	// to learn that it is not one game.
+	smallDirs := make([]string, 0, len(childDirs))
+	for _, childDir := range childDirs {
+		if expectedCounts[childDir] <= aliasStreamMinFiles {
+			smallDirs = append(smallDirs, childDir)
+			continue
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("resolve singleton aliases interrupted: %w", ctxErr)
+		}
+		dirRows, read, scanErr := db.scanLargeContainerDir(ctx, systemDBID, childDir)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		inScanRows += read
+		inScanChunks++
+		if dirRows != nil {
+			childDirRows[childDir] = dirRows
+		}
+	}
+	childDirs = smallDirs
 	for chunk := range slices.Chunk(childDirs, aliasCandidatesPerQuery) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("resolve singleton aliases interrupted: %w", ctxErr)

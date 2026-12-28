@@ -59,7 +59,7 @@ func TestHandleMediaArtworkRandom_InvalidParams(t *testing.T) {
 		{name: "no params", params: ""},
 		{name: "missing imageTypes", params: `{"limit":5}`},
 		{name: "empty imageTypes", params: `{"imageTypes":[]}`},
-		{name: "unknown image type", params: `{"imageTypes":["boxart","poster"]}`},
+		{name: "unknown image type", params: `{"imageTypes":["boxart","cover"]}`},
 		{name: "full type tag is not a short name", params: `{"imageTypes":["property:image-boxart"]}`},
 		{name: "too many image types", params: `{"imageTypes":[` +
 			strings.Repeat(`"boxart",`, 12) + `"boxart"]}`},
@@ -81,6 +81,11 @@ func TestHandleMediaArtworkRandom_InvalidParams(t *testing.T) {
 			require.Error(t, err)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr)
+			want := models.ErrorCategoryInvalidParams
+			if tt.name == "unknown system" {
+				want = models.ErrorCategoryNotFound
+			}
+			assert.Equal(t, want, clientErr.Category)
 			mediaDB.AssertNotCalled(t, "SampleArtworkMedia", mock.Anything, mock.Anything)
 		})
 	}

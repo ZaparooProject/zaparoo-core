@@ -42,9 +42,12 @@ const (
 	SchemeGOG        = "gog"
 	SchemePopper     = "popper"
 	SchemePlaynite   = "playnite"
+	SchemeGentleman  = "gentleman"
 	SchemeAndroid    = "android"
 	SchemeRomM       = "romm"
 	SchemeMoonlight  = "moonlight"
+	// SchemeTeknoParrot names a TeknoParrot game profile.
+	SchemeTeknoParrot = "teknoparrot"
 )
 
 // SchemeSource is media in a folder a host application granted to Core. Its
@@ -100,9 +103,11 @@ var customSchemes = []string{
 	SchemeGOG,
 	SchemePopper,
 	SchemePlaynite,
+	SchemeGentleman,
 	SchemeAndroid,
 	SchemeRomM,
 	SchemeMoonlight,
+	SchemeTeknoParrot,
 	SchemeKodiMovie,
 	SchemeKodiEpisode,
 	SchemeKodiSong,
@@ -126,9 +131,13 @@ var customSchemes = []string{
 
 // fileBackedSchemes are the custom schemes whose virtual path names a file:
 // its last segment carries the file's extension, as a filesystem path does.
-// Every other custom scheme names a title, which has no extension.
+// Source media are granted folder paths; Gentleman game paths end in the ROM's
+// file name. Gentleman application and shortcut paths end in the item's name
+// instead, so a dot in that name reads as an extension. Every other custom
+// scheme names a title, which has no extension.
 var fileBackedSchemes = []string{
 	SchemeSource,
+	SchemeGentleman,
 }
 
 // standardSchemesForDecoding lists standard URI schemes that should have URL decoding applied

@@ -156,7 +156,7 @@ func failOnScriptSideEffects(t *testing.T) {
 		t.Fatal("refusal must not open a console")
 		return nil
 	}
-	startScriptCommand = func(*exec.Cmd) error {
+	startScriptCommand = func(context.Context, *exec.Cmd) error {
 		t.Fatal("refusal must not start a script")
 		return nil
 	}
@@ -211,7 +211,7 @@ func captureLaunchedScript(t *testing.T, dir, path string) string {
 		written = string(data)
 		return nil
 	}
-	startScriptCommand = func(*exec.Cmd) error { return assert.AnError }
+	startScriptCommand = func(context.Context, *exec.Cmd) error { return assert.AnError }
 
 	_, err := launchScript(newTestScriptPlatform(), dir)(nil, path, nil)
 	require.ErrorIs(t, err, assert.AnError)

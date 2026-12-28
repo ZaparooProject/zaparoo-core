@@ -56,11 +56,11 @@ func candidateDistanceLowerBound(a, b string) int {
 // float32 evaluation order. Short ASCII slugs use bitsets instead of allocated
 // rune slices and correspondence tables. Other inputs keep the existing scorer.
 func candidateSimilarity(a, b string) float32 {
-	if a == "" || b == "" {
-		return 0
-	}
 	if a == b {
 		return 1
+	}
+	if a == "" || b == "" {
+		return 0
 	}
 	if len(a) > 32 || len(b) > 32 {
 		return edlib.JaroWinklerSimilarity(a, b)

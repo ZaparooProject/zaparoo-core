@@ -65,7 +65,7 @@ func RunInJob(cmd *exec.Cmd) error {
 	}
 	cmd.WaitDelay = 2 * time.Second
 
-	if err := cmd.Start(); err != nil {
+	if err := Start(cmd); err != nil {
 		return err //nolint:wrapcheck // Wrapping exec errors loses important context
 	}
 

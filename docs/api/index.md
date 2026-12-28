@@ -247,7 +247,37 @@ If a method fails, it will populate the `error` key in the response object with 
 | :------ | :----- | :------- | :---------------------------------------------------------------------------------------- |
 | code    | number | Yes      | An integer specifying the general error category. **Error codes are not yet formalised.** |
 | message | string | Yes      | Short human readable message explaining the error cause, if possible.                     |
-| data    | object | No       | Optional structured detail. Methods that emit it document its shape; [`run`](methods.md#run) emits `{ "category": string }`, plus `reason` and `params` for the categories that [document them](methods.md#launch-repair-errors). Media methods refused while another operation holds the media database emit `{ "category": "busy" }`; see [media database busy errors](methods.md#media-database-busy-errors). |
+| data    | object | No       | Structured detail. Every method error sends `{ "category": string }`, plus `reason` and `params` where the category documents them. See [error categories](#error-categories). |
+
+##### Error categories
+
+`message` is English text for people and logs; it can change between versions. `data.category` is a stable key: clients branch on it and translate from it, and show `message` when they don't know the category. New categories may be added, so treat an unknown one like `internal`.
+
+| Category | Meaning | Reason and params |
+| :------- | :------ | :---------------- |
+| `invalid_params` | The request parameters are missing, malformed or fail validation. | `reason` is the failing validation rule (such as `required`, `max`, `oneof`), with `params.field` naming the JSON key and `params.param` holding the rule's argument when it has one. `reason` is `missing_params` when a method that needs params got none. |
+| `not_found` | A named item other than media does not exist: a deck, client, profile, file, mapping, image or device. | |
+| `media_not_found` | The media named in the request is not in the media database. | |
+| `forbidden` | The caller may not do this. | `reason` is `role` (the client's role rules it out), `kiosk_locked` (kiosk mode is on), or `localhost_only` (the method only answers on the device itself). |
+| `conflict` | The request no longer matches Core's state, such as a stale cursor or an item that already exists. Retrying from the start can succeed. | |
+| `too_large` | The request or its payload is over a size limit. | |
+| `busy` | Core is doing something that blocks this request; try again later. | `reason` is `restore_in_progress` while a backup restore holds the device. See also [media database busy errors](methods.md#media-database-busy-errors). |
+| `unavailable` | A needed service, device or file is not available right now. | `reason` is `restart_required` when Core must restart before it accepts requests again. |
+| `unsupported` | This device cannot do what was asked. | |
+| `not_permitted` | The device could do it, but its operating system refuses Core. | |
+| `disabled` | The feature is turned off in settings, such as ZapScript execution or the playtime limits. | |
+| `invalid_script` | The ZapScript could not be parsed, names an unknown command or system, or is too long. | |
+| `blocked` | Execution was refused by configuration, a profile requirement or a hook. | |
+| `playtime_limit` | A playtime limit refused the launch. | See [`run`](methods.md#run). |
+| `launch_repair` | The launch needs repair before it can run. | See [launch repair errors](methods.md#launch-repair-errors). |
+| `execution_failed` | Core tried and failed, such as a launcher that exited with an error, a full disk or a broken config file. | |
+| `cancelled` | The request was cancelled before it finished. | |
+| `timeout` | The request ran out of time. | |
+| `internal` | Core failed for a reason that is not the caller's fault. | |
+
+Batch results that report an error per item, such as [`media.meta`](methods.md#mediameta), send the same category as `errorCategory` beside the item's `error`.
+
+Protocol errors are not method failures and keep their JSON-RPC `code` as their key; see below.
 
 #### Protocol Errors
 
@@ -374,11 +404,13 @@ Methods execute actions and return data from Core. See [API Methods](./methods) 
 | settings.backup.status          | Return local and remote backup status.                                                | All clients |
 | settings.backup.remote.run      | Create remote device backup.                                                          | Local/admin |
 | settings.backup.remote.list     | List remote device backups.                                                           | Local/admin |
+| settings.backup.remote.inspect  | Inspect remote device backup.                                                         | Local/admin |
 | settings.backup.remote.restore  | Restore remote device backup.                                                         | Local/admin |
 | settings.playtime.limits        | Return playtime limit configuration.                                                  | All clients |
 | settings.playtime.limits.update | Update playtime limits.                                                               | `settings.write` |
 | playtime                        | Return playtime session status and usage.                                             | All clients |
-| playtime.extend                 | Grant extra time to the session currently being limited.                              | `playtime.extend` |
+| playtime.extend                 | Grant extra time or launches to whoever playtime is limiting.                         | `playtime.extend` |
+| playtime.bank.set               | Set a profile's time bank balance.                                                    | `playtime.extend` |
 | systems                         | List indexed or supported systems.                                                    | All clients |
 | launchers                       | List launchers known to running service.                                              | All clients |
 | launchers.refresh               | Refresh launcher cache.                                                               | All clients |
@@ -430,7 +462,8 @@ Methods execute actions and return data from Core. See [API Methods](./methods) 
 | decks.open                      | Open a deck as the active playlist.                                                   | All clients |
 | settings.auth.claim             | Claim API credentials from remote server.                                             | All clients |
 | settings.auth.status            | Return credential link status.                                                        | All clients |
-| settings.auth.unlink            | Remove online account credentials.                                                    | Local/admin |
+| settings.auth.unlink            | Remove online account credentials, or the saved ScreenScraper login.                  | Local/admin |
+| settings.auth.login             | Check and save a ScreenScraper username and password.                                 | Localhost or paired admin |
 | settings.auth.link              | Start online account link, or a RomM, Plex or Jellyfin server link (local/admin only). | All clients |
 | settings.auth.link.status       | Return online account link flow status.                                               | Tiered |
 | settings.auth.link.cancel       | Cancel online account link flow.                                                      | Local/admin |
@@ -457,11 +490,13 @@ Notifications let a server or client know an event has occurred. See the [API No
 | :--------------------- | :-------------------------------------------------------------------------------- |
 | readers.added          | A new reader was connected to the server.                                         |
 | readers.removed        | A connected reader was disconnected from the server.                              |
+| readers.tokens         | The card resting on a reader changed.                                             |
 | tokens.added           | A new token detected by a reader.                                                 |
-| tokens.removed         | A token was removed.                                                              |
+| tokens.removed         | The active token was removed.                                                     |
 | tokens.staged          | A token was staged by launch guard and is awaiting confirmation.                  |
 | tokens.staged.ready    | A staged token's delay period has expired and is ready for confirmation.          |
 | ui.changed             | Authoritative global UI event state changed.                                      |
+| ui.updated             | The work behind the active UI event, such as a download, made progress.           |
 | media.started          | New media was started on server.                                                  |
 | media.stopped          | Media has stopped on server.                                                      |
 | media.playback         | Native audio in a slot started, paused, resumed, seeked or had its tags read.     |
@@ -471,9 +506,9 @@ Notifications let a server or client know an event has occurred. See the [API No
 | playlists.changed      | An open playlist changed; carries every open playlist.                            |
 | media.indexing         | The state of the indexing or optimization process has changed.                    |
 | media.scraping         | Progress updates emitted during media scraping (includes progress/status details). |
-| playtime.limit.reached | A playtime limit (session or daily) has been reached and enforced.                |
+| playtime.limit.reached | A playtime limit (session, daily, launches or time bank) has been reached and enforced. |
 | playtime.limit.warning | A playtime warning notification sent at configured intervals before limit reached. |
-| playtime.extended      | Extra playtime was granted to the session currently being limited.                |
+| playtime.extended      | Extra playtime or launches were granted to whoever playtime is limiting.          |
 | kiosk.state            | The kiosk lock was turned on or off, locked, unlocked, or reconfigured.           |
 | kiosk.launch.refused   | The kiosk lock refused a launch.                                                  |
 | inbox.added            | A new inbox message was added to the server.                                      |

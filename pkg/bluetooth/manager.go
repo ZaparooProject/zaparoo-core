@@ -111,7 +111,8 @@ type Manager struct {
 	advertisingPaused bool
 	started           bool
 	stopped           bool
-	// unsupported is set once the platform says it has no BlueZ at all.
+	// unsupported is set once the platform says it cannot run the app
+	// transport at all.
 	unsupported bool
 }
 
@@ -460,6 +461,19 @@ func (m *Manager) tick(ctx context.Context) {
 			}
 		}
 		return
+	}
+	if !ble.SupportsRole(adapter.Roles(), ble.RolePeripheral) {
+		if _, perr := adapter.Peripheral(); errors.Is(perr, ble.ErrUnsupported) {
+			// The platform can never host the app transport, as on macOS,
+			// where the adapter is only for readers: the same as having no
+			// Bluetooth at all here.
+			_ = adapter.Close()
+			log.Debug().Err(perr).Msg("bluetooth app transport not supported on this platform")
+			m.mu.Lock()
+			m.unsupported = true
+			m.mu.Unlock()
+			return
+		}
 	}
 	m.mu.Lock()
 	if !m.waitingForRadio {

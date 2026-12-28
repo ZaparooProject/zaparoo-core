@@ -110,6 +110,7 @@ func TestAddSet(t *testing.T) {
 	b := newWriteBuilder("run-1", nil)
 	assert.Equal(t, []database.TagInfo{scraper.RunTagInfo(scraperID, "run-1")}, b.write.MediaTags)
 	assert.Equal(t, scraper.SentinelTagInfo(scraperID), b.write.Sentinel)
+	assert.Equal(t, scraperID, b.write.TagSource)
 }
 
 func TestVocabularyHelpers(t *testing.T) {

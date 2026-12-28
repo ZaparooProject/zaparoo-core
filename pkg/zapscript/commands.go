@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	apimodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -44,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
@@ -75,17 +77,38 @@ type RunCommandOptions struct {
 	RefreshOwnedDeck   func(ctx context.Context, deckID string)
 	BackgroundMedia    func() *apimodels.ActiveMedia
 	ActiveMedia        func() *apimodels.ActiveMedia
+	ReaderCardText     func(reader string) (string, bool)
 	Library            platforms.MediaLibrary
 	PlaylistMemory     platforms.PlaylistMemory
 	// ScanCtx ends when a newer scan supersedes the one running this
 	// command. Nil when the command did not come from a scanned token.
-	ScanCtx         context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download this command starts should stop. Nil
+	// when the command did not come from a scanned token.
+	InstallCtx      context.Context
 	PlaybackManager audio.PlaybackManager
 	UI              *uievents.Service
 	LauncherManager *state.LauncherManager
 	// Expansions is the budget the whole run shares for includes and
 	// ZapLinks. Nil gives this one command a budget of its own.
 	Expansions *ExpansionBudget
+	// CardMemory is the memory of the card the run was scanned from. Nil
+	// when the run has none.
+	CardMemory *cardmemory.Memory
+	// WriteCardMemory writes pending card memory to the card. A command
+	// marked ?credits calls it once the credit is taken, before it runs.
+	WriteCardMemory func() error
+	// PrepareArcadeCard places the arcade card the run's card holds before
+	// a launch starts. Nil when the card holds none.
+	PrepareArcadeCard func(launcher *platforms.Launcher, path string) (undo func(), err error)
+	// BeforeCommand is called once the command is admitted and its credit
+	// taken, before it runs. An error from it is returned as it is.
+	BeforeCommand func() error
+	// CheckPlaytimeGrant reports whether a playtime extension would be
+	// granted right now, without granting it. A card paying for one with a
+	// credit is checked first, so a refused grant keeps its credit. Nil
+	// skips the check.
+	CheckPlaytimeGrant func(req *platforms.PlaytimeExtensionRequest) error
 }
 
 var (
@@ -136,6 +159,11 @@ func IsExpectedRunError(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A repair error tells the user what to install, such as a missing
+	// MiSTer core or emulator, so it is the device's setup and not a bug.
+	if _, ok := errors.AsType[*platforms.LaunchRepairError](err); ok {
+		return true
+	}
 	for _, target := range expectedRunErrors {
 		if errors.Is(err, target) {
 			return true
@@ -166,6 +194,8 @@ var expectedRunErrors = []error{
 	ErrCommandNotPermitted,
 	ErrLaunchNotAdmitted,
 	ErrExecuteNotAllowed,
+	ErrInputNotAllowed,
+	ErrInputBlocked,
 	ErrExecuteTimeout,
 	ErrExecuteExitStatus,
 	ErrHTTPNotAllowed,
@@ -180,6 +210,7 @@ var expectedRunErrors = []error{
 	helpers.ErrNoLauncher,
 	virtualpath.ErrSchemeMismatch,
 	platforms.ErrScriptAlreadyRunning,
+	platforms.ErrConsoleUnavailable,
 	platforms.ErrLauncherUnavailable,
 	// A playlist move refused while another launch runs is busy, the same as
 	// a launch the guard refuses.
@@ -188,6 +219,14 @@ var expectedRunErrors = []error{
 	state.ErrLaunchRequiresProfile,
 	state.ErrRunZapScriptDisabled,
 	playtime.ErrLimitReached,
+	// A card out of credits, lifted mid-write or full is the card, not a bug.
+	cardmemory.ErrNoCredits,
+	cardmemory.ErrNotWritable,
+	cardmemory.ErrUntrusted,
+	cardmemory.ErrWrite,
+	cardmemory.ErrTooLarge,
+	cardmemory.ErrMissingKey,
+	cardmemory.ErrNotNumber,
 }
 
 // GetLauncherIDs extracts launcher IDs from the platform for validation context.
@@ -253,10 +292,15 @@ func lookupCmd(name string) (cmdFunc, bool) {
 
 			zapscript.ZapScriptCmdPlaytimeExtend: cmdPlaytimeExtend,
 
-			zapscript.ZapScriptCmdAdd:    cmdAdd,
-			zapscript.ZapScriptCmdRemove: cmdRemove,
+			zapscript.ZapScriptCmdCollectionAdd:    cmdCollectionAdd,
+			zapscript.ZapScriptCmdCollectionRemove: cmdCollectionRemove,
 
 			zapscript.ZapScriptCmdWrite: cmdWrite,
+
+			zapscript.ZapScriptCmdMemorySet:   cmdMemorySet,
+			zapscript.ZapScriptCmdMemoryAdd:   cmdMemoryAdd,
+			zapscript.ZapScriptCmdMemoryClear: cmdMemoryClear,
+			zapscript.ZapScriptCmdWhen:        cmdWhen,
 
 			zapscript.ZapScriptCmdMisterINI:       forwardCmd,
 			zapscript.ZapScriptCmdMisterCore:      forwardCmd,
@@ -412,43 +456,107 @@ func findPathCaseInsensitive(fs afero.Fs, path string) (string, error) {
 			rest := append([]string{current}, parts[i:]...)
 			return filepath.Join(rest...), fmt.Errorf("%w: %s", os.ErrNotExist, path)
 		}
-		entries, err := afero.ReadDir(fs, current)
+
+		// An entry spelled as asked is found with one lstat rather than by
+		// reading the whole directory, which for a games folder means
+		// thousands of entries. Lstat, as a directory listing reports, so a
+		// link is never walked through.
+		if part != "." && part != ".." {
+			exact := filepath.Join(current, part)
+			if info, err := lstatPath(fs, exact); err == nil {
+				current = exact
+				currentIsDir = info.IsDir()
+				continue
+			}
+		}
+
+		// Where names are looked up without regard to case, the lstat
+		// above has already answered for every spelling.
+		if dirFoldsCase(fs, current) {
+			return "", os.ErrNotExist
+		}
+
+		names, err := readDirNames(fs, current)
 		if err != nil {
 			return "", fmt.Errorf("failed to read directory %s: %w", current, err)
 		}
 
-		exactMatched := false
-		var foldMatches []os.FileInfo
-		for _, entry := range entries {
-			if entry.Name() == part {
-				current = filepath.Join(current, entry.Name())
-				currentIsDir = entry.IsDir()
-				exactMatched = true
+		var foldMatches []string
+		for _, name := range names {
+			if name == part {
+				foldMatches = []string{name}
 				break
 			}
-			if strings.EqualFold(entry.Name(), part) {
-				foldMatches = append(foldMatches, entry)
+			if strings.EqualFold(name, part) {
+				foldMatches = append(foldMatches, name)
 			}
-		}
-		if exactMatched {
-			continue
 		}
 		if len(foldMatches) == 0 {
 			return "", os.ErrNotExist
 		}
 		if len(foldMatches) > 1 {
-			names := make([]string, 0, len(foldMatches))
-			for _, m := range foldMatches {
-				names = append(names, m.Name())
-			}
+			slices.Sort(foldMatches)
 			return "", fmt.Errorf("%w: component %q in %s matches %s", errAmbiguousPath, part, current,
-				strings.Join(names, ", "))
+				strings.Join(foldMatches, ", "))
 		}
-		current = filepath.Join(current, foldMatches[0].Name())
-		currentIsDir = foldMatches[0].IsDir()
+		next := filepath.Join(current, foldMatches[0])
+		info, err := lstatPath(fs, next)
+		if err != nil {
+			// The entry went away after the directory was read.
+			return "", os.ErrNotExist
+		}
+		current = next
+		currentIsDir = info.IsDir()
 	}
 
 	return current, nil
+}
+
+// lstatPath stats path without following a final symlink when the
+// filesystem can tell the difference, as a directory listing does.
+func lstatPath(fs afero.Fs, path string) (os.FileInfo, error) {
+	if lstater, ok := fs.(afero.Lstater); ok {
+		info, _, err := lstater.LstatIfPossible(path)
+		if err != nil {
+			return nil, fmt.Errorf("lstat %s: %w", path, err)
+		}
+		return info, nil
+	}
+	info, err := fs.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return info, nil
+}
+
+// dirNamesReader is a filesystem that answers directory listings itself,
+// such as one that remembers them for the length of a launch.
+type dirNamesReader interface {
+	readDirNames(dir string) ([]string, error)
+}
+
+// readDirNames lists the entry names in dir, unsorted, without reading each
+// entry's metadata.
+func readDirNames(fs afero.Fs, dir string) ([]string, error) {
+	if r, ok := fs.(dirNamesReader); ok {
+		return r.readDirNames(dir)
+	}
+	return listDirNames(fs, dir)
+}
+
+func listDirNames(fs afero.Fs, dir string) ([]string, error) {
+	f, err := fs.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open directory: %w", err)
+	}
+	names, err := f.Readdirnames(-1)
+	if closeErr := f.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read directory names: %w", err)
+	}
+	return names, nil
 }
 
 func normalizeVirtualLookupPath(path string) string {
@@ -526,14 +634,12 @@ func findFile(
 	statPath := lookupPath
 	var virtualParts []string
 
-	// if the file is inside an archive, a disk image or a virtual list, we just check
-	// that file exists
-	// TODO: both of these things are very specific to mister, it would be good to
-	//       have a more generic way of handling this for other platforms, or
-	//       implement them from zaparoo(?)
+	// If the file is inside an archive, a disk image or a virtual list the
+	// platform declares as a container, only the container is checked.
+	containerExts := platforms.ContainerExtensions(pl)
 	for i, p := range ps {
 		ext := filepath.Ext(strings.ToLower(p))
-		if ext == ".zip" || ext == ".7z" || ext == ".txt" || ext == ".vhd" {
+		if slices.Contains(containerExts, ext) {
 			statPath = virtualStatPath(lookupPath, ps, i+1)
 			virtualParts = ps[i+1:]
 			log.Debug().Msgf("found archive/txt, setting stat path: %s", statPath)
@@ -622,9 +728,16 @@ func vouchingLaunchers(platformLaunchers []platforms.Launcher, cache *helpers.La
 	}
 	all := slices.Clone(platformLaunchers)
 	cached := cache.GetAllLaunchers()
+	// MiSTer has a few hundred launchers on each side, so matching IDs by
+	// scanning the list for each one is tens of thousands of comparisons.
+	have := make(map[string]struct{}, len(all))
+	for i := range all {
+		have[all[i].ID] = struct{}{}
+	}
 	for i := range cached {
 		id := cached[i].ID
-		if !slices.ContainsFunc(all, func(p platforms.Launcher) bool { return p.ID == id }) {
+		if _, ok := have[id]; !ok {
+			have[id] = struct{}{}
 			all = append(all, cached[i])
 		}
 	}
@@ -656,7 +769,15 @@ func GetExprEnv(
 		log.Debug().Err(err).Msgf("error getting hostname, continuing")
 	}
 
-	lastScanned := st.GetLastScanned()
+	var lastScanned zapscript.ExprEnvLastScanned
+	if last := st.GetLastScanned(); last != nil {
+		lastScanned = zapscript.ExprEnvLastScanned{
+			ID:     last.UID,
+			Value:  last.Text,
+			Data:   last.Data,
+			Traits: last.ReaderTraits,
+		}
+	}
 	activeMedia := st.ActiveMedia()
 
 	env := zapscript.ArgExprEnv{
@@ -668,14 +789,13 @@ func GetExprEnv(
 			OS:       runtime.GOOS,
 			Arch:     runtime.GOARCH,
 		},
-		LastScanned: zapscript.ExprEnvLastScanned{
-			ID:    lastScanned.UID,
-			Value: lastScanned.Text,
-			Data:  lastScanned.Data,
-		},
+		LastScanned:  lastScanned,
 		MediaPlaying: activeMedia != nil,
 		MediaReady:   st.ActiveMediaReady(),
 		ActiveMedia:  zapscript.ExprEnvActiveMedia{},
+		// A run without a card reads every memory key as missing.
+		Memory: map[string]any{},
+		Now:    time.Now().Unix(),
 	}
 
 	if activeMedia != nil {
@@ -709,6 +829,96 @@ func RunCommand(
 	db *database.Database,
 	opts *RunCommandOptions,
 	exprEnv *zapscript.ArgExprEnv,
+) (platforms.CmdResult, error) {
+	logCmd := commandLogText(cmd)
+	res, err := executeCommand(
+		serviceCtx, pl, cfg, plsc, token, cmd, totalCmds, currentIndex, db, opts, exprEnv, &logCmd,
+	)
+	if err != nil {
+		logCommandError(err, logCmd)
+	}
+	return res, err
+}
+
+// supersededLaunchWait is how long a launch waits for a run its scan
+// superseded to let go of the launch lock. That run is stopping, a download
+// within moments, so this only bounds a run that will not stop.
+const supersededLaunchWait = 5 * time.Second
+
+// startLaunch takes the launch lock for a command. A command from a scan
+// waits, briefly, for a run its scan superseded to let go of it.
+func startLaunch(serviceCtx context.Context, opts *RunCommandOptions) error {
+	if opts.ScanCtx == nil {
+		return opts.LauncherManager.TryStartLaunch() //nolint:wrapcheck // caller wraps as the launch guard
+	}
+	if serviceCtx == nil {
+		serviceCtx = context.Background()
+	}
+	timer := time.NewTimer(supersededLaunchWait)
+	defer timer.Stop()
+	//nolint:wrapcheck // caller wraps as the launch guard
+	return opts.LauncherManager.StartScanLaunch(serviceCtx, opts.ScanCtx, timer.C)
+}
+
+// commandLogText is how a command appears in the log: its name alone when
+// its arguments may hold secrets.
+func commandLogText(cmd zapscript.Command) string { //nolint:gocritic // value matches the runner's command type
+	if isSensitiveCommand(cmd.Name) {
+		return cmd.Name
+	}
+	return cmd.String()
+}
+
+// logCommandError logs a failed command once, at the level its cause
+// deserves. Every failure of RunCommand passes through here, so callers that
+// learn of the failure from a *runfailure.CommandError marked Logged must not
+// report it at Error again.
+func logCommandError(err error, logCmd string) {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
+	case errors.Is(err, ErrDelaySuperseded), errors.Is(err, state.ErrLaunchSuperseded):
+		// Reported once, at info, by the script runner it ends.
+	case IsExpectedRunError(err), IsLoggedRunError(err):
+		log.Warn().Err(err).Msgf("error running command: %s", logCmd)
+	default:
+		log.Error().Err(err).Msgf("error running command: %s", logCmd)
+	}
+}
+
+// loggedRunError marks a command failure RunCommand has already logged, so a
+// caller that returns it on does not report the same failure again.
+type loggedRunError struct {
+	err error
+}
+
+func (e *loggedRunError) Error() string { return e.err.Error() }
+
+func (e *loggedRunError) Unwrap() error { return e.err }
+
+// IsLoggedRunError reports whether err carries a command failure RunCommand
+// has already logged.
+func IsLoggedRunError(err error) bool {
+	_, ok := errors.AsType[*loggedRunError](err)
+	return ok
+}
+
+// executeCommand is RunCommand without the failure log. logCmd starts as the
+// command as given and is replaced by the command that actually ran once a
+// zap link has resolved to it.
+func executeCommand(
+	serviceCtx context.Context,
+	pl platforms.Platform,
+	cfg *config.Instance,
+	plsc playlists.PlaylistController,
+	token tokens.Token, //nolint:gocritic // single-use parameter in command handler
+	cmd zapscript.Command,
+	totalCmds int,
+	currentIndex int,
+	db *database.Database,
+	opts *RunCommandOptions,
+	exprEnv *zapscript.ArgExprEnv,
+	logCmd *string,
 ) (platforms.CmdResult, error) {
 	if opts == nil {
 		opts = &RunCommandOptions{}
@@ -797,53 +1007,6 @@ func RunCommand(
 		}, nil
 	}
 
-	env := platforms.CmdEnv{
-		Cmd:                cmd,
-		Cfg:                cfg,
-		ServiceCtx:         serviceCtx,
-		ScanCtx:            opts.ScanCtx,
-		WaitForMediaReady:  opts.WaitForMediaReady,
-		AcquireMediaLaunch: opts.AcquireMediaLaunch,
-		RecordMediaStop:    opts.RecordMediaStop,
-		StopSeq:            opts.StopSeq,
-		SkipMediaLaunch:    opts.SkipMediaLaunch,
-		AdmitLaunch:        opts.AdmitLaunch,
-		AdmitMediaInstall:  opts.AdmitMediaInstall,
-		SystemPermitted:    opts.SystemPermitted,
-		PrepareMediaLaunch: opts.PrepareMediaLaunch,
-		BeforeExit:         opts.BeforeExit,
-		RefreshOwnedDeck:   opts.RefreshOwnedDeck,
-		BackgroundMedia:    opts.BackgroundMedia,
-		ActiveMedia:        opts.ActiveMedia,
-		Library:            opts.Library,
-		PlaylistMemory:     opts.PlaylistMemory,
-		PlaybackManager:    opts.PlaybackManager,
-		LauncherCache:      helpers.GlobalLauncherCache,
-		Launchers:          &platforms.LauncherSnapshot{},
-		UI:                 opts.UI,
-		Playlist:           plsc,
-		Source:             token.Source,
-		PathRoot:           token.PathRoot,
-		// A ZapLink resolves one card command into a whole script, so the
-		// count on the card understates what this token runs. Commands that
-		// insist on running alone have to see the expanded total.
-		TotalCommands:   totalCmds + len(newCmds),
-		CurrentIndex:    currentIndex,
-		Unsafe:          unsafe,
-		AllowedCommands: token.AllowedCommands,
-		Database:        db,
-		ExprEnv:         exprEnv,
-		SpendExpansion:  expansions.Spend,
-	}
-
-	if opts.LauncherManager != nil {
-		env.LauncherCtx = opts.LauncherManager.GetContext()
-		env.LaunchInProgress = opts.LauncherManager.Launching
-		if token.Source == tokens.SourcePlaylist {
-			env.LaunchInProgress = opts.LauncherManager.LockHeld
-		}
-	}
-
 	cmdFn, ok := lookupCmd(cmd.Name)
 	if !ok {
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrUnknownCommand, cmd.Name)
@@ -879,6 +1042,77 @@ func RunCommand(
 		return platforms.CmdResult{}, fmt.Errorf("%w: %s", ErrCommandNotPermitted, cmd.Name)
 	}
 
+	// A paid command the device would refuse is refused before the card
+	// pays for it.
+	if HasCredits(&cmd) {
+		if checkErr := checkBeforePaying(pl, cfg, &cmd, token.Source, totalCmds+len(newCmds), opts); checkErr != nil {
+			return platforms.CmdResult{}, checkErr
+		}
+	}
+
+	// The credit is taken only for a command that may run, and before
+	// anything the command does.
+	if creditErr := takeCredit(&cmd, unsafe, opts); creditErr != nil {
+		return platforms.CmdResult{}, creditErr
+	}
+	if opts.BeforeCommand != nil {
+		if beforeErr := opts.BeforeCommand(); beforeErr != nil {
+			return platforms.CmdResult{}, beforeErr
+		}
+	}
+
+	env := platforms.CmdEnv{
+		Cmd:                cmd,
+		Cfg:                cfg,
+		ServiceCtx:         serviceCtx,
+		ScanCtx:            opts.ScanCtx,
+		InstallCtx:         opts.InstallCtx,
+		WaitForMediaReady:  opts.WaitForMediaReady,
+		AcquireMediaLaunch: opts.AcquireMediaLaunch,
+		RecordMediaStop:    opts.RecordMediaStop,
+		StopSeq:            opts.StopSeq,
+		SkipMediaLaunch:    opts.SkipMediaLaunch,
+		AdmitLaunch:        opts.AdmitLaunch,
+		AdmitMediaInstall:  opts.AdmitMediaInstall,
+		SystemPermitted:    opts.SystemPermitted,
+		PrepareMediaLaunch: opts.PrepareMediaLaunch,
+		BeforeExit:         opts.BeforeExit,
+		RefreshOwnedDeck:   opts.RefreshOwnedDeck,
+		BackgroundMedia:    opts.BackgroundMedia,
+		ActiveMedia:        opts.ActiveMedia,
+		ReaderCardText:     opts.ReaderCardText,
+		Library:            opts.Library,
+		PlaylistMemory:     opts.PlaylistMemory,
+		CardMemory:         opts.CardMemory,
+		PrepareArcadeCard:  opts.PrepareArcadeCard,
+		PlaybackManager:    opts.PlaybackManager,
+		LauncherCache:      helpers.GlobalLauncherCache,
+		Launchers:          &platforms.LauncherSnapshot{},
+		UI:                 opts.UI,
+		Playlist:           plsc,
+		Source:             token.Source,
+		ScanTime:           token.ScanTime,
+		PathRoot:           token.PathRoot,
+		// A ZapLink resolves one card command into a whole script, so the
+		// count on the card understates what this token runs. Commands that
+		// insist on running alone have to see the expanded total.
+		TotalCommands:   totalCmds + len(newCmds),
+		CurrentIndex:    currentIndex,
+		Unsafe:          unsafe,
+		AllowedCommands: token.AllowedCommands,
+		Database:        db,
+		ExprEnv:         exprEnv,
+		SpendExpansion:  expansions.Spend,
+	}
+
+	if opts.LauncherManager != nil {
+		env.LauncherCtx = opts.LauncherManager.GetContext()
+		env.LaunchInProgress = opts.LauncherManager.Launching
+		if token.Source == tokens.SourcePlaylist {
+			env.LaunchInProgress = opts.LauncherManager.LockHeld
+		}
+	}
+
 	// A ZapLink may replace a deferred launch with a different command kind.
 	// Such commands have no resolved-target callback, but still need the
 	// preparation that the service deferred for the original launch command.
@@ -906,13 +1140,13 @@ func RunCommand(
 			// Preparation may wait for confirmation or run a hook that launches
 			// its own media. Neither may hold the exclusive launch guard.
 			env.AcquireLaunch = func() (func(), error) {
-				if err := opts.LauncherManager.TryStartLaunch(); err != nil {
+				if err := startLaunch(env.ServiceCtx, opts); err != nil {
 					return nil, fmt.Errorf("launch guard: %w", err)
 				}
 				return opts.LauncherManager.EndLaunch, nil
 			}
 		} else {
-			if guardErr := opts.LauncherManager.TryStartLaunch(); guardErr != nil {
+			if guardErr := startLaunch(env.ServiceCtx, opts); guardErr != nil {
 				return platforms.CmdResult{}, fmt.Errorf("launch guard: %w", guardErr)
 			}
 			releaseGuard = sync.OnceFunc(opts.LauncherManager.EndLaunch)
@@ -921,12 +1155,8 @@ func RunCommand(
 		env.LauncherCtx = opts.LauncherManager.GetContext()
 	}
 
-	logCmd := cmd.String()
-	if isSensitiveCommand(cmd.Name) {
-		logCmd = cmd.Name
-	}
-
-	log.Info().Msgf("running command: %s", logCmd)
+	*logCmd = commandLogText(cmd)
+	log.Info().Msgf("running command: %s", *logCmd)
 	res, err := cmdFn(pl, env)
 	if playlistFile, ok := errors.AsType[*playlistFileLaunchError](err); ok {
 		// The playlist's first item launches from the playlist queue and
@@ -943,16 +1173,6 @@ func RunCommand(
 		err = nil
 	}
 	if err != nil {
-		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			log.Debug().Err(err).Msgf("command cancelled: %s", logCmd)
-		case errors.Is(err, ErrDelaySuperseded):
-			// Reported once, at info, by the script runner it ends.
-		case IsExpectedRunError(err):
-			log.Warn().Err(err).Msgf("error running command: %s", logCmd)
-		default:
-			log.Error().Err(err).Msgf("error running command: %s", logCmd)
-		}
 		return platforms.CmdResult{}, err
 	}
 

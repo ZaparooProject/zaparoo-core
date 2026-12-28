@@ -27,6 +27,7 @@ import (
 	"time"
 
 	gozapscript "github.com/ZaparooProject/go-zapscript"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/assets"
@@ -145,6 +146,48 @@ func startDelayedRemovalHook(
 		token:      tokenCopy,
 		generation: generation,
 	}
+}
+
+// readerTracksOnly reports whether readerID is connected in track scan mode.
+func readerTracksOnly(svc *ServiceContext, readerID string) bool {
+	return methods.ReaderTracksOnly(svc.Config, svc.State, readerID)
+}
+
+// handleTrackedScan records a scan or removal from a track reader. The card
+// resting on the reader is kept in state, which reports it through
+// readers.tokens and the tokens and readers methods. A next-card write still
+// reaches a card placed on it, and a card written in place is recorded with
+// its new contents, so a cartridge can be programmed in its slot.
+func handleTrackedScan(
+	svc *ServiceContext,
+	proc *scanPreprocessor,
+	readerID string,
+	scan *tokens.Token,
+	readerError bool,
+	writtenTagRemoved bool,
+	player audio.Player,
+) {
+	if writtenTagRemoved {
+		svc.State.MarkWrittenTagRemoved(readerID)
+		svc.State.ReleaseReaderToken(readerID, time.Now(), false)
+		proc.Forget(readerID)
+		return
+	}
+	if scan != nil && svc.State.ReaderWriteActive(readerID) {
+		log.Info().Str("readerID", readerID).Msg("suppressing token scan during reader write")
+		return
+	}
+	if processScan(svc.State, proc, readerID, scan, readerError) != scanNewToken {
+		return
+	}
+	log.Info().Str("readerID", readerID).Str("uid", scan.UID).Msg("card placed on track reader")
+	if err := zapscript.ValidateScriptLength(scan.Text); err != nil {
+		// Still on the reader, so still reported; anything that runs it
+		// later is bounded again then.
+		log.Warn().Err(err).Str("readerID", readerID).Msg("tracked card script exceeds maximum length")
+	}
+	svc.State.SetWroteTokenForReader(readerID, nil)
+	handlePendingWrite(svc, scan, player)
 }
 
 // connectedReaderIDs lists the IDs of the readers currently in state.
@@ -330,7 +373,7 @@ func connectReaders(
 	}
 
 	// auto-detect readers
-	if cfg.AutoDetect() && autoDetector != nil {
+	if cfg.AutoDetect() && autoDetector != nil && autoDetector.Due() {
 		if err := autoDetector.DetectReaders(pl, cfg, st, iq); err != nil {
 			return fmt.Errorf("auto-detect failed: %w", err)
 		}
@@ -595,7 +638,7 @@ func timedExit(
 // from the reader.
 func readerManager(
 	svc *ServiceContext,
-	itq chan<- tokens.Token,
+	itq chan<- *tokens.Token,
 	scanQueue chan readers.Scan,
 	player audio.Player,
 	clock clockwork.Clock,
@@ -608,6 +651,10 @@ func readerManager(
 
 	proc := &scanPreprocessor{prevTokens: make(map[string]*tokens.Token)}
 	connectScanSeen := make(map[string]bool)
+	// Readers whose resting card was placed in track mode. The card's removal
+	// follows the mode it was placed in: a reader can leave state or
+	// readers.connect before the removal it reports gets here.
+	trackedCards := make(map[string]struct{})
 	// Readers already connected when ignore_on_connect is turned on are past
 	// their connect scan, so their next scan is a person's and must count.
 	// They are read when the setting changes: a reader connecting before the
@@ -634,6 +681,7 @@ func readerManager(
 	scheduleHoldRemoval := func(removedToken *tokens.Token) {
 		key := newHoldTokenKey(removedToken)
 		recordPendingHoldRemoval(pendingRemovals, removedToken)
+		stopLiftedCardRun(svc, clock, removedToken)
 		softwareToken := svc.State.GetSoftwareToken()
 		if !helpers.TokensEqual(removedToken, softwareToken) {
 			log.Debug().Msg("removed token does not own active media, skipping exit timer")
@@ -706,7 +754,7 @@ func readerManager(
 		confirmed := *staged
 		svc.State.SetActiveCard(confirmed)
 		select {
-		case itq <- confirmed:
+		case itq <- &confirmed:
 			return nil
 		case <-svc.State.GetContext().Done():
 			return svc.State.GetContext().Err()
@@ -722,6 +770,7 @@ func readerManager(
 		}
 		notifications.TokensStaged(svc.State.Notifications, models.TokenResponse{
 			Type: scan.Type, UID: scan.UID, Text: scan.Text, Data: scan.Data, ScanTime: scan.ScanTime,
+			Traits: scan.ReaderTraits,
 		})
 		path, enabled := svc.Config.PendingSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.PendingSound, "pending")
@@ -734,7 +783,8 @@ func readerManager(
 		} else {
 			timeout := time.Duration(svc.Config.LaunchGuardTimeout() * float32(time.Second))
 			handle, openErr := svc.UI.Open(svc.State.GetContext(), &uievents.Request{
-				Kind: models.UIEventKindConfirm, Title: "Change game?", Message: message,
+				Kind: models.UIEventKindConfirm, Title: "Change game?", TitleKey: models.UIKeyChangeGameTitle,
+				Message: message,
 				Timeout: timeout, Dismissible: true, SkipHostRenderer: true,
 			})
 			if openErr != nil {
@@ -788,14 +838,26 @@ func readerManager(
 					}
 				}
 				lastReaderCount = 0
+				if autoDetector != nil {
+					autoDetector.Wake()
+				}
 			}
 
-			autoDetector = resolveAutoDetector(svc.Config, autoDetector, clock)
+			if next := resolveAutoDetector(svc.Config, autoDetector, clock); next != autoDetector {
+				if next != nil {
+					next.hotplug = readerHotplugSource(svc.Platform)
+				}
+				autoDetector = next
+			}
 
 			readerConnectAttempts++
 			rs := svc.State.ListReaders()
 
 			if len(rs) != lastReaderCount {
+				// A reader that went away may be plugged straight back in.
+				if len(rs) < lastReaderCount && autoDetector != nil {
+					autoDetector.Wake()
+				}
 				if len(rs) == 0 {
 					log.Info().Msg("all readers disconnected")
 				} else {
@@ -826,6 +888,7 @@ func readerManager(
 					if autoDetector != nil {
 						autoDetector.ClearPath(r.Path())
 						autoDetector.ClearFailedPath(r.Path())
+						autoDetector.Wake()
 					}
 				}
 			}
@@ -864,6 +927,7 @@ preprocessing:
 		var scanProperties []readers.ScanProperty
 		var reinsertedDuringRemovalHook bool
 		var writtenTagRemoved bool
+		var trackOnly bool
 
 		select {
 		case <-svc.State.GetContext().Done():
@@ -908,8 +972,16 @@ preprocessing:
 			scanReaderID = proc.ResolveReaderID(scanReaderID)
 			scanProperties = t.Properties
 			writtenTagRemoved = t.WrittenTagRemoved
-			// A scan or a removal is a person at the device.
-			svc.AutoAdvance.NoteUserActivity()
+			_, placedTracked := trackedCards[scanReaderID]
+			trackOnly = readerTracksOnly(svc, scanReaderID) || (scan == nil && placedTracked)
+			if !trackOnly {
+				delete(trackedCards, scanReaderID)
+			}
+			// A scan or a removal is a person at the device. A card going on or
+			// off a track reader is a cartridge being swapped, not play.
+			if !trackOnly {
+				svc.AutoAdvance.NoteUserActivity()
+			}
 		case hookResult := <-removalHookResults:
 			if activeRemovalHook == nil || hookResult.generation != activeRemovalHook.generation {
 				continue preprocessing
@@ -930,6 +1002,10 @@ preprocessing:
 			if stoken == nil && !update.release && (update.ownerGeneration != ownerGeneration ||
 				update.exitGeneration != exitGeneration.Load()) {
 				log.Debug().Msg("ignoring stale hold-owner clear")
+				continue preprocessing
+			}
+			if update.replaces != nil && !helpers.TokensEqual(update.replaces, svc.State.GetSoftwareToken()) {
+				log.Debug().Msg("ignoring hold-owner text update for a replaced owner")
 				continue preprocessing
 			}
 			if update.launchSeq != 0 {
@@ -988,7 +1064,7 @@ preprocessing:
 				continue preprocessing
 			}
 			select {
-			case itq <- confirmed:
+			case itq <- &confirmed:
 			case <-svc.State.GetContext().Done():
 				result <- svc.State.GetContext().Err()
 				break preprocessing
@@ -1026,17 +1102,60 @@ preprocessing:
 				Text:     stagedToken.Text,
 				Data:     stagedToken.Data,
 				ScanTime: stagedToken.ScanTime,
+				Traits:   stagedToken.ReaderTraits,
 			})
 			path, enabled := svc.Config.ReadySoundPath(helpers.DataDir(svc.Platform))
 			helpers.PlayConfiguredSound(player, path, enabled, assets.ReadySound, "ready")
 			continue preprocessing
 		}
 
-		if writtenTagRemoved {
-			log.Info().Str("readerID", scanReaderID).Msg("written tag removed, allowing next scan to launch")
-			svc.State.MarkWrittenTagRemoved(scanReaderID)
-			proc.Forget(scanReaderID)
+		// A track reader's cards are recorded and reported and nothing else:
+		// they never run, never become the active card and never start or
+		// stop a hold.
+		if trackOnly {
+			if scan != nil {
+				trackedCards[scanReaderID] = struct{}{}
+			} else {
+				delete(trackedCards, scanReaderID)
+			}
+			handleTrackedScan(svc, proc, scanReaderID, scan, readerError, writtenTagRemoved, player)
 			continue preprocessing
+		}
+
+		// A card whose memory its own run wrote back can be the hold owner,
+		// or be about to become it, and lifting it has to stop its media like
+		// any other removal.
+		var writtenOwner *tokens.Token
+		if writtenTagRemoved {
+			written := svc.State.GetWroteToken(scanReaderID)
+			svc.State.MarkWrittenTagRemoved(scanReaderID)
+			owner := svc.State.GetSoftwareToken()
+			previous := proc.PrevToken(scanReaderID)
+			var removed *tokens.Token
+			switch {
+			case written == nil || written.UID == "" || previous == nil:
+			case owner != nil && helpers.TokensEqual(written, owner):
+				ownerCopy := *owner
+				removed = &ownerCopy
+			case svc.cards.wrote(written.UID, written.Text):
+				// The write came before the card's launch, so the removal is
+				// recorded for when the card becomes the owner.
+				early := *previous
+				early.Text = written.Text
+				policy := withHoldOwnerTraits(svc.State, &early)
+				if holdModeForToken(svc, &policy) {
+					removed = &early
+				}
+			}
+			if removed == nil {
+				log.Info().Str("readerID", scanReaderID).Msg("written tag removed, allowing next scan to launch")
+				svc.State.ClearActiveCardFrom(scanReaderID)
+				svc.State.ReleaseReaderToken(scanReaderID, time.Now(), false)
+				proc.Forget(scanReaderID)
+				continue preprocessing
+			}
+			log.Info().Str("readerID", scanReaderID).Msg("written hold card removed")
+			writtenOwner = removed
 		}
 
 		// A reader may report the tag while its write operation is reading or
@@ -1101,7 +1220,7 @@ preprocessing:
 					if delay > 0 {
 						guardDelay = clock.After(time.Duration(delay * float32(time.Second)))
 					}
-					proc.Process(scanReaderID, scan, readerError)
+					processScan(svc.State, proc, scanReaderID, scan, readerError)
 					continue preprocessing
 				}
 				log.Info().Msg("launch guard: re-tap confirmed, launching staged token")
@@ -1109,17 +1228,17 @@ preprocessing:
 				resuming := stagedLaunch != nil
 				if err := completeGuard(models.UIOutcomeConfirmed); err != nil {
 					log.Info().Err(err).Msg("launch guard: re-tap lost resolution race")
-					proc.Process(scanReaderID, scan, readerError)
+					processScan(svc.State, proc, scanReaderID, scan, readerError)
 					continue preprocessing
 				}
 				// Let the preprocessor know what's on the reader now.
-				proc.Process(scanReaderID, scan, readerError)
+				processScan(svc.State, proc, scanReaderID, scan, readerError)
 				svc.State.SetActiveCard(confirmed)
 				if resuming {
 					continue preprocessing
 				}
 				select {
-				case itq <- confirmed:
+				case itq <- &confirmed:
 				case <-svc.State.GetContext().Done():
 					break preprocessing
 				}
@@ -1135,6 +1254,10 @@ preprocessing:
 				previousCopy := *previous
 				removedToken = &previousCopy
 			}
+			// The reader last reported the card as it was before the write.
+			if writtenOwner != nil {
+				removedToken = writtenOwner
+			}
 		}
 
 		if proc.Tracked() > scanPreprocessorPruneThreshold {
@@ -1144,7 +1267,7 @@ preprocessing:
 			proc.Retain(append(connectedReaderIDs(svc.State), scanReaderID))
 		}
 
-		switch proc.Process(scanReaderID, scan, readerError) {
+		switch processScan(svc.State, proc, scanReaderID, scan, readerError) {
 		case scanSkipDuplicate:
 			log.Debug().
 				Str("source", scanSource).
@@ -1170,6 +1293,8 @@ preprocessing:
 			}
 
 			delete(pendingRemovals, newHoldTokenKey(scan))
+			// The card is back, so a stop pending from lifting it is off.
+			svc.runs.stopLift(scan)
 
 			select {
 			case <-ignoreOnConnectEnabled:
@@ -1196,9 +1321,10 @@ preprocessing:
 			// Run on_scan hook before SetActiveCard so last_scanned refers to previous token
 			if onScanScript := svc.Config.ReadersScan().OnScan; onScanScript != "" {
 				scanned := &gozapscript.ExprEnvScanned{
-					ID:    scan.UID,
-					Value: scan.Text,
-					Data:  scan.Data,
+					ID:     scan.UID,
+					Value:  scan.Text,
+					Data:   scan.Data,
+					Traits: scan.ReaderTraits,
 				}
 				if err := runHook(svc, "on_scan", onScanScript, scanned, nil); hookErrorBlocks(err) {
 					log.Warn().Err(err).Msg("on_scan hook blocked token processing")
@@ -1250,6 +1376,10 @@ preprocessing:
 				continue preprocessing
 			}
 
+			if handleArcadeCardScan(svc, scan, player) {
+				continue preprocessing
+			}
+
 			resolveTokenProperties(svc.State.GetContext(), svc, scan, scanProperties)
 			scan.LaunchGuardGeneration = 0
 
@@ -1277,7 +1407,7 @@ preprocessing:
 				if parseErr == nil && len(script.Cmds) == 1 && svc.ResolvedLaunchGuard != nil &&
 					canDeferGuardCommand(script.Cmds[0]) {
 					policyToken := *scan
-					policyToken.Traits = tokens.ResolveTraits(script.Traits)
+					policyToken.Traits = tokens.ResolveTokenTraits(scan.ReaderTraits, script.Traits)
 					deferGuard = suppressTapRelaunch(svc, &policyToken, false)
 				}
 				var expanded *gozapscript.Script
@@ -1298,8 +1428,9 @@ preprocessing:
 			}
 
 			log.Info().Msgf("sending token to queue: %v", tokenForLog(scan))
+			queued := *scan
 			select {
-			case itq <- *scan:
+			case itq <- &queued:
 			case <-svc.State.GetContext().Done():
 				break preprocessing
 			}
@@ -1323,13 +1454,13 @@ preprocessing:
 			if cancelTimedExit(exitTimer, &exitGeneration) {
 				log.Debug().Msg("cancelled exit timer due to reader error")
 			}
-			svc.State.SetActiveCard(tokens.Token{})
+			svc.State.ClearActiveCardFrom(scanReaderID)
 
 		case scanNormalRemoval:
 			log.Info().Msg("token was removed")
 
 			// Clear ActiveCard before hook to prevent blocked removals from affecting new scans.
-			svc.State.SetActiveCard(tokens.Token{})
+			svc.State.ClearActiveCardFrom(scanReaderID)
 
 			// Run on_remove hook for every normal removal. Delayed hooks run outside
 			// the reader loop so reinserting the removed token can cancel them.

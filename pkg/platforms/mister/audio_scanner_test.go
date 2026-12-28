@@ -19,7 +19,7 @@ import (
 func TestCreateAudioScannerLauncher(t *testing.T) {
 	t.Parallel()
 
-	launcher := createAudioScannerLauncher()
+	launcher := createAudioScannerLauncher(&Platform{})
 
 	assert.Equal(t, misterAudioScannerLauncherID, launcher.ID)
 	assert.Equal(t, systemdefs.SystemAudio, launcher.SystemID)
@@ -33,7 +33,7 @@ func TestCreateAudioScannerLauncher(t *testing.T) {
 func TestMiSTerAudioScanRootsIncludesMusicAndAudioFolders(t *testing.T) {
 	t.Parallel()
 
-	roots := misterAudioScanRoots(&config.Instance{})
+	roots := misterAudioScanRoots(&config.Instance{}, &Platform{})
 
 	assert.Contains(t, roots, filepath.Join(misterconfig.SDRootDir, "music"))
 	assert.Contains(t, roots, filepath.Join(misterconfig.SDRootDir, "games", "Audio"))

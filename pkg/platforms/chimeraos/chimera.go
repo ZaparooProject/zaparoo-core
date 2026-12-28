@@ -24,9 +24,12 @@ package chimeraos
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -132,7 +135,7 @@ func scanChimeraGOGGames(gogPath string) []platforms.ScanResult {
 			continue
 		}
 		results = append(results, platforms.ScanResult{
-			Name: gameID, // TODO: Parse game name from info file if available
+			Name: chimeraGOGName(gamePath, gameID),
 			Path: virtualpath.CreateVirtualPath(shared.SchemeGOG, gameID, gameID),
 			Source: &platforms.MediaSource{
 				Path: gamePath, Root: gogPath, Kind: platforms.MediaSourceDirectory,
@@ -144,6 +147,54 @@ func scanChimeraGOGGames(gogPath string) []platforms.ScanResult {
 }
 
 // findChimeraExecutable looks for common executable names in a game directory.
+// gogInfoMaxBytes bounds the GOG info files read for a game's name.
+const gogInfoMaxBytes = 64 << 10
+
+// chimeraGOGName is an installed GOG game's name: the first line of the
+// gameinfo file a native Linux install keeps, else the name in a Windows
+// install's goggame-<id>.info, else its folder name.
+func chimeraGOGName(gamePath, gameID string) string {
+	if data, err := readLimited(filepath.Join(gamePath, "gameinfo")); err == nil {
+		first, _, _ := strings.Cut(string(data), "\n")
+		if name := strings.TrimSpace(first); name != "" {
+			return name
+		}
+	}
+	// Match file names rather than globbing the whole path: a folder name such
+	// as "Game [GOG]" would be read as a pattern.
+	entries, _ := os.ReadDir(gamePath)
+	for _, entry := range entries {
+		if ok, _ := path.Match("goggame-*.info", entry.Name()); !ok || entry.IsDir() {
+			continue
+		}
+		data, err := readLimited(filepath.Join(gamePath, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var info struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(data, &info) == nil && strings.TrimSpace(info.Name) != "" {
+			return strings.TrimSpace(info.Name)
+		}
+	}
+	return gameID
+}
+
+// readLimited reads at most gogInfoMaxBytes of a small text file.
+func readLimited(p string) ([]byte, error) {
+	f, err := os.Open(p) //nolint:gosec // a file in a game's install folder
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, gogInfoMaxBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	return data, nil
+}
+
 func findChimeraExecutable(gamePath string) string {
 	for _, name := range chimeraExecutableNames {
 		execPath := filepath.Join(gamePath, name)

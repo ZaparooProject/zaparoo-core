@@ -151,10 +151,12 @@ func TestEnded_NeverAdvancesFromMediaThePlaylistDidNotLaunch(t *testing.T) {
 	}
 }
 
-func TestEnded_StoppedAndReplacedNeverAdvance(t *testing.T) {
+func TestEnded_StoppedReplacedAndIdleNeverAdvance(t *testing.T) {
 	t.Parallel()
 
-	for _, reason := range []string{models.MediaStopReasonStopped, models.MediaStopReasonReplaced} {
+	for _, reason := range []string{
+		models.MediaStopReasonStopped, models.MediaStopReasonReplaced, models.MediaStopReasonIdle,
+	} {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, withUI(false))

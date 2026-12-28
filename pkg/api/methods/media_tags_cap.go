@@ -33,7 +33,7 @@ func isCappedTagType(tagType string) bool {
 	if t == tags.TagTypeSearch {
 		return true
 	}
-	if t == tags.TagTypeYear || t == tags.TagTypeRating {
+	if t == tags.TagTypeYear || t == tags.TagTypeRating || t == tags.TagTypeCriticRating {
 		return false
 	}
 	rule, ok := tags.RuleFor(tags.TagType(tagType))

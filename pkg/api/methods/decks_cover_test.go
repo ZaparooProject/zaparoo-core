@@ -396,6 +396,7 @@ func TestHandleDecksUpdate_CoverFromUpload(t *testing.T) {
 	_, err = HandleDecksUpdate(withParams(&e.env, params))
 	require.ErrorIs(t, err, uploads.ErrNotFound)
 	assert.True(t, isClientErr(err))
+	assert.Equal(t, models.ErrorCategoryNotFound, clientErrCategory(err))
 }
 
 type failingDeckUserDB struct {

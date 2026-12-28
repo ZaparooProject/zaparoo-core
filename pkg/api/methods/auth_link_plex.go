@@ -85,11 +85,13 @@ var (
 // may start it.
 func startPlexAuthLink(env *requests.RequestEnv, rawURL string) (any, error) {
 	if !isLocalOrAdmin(env) {
-		return nil, models.ClientErrf("linking a Plex account requires a local or admin client")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryForbidden, "linking a Plex account requires a local or admin client",
+		)
 	}
 	serverURL, err := parsePlexServerURL(rawURL)
 	if err != nil {
-		return nil, models.ClientErr(err)
+		return nil, models.ClientErr(models.ErrorCategoryInvalidParams, err)
 	}
 	client := newPlexLinkClient(plex.ClientIdentifier(env.Config))
 
@@ -138,10 +140,10 @@ func startPlexAuthLink(env *requests.RequestEnv, rawURL string) (any, error) {
 		redactAuthLinkStatus(&payload)
 		notifications.AuthLinkStatus(deps.ns, &payload)
 	}
-	go func() {
+	authLinkPolls.Go(func() {
 		defer cancel()
 		pollPlexLink(linkCtx, session, deps, client, clock, int64(pin.ID), expiresAt, serverURL)
-	}()
+	})
 
 	log.Info().Msg("settings.auth.link started for a Plex account")
 	return status, nil
@@ -243,13 +245,16 @@ func completePlexLink(
 	if msg != "" {
 		return msg
 	}
-	connURL := serverURL
+	// The server is checked where it will be used, even at an address the
+	// caller gave: plex.tv only says the server once listed it, and another
+	// machine may answer there now. The token must not go to that one.
+	connURL := reachablePlexConnection(ctx, server, candidates, plex.ClientIdentifier(cfg))
 	if connURL == "" {
-		connURL = reachablePlexConnection(ctx, server, candidates, plex.ClientIdentifier(cfg))
-		if connURL == "" {
-			return fmt.Sprintf("linking failed, %q did not answer at any address plex.tv lists; pass its url",
-				server.Name)
+		if serverURL != "" {
+			return fmt.Sprintf("linking failed, %q does not answer at %s", server.Name, serverURL)
 		}
+		return fmt.Sprintf("linking failed, %q did not answer at any address plex.tv lists; pass its url",
+			server.Name)
 	}
 	serverToken := server.AccessToken
 	if serverToken == "" {

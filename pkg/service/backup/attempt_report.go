@@ -105,19 +105,19 @@ func RemoteFailureAttempt(err error) (status, reason string, ok bool) {
 	var urlErr *url.Error
 	var netErr net.Error
 	switch {
-	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, errRemoteUnlinked):
+	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, ErrRemoteUnlinked):
 		return "", "", false
 	case errors.As(err, &busy):
 		return AttemptStatusSkipped, AttemptReasonBusy, true
-	case errors.Is(err, errRemoteNotAvailable):
+	case errors.Is(err, ErrRemoteNotAvailable):
 		reason = AttemptReasonNotAvailable
-	case errors.Is(err, errRemoteQuotaExceeded):
+	case errors.Is(err, ErrRemoteQuotaExceeded):
 		reason = AttemptReasonQuotaExceeded
-	case errors.Is(err, errRemoteRateLimited):
+	case errors.Is(err, ErrRemoteRateLimited):
 		reason = AttemptReasonRateLimited
 	case errors.Is(err, errRemoteIntegrityRetry):
 		reason = AttemptReasonFilesChanged
-	case errors.Is(err, errRemoteNewerSchema):
+	case errors.Is(err, ErrRemoteNewerSchema):
 		reason = AttemptReasonRequiresNewerCore
 	case errors.Is(err, errRemoteBackupTooLarge):
 		reason = AttemptReasonBackupTooLarge

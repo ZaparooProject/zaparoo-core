@@ -22,6 +22,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -82,7 +83,7 @@ func NewOnScreenKeyboard(initialText string, onSubmit func(string), onCancel fun
 		onCancel: onCancel,
 	}
 	osk.SetBorder(true)
-	SetBoxTitle(osk, "Keyboard")
+	SetBoxTitle(osk, i18n.T("Keyboard"))
 	return osk
 }
 

@@ -168,13 +168,6 @@ var JSONRPCErrorPairingFailed = models.ErrorObject{
 	Message: "pairing failed",
 }
 
-func makeJSONRPCError(code int, message string) models.ErrorObject {
-	return models.ErrorObject{
-		Code:    code,
-		Message: message,
-	}
-}
-
 func newWebSocketSession() *melody.Melody {
 	session := melody.New()
 	session.Config.MaxMessageSize = websocketMaxMessageSize
@@ -516,11 +509,13 @@ func NewMethodMap() *MethodMap {
 		models.MethodSettingsBackupStatus:        methods.HandleBackupStatus,
 		models.MethodSettingsBackupRemoteRun:     methods.HandleBackupRemoteRun,
 		models.MethodSettingsBackupRemoteList:    methods.HandleBackupRemoteList,
+		models.MethodSettingsBackupRemoteInspect: methods.HandleBackupRemoteInspect,
 		models.MethodSettingsBackupRemoteRestore: methods.HandleBackupRemoteRestore,
 		models.MethodPlaytimeLimits:              methods.HandlePlaytimeLimits,
 		models.MethodPlaytimeLimitsUpdate:        methods.HandlePlaytimeLimitsUpdate,
 		models.MethodPlaytime:                    methods.HandlePlaytime,
 		models.MethodPlaytimeExtend:              methods.HandlePlaytimeExtend,
+		models.MethodPlaytimeBankSet:             methods.HandlePlaytimeBankSet,
 		// systems
 		models.MethodSystems: methods.HandleSystems,
 		// launchers
@@ -538,12 +533,11 @@ func NewMethodMap() *MethodMap {
 			return methods.HandleReaders(env.Config, env.State, env.State.ListReaders())
 		},
 		models.MethodReadersWrite: func(env requests.RequestEnv) (any, error) {
-			ls := env.State.GetLastScanned()
 			return methods.HandleReaderWrite(
 				env.Params,
 				env.State.ListReaders(),
-				&ls,
-				env.State.SetWroteToken,
+				env.State.GetLastScanned(),
+				func(t *tokens.Token) { methods.RecordWrittenToken(env.Config, env.State, t) },
 				func(readerID string, active bool) { env.State.SetReaderWriteActive(active, readerID) },
 			)
 		},
@@ -609,6 +603,7 @@ func NewMethodMap() *MethodMap {
 		},
 		models.MethodSettingsAuthLinkStatus: methods.HandleSettingsAuthLinkStatus,
 		models.MethodSettingsAuthLinkCancel: methods.HandleSettingsAuthLinkCancel,
+		models.MethodSettingsAuthLogin:      methods.HandleSettingsAuthLogin,
 		models.MethodRemoteActivity:         methods.HandleRemoteActivity,
 		models.MethodOnlineStatus:           methods.HandleOnlineStatus,
 		// update
@@ -761,21 +756,20 @@ func handleRequest(
 		legacyAllowed := permissions.LegacyEnabled(env.PlatformID) && definition.legacyAllowed &&
 			!env.Kiosk.Active()
 		if !bootstrapAllowed && !legacyAllowed {
-			rpcError := makeJSONRPCError(1, methods.ErrForbidden.Error())
-			return nil, &rpcError
+			return nil, categorizedErrorObject(methods.ErrForbidden.Error(),
+				models.ErrorCategoryForbidden, models.ErrorReasonRole)
 		}
 	}
 	if grant.Capped() && !kioskAllowedMethods[strings.ToLower(req.Method)] {
-		rpcError := makeJSONRPCError(1, methods.ErrKioskLocked.Error())
-		return nil, &rpcError
+		return nil, categorizedErrorObject(methods.ErrKioskLocked.Error(),
+			models.ErrorCategoryForbidden, models.ErrorReasonKioskLocked)
 	}
 
 	if env.State != nil && !apiMethodManagesRestoreAccess(req.Method) {
 		release, accessErr := env.State.TryAcquireRestoreAccess()
 		if accessErr != nil {
 			log.Warn().Err(accessErr).Str("method", req.Method).Msg("API request rejected during backup restore")
-			rpcError := makeJSONRPCError(1, accessErr.Error())
-			return nil, &rpcError
+			return nil, restoreAccessErrorObject(accessErr)
 		}
 		defer release()
 	}
@@ -824,11 +818,80 @@ func handleRequest(
 			log.WithLevel(database.UnavailableLevel(err)).Err(err).Str("method", req.Method).
 				Msg("error handling request")
 		}
-		// TODO: return error object from methods
-		rpcError := makeJSONRPCError(1, err.Error())
-		return nil, &rpcError
+		return nil, &models.ErrorObject{
+			Code:    1,
+			Message: err.Error(),
+			Data:    uncategorizedErrorData(err, contextFailure),
+		}
 	}
 	return resp, nil
+}
+
+func categorizedErrorObject(message, category, reason string) *models.ErrorObject {
+	return &models.ErrorObject{
+		Code:    1,
+		Message: message,
+		Data:    models.ErrorData{Category: category, Reason: reason},
+	}
+}
+
+func restoreAccessErrorObject(err error) *models.ErrorObject {
+	if errors.Is(err, state.ErrRestoreRestartRequired) {
+		return categorizedErrorObject(err.Error(), models.ErrorCategoryUnavailable,
+			models.ErrorReasonRestartRequired)
+	}
+	return categorizedErrorObject(err.Error(), models.ErrorCategoryBusy,
+		models.ErrorReasonRestoreInProgress)
+}
+
+// uncategorizedErrorData gives a method error that is not a CategorizedError
+// its category. A ClientError carries its own; parameter failures add the
+// failing validator rule and field; anything else is Core's own failure.
+func uncategorizedErrorData(err error, contextFailure bool) models.ErrorData {
+	var clientErr *models.ClientError
+	if errors.As(err, &clientErr) && clientErr.Category != "" &&
+		clientErr.Category != models.ErrorCategoryInvalidParams {
+		return models.ErrorData{Category: clientErr.Category}
+	}
+	if data, ok := invalidParamsErrorData(err); ok {
+		return data
+	}
+	if clientErr != nil && clientErr.Category != "" {
+		return models.ErrorData{Category: clientErr.Category}
+	}
+	if contextFailure {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return models.ErrorData{Category: models.ErrorCategoryTimeout}
+		}
+		return models.ErrorData{Category: models.ErrorCategoryCancelled}
+	}
+	return models.ErrorData{Category: models.ErrorCategoryInternal}
+}
+
+func invalidParamsErrorData(err error) (models.ErrorData, bool) {
+	var validationErr *validation.Error
+	if errors.As(err, &validationErr) && len(validationErr.Fields) > 0 {
+		field := validationErr.Fields[0]
+		params := map[string]string{"field": field.Field}
+		if field.Param != "" {
+			params["param"] = field.Param
+		}
+		return models.ErrorData{
+			Category: models.ErrorCategoryInvalidParams,
+			Reason:   field.Tag,
+			Params:   params,
+		}, true
+	}
+	if errors.Is(err, validation.ErrMissingParams) {
+		return models.ErrorData{
+			Category: models.ErrorCategoryInvalidParams,
+			Reason:   models.ErrorReasonMissingParams,
+		}, true
+	}
+	if errors.Is(err, validation.ErrInvalidParams) {
+		return models.ErrorData{Category: models.ErrorCategoryInvalidParams}, true
+	}
+	return models.ErrorData{}, false
 }
 
 func isValidationClientError(err error) bool {
@@ -1664,7 +1727,7 @@ func handleWSMessage(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2128,7 +2191,7 @@ func handlePostRequest(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2287,7 +2350,7 @@ func Start(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2317,7 +2380,7 @@ func StartWithReady(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2380,8 +2443,11 @@ type ListenerOptions struct {
 	// Bluetooth, when set, also serves the API over Bluetooth Low Energy
 	// whenever it has an adapter ready.
 	Bluetooth BluetoothHost
-	OnNetwork func(port int)
-	Network   bool
+	// ClientEvents, when set, hears when an API client session starts and
+	// ends, for the client hooks.
+	ClientEvents ClientEvents
+	OnNetwork    func(port int)
+	Network      bool
 }
 
 // StartWithListener serves the existing API on a host-supplied listener. Ownership
@@ -2395,7 +2461,7 @@ func StartWithListener(
 	platform platforms.Platform,
 	cfg *config.Instance,
 	st *state.State,
-	inTokenQueue chan<- tokens.Token,
+	inTokenQueue chan<- *tokens.Token,
 	confirmQueue chan<- chan error,
 	db *database.Database,
 	limitsManager *playtime.LimitsManager,
@@ -2653,12 +2719,13 @@ func StartWithListener(
 				platform, cfg, st, inTokenQueue, confirmQueue, db, limitsManager, profilesSvc,
 				player, playbackManager, indexPauser, scrapePauser, backupPauser,
 			),
-			methodMap:   methodMap,
-			encGateway:  encGateway,
-			lastSeen:    lastSeenTracker,
-			tracker:     tracker,
-			pairing:     pairingMgr,
-			notifBroker: notifBroker,
+			methodMap:    methodMap,
+			encGateway:   encGateway,
+			lastSeen:     lastSeenTracker,
+			tracker:      tracker,
+			pairing:      pairingMgr,
+			notifBroker:  notifBroker,
+			clientEvents: opts.ClientEvents,
 		})
 		bleServing = bt.isServing
 		bt.unregister = opts.Bluetooth.OnPeripheral(bt.serve)
@@ -2693,6 +2760,7 @@ func StartWithListener(
 	levels := newLevelsHub(playbackManager)
 	session.HandleConnect(func(s *melody.Session) {
 		levels.attach(s)
+		attachClientPresence(s, opts.ClientEvents)
 		startWebSocketAuthDeadline(s, webSocketAuthenticationTimeout)
 		startWebSocketSettleGrace(s, webSocketSettleGrace)
 		notificationClientConnected(st)
@@ -2702,6 +2770,7 @@ func StartWithListener(
 		stopWebSocketSettleGrace(s)
 		closeWSDispatcher(s)
 		levels.remove(s)
+		getClientPresence(s).disconnect()
 		notificationClientDisconnected(st)
 	})
 	session.HandleError(func(s *melody.Session, herr error) {

@@ -2670,13 +2670,21 @@ func companionWriteMatcher(
 	titleTags []database.TagInfo,
 	titleProps []database.MediaProperty,
 ) any {
-	return mock.MatchedBy(func(w *database.ScrapeWrite) bool {
+	return mock.MatchedBy(companionWriteMatches(mediaTags, titleTags, titleProps))
+}
+
+func companionWriteMatches(
+	mediaTags []database.TagInfo,
+	titleTags []database.TagInfo,
+	titleProps []database.MediaProperty,
+) func(*database.ScrapeWrite) bool {
+	return func(w *database.ScrapeWrite) bool {
 		return w != nil &&
 			w.Sentinel == scraper.SentinelTagInfo("gamelist.xml") &&
 			assert.ObjectsAreEqual(mediaTags, w.MediaTags) &&
 			assert.ObjectsAreEqual(titleTags, w.TitleTags) &&
 			assert.ObjectsAreEqual(titleProps, w.TitleProps)
-	})
+	}
 }
 
 func companionArtworkWriteMatcher(t *testing.T, expected map[string]string) any {
@@ -2728,8 +2736,12 @@ func TestProcessCompanionEntries_ChildByExactPath(t *testing.T) {
 	}
 	titleTags := []database.TagInfo{{Type: string(tags.TagTypeDeveloper), Tag: "dev-corp", Label: "Dev Corp"}}
 	mockDB := newMockMediaDB(t)
+	matchesWrite := companionWriteMatches(childTags, titleTags, companionXMLGameIDProps("42"))
 	mockDB.On("ApplyScrapeResult", mock.Anything, int64(10), int64(20),
-		companionWriteMatcher(childTags, titleTags, companionXMLGameIDProps("42"))).Return(nil)
+		mock.MatchedBy(func(w *database.ScrapeWrite) bool {
+			// A child matched by its exact file owns its tags.
+			return w != nil && w.TagSource == "gamelist.xml" && matchesWrite(w)
+		})).Return(nil)
 
 	s := &GamelistXMLScraper{db: mockDB}
 	system := scraper.ScrapeSystem{ID: "nes", ROMPaths: []string{root}, DBID: 1}
@@ -2807,6 +2819,7 @@ func TestProcessCompanionEntries_ChildBySlugFileWritesAllTitleMedia(t *testing.T
 	for i, target := range mockDB.batches[0] {
 		require.NotNil(t, target.Write)
 		assert.Equal(t, scraper.SentinelTagInfo("gamelist.xml"), target.Write.Sentinel)
+		assert.Empty(t, target.Write.TagSource, "a write fanned out to every file of a title owns nothing")
 		assert.Empty(t, target.Write.MediaTags, "slug child should not write file-level tags for target %d", i)
 	}
 	assert.Equal(t,
@@ -3335,7 +3348,11 @@ func TestProcessCompanionEntries_DeduplicatesIdenticalTitleWrites(t *testing.T) 
 	require.Len(t, mockDB.batches, 1)
 	require.Len(t, mockDB.batches[0], 2)
 	assert.NotEmpty(t, mockDB.batches[0][0].Write.TitleTags)
-	assert.Empty(t, mockDB.batches[0][1].Write.TitleTags)
+	assert.NotEmpty(t, mockDB.batches[0][0].Write.TitleProps)
+	// Each claiming write carries the title tags it claims, or it would
+	// withdraw them; only the properties are written once.
+	assert.Equal(t, "gamelist.xml", mockDB.batches[0][1].Write.TagSource)
+	assert.Equal(t, mockDB.batches[0][0].Write.TitleTags, mockDB.batches[0][1].Write.TitleTags)
 	assert.Empty(t, mockDB.batches[0][1].Write.TitleProps)
 }
 

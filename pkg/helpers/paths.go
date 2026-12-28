@@ -26,6 +26,7 @@ import (
 	stdpath "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -33,6 +34,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformsshared "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
@@ -113,6 +115,74 @@ func inAnyFolder(normPath string, folders []string) bool {
 	return false
 }
 
+// rootDirNorms remembers the normalized form of the last root folder list
+// PathIsLauncher saw. A launch asks about one path against every launcher, and
+// every one of those questions would otherwise normalize every root again.
+var rootDirNorms struct {
+	raw  []string
+	norm []string
+	mu   syncutil.Mutex
+}
+
+// mediaDirNorm remembers the normalized media folder of the last data dir
+// PathIsLauncher saw.
+var mediaDirNorm struct {
+	dataDir string
+	norm    string
+	mu      syncutil.Mutex
+}
+
+// normalizedMediaDir returns dataDir's media folder normalized for
+// comparison.
+func normalizedMediaDir(dataDir string) string {
+	mediaDirNorm.mu.Lock()
+	defer mediaDirNorm.mu.Unlock()
+	if mediaDirNorm.norm == "" || mediaDirNorm.dataDir != dataDir {
+		mediaDirNorm.dataDir = dataDir
+		mediaDirNorm.norm = NormalizePathForComparison(filepath.Join(dataDir, config.MediaDir))
+	}
+	return mediaDirNorm.norm
+}
+
+// folderNorms remembers launcher folders normalized for comparison. Launcher
+// folders are a fixed set of short names, so it stays small.
+var folderNorms sync.Map
+
+// plainFolderNorm returns a relative launcher folder normalized for
+// comparison, and false for a folder that is absolute, empty, the current
+// directory or climbs with "..": joining one of those with a root does not
+// simply append it.
+func plainFolderNorm(folder string) (string, bool) {
+	if cached, ok := folderNorms.Load(folder); ok {
+		norm, ok := cached.(string)
+		return norm, ok && norm != ""
+	}
+	norm := ""
+	clean := filepath.Clean(folder)
+	if folder != "" && !filepath.IsAbs(folder) && filepath.VolumeName(folder) == "" &&
+		clean != "." && !strings.Contains(folder, "..") {
+		norm = NormalizePathForComparison(clean)
+	}
+	folderNorms.Store(folder, norm)
+	return norm, norm != ""
+}
+
+// normalizedRootDirs returns roots normalized for comparison, in order.
+func normalizedRootDirs(roots []string) []string {
+	rootDirNorms.mu.Lock()
+	defer rootDirNorms.mu.Unlock()
+	if slices.Equal(rootDirNorms.raw, roots) && rootDirNorms.norm != nil {
+		return rootDirNorms.norm
+	}
+	norm := make([]string, len(roots))
+	for i, root := range roots {
+		norm[i] = NormalizePathForComparison(root)
+	}
+	rootDirNorms.raw = slices.Clone(roots)
+	rootDirNorms.norm = norm
+	return norm
+}
+
 // PathIsLauncher returns true if a given path matches against any of the
 // criteria defined in a launcher.
 func PathIsLauncher(
@@ -159,14 +229,20 @@ func PathIsLauncher(
 		return false
 	}
 
+	normPath := NormalizePathForComparison(path)
+
 	// check for data dir media folder
 	inDataDir := false
 	if l.SystemID != "" && !isSource {
 		// Cache DataDir result
 		dataDir := DataDir(pl)
-		zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
-		if PathHasPrefix(path, zaparooMedia) {
-			inDataDir = true
+		// A path outside the media folder is outside every system's folder
+		// in it, so most launchers are answered without building theirs.
+		if pathHasPrefixNormalized(normPath, normalizedMediaDir(dataDir)) {
+			zaparooMedia := filepath.Join(dataDir, config.MediaDir, l.SystemID)
+			if PathHasPrefix(path, zaparooMedia) {
+				inDataDir = true
+			}
 		}
 	}
 
@@ -176,14 +252,31 @@ func PathIsLauncher(
 		isAbs := false
 
 		rootDirs := pl.RootDirs(cfg)
+		normRoots := normalizedRootDirs(rootDirs)
 
-		for _, root := range rootDirs {
+		for i, root := range rootDirs {
 			if inRoot {
 				break
 			}
+			// A folder below a root that does not hold the path cannot hold
+			// it either, which saves building every root and folder pair. A
+			// relative root, or a folder climbing out with "..", is checked
+			// in full.
+			outsideRoot := filepath.IsAbs(root) && !pathHasPrefixNormalized(normPath, normRoots[i])
 			for _, folder := range l.Folders {
-				fullPath := filepath.Join(root, folder)
-				if PathHasPrefix(path, fullPath) {
+				if outsideRoot && !strings.Contains(folder, "..") {
+					continue
+				}
+				var fullPath string
+				if normFolder, ok := plainFolderNorm(folder); ok && !outsideRoot && filepath.IsAbs(root) {
+					// Joining a root with a plain relative folder and
+					// normalizing gives the normalized root, a slash and
+					// the normalized folder.
+					fullPath = strings.TrimSuffix(normRoots[i], "/") + "/" + normFolder
+				} else {
+					fullPath = NormalizePathForComparison(filepath.Join(root, folder))
+				}
+				if pathHasPrefixNormalized(normPath, fullPath) {
 					inRoot = true
 					break
 				}
@@ -284,16 +377,16 @@ func pathHasPrefixNormalized(normPath, normRoot string) bool {
 // launcherPrecomp holds per-launcher precomputed values to eliminate repeated
 // string allocations inside the hot pathIsLauncher loop.
 type launcherPrecomp struct {
-	normMediaPath         string   // normDataDir + "/media/" + lower(SystemID), empty when SystemID is ""
-	rootPairs             []string // normRoot + "/" + normFolder for every root × relative-folder combination
-	relFolders            []string // normalized relative folders, as they apply inside a source root
-	absFolders            []string // normalized absolute folder paths (already normalized from folderCache)
-	extensions            []string // pre-lowercased extensions
-	scanExcludes          []string // pre-normalized scan-only file exclude patterns
-	scanDirectoryExcludes []string // pre-normalized scan-only directory exclude patterns
-	skipInternalSymlinks  bool     // skip symlinks whose target is inside this launcher's roots
-	scanDuplicates        bool     // launcher opted into indexing its own alias trees
-	linkInternalSymlinks  bool     // index internal symlinks as links to their target's row
+	normMediaPath         string               // normDataDir + "/media/" + lower(SystemID), empty when SystemID is ""
+	rootPairs             []string             // normRoot + "/" + normFolder for each root and relative folder
+	relFolders            []string             // normalized relative folders, as they apply inside a source root
+	absFolders            []string             // normalized absolute folder paths (already normalized from folderCache)
+	extensions            []string             // pre-lowercased extensions
+	scanExcludes          []scanExcludePattern // pre-normalized scan-only file exclude patterns
+	scanDirectoryExcludes []scanExcludePattern // pre-normalized scan-only directory exclude patterns
+	skipInternalSymlinks  bool                 // skip symlinks whose target is inside this launcher's roots
+	scanDuplicates        bool                 // launcher opted into indexing its own alias trees
+	linkInternalSymlinks  bool                 // index internal symlinks as links to their target's row
 }
 
 // LauncherMatcher provides optimized path matching with pre-normalized paths.
@@ -376,16 +469,9 @@ func newLauncherPrecomp(
 	// scan_duplicates only drops the two exclusions that suppress copies of
 	// media the launcher already indexes. ScanExcludes names files that are not
 	// media at all, so it holds either way.
-	for _, exclude := range l.ScanExcludes {
-		lp.scanExcludes = append(lp.scanExcludes, NormalizePathForComparison(exclude))
-	}
+	lp.scanExcludes = compileScanExcludePatterns(l.ScanExcludes)
 	if !scanDuplicates {
-		for _, exclude := range l.ScanDirectoryExcludes {
-			lp.scanDirectoryExcludes = append(
-				lp.scanDirectoryExcludes,
-				NormalizePathForComparison(exclude),
-			)
-		}
+		lp.scanDirectoryExcludes = compileScanExcludePatterns(l.ScanDirectoryExcludes)
 	}
 	lp.skipInternalSymlinks = l.ScanSkipInternalSymlinks && !scanDuplicates
 	lp.scanDuplicates = scanDuplicates
@@ -536,9 +622,38 @@ func (m *LauncherMatcher) MatchSystemFile(systemID, path string) bool {
 // MatchLauncherFileForScan uses the same matching and exclusion rules as a
 // system scan when identifying one launcher's indexed contribution.
 func (m *LauncherMatcher) MatchLauncherFileForScan(l *platforms.Launcher, path string) bool {
-	normalized := NormalizePathForComparison(path)
-	return m.pathIsLauncher(l, path, strings.ToLower(path), normalized) &&
-		!m.pathIsExcludedFromScan(l, scanExcludeSubject(path, normalized))
+	sp := NewScanPath(path)
+	return m.MatchLauncherScanPath(l, &sp)
+}
+
+// ScanPath is a path prepared once for matching against several launchers,
+// so its lowercased and normalized forms are not derived again for each one.
+type ScanPath struct {
+	path           string
+	lower          string
+	norm           string
+	excludeSubject string
+}
+
+// NewScanPath prepares path for MatchLauncherScanPath.
+func NewScanPath(path string) ScanPath {
+	lower := strings.ToLower(path)
+	norm := normalizeLoweredPath(lower)
+	return ScanPath{path: path, lower: lower, norm: norm, excludeSubject: scanExcludeSubject(path, norm)}
+}
+
+// MatchLauncherScanPath is MatchLauncherFileForScan for a prepared path.
+func (m *LauncherMatcher) MatchLauncherScanPath(l *platforms.Launcher, sp *ScanPath) bool {
+	return m.pathIsLauncher(l, sp.path, sp.lower, sp.norm) &&
+		!m.pathIsExcludedFromScan(l, sp.excludeSubject)
+}
+
+// normalizeLoweredPath is NormalizePathForComparison for a path that is
+// already lowercased. Cleaning and slash conversion only look at separators
+// and dots, which lowercasing never adds or removes, so the two orders give
+// the same result and the path is only lowercased once.
+func normalizeLoweredPath(lower string) string {
+	return filepath.ToSlash(filepath.Clean(lower))
 }
 
 // scanExcludeSubject is the path scan exclude patterns are matched against: the
@@ -577,7 +692,7 @@ func (m *LauncherMatcher) MatchSystemArchiveEntryForScan(systemID, path string) 
 
 func (m *LauncherMatcher) matchScanFile(systemID, path string, inArchive bool) bool {
 	lowerPath := strings.ToLower(path)
-	normPath := NormalizePathForComparison(path)
+	normPath := normalizeLoweredPath(lowerPath)
 
 	excludeSubject := scanExcludeSubject(path, normPath)
 
@@ -721,6 +836,27 @@ func (m *LauncherMatcher) ShouldSkipScanSymlink(
 	return false, nil
 }
 
+// ScanNeedsSymlinks reports whether a scan for systemID treats a symlink any
+// differently from what it points at: a launcher with scan directory
+// excludes, internal-symlink skipping or linking, or duplicate scanning. A
+// system without any of these indexes a link exactly as the file or folder it
+// reaches, so a walk need not find out which entries are links.
+func (m *LauncherMatcher) ScanNeedsSymlinks(systemID string) bool {
+	launchers := GlobalLauncherCache.GetLaunchersBySystem(systemID)
+	for i := range launchers {
+		launcher := &launchers[i]
+		if launcher.SkipFilesystemScan {
+			continue
+		}
+		lc := m.launcherPaths(launcher)
+		if len(lc.scanDirectoryExcludes) > 0 || lc.skipInternalSymlinks || lc.scanDuplicates ||
+			lc.linkInternalSymlinks {
+			return true
+		}
+	}
+	return false
+}
+
 // ShouldSkipBrokenScanSymlink reports whether a symlink under a launcher scan
 // root should be skipped because its target no longer exists. Only a launcher
 // that opted into scanning duplicates asks for this. Indexing its own alias
@@ -846,13 +982,10 @@ func resolveSymlinkTargetLexically(linkPath, target string) string {
 	return filepath.Join(filepath.Dir(linkPath), target)
 }
 
-func scanDirectoryExcludeMatches(relPath string, patterns []string) bool {
+func scanDirectoryExcludeMatches(relPath string, patterns []scanExcludePattern) bool {
 	base := stdpath.Base(relPath)
-	for _, pattern := range patterns {
-		if pattern == "" || pattern == "." {
-			continue
-		}
-		if scanExcludePatternMatches(relPath, base, pattern) {
+	for i := range patterns {
+		if patterns[i].matches(relPath, base) {
 			return true
 		}
 	}
@@ -867,15 +1000,12 @@ func (m *LauncherMatcher) pathIsExcludedFromScan(l *platforms.Launcher, normPath
 
 	base := stdpath.Base(normPath)
 	trimmedPath := strings.TrimPrefix(normPath, "/")
-	for _, pattern := range excludes {
-		if pattern == "" || pattern == "." {
-			continue
-		}
-		if scanExcludePatternMatches(trimmedPath, base, pattern) {
+	for i := range excludes {
+		if excludes[i].matches(trimmedPath, base) {
 			log.Trace().
 				Str("launcher", l.ID).
 				Str("path", normPath).
-				Str("pattern", pattern).
+				Str("pattern", excludes[i].pattern).
 				Msg("file excluded from media scan")
 			return true
 		}
@@ -883,22 +1013,84 @@ func (m *LauncherMatcher) pathIsExcludedFromScan(l *platforms.Launcher, normPath
 	return false
 }
 
-func scanExcludePatternMatches(trimmedPath, base, pattern string) bool {
-	pattern = strings.TrimPrefix(pattern, "/")
-	if !strings.Contains(pattern, "/") {
-		matched, err := stdpath.Match(pattern, base)
-		return err == nil && matched
-	}
+// scanExcludePattern is one scan exclude pattern, prepared once per matcher.
+// A walk checks every file against every pattern of the launcher that
+// accepts it, so the per-file cost is what matters: on the MiSTer test
+// device, splitting and re-joining each path for the patterns that name a
+// folder took a fifth of an unchanged update's CPU.
+type scanExcludePattern struct {
+	// pattern is the normalized pattern without its leading slash.
+	pattern string
+	// prefix is the pattern's text before its first wildcard, which a
+	// matching name has to start with.
+	prefix string
+	// literal marks a pattern with no wildcard, which only matches itself.
+	literal bool
+	// hasSlash marks a pattern that names a folder: it is matched against
+	// every trailing run of path elements instead of the base name.
+	hasSlash bool
+}
 
-	parts := strings.Split(trimmedPath, "/")
-	for i := range parts {
-		suffix := strings.Join(parts[i:], "/")
-		matched, err := stdpath.Match(pattern, suffix)
-		if err == nil && matched {
+func compileScanExcludePatterns(patterns []string) []scanExcludePattern {
+	var compiled []scanExcludePattern
+	for _, raw := range patterns {
+		normalized := NormalizePathForComparison(raw)
+		if normalized == "" || normalized == "." {
+			continue
+		}
+		pattern := strings.TrimPrefix(normalized, "/")
+		meta := strings.IndexAny(pattern, `*?[\`)
+		p := scanExcludePattern{
+			pattern:  pattern,
+			literal:  meta < 0,
+			hasSlash: strings.Contains(pattern, "/"),
+		}
+		if meta >= 0 {
+			p.prefix = pattern[:meta]
+		}
+		compiled = append(compiled, p)
+	}
+	return compiled
+}
+
+// matches reports whether the pattern excludes a path. trimmedPath is the
+// normalized path without a leading slash and base its last element. It
+// gives the same answer as path.Match over the base name, or over each
+// trailing run of elements for a pattern naming a folder.
+func (p *scanExcludePattern) matches(trimmedPath, base string) bool {
+	if !p.hasSlash {
+		return p.matchOne(base)
+	}
+	if p.literal {
+		// A pattern without wildcards matches a trailing run of elements
+		// only when the path is the pattern or ends in "/" and the pattern.
+		if !strings.HasSuffix(trimmedPath, p.pattern) {
+			return false
+		}
+		rest := len(trimmedPath) - len(p.pattern)
+		return rest == 0 || trimmedPath[rest-1] == '/'
+	}
+	for suffix := trimmedPath; ; {
+		if p.matchOne(suffix) {
 			return true
 		}
+		slash := strings.IndexByte(suffix, '/')
+		if slash < 0 {
+			return false
+		}
+		suffix = suffix[slash+1:]
 	}
-	return false
+}
+
+func (p *scanExcludePattern) matchOne(name string) bool {
+	if p.literal {
+		return name == p.pattern
+	}
+	if !strings.HasPrefix(name, p.prefix) {
+		return false
+	}
+	matched, err := stdpath.Match(p.pattern, name)
+	return err == nil && matched
 }
 
 // launcherSchemeMatches reports whether the lowercased path lp uses one of

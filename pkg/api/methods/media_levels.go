@@ -32,10 +32,10 @@ import (
 func HandleMediaLevelsSubscribe(env requests.RequestEnv) (any, error) {
 	var params models.MediaLevelsSubscribeParams
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if env.LevelsSubscribe == nil {
-		return nil, models.ClientErrf("media levels require a WebSocket connection")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "media levels require a WebSocket connection")
 	}
 	env.LevelsSubscribe(*params.Enabled)
 	return NoContent{}, nil

@@ -105,7 +105,7 @@ jobs:
       - name: Build and push sanitized native libraries
         run: |
           image="ghcr.io/${OWNER_LC}/zigcc:sanitized-$(git rev-parse HEAD:scripts/zigcc)"
-          docker pull "ghcr.io/${OWNER_LC}/zigcc:${VERSION}"
+          scripts/ci/retry.sh docker pull "ghcr.io/${OWNER_LC}/zigcc:${VERSION}"
           docker tag "ghcr.io/${OWNER_LC}/zigcc:${VERSION}" zaparoo/zigcc
           # The tag covers only scripts/zigcc. The task rebuilds when the
           # published image's label shows other flags or another toolchain, and

@@ -20,7 +20,9 @@
 package methods
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -136,4 +138,44 @@ func TestSyncMediaWorkPauserWithActiveMedia_LightThrottleForNonStreamingSystem(t
 	assert.False(t, pauser.IsPaused())
 	assert.True(t, pauser.IsThrottled())
 	assert.Equal(t, syncutil.ThrottleLight, pauser.Level())
+}
+
+// A pause or throttle while media plays must not tell clients the media
+// database is gone: clients replace their whole status with each
+// notification, so it carries the live progress and existence too.
+func TestPublishIndexPauseStatus_CarriesFullStatus(t *testing.T) {
+	// Not parallel: shares the global statusInstance.
+	mockMediaDB := helpers.NewMockMediaDBI()
+	mockMediaDB.On("GetLastGenerated").Return(time.Now(), nil)
+	statusInstance.set(indexingStatusVals{
+		indexing: true, totalSteps: 5, currentStep: 3, currentDesc: "Amiga",
+		totalFiles: 1200, scannedEntries: 40, scanPath: "/media/usb0/games/Amiga",
+	})
+	t.Cleanup(ClearIndexingStatus)
+	ns := make(chan models.Notification, 1)
+
+	PublishIndexPauseStatus(ns, mockMediaDB, false, true)
+
+	n := <-ns
+	require.Equal(t, models.NotificationMediaIndexing, n.Method)
+	var payload models.IndexingStatusResponse
+	require.NoError(t, json.Unmarshal(n.Params, &payload))
+	assert.True(t, payload.Exists)
+	assert.True(t, payload.Indexing)
+	assert.False(t, payload.Paused)
+	assert.True(t, payload.Throttled)
+	require.NotNil(t, payload.TotalSteps)
+	assert.Equal(t, 5, *payload.TotalSteps)
+	require.NotNil(t, payload.CurrentStep)
+	assert.Equal(t, 3, *payload.CurrentStep)
+	require.NotNil(t, payload.CurrentStepDisplay)
+	assert.Equal(t, "Amiga", *payload.CurrentStepDisplay)
+	require.NotNil(t, payload.TotalFiles)
+	assert.Equal(t, 1200, *payload.TotalFiles)
+	require.NotNil(t, payload.SystemsCompleted)
+	assert.Equal(t, 2, *payload.SystemsCompleted)
+	require.NotNil(t, payload.SystemsTotal)
+	assert.Equal(t, 4, *payload.SystemsTotal)
+	require.NotNil(t, payload.Scan)
+	assert.Equal(t, models.IndexingScanResponse{Entries: 40, Path: "/media/usb0/games/Amiga"}, *payload.Scan)
 }

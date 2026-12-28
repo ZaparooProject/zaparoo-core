@@ -41,19 +41,21 @@ const defaultMediaArtworkRandomLimit = 10
 func parseMediaArtworkRandomParams(raw json.RawMessage) (*models.MediaArtworkRandomParams, error) {
 	var params models.MediaArtworkRandomParams
 	if len(raw) == 0 {
-		return nil, models.ClientErrf("invalid params: imageTypes is required")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: imageTypes is required")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validation.DefaultValidator.Validate(&params); err != nil {
-		return nil, models.ClientErrf("invalid params: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	for _, imageType := range params.ImageTypes {
 		if _, ok := resolveImageTypeTag(imageType); !ok {
-			return nil, models.ClientErrf("invalid params: unknown image type %q", imageType)
+			return nil, models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "invalid params: unknown image type %q", imageType,
+			)
 		}
 	}
 	return &params, nil
@@ -94,7 +96,7 @@ func HandleMediaArtworkRandom(env requests.RequestEnv) (any, error) {
 	if len(params.Tags) > 0 {
 		tagFilters, err = filters.ParseTagFilters(params.Tags)
 		if err != nil {
-			return nil, models.ClientErrf("failed to parse tag filters: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
 		}
 	}
 

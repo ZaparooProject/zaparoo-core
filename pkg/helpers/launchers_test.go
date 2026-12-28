@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -377,7 +378,77 @@ func TestParseCustomLaunchers_EmptyExecuteLeavesLaunchNil(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(ExeDir(), "movies")}, l.Folders)
 	assert.Equal(t, []string{".mp4", ".mkv"}, l.Extensions)
 	assert.Nil(t, l.Launch, "Launch should be nil when Execute is empty")
+	assert.Nil(t, l.BuildLaunchCommand, "BuildLaunchCommand should be nil when Execute is empty")
 	assert.True(t, l.ScanOnly, "an entry with no execute only widens its system's media")
+}
+
+func TestParseCustomLaunchers_BuildLaunchCommandDescribesExecute(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+
+	launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{
+		ID:      "DolphinFixed",
+		System:  "GameCube",
+		Execute: `zaparoo-test-dolphin -b -e "[[media_path]]"`,
+	}})
+	require.Len(t, launchers, 1)
+	require.NotNil(t, launchers[0].BuildLaunchCommand)
+	require.NotNil(t, launchers[0].Launch)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	mediaPath := "roms/gc/Some Game (USA).rvz"
+	spec, err := launchers[0].BuildLaunchCommand(cfg, mediaPath, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, "zaparoo-test-dolphin", spec.Executable)
+	assert.Equal(t, []string{"-b", "-e", mediaPath}, spec.Args)
+	assert.Equal(t, ExeDir(), spec.Dir)
+	require.Len(t, spec.Env, 1, "Env holds only the variables Core adds")
+	key, value, found := strings.Cut(spec.Env[0], "=")
+	require.True(t, found)
+	assert.Equal(t, "ZAPAROO_ENVIRONMENT", key)
+	var env map[string]any
+	require.NoError(t, json.Unmarshal([]byte(value), &env))
+	assert.Equal(t, mediaPath, env["media_path"])
+	assert.Equal(t, "GameCube", env["system_id"])
+	assert.Equal(t, "DolphinFixed", env["launcher_id"])
+}
+
+//nolint:paralleltest // Sets PATH for the whole process.
+func TestParseCustomLaunchers_BuildLaunchCommandResolvesBareNameInPATH(t *testing.T) {
+	binDir := t.TempDir()
+	name := "zaparoo-test-emulator"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	toolPath := filepath.Join(binDir, name)
+	require.NoError(t, os.WriteFile(toolPath, []byte("#!/bin/sh\n"), 0o755)) //nolint:gosec // test executable
+	t.Setenv("PATH", binDir)
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+	launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{
+		{ID: "Bare", Execute: name + " [[media_path]]"},
+		{ID: "Missing", Execute: "zaparoo-missing-emulator [[media_path]]"},
+	})
+	require.Len(t, launchers, 2)
+
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	spec, err := launchers[0].BuildLaunchCommand(cfg, "game.rom", nil)
+	require.NoError(t, err)
+	assert.Equal(t, toolPath, spec.Executable)
+	assert.Equal(t, []string{"game.rom"}, spec.Args)
+
+	spec, err = launchers[1].BuildLaunchCommand(cfg, "game.rom", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "zaparoo-missing-emulator", spec.Executable,
+		"a name not found in PATH is left for the start to report")
 }
 
 func TestFilterConflictingLaunchers(t *testing.T) {
@@ -555,5 +626,41 @@ func TestCustomLauncherMissingExecutableIsUnavailable(t *testing.T) {
 			assert.Equal(t, tc.level, entry["level"])
 			assert.Contains(t, entry["message"], "error running custom launcher")
 		})
+	}
+}
+
+// A file name is one argument however the template quotes it: an apostrophe
+// used to fail as an unclosed quote, and spaces split an unquoted path.
+func TestParseCustomLaunchers_MediaPathStaysOneArgument(t *testing.T) {
+	t.Parallel()
+
+	mockPlatform := mocks.NewMockPlatform()
+	mockPlatform.On("ID").Return("test")
+	cfg, err := config.NewConfig(t.TempDir(), config.Values{})
+	require.NoError(t, err)
+
+	mediaPath := `roms/amiga/The Bard's "Tale".mgl`
+	tests := []struct {
+		execute string
+		want    []string
+	}{
+		{execute: "zaparoo-test-emu [[media_path]]", want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu "[[media_path]]"`, want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu '[[ media_path ]]'`, want: []string{mediaPath}},
+		{execute: `zaparoo-test-emu --rom="[[media_path]]" -f`, want: []string{"--rom=" + mediaPath, "-f"}},
+		{execute: `zaparoo-test-emu "a b" [[system_id]]`, want: []string{"a b", "Amiga"}},
+		{execute: `zaparoo-test-emu ^[[media_path]]`, want: []string{"[[media_path]]"}},
+		{execute: `zaparoo-test-emu ^^[[media_path]]`, want: []string{"^" + mediaPath}},
+		{execute: `zaparoo-test-emu __ZAPAROO_MEDIA_PATH__`, want: []string{"__ZAPAROO_MEDIA_PATH__"}},
+	}
+	for _, tc := range tests {
+		launchers := ParseCustomLaunchers(mockPlatform, []config.LaunchersCustom{{
+			ID: "Custom", System: "Amiga", Execute: tc.execute,
+		}})
+		require.Len(t, launchers, 1)
+
+		spec, err := launchers[0].BuildLaunchCommand(cfg, mediaPath, nil)
+		require.NoError(t, err, tc.execute)
+		assert.Equal(t, tc.want, spec.Args, tc.execute)
 	}
 }

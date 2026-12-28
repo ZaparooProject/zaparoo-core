@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/updater/otameta"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
@@ -271,6 +272,12 @@ func run(fs afero.Fs, opts *options, now time.Time) (*result, error) {
 	// the generate path below.
 	if opts.mode == modeVerify {
 		return verifySelectionMatrix(fs, opts.manifestPath)
+	}
+
+	// Checked before anything is generated: a manifest naming a key no device
+	// has is one every device would refuse.
+	if _, err := otameta.PublicKey(opts.keyID); err != nil {
+		return nil, fmt.Errorf("--key-id: %w", err)
 	}
 
 	m, publishedGen, err := loadCurrent(fs, opts.manifestPath)

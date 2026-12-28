@@ -69,6 +69,7 @@ func TestHandleConfirm_Error(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryConflict, clientErr.Category)
 }
 
 func TestHandleConfirm_ContextCancelledBeforeSend(t *testing.T) {
@@ -90,6 +91,7 @@ func TestHandleConfirm_ContextCancelledBeforeSend(t *testing.T) {
 
 	var clientErr *models.ClientError
 	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryCancelled, clientErr.Category)
 }
 
 func TestHandleConfirm_ContextCancelledBeforeResult(t *testing.T) {
@@ -115,4 +117,5 @@ func TestHandleConfirm_ContextCancelledBeforeResult(t *testing.T) {
 
 	var clientErr2 *models.ClientError
 	require.ErrorAs(t, err, &clientErr2)
+	assert.Equal(t, models.ErrorCategoryCancelled, clientErr2.Category)
 }

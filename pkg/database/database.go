@@ -186,21 +186,48 @@ func (o *ScrapingOperation) IsResumable(legacyStatus string) bool {
 // Structs for SQL records
 
 type HistoryEntry struct {
-	Time           time.Time  `json:"time"`
-	CreatedAt      time.Time  `json:"createdAt,omitempty"`
-	SyncedAt       *time.Time `json:"syncedAt,omitempty"`
-	DeviceID       *string    `json:"deviceId,omitempty"`
-	BootUUID       string     `json:"bootUuid,omitempty"`
-	ID             string     `json:"uuid,omitempty"`
-	TokenData      string     `json:"tokenData"`
-	TokenValue     string     `json:"tokenValue"`
-	TokenID        string     `json:"tokenId"`
-	Type           string     `json:"type"`
-	DBID           int64      `db:"DBID" json:"id"`
-	MonotonicStart int64      `json:"monotonicStart,omitempty"`
-	Success        bool       `json:"success"`
-	ClockReliable  bool       `json:"clockReliable"`
-	IsDeleted      bool       `json:"isDeleted,omitempty"`
+	Time       time.Time  `json:"time"`
+	CreatedAt  time.Time  `json:"createdAt,omitempty"`
+	SyncedAt   *time.Time `json:"syncedAt,omitempty"`
+	DeviceID   *string    `json:"deviceId,omitempty"`
+	BootUUID   string     `json:"bootUuid,omitempty"`
+	ID         string     `json:"uuid,omitempty"`
+	TokenData  string     `json:"tokenData"`
+	TokenValue string     `json:"tokenValue"`
+	TokenID    string     `json:"tokenId"`
+	Type       string     `json:"type"`
+	// Source is the tokens.Token source that started the run, and ReaderID
+	// the reader it was scanned on. Rows written before these were recorded
+	// read back empty.
+	Source   string `json:"source,omitempty"`
+	ReaderID string `json:"readerId,omitempty"`
+	// FailureCategory and FailureMessage are the run failure's client-safe
+	// classification, empty when the run succeeded.
+	FailureCategory string `json:"failureCategory,omitempty"`
+	FailureMessage  string `json:"failureMessage,omitempty"`
+	DBID            int64  `db:"DBID" json:"id"`
+	MonotonicStart  int64  `json:"monotonicStart,omitempty"`
+	Success         bool   `json:"success"`
+	ClockReliable   bool   `json:"clockReliable"`
+	IsDeleted       bool   `json:"isDeleted,omitempty"`
+}
+
+// LiveMediaSession is the session running now, as reported to history
+// queries. Its row's stored PlayTime is only brought up to date when play
+// sync uploads it or the session stops.
+type LiveMediaSession struct {
+	SystemID  string
+	MediaPath string
+	PlayTime  int
+}
+
+// MediaHistoryHeartbeat is the last play time recorded for a running
+// session, read back at boot to close it after an unclean shutdown.
+type MediaHistoryHeartbeat struct {
+	// SessionID is the row's ID. DBIDs can be reused after a row is deleted.
+	SessionID string
+	DBID      int64
+	PlayTime  int
 }
 
 type MediaHistoryEntry struct {
@@ -332,6 +359,10 @@ type Profile struct {
 	LimitsEnabled *bool   `json:"limitsEnabled,omitempty"`
 	DailyLimit    *string `json:"dailyLimit,omitempty"`
 	SessionLimit  *string `json:"sessionLimit,omitempty"`
+	BankEnabled   *bool   `json:"bankEnabled,omitempty"`
+	BankDeposit   *string `json:"bankDeposit,omitempty"`
+	BankMax       *string `json:"bankMax,omitempty"`
+	LaunchLimit   *int    `json:"launchLimit,omitempty"`
 	LastUsedAt    *int64  `json:"lastUsedAt,omitempty"`
 	ProfileID     string  `json:"profileId"`
 	Name          string  `json:"name"`
@@ -341,6 +372,36 @@ type Profile struct {
 	DBID          int64   `json:"-"`
 	CreatedAt     int64   `json:"createdAt"`
 	UpdatedAt     int64   `json:"updatedAt"`
+}
+
+// PlaytimeBank is one profile's time bank. ProfileID "" is the shared
+// profile. The balance is what was left when the play recorded up to
+// CheckpointDBID was taken off; play recorded after it is still to come off.
+type PlaytimeBank struct {
+	ProfileID string
+	// LastDepositDay is the local date (YYYY-MM-DD) of the last daily
+	// deposit, or "" before the first.
+	LastDepositDay string
+	BalanceSec     int64
+	// CheckpointDBID is the last MediaHistory row taken off the balance.
+	CheckpointDBID int64
+	// FreeFrom and FreeUntil are the latest day waiver, as unix seconds, or
+	// 0 for none. Play inside it does not come off the balance.
+	FreeFrom  int64
+	FreeUntil int64
+	UpdatedAt int64
+}
+
+// BankPlay is the play a time bank has yet to take off.
+type BankPlay struct {
+	// PlaySec is the play of finished rows after the checkpoint, less what
+	// fell inside the free window.
+	PlaySec int64
+	// LastDBID is the last row covered, or the checkpoint when none was.
+	LastDBID int64
+	// Open reports that a row in scope is still being played. The sum stops
+	// before it.
+	Open bool
 }
 
 // DeviceStateKeyActiveProfile is the DeviceState key holding the
@@ -693,6 +754,29 @@ type TagInfo struct {
 	Count int64  `json:"count,omitempty"`
 }
 
+// ScopedTagsQuery asks for the tags of the media a tag filter matches.
+type ScopedTagsQuery struct {
+	// Systems narrows the media to these systems; empty means every system.
+	Systems []systemdefs.System
+	// Tags selects the media, as in a search.
+	Tags []zapscript.TagFilter
+	// Types narrows the tags counted to these types; empty means every type.
+	Types []string
+	// ExcludeHidden leaves hidden media and hidden folders out.
+	ExcludeHidden bool
+	// Rollup counts each value under its first segment, so a game tagged
+	// genre:action and genre:action:platformer counts once under
+	// genre:action.
+	Rollup bool
+}
+
+// ScopedTags is the answer to a ScopedTagsQuery: how many matching media
+// carry each tag, and per requested type how many carry no tag of it.
+type ScopedTags struct {
+	Untagged map[string]int
+	Tags     []TagInfo
+}
+
 type BackupInfo struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	Name       string    `json:"name"`
@@ -773,6 +857,15 @@ func GroupORFiltersByType(orFilters []zapscript.TagFilter) [][]zapscript.TagFilt
 // SourcePath is the file the TypeTag property currently resolves to (media
 // level before title level), or "" when it is blob-backed or absent, so a
 // caller can confirm SourceKey still names that file.
+// MediaCoverThumbRecord is one cover record to write: the image type and
+// source a media row's thumbnail resolved to and its average colour.
+type MediaCoverThumbRecord struct {
+	Color     *uint32
+	TypeTag   string
+	SourceKey string
+	MediaDBID int64
+}
+
 type MediaCoverThumb struct {
 	Color             *uint32
 	SystemID          string
@@ -1223,11 +1316,48 @@ type ScrapeWrite struct {
 	// replace every key that source asserted for the media row, so an empty
 	// list withdraws them.
 	VersionKeySource string
-	MediaTags        []TagInfo
-	TitleTags        []TagInfo
-	TitleProps       []MediaProperty
-	MediaProps       []MediaProperty
-	VersionKeys      []VersionKey
+	// TagSource names the writer of MediaTags and TitleTags. When set on a
+	// write that is not FillMissing, the write claims its tags for that source
+	// and withdraws the tags the source claimed for this media row before,
+	// and for its title from this media row, that it no longer reports. Set
+	// it only on a write that carries everything the source knows about the
+	// record; a write that leaves tags out on purpose would withdraw them.
+	TagSource string
+	// KeepMediaTagTypes names media tag types this write did not look at.
+	// The source's earlier claims of those types on the media row stay, so
+	// a match that cannot see the file keeps what the file match found.
+	KeepMediaTagTypes []string
+	MediaTags         []TagInfo
+	TitleTags         []TagInfo
+	TitleProps        []MediaProperty
+	MediaProps        []MediaProperty
+	// DropMediaProps names property type tags this write withdraws from the
+	// media row when it does not carry them in MediaProps, so a source that
+	// stops reporting a value removes the one it wrote before. A FillMissing
+	// write keeps them. Art properties cannot be dropped this way; see
+	// DropOwnArt.
+	DropMediaProps []string
+	// DropOwnArt is the images:// folder of the writing source, such as
+	// "images://steamgriddb/". The media row's art properties stored under
+	// it, of a type in DropOwnArtTypes the write does not carry in
+	// MediaProps, are dropped, so a source withdraws art it no longer finds
+	// while art from other sources and the user stays. FillMissing and
+	// SkipImages writes keep it.
+	DropOwnArt string
+	// DropOwnArtTypes are the art property type tags, such as
+	// "property:image-poster", the source checked for the row: the kinds it
+	// carries and the kinds it confirmed the row no longer has. Art of other
+	// types stays, such as a kind the run did not ask for or whose download
+	// failed.
+	DropOwnArtTypes []string
+	// DropStaleArt names art properties of the media row whose files the
+	// source found gone, by type and stored text. Each is deleted only while
+	// the row still stores that exact text, so art written since by another
+	// source or the user stays, and in the same transaction as the rest of
+	// the write. A type the write carries in MediaProps is kept. FillMissing
+	// and SkipImages writes keep all of them.
+	DropStaleArt []MediaProperty
+	VersionKeys  []VersionKey
 	// FillMissing preserves existing fields; zero retains manual scrape semantics.
 	FillMissing bool
 	// SkipImages drops image, video and manual properties and the Sentinel,
@@ -1539,7 +1669,12 @@ type UserDBI interface {
 		ctx context.Context, systemIDs []string, lastID int64, limit int,
 	) ([]MediaHistoryEntry, error)
 	GetLatestMediaHistory() (MediaHistoryEntry, bool, error)
-	GetMediaHistoryTop(systemIDs []string, since *time.Time, limit int) ([]MediaHistoryTopEntry, error)
+	// GetMediaHistoryTop ranks media by total play time. live, when set, is
+	// the running session's play time so far, counted in place of its row's
+	// stored PlayTime, which lags until the session stops.
+	GetMediaHistoryTop(
+		systemIDs []string, since *time.Time, limit int, live *LiveMediaSession,
+	) ([]MediaHistoryTopEntry, error)
 	// GetMediaPlayTotals adds up the play of each media path for one profile
 	// since the given time, most recently played first. An empty profileID
 	// selects play made with no profile active. Sessions shorter than
@@ -1551,6 +1686,11 @@ type UserDBI interface {
 	// not change as a running session's play time ticks.
 	MediaHistoryVersion(ctx context.Context) (string, error)
 	CloseHangingMediaHistory() error
+	// CloseHangingMediaHistoryWithHeartbeat closes hanging sessions after
+	// raising the heartbeat's session (matched by DBID and ID) to the play
+	// time it recorded, in one transaction. It reports whether the heartbeat
+	// changed that session.
+	CloseHangingMediaHistoryWithHeartbeat(hb MediaHistoryHeartbeat) (bool, error)
 	CleanupMediaHistory(retentionDays int, requireSynced bool) (int64, error)
 	BackfillMediaHistoryUUIDs() (int64, error)
 	GetMediaHistoryIdentityBackfillBatch(
@@ -1562,6 +1702,27 @@ type UserDBI interface {
 	HealTimestamps(bootUUID string, trueBootTime time.Time) (int64, error)
 	SumMediaPlayTimeForDay(dayStart time.Time) (int64, error)
 	SumMediaPlayTimeForDayByProfile(dayStart time.Time, profileID string) (int64, error)
+	// CountMediaLaunchesForDay counts the games started since dayStart: rows
+	// of media Core launched, with a game restarted straight after itself
+	// counted once. A nil profileID counts every row on the device.
+	CountMediaLaunchesForDay(dayStart time.Time, profileID *string) (int, error)
+	// SumBankPlayAfter sums the play of finished rows after afterDBID,
+	// stopping at the first row still being played, less any play inside
+	// the free window [freeFrom, freeUntil) (unix seconds, 0 for none). A
+	// nil profileID covers every row on the device.
+	SumBankPlayAfter(afterDBID int64, profileID *string, freeFrom, freeUntil int64) (BankPlay, error)
+	// LastFinishedMediaHistoryDBID returns the newest finished MediaHistory
+	// row, or 0 when there is none.
+	LastFinishedMediaHistoryDBID() (int64, error)
+	GetPlaytimeBank(profileID string) (PlaytimeBank, bool, error)
+	ListPlaytimeBanks() ([]PlaytimeBank, error)
+	// SavePlaytimeBank stores a time bank. A profile's bank is not stored
+	// once the profile is gone; the shared profile's always is.
+	SavePlaytimeBank(bank *PlaytimeBank) error
+	// SavePlaytimeGrant stores a time bank and a DeviceState value in one
+	// transaction, so a grant that touches both is never half stored. A nil
+	// value deletes the key.
+	SavePlaytimeGrant(bank *PlaytimeBank, key string, value *string) error
 	AddMapping(m *Mapping) error
 	GetMapping(id int64) (Mapping, error)
 	DeleteMapping(id int64) error
@@ -1580,6 +1741,10 @@ type UserDBI interface {
 	UpsertMediaUserData(data *MediaUserData) error
 	DeleteMediaUserData(systemID, path string) error
 	ListMediaUserData() ([]MediaUserData, error)
+	// ListHiddenMediaUserData returns only the rows with IsHidden set.
+	ListHiddenMediaUserData() ([]MediaUserData, error)
+	// HasMediaUserData reports whether any row exists, without reading them.
+	HasMediaUserData() (bool, error)
 	ListMediaUserFlagTimes(flag MediaUserFlag) ([]MediaUserFlagTime, error)
 	GetMediaUserDataForPaths(refs []MediaUserRef) (map[MediaUserRef]MediaUserData, error)
 
@@ -1590,6 +1755,11 @@ type UserDBI interface {
 	DeleteMediaUserField(systemID, slug string, paths []string, field string) error
 
 	// Library sync bookkeeping for personal state.
+	//
+	// LibraryStateGeneration changes whenever MediaUserData or
+	// LibraryStateSync may have changed, so a state pass can keep what it
+	// read while the value stays the same.
+	LibraryStateGeneration() uint64
 	ListLibraryStateSync() ([]LibraryStateSyncRow, error)
 	UpsertLibraryStateSync(rows []LibraryStateSyncRow) error
 	DeleteLibraryStateSync(identityKeys []string) error
@@ -1617,6 +1787,10 @@ type UserDBI interface {
 	UpsertDeckSync(rows []DeckSyncRow) error
 	DeleteDeckSync(deckIDs []string) error
 	ClearDeckSync() error
+	// ReplaceLibrarySyncBookkeeping swaps every Library sync base row and
+	// the DeviceState entries that go with them for the given set, in one
+	// transaction.
+	ReplaceLibrarySyncBookkeeping(bookkeeping *LibrarySyncBookkeeping) error
 	UpdateZapLinkHost(host string, zapscript int) error
 	GetZapLinkHost(host string) (supported, found bool, err error)
 	GetSupportedZapLinkHosts() ([]string, error)
@@ -1656,6 +1830,13 @@ type UserDBI interface {
 	ListUnreportedRemoteCommands(limit int) ([]RemoteCommand, error)
 	ListRecentRemoteCommands(limit int) ([]RemoteCommand, error)
 	PruneRemoteCommands(before time.Time) (int64, error)
+
+	// Arcade cards: the device copy of each card's latest data. Device
+	// state, shared by every profile.
+	GetArcadeCard(key string) (ArcadeCard, bool, error)
+	SetArcadeCard(card *ArcadeCard) error
+	ArcadeCardHashInUse(hash string) (bool, error)
+
 	Backup(reason string, manual bool) (BackupInfo, error)
 	BackupForUpdate(targetVersion string) (BackupInfo, func() error, error)
 	BackupForTransfer(ctx context.Context, reason string) (BackupInfo, func() error, error)
@@ -1732,6 +1913,7 @@ type MediaDBI interface {
 	// answers keyed by identity fingerprint, and the record of the last
 	// committed inventory. All of it is disposable with this database.
 	LibraryMediaPage(ctx context.Context, afterMediaDBID int64, limit int) ([]LibraryMediaRow, error)
+	LibraryMediaIdentityTags(ctx context.Context, mediaDBIDs []int64) (map[int64][]TagInfo, error)
 	GetLibraryOrdinals(ctx context.Context, fingerprints []string) (map[string]LibraryOrdinal, error)
 	PutLibraryOrdinals(ctx context.Context, ordinals []LibraryOrdinal) error
 	MarkLibraryOrdinalsSeen(ctx context.Context, fingerprints []string, generation int64) error
@@ -1744,6 +1926,13 @@ type MediaDBI interface {
 	GetCachedSlugResolution(
 		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
 	) (SlugResolution, bool)
+	// GetCachedSlugResolutionMedia reads a cached slug resolution together
+	// with the media it names, in one query and without the media's tags,
+	// for a caller that only launches the answer. It reports false when
+	// nothing is cached or the media is gone.
+	GetCachedSlugResolutionMedia(
+		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter,
+	) (SlugResolution, SearchResultWithCursor, bool)
 	SetCachedSlugResolution(
 		ctx context.Context, systemID, slug string, tagFilters []zapscript.TagFilter, resolution SlugResolution,
 	) error
@@ -1820,6 +2009,13 @@ type MediaDBI interface {
 	SearchMediaByProperty(ctx context.Context, systemID, property, value string) ([]SearchResult, error)
 	// HasMediaPropertyForPath reports whether indexed media already has a stored property.
 	HasMediaPropertyForPath(ctx context.Context, systemID, path, property string) (bool, error)
+	// MediaPathsWithProperty returns the stored paths of every media in a
+	// system carrying property: HasMediaPropertyForPath for a whole system.
+	MediaPathsWithProperty(ctx context.Context, systemID, property string) (map[string]struct{}, error)
+	// PropertyTextsWithPrefix returns every distinct media, title and
+	// directory property text starting with prefix. It scans the property
+	// tables, so call it once per run.
+	PropertyTextsWithPrefix(ctx context.Context, prefix string) ([]string, error)
 	GetTags(ctx context.Context, systems []systemdefs.System) ([]TagInfo, error)
 	GetAllUsedTags(ctx context.Context) ([]TagInfo, error)
 	PopulateSystemTagsCache(ctx context.Context) error
@@ -1828,7 +2024,6 @@ type MediaDBI interface {
 	RefreshSlugSearchCacheForSystems(ctx context.Context, systemIDs []string) error
 	GetSystemTagsCached(ctx context.Context, systems []systemdefs.System) ([]TagInfo, error)
 	InvalidateSystemTagsCache(ctx context.Context, systems []systemdefs.System) error
-	SearchMediaPathGlob(systems []systemdefs.System, query string) ([]SearchResult, error)
 
 	// Browse methods for directory-style navigation of indexed content
 	BrowseDirectories(ctx context.Context, opts BrowseDirectoriesOptions) ([]BrowseDirectoryResult, error)
@@ -1844,6 +2039,9 @@ type MediaDBI interface {
 	// that changes a row's images drops its record.
 	GetMediaCoverThumb(ctx context.Context, mediaDBID int64) (MediaCoverThumb, bool, error)
 	PutMediaCoverThumb(ctx context.Context, mediaDBID int64, typeTag, sourceKey string, color *uint32) error
+	// PutMediaCoverThumbs writes several records in one transaction, each as
+	// PutMediaCoverThumb would.
+	PutMediaCoverThumbs(ctx context.Context, records []MediaCoverThumbRecord) error
 	// GetMediaCoverColors returns the known 0xRRGGBB cover colours keyed by
 	// MediaDBID. Rows with no recorded colour are absent.
 	GetMediaCoverColors(ctx context.Context, mediaDBIDs []int64) (map[int64]uint32, error)
@@ -1868,6 +2066,9 @@ type MediaDBI interface {
 	SystemMediaCounts(
 		ctx context.Context, tags []zapscript.TagFilter, excludeHidden bool,
 	) ([]SystemMediaCount, error)
+	// ScopedTagCounts counts the tags of the media a filter matches, each
+	// media counted once per tag.
+	ScopedTagCounts(ctx context.Context, query *ScopedTagsQuery) (ScopedTags, error)
 	SystemIndexed(system *systemdefs.System) bool
 	RandomGame(ctx context.Context, systems []systemdefs.System) (SearchResult, error)
 	RandomGameWithQuery(ctx context.Context, query *MediaQuery) (SearchResult, error)
@@ -1970,6 +2171,14 @@ type MediaDBI interface {
 	// RecomputeVersionGroups rebuilds which titles are versions of one game
 	// for the given systems, or every system when none are given.
 	RecomputeVersionGroups(ctx context.Context, systemIDs []string) error
+	// RecomputeVersionCounts counts again the given systems, or every system
+	// when none are given, whose version counts are missing or stale, without
+	// regrouping them.
+	RecomputeVersionCounts(ctx context.Context, systemIDs []string) error
+	// MetadataWrites counts the calls that may have written media tags,
+	// properties or version keys. Two equal readings mean none ran between
+	// them.
+	MetadataWrites() uint64
 	// GetTitleVersionGroups returns the version group of each given title. A
 	// title linked to no other is its own group.
 	GetTitleVersionGroups(ctx context.Context, titleDBIDs []int64) (map[int64]int64, error)
@@ -2011,6 +2220,13 @@ type MediaDBI interface {
 	) ([]TagSharingTitle, error)
 	// GetUserTagMedia returns every user tag on a present media row.
 	GetUserTagMedia(ctx context.Context) ([]UserTagMedia, error)
+	// GetMediaUserTags returns the user tags of the given media rows, present
+	// or missing, keyed by media DBID. Each call reads every user tag link, so
+	// a caller asks once for all the rows it needs.
+	GetMediaUserTags(ctx context.Context, mediaDBIDs []int64) (map[int64][]TagInfo, error)
+	// GetMediaTagsOfType returns the tags of one type that the given media
+	// rows carry, keyed by media DBID.
+	GetMediaTagsOfType(ctx context.Context, mediaDBIDs []int64, tagType string) (map[int64][]TagInfo, error)
 	// MediaTitleCountEstimate returns roughly how many titles the index
 	// holds. It never undercounts.
 	MediaTitleCountEstimate(ctx context.Context) (int64, error)
@@ -2073,6 +2289,10 @@ type MediaDBI interface {
 	// AttachSearchTags reads the tags and disambiguating tags of results
 	// read with SearchFilters.SkipTags, as a search would have attached them.
 	AttachSearchTags(ctx context.Context, results []SearchResultWithCursor) error
+	// AttachSearchTagsOfTypes reads only the given tag types into results
+	// read with SearchFilters.SkipTags, for a caller that compares rows by a
+	// few types and shows none of them. ZapScriptTags are left unset.
+	AttachSearchTagsOfTypes(ctx context.Context, results []SearchResultWithCursor, types []string) error
 
 	// FindMediaBySystemAndPathFold returns the Media row matching systemDBID and
 	// path using a case-insensitive path comparison, or nil, nil when no row is

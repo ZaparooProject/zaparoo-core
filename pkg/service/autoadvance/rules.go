@@ -22,6 +22,8 @@ package autoadvance
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strconv"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
@@ -423,7 +425,7 @@ func (e *Engine) onIdleExpired(pls *playlists.Playlist, now time.Time) {
 // that has yet to start is held open as long as the prompt is, and gets its
 // full wait once the prompt is shown. A countdown that is not timed has no
 // deadline and ignores wait.
-func (e *Engine) startCountdown(c *countdown, title string, wait time.Duration, at time.Time) {
+func (e *Engine) startCountdown(c *countdown, title promptTitle, wait time.Duration, at time.Time) {
 	e.cancelCountdown()
 	e.cdSeq++
 	c.id = e.cdSeq
@@ -447,14 +449,17 @@ func (e *Engine) startCountdown(c *countdown, title string, wait time.Duration, 
 	if e.ui == nil || e.promptBlocked() {
 		return
 	}
-	choices, notice := countdownPrompt(c, title, wait)
+	prompt := countdownPrompt(c, title, wait)
 	handle, err := e.ui.Open(ctx, &uievents.Request{
-		Kind:        models.UIEventKindPicker,
-		Title:       title,
-		Choices:     choices,
-		Timeout:     wait,
-		Dismissible: true,
-		HostNotice:  notice,
+		Kind:          models.UIEventKindPicker,
+		Title:         title.text,
+		TitleKey:      title.key,
+		Params:        prompt.params,
+		Choices:       prompt.choices,
+		Timeout:       wait,
+		Dismissible:   true,
+		HostNotice:    prompt.notice,
+		HostNoticeKey: prompt.noticeKey,
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("auto-advance: failed to open countdown prompt")
@@ -510,32 +515,80 @@ func (e *Engine) onUIShown(ev *event) {
 	e.syncWatch(e.clock.Now())
 }
 
-// countdownPrompt returns the choices of a countdown's prompt, and the notice
-// shown in its place where the screen cannot show a picker.
-func countdownPrompt(c *countdown, title string, wait time.Duration) (choices []uievents.Choice, notice string) {
-	stop := uievents.Choice{Value: choiceStop, Label: "Stop playlist"}
+// promptTitle is a countdown prompt's English title, its translation key and
+// the parameters both use.
+type promptTitle struct {
+	params map[string]string
+	text   string
+	key    string
+}
+
+// countdownPromptText is everything a countdown's prompt shows: its choices,
+// the notice shown in its place where the screen cannot show a picker, and
+// the parameters of every translation key in it.
+type countdownPromptText struct {
+	params    map[string]string
+	notice    string
+	noticeKey string
+	choices   []uievents.Choice
+}
+
+// countdownPrompt returns what a countdown's prompt shows.
+func countdownPrompt(c *countdown, title promptTitle, wait time.Duration) countdownPromptText {
+	params := maps.Clone(title.params)
+	if params == nil {
+		params = make(map[string]string)
+	}
+	stop := uievents.Choice{Value: choiceStop, Label: "Stop playlist", Key: models.UIKeyPlaylistStopChoice}
 	switch c.kind {
 	case cdExit:
 		secs := int((wait + time.Second - 1) / time.Second)
-		return []uievents.Choice{{Value: choicePlay, Label: "Play now"}, stop},
-			fmt.Sprintf("%s in %ds", title, secs)
+		params["seconds"] = strconv.Itoa(secs)
+		return countdownPromptText{
+			choices: []uievents.Choice{
+				{Value: choicePlay, Label: "Play now", Key: models.UIKeyPlaylistPlayNowChoice},
+				stop,
+			},
+			notice:    fmt.Sprintf("%s in %ds", title.text, secs),
+			noticeKey: models.UIKeyPlaylistUpNextNotice,
+			params:    params,
+		}
 	case cdPaused:
+		var choices []uievents.Choice
 		if c.nextLabel != "" {
-			choices = append(choices, uievents.Choice{Value: choicePlay, Label: "Play next: " + c.nextLabel})
+			params["next"] = c.nextLabel
+			choices = append(choices, uievents.Choice{
+				Value: choicePlay, Label: "Play next: " + c.nextLabel, Key: models.UIKeyPlaylistPlayNextChoice,
+			})
 		}
-		return append(choices, stop), "Playlist paused. Scan the card again to continue"
+		return countdownPromptText{
+			choices:   append(choices, stop),
+			notice:    "Playlist paused. Scan the card again to continue",
+			noticeKey: models.UIKeyPlaylistPausedNotice,
+			params:    params,
+		}
 	case cdFailed:
-		choices = []uievents.Choice{{Value: choiceRetry, Label: "Try again"}}
+		choices := []uievents.Choice{{Value: choiceRetry, Label: "Try again", Key: models.UIKeyPlaylistTryAgainChoice}}
 		if c.nextLabel != "" {
-			choices = append(choices, uievents.Choice{Value: choicePlay, Label: "Skip"})
+			choices = append(choices, uievents.Choice{
+				Value: choicePlay, Label: "Skip", Key: models.UIKeyPlaylistSkipChoice,
+			})
 		}
-		return append(choices, stop), title
+		return countdownPromptText{
+			choices:   append(choices, stop),
+			notice:    title.text,
+			noticeKey: title.key,
+			params:    params,
+		}
 	case cdSwitchAdvance, cdSwitchIdle:
 	}
-	return []uievents.Choice{
-		{Value: choiceStay, Label: "Stay on this"},
-		{Value: choiceHalt, Label: "Stop rotating"},
-	}, ""
+	return countdownPromptText{
+		choices: []uievents.Choice{
+			{Value: choiceStay, Label: "Stay on this", Key: models.UIKeyPlaylistStayChoice},
+			{Value: choiceHalt, Label: "Stop rotating", Key: models.UIKeyPlaylistStopRotatingChoice},
+		},
+		params: params,
+	}
 }
 
 // openPausedPrompt asks what to do with a playlist the engine just paused on
@@ -546,9 +599,14 @@ func (e *Engine) openPausedPrompt(kind countdownKind, pls *playlists.Playlist, a
 	if next, ok := nextItem(pls); ok {
 		c.nextLabel = itemLabel(next.Current())
 	}
-	title := "Playlist paused"
+	title := promptTitle{text: "Playlist paused", key: models.UIKeyPlaylistPausedTitle}
 	if kind == cdFailed {
-		title = "Couldn't start " + itemLabel(pls.Current())
+		item := itemLabel(pls.Current())
+		title = promptTitle{
+			text:   "Couldn't start " + item,
+			key:    models.UIKeyPlaylistStartFailedTitle,
+			params: map[string]string{"item": item},
+		}
 	}
 	e.startCountdown(c, title, 0, at)
 }
@@ -592,11 +650,13 @@ func (e *Engine) resolvePaused(c *countdown, choice string) {
 }
 
 // countdownTitle is what a countdown tells the user is coming next.
-func countdownTitle(kind countdownKind, next *playlists.Playlist) string {
+func countdownTitle(kind countdownKind, next *playlists.Playlist) promptTitle {
+	item := itemLabel(next.Current())
+	params := map[string]string{"item": item}
 	if kind == cdExit {
-		return "Up next: " + itemLabel(next.Current())
+		return promptTitle{text: "Up next: " + item, key: models.UIKeyPlaylistUpNextTitle, params: params}
 	}
-	return "Switching to " + itemLabel(next.Current())
+	return promptTitle{text: "Switching to " + item, key: models.UIKeyPlaylistSwitchingTitle, params: params}
 }
 
 // restartCountdown reopens the open countdown c for its item after the item

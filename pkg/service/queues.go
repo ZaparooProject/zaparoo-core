@@ -37,8 +37,10 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/installer"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/autoadvance"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playtime"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/profiles"
@@ -48,10 +50,14 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/google/uuid"
 	"github.com/mackerelio/go-osstat/uptime"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
 const maxLoggedPlaylistItems = 10
+
+// errSkipCommand drops a command its before_exit hook made pointless.
+var errSkipCommand = errors.New("command skipped")
 
 type playlistLogEntry struct {
 	ID            string                   `json:"id"`
@@ -165,6 +171,11 @@ func executeTokenZapScript(
 
 	originToken := token
 	cmds := token.Commands
+	// Places the arcade card the run's card holds before its launch.
+	var prepareCard func(*platforms.Launcher, string) (func(), error)
+	// The memory of the card the run was scanned from. A run given its
+	// commands directly has no card text to hold memory in, so it has none.
+	var mem *cardmemory.Memory
 	if len(cmds) == 0 {
 		mappedValue, hasMapping := getMapping(svc.Config, svc.DB, svc.Platform, token)
 		if hasMapping {
@@ -185,6 +196,15 @@ func executeTokenZapScript(
 			return fmt.Errorf("failed to parse script: %w: %w", zapscript.ErrInvalidScript, err)
 		}
 		cmds = script.Cmds
+		locked := cardMemoryLock(svc, &token, hasMapping, inHookContext)
+		mem = cardmemory.New(token.Text, script.Memory, locked)
+		if !hasMapping && !inHookContext {
+			prepareCard = prepareArcadeCard(runCtx, svc, &originToken, mem, locked)
+		}
+		if locked == nil {
+			release := svc.cards.claim(token.UID, token.ScanTime, mem)
+			defer release()
+		}
 		// script.Traits is deliberately dropped here. Traits are resolved once,
 		// where the token entered the system, so running a script cannot change
 		// the traits of the token running it. Tokens that reach here without
@@ -220,15 +240,70 @@ func executeTokenZapScript(
 		}
 	}()
 
+	// A primary launch that panics still has to end, or every later stop
+	// and menu return holds the music it paused.
+	var heldPrimaryLaunch func()
+	defer func() {
+		if heldPrimaryLaunch != nil {
+			heldPrimaryLaunch()
+		}
+	}()
+
 	// Includes and ZapLinks anywhere in this run share one budget, so a
 	// script that expands into itself stops instead of running forever.
 	expansions := &zapscript.ExpansionBudget{}
 
+	// The last hold owner this run published, so a later write of card
+	// memory can publish the card again with the text it now holds.
+	var published *softwareTokenUpdate
+	writeMemory := func() error {
+		text, writeErr := writeCardMemory(runCtx, svc, mem, originToken.ReaderID, originToken.UID)
+		if writeErr != nil {
+			return writeErr
+		}
+		originToken.Text = text
+		token.Text = text
+		if published != nil {
+			owner := originToken
+			update := softwareTokenUpdate{token: &owner, launchSeq: published.launchSeq}
+			select {
+			case svc.LaunchSoftwareQueue <- update:
+				published = &update
+			case <-runCtx.Done():
+				return runCtx.Err()
+			case <-svc.State.GetContext().Done():
+				return errors.New("service shutting down")
+			}
+		}
+		heldScanSoundFrom(runCtx).Play()
+		return nil
+	}
+
+	// launched is set once a command in this run has changed media, so the
+	// commands after it wait for that media to settle where the platform
+	// asks for it.
+	launched := false
 	for i := 0; i < len(cmds); i++ {
 		if err := runCtx.Err(); err != nil {
 			return err
 		}
 		cmd := cmds[i]
+		if launched {
+			if settler, ok := svc.Platform.(platforms.LaunchSettler); ok {
+				if err := settler.WaitForLaunchSettle(runCtx); err != nil {
+					return fmt.Errorf("waiting for launched media to settle: %w", err)
+				}
+			}
+		}
+
+		// Memory changed by earlier commands is on the card before anything
+		// with an effect runs, so no effect happens that the card has not
+		// paid for.
+		if mem.Pending() && !zapscript.IsMemoryCommand(cmd.Name) {
+			if writeErr := writeMemory(); writeErr != nil {
+				return &runfailure.CommandError{Name: cmd.Name, Err: writeErr}
+			}
+		}
 
 		// A locked kiosk defers too. Whether a launch is allowed is only
 		// known once its target is resolved, and the before_media_start hook
@@ -261,8 +336,47 @@ func executeTokenZapScript(
 			}
 			return nil
 		}
-		if !deferLaunch {
-			if hookErr := beforeMediaStart(); hookErr != nil {
+		mediaReadyGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
+		awaitMedia := !hadMedia && launchedEarlier(cmds[:i])
+
+		// The outgoing media's before_exit hook for commands that stop media
+		// outright. After before_media_start so a hook that blocks the launch
+		// also suppresses the exit, and before any lock on the launch path is
+		// taken so the script is free to run its own ZapScript. Launch commands
+		// run it from the launch path instead, once the launch is known to be
+		// going ahead. Failures never abort the launch or stop.
+		runHooks := func() error {
+			if !deferLaunch {
+				if hookErr := beforeMediaStart(); hookErr != nil {
+					return hookErr
+				}
+			}
+			if shouldRunBeforeExitHook(inHookContext, cmd) {
+				outgoingGen, hadOutgoing := svc.State.ActiveMediaReadyGeneration()
+				svc.State.RunBeforeExitHook()
+				// A before_exit script can launch media of its own. Running
+				// the stop now would kill what the hook just started instead
+				// of what the token asked to stop, so skip the command
+				// entirely.
+				if commandStopsPrimaryMedia(cmd) &&
+					svc.State.ActiveMediaReplacedSince(outgoingGen, hadOutgoing) {
+					log.Info().Str("command", cmd.Name).
+						Msg("before_exit replaced the outgoing media, skipping stop")
+					return errSkipCommand
+				}
+			}
+			mediaReadyGen, hadMedia = svc.State.ActiveMediaReadyGeneration()
+			awaitMedia = !hadMedia && launchedEarlier(cmds[:i])
+			return nil
+		}
+		// A command marked ?credits does none of this until the card has
+		// paid, so its hooks and stops wait for RunCommand to take the credit.
+		paysFirst := zapscript.HasCredits(&cmd)
+		if !paysFirst {
+			if hookErr := runHooks(); hookErr != nil {
+				if errors.Is(hookErr, errSkipCommand) {
+					continue
+				}
 				if errors.Is(hookErr, zapscript.ErrDelaySuperseded) && !inHookContext {
 					log.Info().Int("command", i+1).Int("of", len(cmds)).
 						Msg("a newer scan cut the hook's delay short, the rest of the script is skipped")
@@ -272,45 +386,25 @@ func executeTokenZapScript(
 			}
 		}
 
-		// The outgoing media's before_exit hook for commands that stop media
-		// outright. After before_media_start so a hook that blocks the launch
-		// also suppresses the exit, and before any lock on the launch path is
-		// taken so the script is free to run its own ZapScript. Launch commands
-		// run it from the launch path instead, once the launch is known to be
-		// going ahead. Failures never abort the launch or stop.
-		if shouldRunBeforeExitHook(inHookContext, cmd) {
-			outgoingGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
-			svc.State.RunBeforeExitHook()
-			// A before_exit script can launch media of its own. Running the
-			// stop now would kill what the hook just started instead of what
-			// the token asked to stop, so skip the command entirely.
-			if commandStopsPrimaryMedia(cmd) &&
-				svc.State.ActiveMediaReplacedSince(outgoingGen, hadMedia) {
-				log.Info().Str("command", cmd.Name).
-					Msg("before_exit replaced the outgoing media, skipping stop")
-				continue
-			}
-		}
-
-		mediaReadyGen, hadMedia := svc.State.ActiveMediaReadyGeneration()
-		awaitMedia := !hadMedia && launchedEarlier(cmds[:i])
-
 		var cmdEnv gozapscript.ArgExprEnv
 		if exprEnv != nil {
 			cmdEnv = *exprEnv
 		} else {
 			cmdEnv = zapscript.GetExprEnv(svc.Platform, svc.Config, svc.State, nil, nil)
 		}
+		if mem != nil {
+			cmdEnv.Memory = mem.Map()
+		}
 
 		if shouldApplyLaunchOverride(&token, inHookContext, cmd.Name) {
-			if pending := svc.State.ConsumePendingLaunchOverride(); pending != nil {
-				if launchOverrideExpired(pending.CreatedAt) {
-					log.Warn().Str("launcher", pending.LauncherID).
-						Msg("discarding expired one-shot launch override")
-				} else {
-					log.Info().Str("launcher", pending.LauncherID).Msg("applying one-shot launch override")
-					cmd.AdvArgs = cmd.AdvArgs.With(gozapscript.KeyLauncher, pending.LauncherID)
-				}
+			modifiers, expired := svc.State.TakeLaunchModifiers(time.Now())
+			for i := range expired {
+				log.Warn().Interface("args", expired[i].Args).Msg("discarding expired one-shot launch modifier")
+			}
+			if len(modifiers) > 0 {
+				cmd.AdvArgs = applyLaunchModifiers(cmd.AdvArgs, modifiers)
+				log.Info().Interface("args", cmd.AdvArgs.Raw()).Int("modifiers", len(modifiers)).
+					Msg("applying launch modifiers")
 			}
 		}
 
@@ -348,8 +442,10 @@ func executeTokenZapScript(
 				}
 				return true, preparePlayback()
 			}
-		} else if prepareErr := preparePlayback(); prepareErr != nil {
-			return prepareErr
+		} else if !paysFirst {
+			if prepareErr := preparePlayback(); prepareErr != nil {
+				return prepareErr
+			}
 		}
 
 		if current := plsc.Current; token.Source == tokens.SourcePlaylist && current != nil &&
@@ -362,6 +458,16 @@ func executeTokenZapScript(
 					log.Debug().Str("playlist", current.ID).Msg("automatic launch dropped, it was overtaken")
 					return true
 				}
+				return inner != nil && inner(target)
+			}
+		}
+		// The target the launch settled on, for whether its media may still
+		// come once the launch has returned.
+		var launchTarget platforms.ResolvedLaunch
+		if svc.launchIndicator != nil {
+			inner := skipLaunch
+			skipLaunch = func(target platforms.ResolvedLaunch) bool {
+				launchTarget = target
 				return inner != nil && inner(target)
 			}
 		}
@@ -408,7 +514,10 @@ func executeTokenZapScript(
 			return access, err
 		}
 		releaseStopGate := func() {}
-		if !inHookContext && commandStopsPrimaryNow(cmd) {
+		takeStopGate := func() error {
+			if inHookContext || !commandStopsPrimaryNow(cmd) {
+				return nil
+			}
 			// A stop waits for a launch in flight, the way the stop API does,
 			// so it ends the media that launch publishes. Hook scripts run
 			// from inside launches and stops, and never take the gate. Like
@@ -416,9 +525,7 @@ func executeTokenZapScript(
 			svc.State.LauncherManager().NewContext()
 			release, gateErr := svc.State.AcquireMediaStop(runCtx)
 			if gateErr != nil {
-				return &runfailure.CommandError{
-					Name: cmd.Name, Err: fmt.Errorf("wait for in-flight media launch: %w", gateErr),
-				}
+				return fmt.Errorf("wait for in-flight media launch: %w", gateErr)
 			}
 			released := false
 			releaseStopGate = func() {
@@ -428,8 +535,43 @@ func executeTokenZapScript(
 				}
 			}
 			heldStopGate = releaseStopGate
+			return nil
 		}
 
+		var beforeCommand func() error
+		// Set when a hook or a playback stop fails inside RunCommand, which
+		// fails the run as it does outside it, not as the command's failure.
+		var beforeErr error
+		if paysFirst {
+			beforeCommand = func() error {
+				beforeErr = runHooks()
+				if beforeErr == nil && !deferLaunch {
+					beforeErr = preparePlayback()
+				}
+				if beforeErr != nil {
+					return beforeErr
+				}
+				return takeStopGate()
+			}
+		} else if gateErr := takeStopGate(); gateErr != nil {
+			return &runfailure.CommandError{Name: cmd.Name, Err: gateErr}
+		}
+
+		// Stopping the media this launch replaces must not resume music
+		// paused for it: the new media takes its place.
+		primaryLaunch := launchesPrimaryMedia(cmd, currentPlaylist)
+		endPrimaryLaunch := func() {}
+		releaseIndicator := func() {}
+		if primaryLaunch {
+			endPrimaryLaunch = svc.State.BeginPrimaryLaunch()
+			releaseIndicator = svc.launchIndicator.begin()
+			heldPrimaryLaunch = func() {
+				endPrimaryLaunch()
+				releaseIndicator()
+				resumeBackgroundIfNoMedia(svc)
+			}
+		}
+		indicatorGen, indicatorHad := svc.State.ActiveMediaReadyGeneration()
 		result, err := zapscript.RunCommand(
 			runCtx,
 			svc.Platform, svc.Config,
@@ -464,19 +606,44 @@ func executeTokenZapScript(
 				WaitForMediaReady: func(ctx context.Context) error {
 					return waitForMediaReady(ctx, svc, mediaReadyGen, awaitMedia)
 				},
-				PlaybackManager:  svc.PlaybackManager,
-				UI:               svc.UI,
-				RefreshOwnedDeck: svc.State.RefreshLibraryDeck,
-				BackgroundMedia:  svc.State.BackgroundMedia,
-				ActiveMedia:      svc.State.ActiveMedia,
-				Library:          zapScriptLibrary(svc),
-				PlaylistMemory:   playlistMemoryFor(svc),
-				ScanCtx:          scanContextFrom(runCtx),
-				Expansions:       expansions,
+				PlaybackManager:   svc.PlaybackManager,
+				UI:                svc.UI,
+				RefreshOwnedDeck:  svc.State.RefreshLibraryDeck,
+				BackgroundMedia:   svc.State.BackgroundMedia,
+				ActiveMedia:       svc.State.ActiveMedia,
+				ReaderCardText:    readerCardText(svc),
+				Library:           zapScriptLibrary(svc),
+				PlaylistMemory:    playlistMemoryFor(svc),
+				ScanCtx:           scanContextFrom(runCtx),
+				InstallCtx:        installContextFrom(runCtx),
+				Expansions:        expansions,
+				CardMemory:        mem,
+				WriteCardMemory:   writeMemory,
+				PrepareArcadeCard: prepareCard,
+				BeforeCommand:     beforeCommand,
+				CheckPlaytimeGrant: func(req *platforms.PlaytimeExtensionRequest) error {
+					return checkPlaytimeExtension(svc, req, &originToken)
+				},
 			},
 			&cmdEnv,
 		)
+		endPrimaryLaunch()
+		heldPrimaryLaunch = nil
+		if primaryLaunch && (err != nil || beforeErr != nil || !result.MediaChanged || launchesMenu(cmd)) {
+			releaseIndicator()
+			// Nothing took the place of media stopped during the launch.
+			resumeBackgroundIfNoMedia(svc)
+		} else if primaryLaunch {
+			later := svc.launchIndicator != nil && targetPublishesLater(&launchTarget,
+				func(path string) (platforms.Launcher, error) {
+					return helpers.FindLauncher(svc.Config, svc.Platform, path)
+				})
+			holdLaunchIndicator(svc, releaseIndicator, indicatorGen, indicatorHad, later)
+		}
 		releaseStopGate()
+		if errors.Is(beforeErr, errSkipCommand) {
+			continue
+		}
 		// A hook's own delay cut short ends the run the hook belongs to, so
 		// it is passed up rather than swallowed here.
 		if errors.Is(err, zapscript.ErrDelaySuperseded) && !inHookContext {
@@ -484,13 +651,30 @@ func executeTokenZapScript(
 				Msg("a newer scan cut the delay short, the rest of the script is skipped")
 			return nil
 		}
+		if errors.Is(err, state.ErrLaunchSuperseded) && !inHookContext {
+			log.Info().Int("command", i+1).Int("of", len(cmds)).
+				Msg("a newer scan took over before the launch, the rest of the script is skipped")
+			return nil
+		}
+		// A download called off by a newer scan, a lifted card, a dismissed
+		// loader or a stop was replaced or abandoned, not failed. What it
+		// fetched is kept for the next tap.
+		if errors.Is(err, installer.ErrCancelled) && !inHookContext {
+			log.Info().Int("command", i+1).Int("of", len(cmds)).
+				Msg("download stopped, the rest of the script is skipped")
+			return nil
+		}
+		if beforeErr != nil {
+			return beforeErr
+		}
 		if err != nil {
-			return &runfailure.CommandError{Name: cmd.Name, Err: err}
+			return &runfailure.CommandError{Name: cmd.Name, Err: err, Logged: true}
 		}
 
 		// Background slot commands don't disturb primary media, so they must not
 		// clear the primary playlist or replace the hold-mode software token.
 		primaryMediaChanged := result.MediaChanged && !commandTargetsBackgroundSlot(cmd)
+		launched = launched || primaryMediaChanged
 
 		if primaryMediaChanged && token.Source != tokens.SourcePlaylist {
 			log.Debug().Any("token", token).Msg("cmd launch: clearing current playlist")
@@ -541,6 +725,11 @@ func executeTokenZapScript(
 				}
 				select {
 				case svc.LaunchSoftwareQueue <- update:
+					if holdToken == &originToken && update.token != nil {
+						published = &update
+					} else {
+						published = nil
+					}
 				case <-runCtx.Done():
 					select {
 					case <-svc.State.GetContext().Done():
@@ -604,8 +793,17 @@ func executeTokenZapScript(
 			log.Info().Msgf("injecting %d new commands", len(result.NewCommands))
 			cmds = injectCommands(cmds, i, result.NewCommands)
 		}
+
+		if result.EndRun {
+			break
+		}
 	}
 
+	if mem.Pending() {
+		if writeErr := writeMemory(); writeErr != nil {
+			return writeErr
+		}
+	}
 	return nil
 }
 
@@ -670,49 +868,54 @@ func tokenForLog(t *tokens.Token) tokens.Token {
 // second tap minutes later into a no-op.
 const cardGrantIdempotencyWindow = 10 * time.Second
 
-// applyPlaytimeExtension grants extra playtime from a scanned card. The
-// switch ID on the card is a bearer credential, exactly like a profile
-// card: resolving it is the authorization. The difference is that a grant
-// weakens somebody's limits, so it additionally requires the credential to
-// belong to an administrator profile — a member card grants nothing.
+// playtimeGrantFromCard turns a scanned card's extension request into a
+// grant. The switch ID on the card is a bearer credential, exactly like a
+// profile card: resolving it is the authorization. The difference is that a
+// grant weakens somebody's limits, so it additionally requires the
+// credential to belong to an administrator profile — a member card grants
+// nothing.
 //
 // The recipient is never named on the card. It is whichever profile is
 // governing playtime when the card is scanned, so a card cannot be aimed at
 // a different person's session.
-func applyPlaytimeExtension(
+func playtimeGrantFromCard(
 	svc *ServiceContext,
 	req *platforms.PlaytimeExtensionRequest,
 	token *tokens.Token,
-) error {
+) (*playtime.GrantRequest, error) {
 	if svc.Profiles == nil {
-		return errors.New("profiles service not available")
+		return nil, errors.New("profiles service not available")
 	}
 	if svc.LimitsManager == nil {
-		return errors.New("playtime limits not available")
+		return nil, errors.New("playtime limits not available")
 	}
 
 	profile, err := svc.Profiles.VerifyBySwitchID(req.AuthorizerSwitchID)
 	if err != nil {
-		return fmt.Errorf("unknown profile switch ID: %w", err)
+		return nil, fmt.Errorf("unknown profile switch ID: %w", err)
 	}
 	if profile.Role != profiles.ProfileRoleAdmin {
-		return fmt.Errorf("profile %s is not an administrator", profile.ProfileID)
+		return nil, fmt.Errorf("profile %s is not an administrator", profile.ProfileID)
 	}
 
 	grant := &playtime.GrantRequest{
 		Source:              "reader",
 		AuthorizerProfileID: profile.ProfileID,
 		Duration:            req.Duration,
+		Launches:            req.Launches,
+		Paid:                req.Paid,
 	}
 	// A tap is one grant. Reader bounce and a token briefly re-seating both
 	// re-fire within a second or two, so a short window collapses them,
 	// while a deliberate second tap later still grants again (up to the
-	// cumulative session cap). The key is built from the card's identity and
-	// what it asked for, never from the credential it carries. Without a UID
+	// cumulative caps). The key is built from the card's identity and what
+	// it asked for, never from the credential it carries. Without a UID
 	// there is nothing to tell two cards apart, so dedup is skipped rather
-	// than risk collapsing distinct cards into one grant.
-	if token != nil && token.UID != "" {
-		grant.IdempotencyKey = fmt.Sprintf("%s|%s|%s", token.UID, req.Mode, req.Duration)
+	// than risk collapsing distinct cards into one grant. A card that pays
+	// with a credit is never collapsed: each tap that pays is a grant, and
+	// card memory already keeps a bounce from running the card twice.
+	if token != nil && token.UID != "" && !req.Paid {
+		grant.IdempotencyKey = fmt.Sprintf("%s|%s|%s|%d", token.UID, req.Mode, req.Duration, req.Launches)
 		grant.IdempotencyWindow = cardGrantIdempotencyWindow
 	}
 	switch req.Mode {
@@ -720,8 +923,40 @@ func applyPlaytimeExtension(
 		grant.Mode = playtime.GrantModeDuration
 	case models.PlaytimeExtendModeToday:
 		grant.Mode = playtime.GrantModeToday
+	case models.PlaytimeExtendModeLaunches:
+		grant.Mode = playtime.GrantModeLaunches
 	default:
-		return fmt.Errorf("%w: %q", playtime.ErrGrantModeInvalid, req.Mode)
+		return nil, fmt.Errorf("%w: %q", playtime.ErrGrantModeInvalid, req.Mode)
+	}
+	return grant, nil
+}
+
+// checkPlaytimeExtension reports whether a scanned card's extension would
+// be granted right now, without granting it.
+func checkPlaytimeExtension(
+	svc *ServiceContext,
+	req *platforms.PlaytimeExtensionRequest,
+	token *tokens.Token,
+) error {
+	grant, err := playtimeGrantFromCard(svc, req, token)
+	if err != nil {
+		return err
+	}
+	if err := svc.LimitsManager.CheckGrant(grant); err != nil {
+		return fmt.Errorf("failed to extend playtime: %w", err)
+	}
+	return nil
+}
+
+// applyPlaytimeExtension grants extra playtime from a scanned card.
+func applyPlaytimeExtension(
+	svc *ServiceContext,
+	req *platforms.PlaytimeExtensionRequest,
+	token *tokens.Token,
+) error {
+	grant, err := playtimeGrantFromCard(svc, req, token)
+	if err != nil {
+		return err
 	}
 
 	result, err := svc.LimitsManager.Grant(grant)
@@ -733,21 +968,7 @@ func applyPlaytimeExtension(
 		return nil
 	}
 
-	payload := &models.PlaytimeExtendedParams{
-		Mode:      string(result.Mode),
-		ProfileID: result.RecipientProfileID,
-		GrantedBy: result.AuthorizerProfileID,
-	}
-	if result.Duration > 0 {
-		payload.Duration = result.Duration.String()
-	}
-	if result.SessionExtension > 0 {
-		payload.SessionExtension = result.SessionExtension.String()
-	}
-	if !result.ExpiresAt.IsZero() {
-		payload.Expires = result.ExpiresAt.Format(time.RFC3339)
-	}
-	notifications.PlaytimeExtended(svc.State.Notifications, payload)
+	notifications.PlaytimeExtended(svc.State.Notifications, result.ExtendedParams())
 
 	return nil
 }
@@ -766,13 +987,9 @@ func stopNativePlaybackBeforePrimaryCommand(
 		return nil
 	}
 
-	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
-	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
-		slot = activePlaylist.Slot
-	}
-	normalizedSlot, err := mediaslot.Normalize(slot)
+	normalizedSlot, err := commandMediaSlot(cmd, activePlaylist)
 	if err != nil {
-		return fmt.Errorf("normalize media slot: %w", err)
+		return err
 	}
 	if normalizedSlot != mediaslot.Primary {
 		return nil
@@ -795,6 +1012,37 @@ func stopNativePlaybackBeforePrimaryCommand(
 	return nil
 }
 
+// commandMediaSlot returns the media slot cmd plays into: its own slot
+// argument, else the slot of the playlist it belongs to, else primary.
+func commandMediaSlot(cmd gozapscript.Command, activePlaylist *playlists.Playlist) (string, error) {
+	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
+	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
+		slot = activePlaylist.Slot
+	}
+	normalizedSlot, err := mediaslot.Normalize(slot)
+	if err != nil {
+		return "", fmt.Errorf("normalize media slot: %w", err)
+	}
+	return normalizedSlot, nil
+}
+
+// launchesPrimaryMedia reports whether cmd launches media into the primary
+// slot, replacing any game or primary audio running there.
+// launchesMenu reports whether cmd returns to the platform's menu, which
+// stops the running media and starts none of its own.
+func launchesMenu(cmd gozapscript.Command) bool {
+	return cmd.Name == gozapscript.ZapScriptCmdLaunchSystem && len(cmd.Args) == 1 &&
+		strings.EqualFold(cmd.Args[0], platforms.SystemMenu)
+}
+
+func launchesPrimaryMedia(cmd gozapscript.Command, activePlaylist *playlists.Playlist) bool {
+	if !zapscript.IsMediaLaunchingCommand(cmd.Name) {
+		return false
+	}
+	slot, err := commandMediaSlot(cmd, activePlaylist)
+	return err == nil && slot == mediaslot.Primary
+}
+
 func pauseBackgroundForPrimaryLaunch(
 	svc *ServiceContext,
 	cmd gozapscript.Command,
@@ -810,13 +1058,9 @@ func pauseBackgroundForPrimaryLaunch(
 		return nil
 	}
 
-	slot := cmd.AdvArgs.Get(gozapscript.KeySlot)
-	if slot == "" && activePlaylist != nil && activePlaylist.Slot != "" {
-		slot = activePlaylist.Slot
-	}
-	normalizedSlot, err := mediaslot.Normalize(slot)
+	normalizedSlot, err := commandMediaSlot(cmd, activePlaylist)
 	if err != nil {
-		return fmt.Errorf("normalize media slot: %w", err)
+		return err
 	}
 	if normalizedSlot != mediaslot.Primary {
 		return nil
@@ -849,6 +1093,30 @@ func runPlaylistLaunch(svc *ServiceContext, pls *playlists.Playlist, player audi
 	case svc.PlaylistQueue <- skip:
 	case <-svc.State.GetContext().Done():
 	}
+}
+
+// admitPlaylistItem applies the launch policies to a playlist item that
+// plays in the primary slot. A playlist item is not a scanned token, so it
+// never passes the check a scan gets: without this, a playlist could start
+// game after game past a playtime limit or a profile requirement. A refused
+// item fails like any other, which pauses the playlist.
+func admitPlaylistItem(svc *ServiceContext, pls *playlists.Playlist, player audio.Player) error {
+	if pls.Slot == mediaslot.Background {
+		return nil
+	}
+	reason, err := launchAdmission(svc, false)
+	if err == nil {
+		return nil
+	}
+	if reason != "" {
+		log.Warn().Err(err).Msg("playtime: playlist item blocked by limit")
+		notifications.PlaytimeLimitReached(svc.State.Notifications, models.PlaytimeLimitReachedParams{
+			Reason: reason,
+		})
+		path, enabled := svc.Config.LimitSoundPath(helpers.DataDir(svc.Platform))
+		helpers.PlayConfiguredSound(player, path, enabled, assets.LimitSound, "limit")
+	}
+	return fmt.Errorf("playlist item not admitted: %w", err)
 }
 
 // launchPlaylistMedia launches the item and returns the move to queue past it
@@ -895,7 +1163,10 @@ func launchPlaylistMedia(
 	var publishesLater atomic.Bool
 	plsc.LaunchResolved = publishesLater.Store
 	svc.AutoAdvance.ItemLaunching(pls)
-	err := runTokenZapScript(svc, t, plsc, nil, false)
+	err := admitPlaylistItem(svc, pls, player)
+	if err == nil {
+		err = runTokenZapScript(svc, t, plsc, nil, false)
+	}
 	svc.AutoAdvance.ItemLaunched(pls, err, publishesLater.Load())
 	// ErrRunZapScriptDisabled already logged its own Warn inside
 	// runTokenZapScriptWithContext; treat it as the prior silent-no-op
@@ -903,13 +1174,12 @@ func launchPlaylistMedia(
 	// fail sound or record a failed history entry.
 	disabled := errors.Is(err, state.ErrRunZapScriptDisabled)
 	if err != nil && !disabled {
-		if zapscript.IsExpectedRunError(err) {
-			log.Warn().Err(err).Msgf("error launching token")
-		} else {
-			log.Error().Err(err).Msgf("error launching token")
+		logRunFailure(err, "error launching token")
+		// A limit refusal already played the limit sound.
+		if !errors.Is(err, playtime.ErrLimitReached) {
+			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
+			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
 		}
-		path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
-		helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
 		// The playlist was stored as playing before this item was tried.
 		// Nothing is playing, so leave it paused: clients read the truth,
 		// playing it again retries this item, and next still moves on.
@@ -935,33 +1205,11 @@ func launchPlaylistMedia(
 		return nil
 	}
 
-	now := time.Now()
-	systemUptime, uptimeErr := uptime.Get()
-	if uptimeErr != nil {
-		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
-		systemUptime = 0
-	}
-	monotonicStart := int64(systemUptime.Seconds())
-
-	// Never store a bearer credential: history is readable by every client.
-	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
-
-	he := database.HistoryEntry{
-		ID:             uuid.New().String(),
-		Time:           t.ScanTime,
-		Type:           t.Type,
-		TokenID:        t.UID,
-		TokenValue:     historyText,
-		TokenData:      historyData,
-		ClockReliable:  helpers.IsClockReliable(now),
-		BootUUID:       svc.State.BootUUID(),
-		MonotonicStart: monotonicStart,
-		CreatedAt:      now,
-	}
-	he.Success = err == nil || disabled
+	he := newTokenHistoryEntry(svc, &t)
+	setHistoryOutcome(&he, err)
 	err = svc.DB.UserDB.AddHistory(&he)
 	if err != nil {
-		log.Error().Err(err).Msgf("error adding history")
+		log.WithLevel(historyFailureLevel(err)).Err(err).Msg("error adding history")
 	}
 	return nil
 }
@@ -1075,6 +1323,50 @@ func openPlaylist(svc *ServiceContext, slot string) *playlists.Playlist {
 	return svc.State.GetActivePlaylist()
 }
 
+// retargetReadersMove points an automatic move decided before the cards of
+// a readers playlist changed at the playlist as it is now. The move holds the
+// items it was decided from, so launched as it is it could start a card that
+// was pulled, or put a pulled card back in the list. The item it moves from
+// and the item it moves to are found again by script; a pulled source counts
+// as the item the refresh moved on to, and a pulled target gives way to the
+// next card still placed after it. It returns nil when no card is left.
+func retargetReadersMove(active, move *playlists.Playlist) *playlists.Playlist {
+	if active == nil || move == nil || !move.EngineStarted || move.Clear ||
+		len(active.Readers) == 0 || active.ID != move.ID || sameScripts(move.Items, active.Items) {
+		return move
+	}
+	if len(active.Items) == 0 || move.Index < 0 || move.Index >= len(move.Items) {
+		return nil
+	}
+	next := *move
+	next.Items = active.Items
+	next.Original = active.Original
+	next.EngineFromIndex = active.Index
+	if from := move.EngineFromIndex; from >= 0 && from < len(move.Items) {
+		if idx := playlists.LocateItem(active.Items, move.Items[from].ZapScript, -1); idx >= 0 {
+			next.EngineFromIndex = idx
+		}
+	}
+	next.Index = -1
+	for i := range move.Items {
+		target := move.Items[(move.Index+i)%len(move.Items)]
+		if idx := playlists.LocateItem(active.Items, target.ZapScript, -1); idx >= 0 {
+			next.Index = idx
+			break
+		}
+	}
+	if next.Index < 0 {
+		next.Index = min(max(active.Index, 0), len(active.Items)-1)
+	}
+	return &next
+}
+
+func sameScripts(a, b []playlists.PlaylistItem) bool {
+	return slices.EqualFunc(a, b, func(x, y playlists.PlaylistItem) bool {
+		return x.ZapScript == y.ZapScript
+	})
+}
+
 // engineMoveStillWanted reports whether a move the auto-advance engine decided
 // on still applies to the playlist now open: the same playlist, on the same
 // item, in the same state it was decided from, and with no stop of the media
@@ -1140,11 +1432,20 @@ func handlePlaylist(
 	if slot == mediaslot.Background {
 		activePlaylist = svc.State.GetBackgroundPlaylist()
 	}
+	autoplay := svc.musicAutoplay.Load()
+	fromAutoplay := autoplay.claim(pls)
 
 	if pls != nil && pls.Intent != playlists.IntentNone {
 		// A play or pause meets the playlist as it is now, so it cannot undo
 		// a move, shuffle or repeat change that got here first.
 		if pls = playlists.ApplyIntent(activePlaylist, pls); pls == nil {
+			return
+		}
+	}
+
+	if pls != nil && pls.EngineStarted {
+		if pls = retargetReadersMove(activePlaylist, pls); pls == nil {
+			log.Debug().Str("slot", slot).Msg("automatic playlist move dropped, no card is left on its readers")
 			return
 		}
 	}
@@ -1167,6 +1468,17 @@ func handlePlaylist(
 		// state the stop leaves, whether cleared, paused or re-armed, stands.
 		log.Debug().Str("id", pls.ID).Str("slot", slot).Msg("playlist update dropped, a stop came after it")
 		return
+	}
+
+	if pls != nil && pls.Playing && len(pls.Items) == 0 && len(pls.Readers) > 0 {
+		// A readers playlist with no card placed has nothing to launch. It
+		// waits instead: armed when it rotates on idle, paused otherwise, and
+		// the first card placed fills it.
+		if pls.Idle > 0 {
+			pls = playlists.Rearm(*pls)
+		} else {
+			pls = playlists.Pause(*pls)
+		}
 	}
 
 	switch {
@@ -1213,8 +1525,25 @@ func handlePlaylist(
 		// The content of the active playlist changed underneath it, such as a
 		// deck edited elsewhere: swap the items in and keep the position and
 		// playback as they are.
-		if activePlaylist == nil || activePlaylist.ID != pls.ID || activePlaylist.DeckID != pls.DeckID {
+		if activePlaylist == nil || activePlaylist.ID != pls.ID || activePlaylist.DeckID != pls.DeckID ||
+			!slices.Equal(activePlaylist.Readers, pls.Readers) {
 			log.Debug().Str("id", pls.ID).Msg("playlist refresh ignored; it is not the active playlist")
+			return
+		}
+		if len(pls.Items) == 0 && len(activePlaylist.Readers) > 0 {
+			// Every card was lifted from the readers the playlist follows. It
+			// stays open, empty, so the next card placed fills it again; the
+			// media running keeps running.
+			emptied := *activePlaylist
+			emptied.Name = pls.Name
+			emptied.Items = nil
+			emptied.Original = nil
+			emptied.Index = 0
+			log.Info().Any("pls", playlistForLog(&emptied)).Msg("refreshing readers playlist; no cards present")
+			if len(activePlaylist.Items) > 0 {
+				svc.AutoAdvance.ItemRemoved(slot, activePlaylist.ID, activePlaylist.Index)
+			}
+			storePlaylistInPlace(svc, slot, &emptied)
 			return
 		}
 		if len(pls.Items) == 0 {
@@ -1227,7 +1556,7 @@ func handlePlaylist(
 		}
 		refreshed, currentKept := refreshedPlaylist(activePlaylist, pls)
 		log.Info().Any("pls", playlistForLog(refreshed)).Msg("refreshing playlist in place")
-		if activePlaylist.Shuffled {
+		if activePlaylist.Shuffled || len(activePlaylist.Readers) > 0 {
 			if currentKept {
 				svc.AutoAdvance.ItemMoved(slot, activePlaylist.ID, activePlaylist.Index, refreshed.Index)
 			} else {
@@ -1257,6 +1586,9 @@ func handlePlaylist(
 	case activePlaylist == nil:
 		// new playlist loaded
 		if pls.Playing && !reservePlaylistLaunch(svc, pls) {
+			if fromAutoplay {
+				autoplay.refused()
+			}
 			return
 		}
 		if pls.Slot == "" {
@@ -1308,6 +1640,9 @@ func handlePlaylist(
 			pls.Current() == activePlaylist.Current() &&
 			svc.PlaybackManager != nil && svc.PlaybackManager.State(slot).Path != ""
 		if pls.Playing && !resumesPlayback && !reservePlaylistLaunch(svc, pls) {
+			if fromAutoplay {
+				autoplay.refused()
+			}
 			return
 		}
 		if pls.Slot == "" {
@@ -1360,6 +1695,36 @@ func refreshedPlaylist(active, update *playlists.Playlist) (refreshed *playlists
 	next := *active
 	next.Name = update.Name
 	next.Items = update.Items
+	if len(active.Items) == 0 {
+		// An emptied readers playlist has no current item to keep; it starts
+		// again from the first card.
+		next.Index = 0
+		if active.Shuffled {
+			next.Shuffled = false
+			next.Original = nil
+			return playlists.SetShuffle(&next, true), false
+		}
+		return &next, false
+	}
+	if !active.Shuffled && len(active.Readers) > 0 {
+		// Cards come and go from any slot, so the current item is followed by
+		// what it is rather than where it sat. When its card was lifted, the
+		// playlist moves to the first card after it that is still placed.
+		current := active.Current()
+		idx := playlists.LocateItem(update.Items, current.ZapScript, -1)
+		if idx >= 0 {
+			next.Index = idx
+			return &next, true
+		}
+		for _, after := range active.Items[min(max(active.Index+1, 0), len(active.Items)):] {
+			if idx = playlists.LocateItem(update.Items, after.ZapScript, -1); idx >= 0 {
+				next.Index = idx
+				return &next, false
+			}
+		}
+		next.Index = min(max(active.Index, 0), len(next.Items)-1)
+		return &next, false
+	}
 	if !active.Shuffled {
 		next.Index = min(max(next.Index, 0), len(next.Items)-1)
 		return &next, true
@@ -1427,7 +1792,7 @@ func rejectOversizedToken(svc *ServiceContext, t *tokens.Token, err error) {
 
 func processTokenQueue(
 	svc *ServiceContext,
-	itq <-chan tokens.Token,
+	itq <-chan *tokens.Token,
 	player audio.Player,
 ) {
 	for {
@@ -1435,8 +1800,11 @@ func processTokenQueue(
 		case pls := <-svc.PlaylistQueue:
 			handlePlaylist(svc, pls, player)
 		case t := <-itq:
-			// TODO: change this channel to send a token pointer or something
-			handleQueuedToken(svc, t, player)
+			if t == nil {
+				log.Warn().Msg("ignoring nil token from token queue")
+				continue
+			}
+			handleQueuedToken(svc, *t, player)
 		case <-svc.State.GetContext().Done():
 			log.Debug().Msg("exiting service worker via context cancellation")
 			return
@@ -1475,29 +1843,7 @@ func handleQueuedToken(
 		log.Error().Err(err).Msgf("error writing tmp scan result")
 	}
 
-	now := time.Now()
-	systemUptime, uptimeErr := uptime.Get()
-	if uptimeErr != nil {
-		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
-		systemUptime = 0
-	}
-	monotonicStart := int64(systemUptime.Seconds())
-
-	// Never store a bearer credential: history is readable by every client.
-	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
-
-	he := database.HistoryEntry{
-		ID:             uuid.New().String(),
-		Time:           t.ScanTime,
-		Type:           t.Type,
-		TokenID:        t.UID,
-		TokenValue:     historyText,
-		TokenData:      historyData,
-		ClockReliable:  helpers.IsClockReliable(now),
-		BootUUID:       svc.State.BootUUID(),
-		MonotonicStart: monotonicStart,
-		CreatedAt:      now,
-	}
+	he := newTokenHistoryEntry(svc, &t)
 
 	mappedValue, hasMapping := getMapping(svc.Config, svc.DB, svc.Platform, t)
 	guardScannedToken(svc, &t, hasMapping)
@@ -1532,7 +1878,7 @@ func handleQueuedToken(
 	// rather than deriving its own, so a token's traits cannot change once it
 	// starts running.
 	if parseErr == nil {
-		t.Traits = tokens.ResolveTraits(script.Traits)
+		t.Traits = tokens.ResolveTokenTraits(t.ReaderTraits, script.Traits)
 		if !t.Traits.IsEmpty() {
 			log.Info().Strs("traits", t.Traits.Names()).Msg("token declares traits")
 		}
@@ -1543,38 +1889,50 @@ func handleQueuedToken(
 	// run fails quickly. A run request has no tag to acknowledge and its
 	// caller is waiting on the result, so its success sound is held until the
 	// script has actually succeeded.
+	//
+	// A script that changes the card's memory is not done with the tag until
+	// the memory is written back, so its sound waits for that write.
 	successSound := parseErr != nil || shouldPlayScanSuccessSound(&policy)
+	var heldSound *heldScanSound
 	if successSound && t.Source != tokens.SourceAPI {
-		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
-		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
+		playSuccess := func() {
+			path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
+			helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
+		}
+		if parseErr == nil && scriptUsesCardMemory(&policy) {
+			heldSound = &heldScanSound{play: playSuccess}
+		} else {
+			playSuccess()
+		}
 	}
 
 	if parseErr == nil {
 		switch preflight := handleNextActionPreflight(svc, &t, &script); preflight {
 		case nextActionArmed:
-			he.Success = true
+			setHistoryOutcome(&he, nil)
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			// Arming the next action is this token's whole job, so it has
 			// succeeded and a run request gets the sound it was held for.
 			t.Completion.Complete(nil)
+			heldSound.Play()
 			if successSound && t.Source == tokens.SourceAPI {
 				path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 				helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 			}
 			return
 		case nextActionInvalid, nextActionBlocked:
-			he.Success = false
-			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
-			}
-			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
-			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
 			preflightErr := state.ErrInvalidNextAction
 			if preflight == nextActionBlocked {
 				preflightErr = fmt.Errorf("%w: %s", zapscript.ErrCommandBlocked, script.Cmds[0].Name)
 			}
+			setHistoryOutcome(&he, preflightErr)
+			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
+			}
+			path, enabled := svc.Config.FailSoundPath(helpers.DataDir(svc.Platform))
+			helpers.PlayConfiguredSound(player, path, enabled, assets.FailSound, "fail")
 			t.Completion.Complete(preflightErr)
 			reportRunFailure(svc, &t, preflightErr, nil)
 			return
@@ -1613,9 +1971,9 @@ func handleQueuedToken(
 
 			// The refusal is the outcome; recording it cannot change it.
 			t.Completion.Complete(admitErr)
-			he.Success = false
+			setHistoryOutcome(&he, admitErr)
 			if histErr := svc.DB.UserDB.AddHistory(&he); histErr != nil {
-				log.Error().Err(histErr).Msgf("error adding history")
+				log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 			}
 			reportRunFailure(svc, &t, admitErr, nil)
 			return
@@ -1636,7 +1994,7 @@ func handleQueuedToken(
 	if svc.BackgroundWG != nil {
 		svc.BackgroundWG.Add(1)
 	}
-	go launchQueuedToken(withScanContext(runCtx, scanCtx), svc, t, &he, player,
+	go launchQueuedToken(withHeldScanSound(withScanContext(runCtx, scanCtx), heldSound), svc, t, &he, player,
 		successSound && t.Source == tokens.SourceAPI)
 }
 
@@ -1668,7 +2026,13 @@ func launchQueuedToken(
 		Queue:      svc.PlaylistQueue,
 	}
 
-	err := runTokenZapScriptRecovering(runCtx, svc, t, plsc)
+	installParent := scanContextFrom(runCtx)
+	if installParent == nil {
+		installParent = runCtx
+	}
+	installCtx, endRun := svc.runs.start(installParent, &t, liftStopsRun(svc, &t))
+	err := runTokenZapScriptRecovering(withInstallContext(runCtx, installCtx), svc, t, plsc)
+	endRun()
 
 	// ErrRunZapScriptDisabled already logged its own Warn inside
 	// runTokenZapScriptWithContext; treat it as the prior
@@ -1678,14 +2042,10 @@ func launchQueuedToken(
 	disabled := errors.Is(err, state.ErrRunZapScriptDisabled)
 	failed := err != nil && !disabled
 	if failed {
-		if zapscript.IsExpectedRunError(err) {
-			log.Warn().Err(err).Msgf("error launching token")
-		} else {
-			log.Error().Err(err).Msgf("error launching token")
-		}
+		logRunFailure(err, "error launching token")
 	}
 
-	he.Success = err == nil || disabled
+	setHistoryOutcome(he, err)
 
 	// The script's result is the launch outcome, and it is final here: any
 	// launch-side records that must precede it (such as a host's pending
@@ -1697,6 +2057,14 @@ func launchQueuedToken(
 	// the reply, so the caller never waits on audio or the history write.
 	t.Completion.Complete(err)
 	recordTokenHistory(svc, he)
+
+	if held := heldScanSoundFrom(runCtx); held != nil {
+		if failed {
+			held.Cancel()
+		} else {
+			held.Play()
+		}
+	}
 
 	switch {
 	case failed:
@@ -1711,6 +2079,49 @@ func launchQueuedToken(
 		path, enabled := svc.Config.SuccessSoundPath(helpers.DataDir(svc.Platform))
 		helpers.PlayConfiguredSound(player, path, enabled, assets.SuccessSound, "success")
 	}
+}
+
+// newTokenHistoryEntry starts the history entry for a run of t; its outcome is
+// filled in by setHistoryOutcome once the run is decided.
+func newTokenHistoryEntry(svc *ServiceContext, t *tokens.Token) database.HistoryEntry {
+	now := time.Now()
+	systemUptime, uptimeErr := uptime.Get()
+	if uptimeErr != nil {
+		log.Warn().Err(uptimeErr).Msg("failed to get system uptime for history entry, using 0")
+		systemUptime = 0
+	}
+
+	// Never store a bearer credential: history is readable by every client.
+	historyText, historyData := zapscript.RedactToken(t.Text, t.Data)
+
+	return database.HistoryEntry{
+		ID:             uuid.New().String(),
+		Time:           t.ScanTime,
+		Type:           t.Type,
+		TokenID:        t.UID,
+		TokenValue:     historyText,
+		TokenData:      historyData,
+		Source:         t.Source,
+		ReaderID:       t.ReaderID,
+		ClockReliable:  helpers.IsClockReliable(now),
+		BootUUID:       svc.State.BootUUID(),
+		MonotonicStart: int64(systemUptime.Seconds()),
+		CreatedAt:      now,
+	}
+}
+
+// setHistoryOutcome records how the run ended. A failure stores the same
+// client-safe category and message run.failed reports, so history never
+// carries a path or token contents from the raw error. A run refused because
+// ZapScript execution is disabled has always been recorded as a success.
+func setHistoryOutcome(he *database.HistoryEntry, err error) {
+	if err == nil || errors.Is(err, state.ErrRunZapScriptDisabled) {
+		he.Success = true
+		he.FailureCategory, he.FailureMessage = "", ""
+		return
+	}
+	he.Success = false
+	he.FailureCategory, he.FailureMessage = runfailure.Classify(err)
 }
 
 // recordTokenHistory writes a token's history entry after its outcome has
@@ -1731,7 +2142,7 @@ func recordTokenHistory(svc *ServiceContext, he *database.HistoryEntry) {
 		if histErr := writeTokenHistory(
 			ctx, svc.DB.UserDB, he, tokenHistoryRetryDelays, sleepContext,
 		); histErr != nil {
-			log.WithLevel(database.StorageFailureLevel(histErr)).Err(histErr).Msg("error adding history")
+			log.WithLevel(historyFailureLevel(histErr)).Err(histErr).Msg("error adding history")
 		}
 	}()
 }
@@ -1754,17 +2165,28 @@ func writeTokenHistory(
 	sleep func(context.Context, time.Duration) error,
 ) error {
 	started := time.Now()
+	var inFlight []string
 	for attempt := 0; ; attempt++ {
 		err := userDB.AddHistory(he)
 		sqliteErr, contended := database.LockContention(err)
 		if !contended {
 			return err //nolint:wrapcheck // the caller logs it as the history write failure
 		}
-		if attempt >= len(retryDelays) || sleep(ctx, retryDelays[attempt]) != nil {
+		// Read while the holder is most likely still in there.
+		if attempt == 0 {
+			inFlight = database.UserDBCallsInFlight()
+		}
+		var sleepErr error
+		if attempt < len(retryDelays) {
+			sleepErr = sleep(ctx, retryDelays[attempt])
+		}
+		if attempt >= len(retryDelays) || sleepErr != nil {
+			// A shutdown that ends the wait stays in the chain, so the
+			// write is logged as cut off rather than as a lock failure.
 			return fmt.Errorf("token history write [sqlite_code=%d sqlite_extended_code=%d "+
-				"attempts=%d elapsed_ms=%d]: %w",
+				"attempts=%d elapsed_ms=%d userdb_calls=%v]: %w",
 				int(sqliteErr.Code), int(sqliteErr.ExtendedCode), attempt+1,
-				time.Since(started).Milliseconds(), err)
+				time.Since(started).Milliseconds(), inFlight, errors.Join(err, sleepErr))
 		}
 	}
 }
@@ -1801,4 +2223,34 @@ func runTokenZapScriptRecovering(
 		err = runTokenZapScriptWithContext(runCtx, svc, t, plsc, nil, false)
 	}()
 	return err
+}
+
+// logRunFailure logs the failure a token or hook run ended with. A cancelled
+// run is not a failure worth a warning. A command failure the command runner
+// already logged, and an expected condition, stay at Warn so one fault is
+// reported once rather than once per layer.
+func logRunFailure(err error, msg string) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		log.Debug().Err(err).Msg(msg)
+		return
+	}
+	if cmdErr, ok := errors.AsType[*runfailure.CommandError](err); ok && cmdErr.Logged {
+		log.Warn().Err(err).Msg(msg)
+		return
+	}
+	if zapscript.IsExpectedRunError(err) || zapscript.IsLoggedRunError(err) {
+		log.Warn().Err(err).Msg(msg)
+		return
+	}
+	log.Error().Err(err).Msg(msg)
+}
+
+// historyFailureLevel is the level a failed history write logs at. A write
+// cut off by Core shutting down is expected, and a failing disk is a storage
+// condition rather than a Core fault.
+func historyFailureLevel(err error) zerolog.Level {
+	if errors.Is(err, context.Canceled) {
+		return zerolog.DebugLevel
+	}
+	return database.StorageFailureLevel(err)
 }

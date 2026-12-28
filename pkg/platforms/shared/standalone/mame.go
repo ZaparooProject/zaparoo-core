@@ -32,6 +32,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/arcadecard"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 )
@@ -39,8 +42,11 @@ import (
 const (
 	// mameDefaultROMPath is MAME's built-in rompath, relative to its working
 	// directory.
-	mameDefaultROMPath    = "roms"
-	maxMAMEConfigSize     = 1 << 20
+	mameDefaultROMPath = "roms"
+	maxMAMEConfigSize  = 1 << 20
+	// mameCardsDir is the folder of Core's card folder holding MAME card
+	// images.
+	mameCardsDir          = "mame"
 	mameShowConfigTimeout = 10 * time.Second
 )
 
@@ -73,7 +79,47 @@ func MAMEArgs(ctx *Context) ([]string, error) {
 		}
 		entries = append(entries, entry)
 	}
-	return []string{"-rompath", strings.Join(entries, ";"), machine}, nil
+	args := []string{"-rompath", strings.Join(entries, ";")}
+	if _, card, ok := MAMECardFile(ctx.CardsDir, ctx.Path); ok {
+		// Core's card folder may not exist before the first card launch.
+		if err := os.MkdirAll(filepath.Dir(card), 0o750); err != nil {
+			return nil, fmt.Errorf("create MAME card folder: %w", err)
+		}
+		args = append(args, "-memc1", card)
+	}
+	return append(args, machine), nil
+}
+
+// MAMECardFile returns the card family of a PGM2 set and the player 1 card
+// image Core keeps for it under cardsDir, or false when the set has no card
+// support or cardsDir is empty.
+func MAMECardFile(cardsDir, mediaPath string) (*arcadecard.Family, string, bool) {
+	if cardsDir == "" {
+		return nil, "", false
+	}
+	romset := arcadecard.RomsetKey(mediaPath)
+	for _, systemID := range []string{systemdefs.SystemPGM2, systemdefs.SystemArcade} {
+		family, ok := arcadecard.Lookup(systemID, romset)
+		if ok && family.Type == arcadecard.TypePGM2 {
+			return family, filepath.Join(cardsDir, mameCardsDir, romset+"-p1.pg2"), true
+		}
+	}
+	return nil, "", false
+}
+
+// MAMEArcadeCards returns a Launcher.ArcadeCards hook for a MAME launcher
+// that passes MAMECardFile's image as -memc1.
+func MAMEArcadeCards(cardsDir string) func(*config.Instance, string) (platforms.ArcadeCardTarget, bool, error) {
+	return func(_ *config.Instance, mediaPath string) (platforms.ArcadeCardTarget, bool, error) {
+		family, card, ok := MAMECardFile(cardsDir, mediaPath)
+		if !ok {
+			return platforms.ArcadeCardTarget{}, false, nil
+		}
+		return platforms.ArcadeCardTarget{
+			Family: family,
+			Files:  []platforms.ArcadeCardFile{{Path: card}},
+		}, true, nil
+	}
 }
 
 // MAMEShowConfig runs command, which must be MAME with -showconfig, and

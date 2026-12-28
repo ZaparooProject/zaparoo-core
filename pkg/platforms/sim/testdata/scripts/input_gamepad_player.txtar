@@ -1,0 +1,39 @@
+# input.gamepad presses as player 1 where the platform can, and on the virtual
+# gamepad otherwise. The sim has only a virtual gamepad, so asking for a player
+# fails without pressing anything, while ?player=virtual presses as before.
+
+sim-start
+
+tap -uid 06aa01 '**input.gamepad:{start}'
+event gamepad
+remove
+
+tap -uid 06aa02 '**input.gamepad:{start}?player=virtual'
+event gamepad
+remove
+
+tap -uid 06aa03 '**input.gamepad:{start}?player=2'
+notification run.failed
+! event gamepad
+remove
+
+tap -uid 06aa04 '**input.gamepad:{start}?player=9'
+notification run.failed
+! event gamepad
+remove
+
+# The API takes the same player argument.
+api input.gamepad {"buttons":"{start}","player":"virtual"}
+event gamepad
+! api input.gamepad {"buttons":"{start}","player":2}
+! event gamepad
+! api input.gamepad {"buttons":"{start}","player":"two"}
+stderr 'invalid params'
+! event gamepad
+
+# Without a platform coin or a launcher insert_coin control, a coin is the
+# player's arcade coin key.
+tap -uid 06aa05 '**input.coinp2'
+event keyboard
+! notification run.failed
+remove

@@ -52,6 +52,8 @@ type bleTransportDeps struct {
 	pairing     *PairingManager
 	notifBroker *broker.Broker
 	clock       clockwork.Clock
+	// clientEvents hears when a session authenticates and when it ends.
+	clientEvents ClientEvents
 }
 
 // bleTransport serves the JSON-RPC API over the Zaparoo GATT service. Each

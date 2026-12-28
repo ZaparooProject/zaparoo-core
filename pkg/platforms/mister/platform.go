@@ -21,12 +21,22 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/mediascanner"
+	adbscraper "github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/arcadedb"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamedatabase"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/gamelistxml"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/hasheous"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/jellyfinlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/launchbox"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/libretrothumbs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/localmedia"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/mame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/misterdocs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/plexlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/retroachievements"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/rommlib"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/screenscraper"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/steamgriddb"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/scraper/vps"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -41,6 +51,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/installer"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/plex"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/externaldrive"
@@ -56,6 +68,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/zapdisplay"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	widgetmodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/widgets/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
@@ -105,10 +119,25 @@ type arcadeCardLaunchCache struct {
 	mu        syncutil.RWMutex
 }
 
+// shownNotice is the notice or loader widget on screen and the event it
+// shows.
+type shownNotice struct {
+	eventID  string
+	argsPath string
+}
+
 type Platform struct {
-	dbLoadTime          time.Time
-	lastUIHidden        time.Time
-	launcherRBFCache    launcherRBFCache
+	dbLoadTime   time.Time
+	lastUIHidden time.Time
+	// customCoreAt and customCoreSystem are the last launch of a replacement
+	// core, guarded by processMu.
+	customCoreAt     time.Time
+	customCoreSystem string
+	// notice is the notice or loader on screen, guarded by platformMu.
+	notice           shownNotice
+	launcherRBFCache launcherRBFCache
+	// launcherCaches holds the launcher lists kept between Launchers calls.
+	launcherCaches      atomic.Pointer[launcherCaches]
 	ctx                 context.Context
 	fs                  afero.Fs
 	launcherManager     platforms.LauncherContextManager
@@ -118,20 +147,25 @@ type Platform struct {
 	tracker             *tracker.Tracker
 	uidMap              map[string]string
 	stopMappingsWatcher func() error
-	cmdMappings         map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
-	lastScan            *tokens.Token
-	stopTracker         func() error
-	setActiveMedia      func(*models.ActiveMedia)
-	trackedProcess      *os.Process
-	textMap             map[string]string
-	consoleManager      *MiSTerConsoleManager
-	stopRequestedProc   *os.Process
-	battery             *batteryBoard
-	launchShortCore     func(string) error
-	launchBasicFile     func(string) error
-	launchCoreAtRBF     func(cores.RBFInfo) error
-	launchSystemCore    func(*config.Instance, platforms.Platform, *cores.Core) error
-	closeConsole        func() error
+	// tlsDone is closed once StartPre's CA bundle load has finished.
+	tlsDone           chan struct{}
+	cmdMappings       map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error)
+	lastScan          *tokens.Token
+	stopTracker       func() error
+	setActiveMedia    func(*models.ActiveMedia)
+	trackedProcess    *os.Process
+	textMap           map[string]string
+	consoleManager    *MiSTerConsoleManager
+	stopRequestedProc *os.Process
+	battery           *batteryBoard
+	launchShortCore   func(string) error
+	launchBasicFile   func(string) error
+	launchCoreAtRBF   func(cores.RBFInfo) error
+	launchSystemCore  func(*config.Instance, platforms.Platform, *cores.Core) error
+	closeConsole      func() error
+	// consoleGlyphs caches what the widget console's font can draw, once
+	// it has been read.
+	consoleGlyphs i18n.CanDraw
 	// uiReturnToMenu ends running media so the frontend can draw a UI
 	// event; nil stops the active launcher for the menu.
 	uiReturnToMenu func() error
@@ -141,13 +175,16 @@ type Platform struct {
 	uiFrontendRunning func() bool
 	// uiReloadWait replaces frontendReloadWait; tests shorten it.
 	uiReloadWait *time.Duration
-	coreLoads    coreLoadStops
 	lastLauncher platforms.Launcher
+	platforms.MenuReturn
 	shared.InputManager
+	playerInput      *mainPlayerInput
 	arcadeCardLaunch arcadeCardLaunchCache
+	coreLoads        coreLoadStops
 	stopIntent       platforms.StopIntent
 	processMu        syncutil.RWMutex
 	platformMu       syncutil.Mutex
+	consoleGlyphsMu  syncutil.Mutex
 	// uiAbandonedPID is the orphaned status file pid HandOffUI last gave up
 	// waiting on.
 	uiAbandonedPID      atomic.Int64
@@ -164,9 +201,17 @@ func NewPlatform() *Platform {
 		launchSystemCore: mgls.LaunchCore,
 	}
 	p.consoleManager = newConsoleManager(p)
+	p.playerInput = newMainPlayerInput(p.fs)
+	p.PlayerGamepad = p.playerInput
 	p.profileData = newProfileDataManager(p.fs)
 	p.battery = newBatteryBoard()
 	return p
+}
+
+// ContainerExtensions are the files MiSTer opens as folders in a launch
+// path: zip and 7z archives, .txt game lists and .vhd disk images.
+func (*Platform) ContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
 }
 
 func (p *Platform) setLastLauncher(l *platforms.Launcher) {
@@ -243,10 +288,22 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
 	startPreStart := time.Now()
-	configureTLSRootFallback()
-
-	if err := p.InitDevices(cfg, true); err != nil {
-		return fmt.Errorf("failed to initialize input devices: %w", err)
+	// Loading the CA bundles takes about half a second of CPU here and
+	// creating the uinput devices is mostly a fixed wait. Both run while the
+	// service opens its databases, and FinishStartPre waits for them before
+	// anything can use the network or press input.
+	p.StartDevices(cfg, true)
+	tlsDone := make(chan struct{})
+	p.tlsDone = tlsDone
+	go func() {
+		defer close(tlsDone)
+		configureTLSRootFallback()
+	}()
+	// A previous Core run may have exited with a player button pressed.
+	if p.playerInput.Available() {
+		if err := p.playerInput.ReleaseAll(); err != nil {
+			log.Warn().Err(err).Msg("failed to release player input")
+		}
 	}
 
 	p.cmdMappings = map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error){
@@ -320,6 +377,18 @@ func configureTLSRootFallback() {
 	}
 
 	log.Info().Str("path", usedPath).Msg("configured MiSTer TLS CA fallback bundle")
+}
+
+// FinishStartPre waits for the CA bundles and input devices StartPre began
+// loading and creating.
+func (p *Platform) FinishStartPre() error {
+	if p.tlsDone != nil {
+		<-p.tlsDone
+	}
+	if err := p.WaitDevices(); err != nil {
+		return fmt.Errorf("failed to initialize input devices: %w", err)
+	}
+	return nil
 }
 
 func (p *Platform) StartPost(
@@ -492,6 +561,13 @@ func (p *Platform) setTrackedProcessWithCleanup(proc *os.Process, done chan stru
 	p.trackedProcessGroup = processGroup
 }
 
+// hasTrackedProcess reports whether a launched process is still tracked.
+func (p *Platform) hasTrackedProcess() bool {
+	p.processMu.RLock()
+	defer p.processMu.RUnlock()
+	return p.trackedProcess != nil
+}
+
 // clearTrackedProcess clears lifecycle state when proc is still current.
 func (p *Platform) clearTrackedProcess(proc *os.Process) {
 	p.processMu.Lock()
@@ -573,7 +649,7 @@ func (p *Platform) ScanHook(token *tokens.Token) error {
 }
 
 func (*Platform) RootDirs(cfg *config.Instance) []string {
-	// don't change this, only update misterconfig.RootDirs
+	// Shared with MiSTeX, so the list itself lives in misterconfig.
 	return misterconfig.RootDirs(cfg)
 }
 
@@ -825,6 +901,13 @@ func BackupDefinitions(settings platforms.Settings) []platforms.BackupDefinition
 	}
 }
 
+// AtMenu reports whether the menu core is running and no core Core launched
+// is still loading, which a core launched without a game never reports
+// through active media.
+func (p *Platform) AtMenu() bool {
+	return p.tracker == nil || p.tracker.AtMenu()
+}
+
 func (p *Platform) clearTrackedActiveGame() {
 	if p.tracker != nil {
 		if err := p.tracker.ClearActiveGame(); err != nil {
@@ -835,6 +918,13 @@ func (p *Platform) clearTrackedActiveGame() {
 	if p.setActiveMedia != nil {
 		p.setActiveMedia(nil)
 	}
+}
+
+// InsertCoin inserts a coin for player in the running core. It is the
+// insert_coin control of every core launcher, and what input.coinpN uses when
+// the running launcher defines no insert_coin control of its own.
+func (p *Platform) InsertCoin(ctx context.Context, player int) error {
+	return insertCoin(ctx, p.playerInput, p.KeyboardPress, player)
 }
 
 // KeyboardPressSequence primes Main's virtual keyboard when a core has loaded
@@ -953,13 +1043,17 @@ func (p *Platform) loadMenu(stopLoadingCore bool) error {
 		}
 	}
 
-	err := mistermain.LaunchMenu()
+	time.Sleep(p.coreLoads.commandsReadIn(time.Now()))
+	undoStop := func() {}
+	if stopLoadingCore {
+		// Before the request, so a core coming up meanwhile is caught.
+		undoStop = p.coreLoads.stopWhenLoaded(time.Now())
+	}
+	err := p.coreLoads.requestMenu(mistermain.LaunchMenu)
 	if err != nil {
+		undoStop()
 		log.Error().Err(err).Msg("failed to launch menu")
 		return fmt.Errorf("failed to launch menu: %w", err)
-	}
-	if stopLoadingCore {
-		p.coreLoads.stopWhenLoaded(time.Now())
 	}
 	p.clearTrackedActiveGame()
 
@@ -986,7 +1080,7 @@ func (*Platform) isFPGAActive() bool {
 func (p *Platform) LaunchSystem(cfg *config.Instance, id string) error {
 	// Handle menu specially - launch menu core directly
 	if strings.EqualFold(id, platforms.SystemMenu) {
-		if err := mistermain.LaunchMenu(); err != nil {
+		if err := p.coreLoads.requestMenu(mistermain.LaunchMenu); err != nil {
 			return fmt.Errorf("failed to launch menu: %w", err)
 		}
 		p.clearTrackedActiveGame()
@@ -997,6 +1091,7 @@ func (p *Platform) LaunchSystem(cfg *config.Instance, id string) error {
 	if err != nil {
 		return fmt.Errorf("failed to lookup system %s: %w", id, err)
 	}
+	p.coreLoads.waitForMain()
 	// A stop sent while this core loads must still reach it.
 	p.coreLoads.launched(time.Now())
 
@@ -1039,7 +1134,9 @@ func (p *Platform) installedAltSystemLauncher(
 	launchers := p.Launchers(cfg)
 	for i := range launchers {
 		l := &launchers[i]
-		if l.SystemID != systemID || l.ID == systemID || !misterCoreBacked(l.ID, systemID) {
+		// A derived launcher only runs when named.
+		if l.SystemID != systemID || l.ID == systemID || l.BaseID != "" ||
+			!misterCoreBacked(l.ID, systemID) {
 			continue
 		}
 		if _, ok := cores.GlobalRBFCache.ResolveLauncherStrict(cfg, l.ID, systemID); ok {
@@ -1054,12 +1151,15 @@ func (p *Platform) installedAltSystemLauncher(
 // system's default. The caller (cmdSystem) has already verified launcher
 // belongs to systemID.
 func (p *Platform) LaunchSystemLauncher(cfg *config.Instance, systemID string, launcher *platforms.Launcher) error {
-	if !misterCoreBacked(launcher.ID, systemID) {
+	if launcher.BaseID == "" && !misterCoreBacked(launcher.ID, systemID) {
 		return fmt.Errorf("launcher has no selectable core: %s", launcher.ID)
 	}
-	rbfInfo, ok := cores.GlobalRBFCache.ResolveLauncher(cfg, launcher.ID, systemID)
+	rbfInfo, ok := resolveLauncherCore(cfg, launcher, systemID)
 	if !ok {
-		corePath := misterExpectedCorePath(cfg, launcher.ID, systemID)
+		corePath := launcher.LoadPath
+		if corePath == "" {
+			corePath = misterExpectedCorePath(cfg, launcher.ID, systemID)
+		}
 		log.Warn().Str("launcher", launcher.ID).Str("rbf", corePath).Msg("core not installed")
 		return errMissingCore(corePath)
 	}
@@ -1067,8 +1167,15 @@ func (p *Platform) LaunchSystemLauncher(cfg *config.Instance, systemID string, l
 	if launch == nil {
 		launch = mgls.LaunchCoreAtRBF
 	}
+	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
+	var expected string
+	if launcher.LoadPath != "" {
+		expected = systemID
+	}
+	p.expectCustomCore(expected)
 	if err := launch(rbfInfo); err != nil {
+		p.expectCustomCore("")
 		return fmt.Errorf("failed to launch core: %w", err)
 	}
 	p.clearTrackedActiveGame()
@@ -1084,9 +1191,10 @@ func (p *Platform) LaunchMedia(
 	opts *platforms.LaunchOptions,
 ) error {
 	log.Info().Msgf("launch media: %s", path)
+	// Main drops a load sent while it brings up a menu just asked for.
+	p.coreLoads.waitForMain()
 	p.coreLoads.launched(time.Now())
 	path = p.NormalizeLaunchPath(path)
-	launchers := helpers.PathToLaunchers(cfg, p, path)
 
 	if launcher == nil {
 		foundLauncher, err := helpers.FindLauncher(cfg, p, path)
@@ -1096,10 +1204,15 @@ func (p *Platform) LaunchMedia(
 		launcher = &foundLauncher
 	}
 
+	// Counting every launcher that matches the path asks all of them, so it
+	// is only done when debug logging would show it.
+	if e := log.Debug(); e.Enabled() {
+		e.Int("available_launchers", len(helpers.PathToLaunchers(cfg, p, path))).
+			Str("path", path).Msg("launchers matching media")
+	}
 	log.Info().
 		Str("launcher", launcher.ID).
 		Str("path", path).
-		Int("available_launchers", len(launchers)).
 		Msg("launching media")
 	err := platforms.DoLaunch(&platforms.LaunchParams{
 		Context:        p.ctx,
@@ -1115,11 +1228,19 @@ func (p *Platform) LaunchMedia(
 		return fmt.Errorf("launch media: error launching: %w", err)
 	}
 
-	// Allow core to settle before accepting another launch
-	time.Sleep(2 * time.Second)
+	// The core is left to settle before another launch is sent, but this
+	// one returns now: the next launch waits out what is left.
+	p.coreLoads.settleAfterLaunch(time.Now())
 
 	p.setLastLauncher(launcher)
 	return nil
+}
+
+// WaitForLaunchSettle implements platforms.LaunchSettler: a command that
+// follows a launch in the same script waits, as the next launch does, for the
+// launched core to settle.
+func (p *Platform) WaitForLaunchSettle(ctx context.Context) error {
+	return p.coreLoads.waitSettled(ctx)
 }
 
 func (p *Platform) ForwardCmd(env *platforms.CmdEnv) (platforms.CmdResult, error) {
@@ -1660,7 +1781,7 @@ func misterCoreBacked(launcherID, systemID string) bool {
 	if cores.GlobalRBFCache.AltCorePaths(launcherID) != nil {
 		return true
 	}
-	system, ok := cores.Systems[systemID]
+	system, ok := cores.Systems()[systemID]
 	return ok && system.RBF != ""
 }
 
@@ -1706,6 +1827,61 @@ func validCoreName(name string) bool {
 	return true
 }
 
+// customCoreWait bounds how long after a launch a new core name is taken to be
+// the replacement core that launch loaded.
+const customCoreWait = 30 * time.Second
+
+func (p *Platform) expectCustomCore(systemID string) {
+	p.processMu.Lock()
+	defer p.processMu.Unlock()
+	p.customCoreSystem = systemID
+	p.customCoreAt = time.Now()
+}
+
+// TakeExpectedCustomCore returns, once, the system a recent launch loaded a
+// replacement core for.
+func (p *Platform) TakeExpectedCustomCore() (string, bool) {
+	p.processMu.Lock()
+	defer p.processMu.Unlock()
+	systemID := p.customCoreSystem
+	p.customCoreSystem = ""
+	return systemID, systemID != "" && time.Since(p.customCoreAt) <= customCoreWait
+}
+
+// resolveLauncherCore is ResolveLauncher for a launcher value, which may be a
+// derived one naming its own core.
+func resolveLauncherCore(
+	cfg *config.Instance, l *platforms.Launcher, systemID string,
+) (cores.RBFInfo, bool) {
+	if l.LoadPath != "" {
+		return cores.GlobalRBFCache.GetByMglPath(l.LoadPath)
+	}
+	return cores.GlobalRBFCache.ResolveLauncher(cfg, l.ID, systemID)
+}
+
+// setLoadPathSupport lets custom launchers be based on these, which must all
+// load their games through launchGame. An arcade .mra names its own core.
+func setLoadPathSupport(launchers []platforms.Launcher) {
+	for i := range launchers {
+		l := &launchers[i]
+		if l.Launch == nil || l.SystemID == "" || l.SystemID == systemdefs.SystemArcade {
+			continue
+		}
+		l.LoadPathAvailability = loadPathAvailability
+	}
+}
+
+func loadPathAvailability(_ *config.Instance, loadPath string) error {
+	// An empty cache has not been scanned yet, so nothing is known missing.
+	if _, rbfs := cores.GlobalRBFCache.Count(); rbfs == 0 {
+		return nil
+	}
+	if _, ok := cores.GlobalRBFCache.GetByMglPath(loadPath); ok {
+		return nil
+	}
+	return errMissingCore(loadPath)
+}
+
 // misterExpectedCorePath names the RBF a core-backed launcher looks for,
 // used to explain an unavailable launcher. It follows the resolver: a
 // configured load_path comes first, then the launcher's registered paths,
@@ -1723,7 +1899,7 @@ func misterExpectedCorePath(cfg *config.Instance, launcherID, systemID string) s
 	if paths := cores.GlobalRBFCache.AltCorePaths(launcherID); len(paths) > 0 {
 		return paths[0]
 	}
-	if system, ok := cores.Systems[systemID]; ok {
+	if system, ok := cores.Systems()[systemID]; ok {
 		return system.RBF
 	}
 	return systemID
@@ -1733,15 +1909,24 @@ func misterExpectedCorePath(cfg *config.Instance, launcherID, systemID string) s
 // the FPGA core a launcher loads. It never rescans the filesystem — it only
 // reads whatever the RBF cache currently holds, which Launchers keeps fresh.
 func (*Platform) LauncherRuntime(cfg *config.Instance, l *platforms.Launcher) models.LauncherRuntime {
-	if !misterCoreBacked(l.ID, l.SystemID) {
+	// A derived launcher is named for its own core but behaves as its base.
+	id := l.ID
+	if l.BaseID != "" {
+		id = l.BaseID
+	}
+	if l.LoadPath == "" && !misterCoreBacked(id, l.SystemID) {
 		return models.LauncherRuntime{}
 	}
 	runtime := models.LauncherRuntime{Backend: models.LauncherBackendMisterCore}
-	if info, ok := cores.GlobalRBFCache.ResolveLauncher(cfg, l.ID, l.SystemID); ok {
+	resolved := *l
+	if l.LoadPath == "" {
+		resolved.ID = id
+	}
+	if info, ok := resolveLauncherCore(cfg, &resolved, l.SystemID); ok {
 		coreName := info.ShortName
-		if setName, found := retroAchievementsSetName(l.ID); found {
+		if setName, found := retroAchievementsSetName(id); found {
 			coreName = setName
-		} else if l.ID == hybridDVDCore.LauncherID {
+		} else if id == hybridDVDCore.LauncherID {
 			coreName = hybridDVDCore.SetName
 		}
 		runtime.MisterCore = &models.MisterCoreInfo{
@@ -1796,6 +1981,45 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 	cores.GlobalRBFCache.SetPersistPath(filepath.Join(helpers.DataDir(p), config.CacheDir, cores.RBFCacheFileName))
 	cores.GlobalRBFCache.Refresh()
 
+	// The built-in launchers depend only on the core index, so they are
+	// built again only when it changes. The parts that read the config are
+	// applied on every call, so a reloaded config is always seen.
+	return p.launchersFor(cfg, cores.GlobalRBFCache.Generation())
+}
+
+// launchersFor returns the launcher list for the core index generation.
+func (p *Platform) launchersFor(cfg *config.Instance, generation uint64) []platforms.Launcher {
+	caches := p.caches()
+	built := caches.builtIn.get(generation, p.buildBuiltInLaunchers)
+	// Scanners that remember what they found keep it for one index run, as
+	// they did when every call built its own list, so each call gets its own.
+	bindScanState(p, built, caches.builtIn.neoGeoBase())
+	custom := caches.custom.get(p, cfg.CustomLaunchers())
+	return helpers.CombineParsedLaunchers(custom, prioritizeNGPCCore(cfg, built))
+}
+
+// bindScanState gives the launchers whose scanners share results within an
+// index run new shared state: the arcade systems' classification and the
+// NeoGeo folder walk NeoGeoMVS reuses.
+func bindScanState(p *Platform, ls []platforms.Launcher, neoGeoBase launcherScanner) {
+	bindArcadeSystemScanners(p, ls)
+	if neoGeoBase == nil {
+		return
+	}
+	neo, mvs := neoGeoMVSScanners(neoGeoBase)
+	for i := range ls {
+		switch ls[i].ID {
+		case systemdefs.SystemNeoGeo:
+			ls[i].Scanner = neo
+		case systemdefs.SystemNeoGeoMVS:
+			ls[i].Scanner = mvs
+		}
+	}
+}
+
+// buildBuiltInLaunchers builds MiSTer's own launchers from the core index,
+// and returns the NeoGeo folder scanner before NeoGeoMVS shares it.
+func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoGeoScan launcherScanner) {
 	amiga := platforms.Launcher{
 		ID:         systemdefs.SystemAmiga,
 		SystemID:   systemdefs.SystemAmiga,
@@ -2002,20 +2226,28 @@ func (p *Platform) Launchers(cfg *config.Instance) []platforms.Launcher {
 		},
 	}
 
+	neoGeoBase := neogeo.Scanner
 	neogeo, neogeoMVS := addNeoGeoMVSLauncher(p, &neogeo)
-	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, CreateLaunchers(p))))
-	ls = append(ls, withCoreReadiness(p, withCoreControls(p, []platforms.Launcher{amiga, neogeo, neogeoMVS}))...)
+	coreLaunchers := CreateLaunchers(p)
+	setLoadPathSupport(coreLaunchers)
+	ls := withCoreReadiness(p, withCoreControls(p, addArcadeSystemLaunchers(p, coreLaunchers)))
+	neoGeoLaunchers := []platforms.Launcher{neogeo, neogeoMVS}
+	setLoadPathSupport(neoGeoLaunchers)
+	ls = append(ls, withCoreReadiness(p, withCoreControls(
+		p, append([]platforms.Launcher{amiga}, neoGeoLaunchers...),
+	))...)
 	ls = append(
 		ls,
 		createMediaCenterLauncher(p), createVideoLauncher(p), createScummVMLauncher(p),
-		createMoonlightLauncher(p), createAudioScannerLauncher(),
+		createMoonlightLauncher(p), createAudioScannerLauncher(p),
 		createScriptsLauncher(p),
 	)
 	ls = append(ls, createDiscLaunchers(p)...)
+	ls = append(ls, jellyfin.Launchers()...)
+	ls = append(ls, plex.Launchers()...)
 	ls = applyNoArchiveExtensions(ls)
 	setCoreAvailability(ls)
-
-	return helpers.CombineLaunchers(cfg, p, prioritizeNGPCCore(cfg, ls))
+	return ls, neoGeoBase
 }
 
 func (*Platform) MinimumUIDisplay(kind models.UIEventKind) time.Duration {
@@ -2034,6 +2266,20 @@ func (*Platform) RendersUIKind(kind models.UIEventKind) bool {
 	default:
 		return false
 	}
+}
+
+// Glyphs returns which characters the console the widgets draw on can show.
+// Its font has no glyphs for Chinese, Japanese or Korean, so events in those
+// languages are drawn in English. It is nil when the console cannot be read.
+func (p *Platform) Glyphs() i18n.CanDraw {
+	p.consoleGlyphsMu.Lock()
+	defer p.consoleGlyphsMu.Unlock()
+	if p.consoleGlyphs == nil {
+		if canDraw, ok := consolefont.DeviceGlyphs("/dev/tty" + frontendConsoleVT); ok {
+			p.consoleGlyphs = canDraw
+		}
+	}
+	return p.consoleGlyphs
 }
 
 // RendersOverMedia is false: the MiSTer menu widget replaces the running core,
@@ -2065,6 +2311,9 @@ func (p *Platform) PresentUI(
 			p.platformMu.Lock()
 			defer p.platformMu.Unlock()
 			p.lastUIHidden = time.Now()
+			if p.notice.argsPath == argsPath {
+				p.notice = shownNotice{}
+			}
 			return hideNotice(p.filesystem(), argsPath)
 		}
 	}
@@ -2075,7 +2324,7 @@ func (p *Platform) PresentUI(
 		if text == "" {
 			text = event.Title
 		}
-		argsPath, err := showNotice(p, widgetmodels.NoticeArgs{
+		argsPath, err := showNotice(p, &widgetmodels.NoticeArgs{
 			Text:        text,
 			EventID:     event.ID,
 			Timeout:     orphanTimeoutSeconds,
@@ -2084,13 +2333,19 @@ func (p *Platform) PresentUI(
 		if err != nil {
 			return nil, err
 		}
+		if event.Kind == models.UIEventKindLoader {
+			p.platformMu.Lock()
+			p.notice = shownNotice{eventID: event.ID, argsPath: argsPath}
+			p.platformMu.Unlock()
+		}
 		return closeEvent(argsPath), nil
 	case models.UIEventKindPicker, models.UIEventKindConfirm:
 		items := make([]widgetmodels.PickerItem, 0, len(event.Choices))
 		selected := -1
 		if event.Kind == models.UIEventKindConfirm {
 			items = append(items, widgetmodels.PickerItem{
-				Name:   "Confirm",
+				Name: i18n.LoadOrEnglish(i18n.DrawableLanguage(
+					config.ReadTUILanguage(helpers.ConfigDir(p)), p.Glyphs())).T("Confirm"),
 				Action: models.UIResponseActionConfirm,
 			})
 			selected = 0
@@ -2128,6 +2383,23 @@ func (p *Platform) PresentUI(
 	}
 }
 
+// UpdateUI shows new text on the loader on screen, as a download behind it
+// reports progress. The widget runs in its own process and picks the text up
+// from a file beside its arguments. An event that is not the loader on screen
+// is ignored.
+func (p *Platform) UpdateUI(_ context.Context, event *models.UIEvent) error {
+	text := event.Message
+	if text == "" {
+		text = event.Title
+	}
+	p.platformMu.Lock()
+	defer p.platformMu.Unlock()
+	if text == "" || p.notice.eventID == "" || p.notice.eventID != event.ID {
+		return nil
+	}
+	return writeNoticeProgress(p.filesystem(), p.notice.argsPath, text)
+}
+
 func (p *Platform) ConsoleManager() platforms.ConsoleManager {
 	return p.consoleManager
 }
@@ -2162,16 +2434,35 @@ func (*Platform) ManagedByPackageManager() bool {
 
 func (p *Platform) Scrapers(cfg *config.Instance) map[string]platforms.Scraper {
 	rommServer := rommlib.NewPlatformScraper(cfg)
+	jellyfinServer := jellyfinlib.NewPlatformScraper()
+	plexServer := plexlib.NewPlatformScraper()
 	gamelist := gamelistxml.NewPlatformScraper()
 	media := localmedia.NewPlatformScraper()
 	docs := misterdocs.NewPlatformScraper(misterdocs.SetNameCache(NewArcadeSetNameCache(p)))
 	arcade := NewArcadeScraper(p, ArcadeSystemIDs())
 	thumbnails := libretrothumbs.NewPlatformScraper()
+	screenScraper := screenscraper.NewPlatformScraper()
+	hasheousScraper := hasheous.NewPlatformScraper()
 	catalog := gamedatabase.NewPlatformScraper(gamedatabase.SetNameCache(NewArcadeSetNameCache(p)))
+	mameData := mame.NewPlatformScraper(mame.SetNameCache(NewArcadeSetNameCache(p)))
+	arcadeDB := adbscraper.NewPlatformScraper(adbscraper.SetNameCache(NewArcadeSetNameCache(p)))
+	launchBox := launchbox.NewPlatformScraper(launchbox.SetNameCache(NewArcadeSetNameCache(p)))
+	retroAchievements := retroachievements.NewPlatformScraper(retroachievements.SetNameCache(NewArcadeSetNameCache(p)))
+	steamGridDB := steamgriddb.NewPlatformScraper()
+	vpsScraper := vps.NewPlatformScraper()
 	return map[string]platforms.Scraper{
 		gamelist.ID: gamelist, media.ID: media, docs.ID: docs, arcade.ID: arcade, thumbnails.ID: thumbnails,
-		catalog.ID:    catalog,
-		rommServer.ID: rommServer,
+		screenScraper.ID: screenScraper, hasheousScraper.ID: hasheousScraper,
+		catalog.ID:           catalog,
+		mameData.ID:          mameData,
+		arcadeDB.ID:          arcadeDB,
+		launchBox.ID:         launchBox,
+		retroAchievements.ID: retroAchievements,
+		steamGridDB.ID:       steamGridDB,
+		vpsScraper.ID:        vpsScraper,
+		rommServer.ID:        rommServer,
+		jellyfinServer.ID:    jellyfinServer,
+		plexServer.ID:        plexServer,
 	}
 }
 

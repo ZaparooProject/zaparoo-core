@@ -210,6 +210,13 @@ func categoryKey(name string) string {
 	return norm.NFKC.String(name)
 }
 
+// BuiltInCategoryID returns the stable translation key of a built-in system
+// category, such as "console" for "Console", or "" for a user-configured
+// category. Keys never change once published.
+func BuiltInCategoryID(name string) string {
+	return strings.ToLower(canonicalBuiltInCategory(categoryKey(name)))
+}
+
 func canonicalBuiltInCategory(key string) string {
 	for _, category := range builtInSystemCategories {
 		if strings.EqualFold(category, key) {

@@ -138,3 +138,39 @@ func TestResolveTraits_MixedCaseDuplicateKeysAgreeing(t *testing.T) {
 	traits := tokens.ResolveTraits(map[string]any{"hold": true, "Hold": true})
 	assert.Equal(t, config.ScanModeHold, traits.ScanMode())
 }
+
+func TestResolveTokenTraits_ReaderWinsOverScript(t *testing.T) {
+	t.Parallel()
+
+	got := tokens.ResolveTokenTraits(
+		map[string]any{"Name": "Mario", "toy": "amiibo"},
+		map[string]any{"name": "Luigi", "hold": true},
+	)
+
+	assert.Equal(t, map[string]any{"name": "Mario", "toy": "amiibo", "hold": true}, got.Values())
+	assert.Equal(t, config.ScanModeHold, got.ScanMode())
+}
+
+func TestResolveTokenTraits_Empty(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, tokens.ResolveTokenTraits(nil, nil).IsEmpty())
+	assert.Nil(t, tokens.ResolveTokenTraits(map[string]any{}, nil).Values())
+
+	readerOnly := tokens.ResolveTokenTraits(map[string]any{"toy": "skylanders"}, nil)
+	assert.Equal(t, map[string]any{"toy": "skylanders"}, readerOnly.Values())
+
+	scriptOnly := tokens.ResolveTokenTraits(nil, map[string]any{"tap": true})
+	assert.Equal(t, map[string]any{"tap": true}, scriptOnly.Values())
+}
+
+func TestTraitsValuesIsACopy(t *testing.T) {
+	t.Parallel()
+
+	traits := tokens.ResolveTokenTraits(map[string]any{"toy": "amiibo"}, nil)
+	values := traits.Values()
+	values["toy"] = "changed"
+	values["extra"] = true
+
+	assert.Equal(t, map[string]any{"toy": "amiibo"}, traits.Values())
+}

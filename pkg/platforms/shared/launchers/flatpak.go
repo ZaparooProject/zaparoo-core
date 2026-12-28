@@ -63,6 +63,18 @@ func FlatpakAppPath(appID string) string {
 	return filepath.Join(FlatpakBasePath(), appID)
 }
 
+// FlatpakFilesPaths returns where a Flatpak app's own files, mounted at /app
+// inside its sandbox, live on the host: the system-wide installation first,
+// then the user's.
+func FlatpakFilesPaths(appID string) []string {
+	paths := []string{"/var/lib/flatpak/app/" + appID + "/current/active/files"}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		paths = append(paths, filepath.Join(home, ".local", "share", "flatpak", "app", appID,
+			"current", "active", "files"))
+	}
+	return paths
+}
+
 // HasFlatpakAppData checks if a Flatpak app has a data directory.
 // Note: This directory is created when the app is first run, not when installed.
 func HasFlatpakAppData(appID string) bool {

@@ -182,6 +182,7 @@ func enqueueScrapeJobs(
 		if !duplicate {
 			job := jobs[i]
 			job.RunID = uuid.NewString()
+			queuedScrapeRuns.add(job.RunID)
 			queued = append(queued, job)
 		}
 	}

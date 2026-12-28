@@ -23,6 +23,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
@@ -75,6 +76,9 @@ func monitorClockAndHealTimestampsWithDeps(
 	healFunc timestampHealFunc,
 ) {
 	healed := false
+	// A clock that is right at startup is still watched: if it is later set
+	// back before 1970-style dates and corrected again, the rows written in
+	// between are healed on that correction.
 	wasReliable := isClockReliable(nowFunc())
 
 	for {
@@ -90,6 +94,11 @@ func monitorClockAndHealTimestampsWithDeps(
 			// can retry the same NTP transition. A successful zero-row heal marks done.
 			if !isReliable || healed || wasReliableBeforeHeal {
 				wasReliable = isReliable
+			}
+			// Healing happens once per boot; the monitor has nothing left
+			// to do and stops waking up.
+			if healed {
+				return
 			}
 
 		case <-ctx.Done():
@@ -149,6 +158,9 @@ func healTimestampsIfClockReliableWithDeps(
 	// Heal all timestamps for this boot session
 	rowsHealed, healErr := db.UserDB.HealTimestamps(bootUUID, trueBootTime)
 	if healErr != nil {
+		if _, contended := database.LockContention(healErr); contended {
+			healErr = fmt.Errorf("userdb_calls=%v: %w", database.UserDBCallsInFlight(), healErr)
+		}
 		log.Error().Err(healErr).Msg("failed to heal timestamps")
 		return healed
 	}

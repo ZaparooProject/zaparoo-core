@@ -1,0 +1,41 @@
+{
+  "release": 6,
+  "result": [
+    {
+      "index": 1,
+      "url": "https://adb.arcadeitalia.net/?mame=robotron",
+      "game_name": "robotron",
+      "title": "Robotron: 2084 (Release 5, solid blue label)",
+      "cloneof": "",
+      "manufacturer": "Williams / Vid Kidz",
+      "url_image_ingame": "https://adb.arcadeitalia.net/media/mame/machines/robotron/ingame",
+      "url_image_title": "https://adb.arcadeitalia.net/media/mame/machines/robotron/title",
+      "url_image_marquee": "https://adb.arcadeitalia.net/media/mame/machines/robotron/marquee",
+      "url_image_cabinet": "https://adb.arcadeitalia.net/media/mame/machines/robotron/cabinet",
+      "url_image_flyer": "https://adb.arcadeitalia.net/media/mame/machines/robotron/flyer",
+      "url_icon": "https://adb.arcadeitalia.net/media/mame/machines/robotron/icon",
+      "genre": "Shooter / Field",
+      "players": 1,
+      "year": "1982",
+      "status": "GOOD",
+      "history": "Arcade Video game published 40 years ago:\r\n\r\nRobotron: 2084 (Release 5, solid blue label) test history.\r\nSecond line.\r\n",
+      "history_copyright_long": "Information provided by\nArcade History\nhttp://www.arcade-history.com\n(C) Copyright Alexis Bousiges",
+      "history_copyright_short": "(C) arcade-history.com",
+      "youtube_video_id": "gR0UIBEVWr8",
+      "url_video_shortplay": "https://adb.arcadeitalia.net/media/mame/machines/robotron/video",
+      "url_video_shortplay_hd": "https://adb.arcadeitalia.net/media/mame/machines/robotron/video-hd",
+      "emulator_id": 1034,
+      "emulator_name": "Mame 0.289 (jul-31 2026)",
+      "languages": "English",
+      "rate": 90,
+      "short_title": "Robotron: 2084",
+      "nplayers": "2P alt",
+      "input_controls": "double joystick (8-way)",
+      "input_buttons": 0,
+      "buttons_colors": "P1_COIN:Blue:;P1_START:Blue:;P1_JOYSTICK:Red:;P2_COIN:Blue:;P2_START:Blue:;P2_JOYSTICK:Red:;P1_JOYSTICKLEFT_UP::Move Up;P1_JOYSTICKLEFT_DOWN::Move Down;P1_JOYSTICKLEFT_LEFT::Move Left;P1_JOYSTICKLEFT_RIGHT::Move Right;P1_JOYSTICKRIGHT_UP::Fire Up;P1_JOYSTICKRIGHT_DOWN::Fire Down;P1_JOYSTICKRIGHT_LEFT::Fire Left;P1_JOYSTICKRIGHT_RIGHT::Fire Right",
+      "serie": "Robotron",
+      "screen_orientation": "Horizontal",
+      "screen_resolution": "292x240px @60.096154Hz"
+    }
+  ]
+}

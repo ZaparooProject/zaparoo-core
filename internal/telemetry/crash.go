@@ -25,16 +25,23 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/internal/crashdump"
 	"github.com/getsentry/sentry-go"
 )
 
+// Compiled on first use: only a crash report reads them, and the {0,127}
+// repetition is a large program to build at every process start.
 var (
-	crashVersionRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$`)
-	crashFunctionRe = regexp.MustCompile(
-		`^((?:github\.com/ZaparooProject/zaparoo-core/v2/[A-Za-z0-9_./]+|main|runtime)\.[A-Za-z0-9_.*()]+)\(`,
-	)
+	crashVersionRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$`)
+	})
+	crashFunctionRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(
+			`^((?:github\.com/ZaparooProject/zaparoo-core/v2/[A-Za-z0-9_./]+|main|runtime)\.[A-Za-z0-9_.*()]+)\(`,
+		)
+	})
 )
 
 // ReportCrash makes one best-effort report when a crash is rotated. Retention
@@ -73,7 +80,7 @@ func crashEvent(report *crashdump.Report) *sentry.Event {
 		if line == "" || strings.HasPrefix(line, "created by ") || len(frames) == 32 {
 			break
 		}
-		if match := crashFunctionRe.FindStringSubmatch(line); match != nil {
+		if match := crashFunctionRe().FindStringSubmatch(line); match != nil {
 			frames = append(frames, sentry.Frame{
 				Function: match[1],
 				InApp: strings.HasPrefix(match[1], "github.com/ZaparooProject/zaparoo-core/v2/") ||
@@ -89,7 +96,7 @@ func crashEvent(report *crashdump.Report) *sentry.Event {
 	event.Tags["crash_capture"] = "runtime"
 	// An unknown historical release must not inherit the current SDK release.
 	event.Release = "zaparoo-core@unknown"
-	if crashVersionRe.MatchString(report.Version) {
+	if crashVersionRe().MatchString(report.Version) {
 		event.Release = "zaparoo-core@" + report.Version
 	}
 	event.Exception = []sentry.Exception{{

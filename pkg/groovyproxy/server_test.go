@@ -51,7 +51,7 @@ func TestStartAcceptsZapscriptFromGroovyCore(t *testing.T) {
 
 	mockPlatform := mocks.NewMockPlatform()
 	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
-	itq := make(chan tokens.Token)
+	itq := make(chan *tokens.Token)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -102,7 +102,7 @@ func TestStartStopsWhenZapscriptTokenSendBlocked(t *testing.T) {
 
 	mockPlatform := mocks.NewMockPlatform()
 	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
-	itq := make(chan tokens.Token)
+	itq := make(chan *tokens.Token)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

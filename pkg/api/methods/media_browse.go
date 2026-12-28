@@ -201,18 +201,18 @@ func decodeBrowseCursor(cursor string) (*database.BrowseCursor, error) {
 
 	b, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor format: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor format: %w", err)
 	}
 
 	var data browseCursorData
 	if err := json.Unmarshal(b, &data); err != nil {
-		return nil, models.ClientErrf("invalid cursor data: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor data: %w", err)
 	}
 
 	switch data.Phase {
 	case "", browsePhaseDirs, browsePhaseFiles:
 	default:
-		return nil, models.ClientErrf("invalid cursor phase: %q", data.Phase)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor phase: %q", data.Phase)
 	}
 
 	decoded := &database.BrowseCursor{
@@ -230,7 +230,9 @@ func decodeBrowseCursor(cursor string) (*database.BrowseCursor, error) {
 		// branch of the overlay statement, so an invented list would build a
 		// huge query while holding one of the three browseSem slots. A merged
 		// system root resolves to tens of routes; this is far above that.
-		return nil, models.ClientErrf("cursor carries too many sources: %d", len(data.Sources))
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "cursor carries too many sources: %d", len(data.Sources),
+		)
 	}
 	if len(data.Sources) > 0 {
 		decoded.Sources = make([]database.BrowseSource, len(data.Sources))
@@ -270,7 +272,7 @@ func HandleMediaBrowse(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		// expected and high-volume, so log at Debug to keep it out of Sentry.
 		// context.DeadlineExceeded is intentionally NOT downgraded here — a browse
 		// timeout may signal a real performance regression worth seeing.
-		return nil, fmt.Errorf("%w", models.QuietClientErr(err))
+		return nil, fmt.Errorf("%w", models.QuietClientErr(models.ErrorCategoryCancelled, err))
 	}
 	return result, err
 }
@@ -281,7 +283,7 @@ func parseBrowseTagFilters(rawTags *[]string) ([]zapscript.TagFilter, error) {
 	}
 	tagFilters, err := filters.ParseTagFilters(*rawTags)
 	if err != nil {
-		return nil, models.ClientErrf("failed to parse tag filters: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "failed to parse tag filters: %w", err)
 	}
 	return tagFilters, nil
 }
@@ -292,7 +294,7 @@ func browseMedia(env requests.RequestEnv) (any, error) {
 	if len(env.Params) > 0 {
 		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 			log.Warn().Err(err).Msg("invalid browse params")
-			return nil, models.ClientErrf("invalid params: %w", err)
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
 
@@ -309,7 +311,7 @@ func browseMedia(env requests.RequestEnv) (any, error) {
 	// A live browse lists the disk itself, hidden folders and files outside
 	// the library included, which is more than a locked device shows.
 	if params.Live && kioskCapped {
-		return nil, models.ClientErrf("%w", ErrKioskLocked)
+		return nil, models.ClientErrf(models.ErrorCategoryForbidden, "%w", ErrKioskLocked)
 	}
 
 	// A live browse reads the disk rather than SQLite, so it takes its own
@@ -354,7 +356,7 @@ func browseMediaRequest(
 	}
 	cursor, err := decodeBrowseCursor(cursorStr)
 	if err != nil {
-		return nil, models.ClientErrf("invalid cursor: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid cursor: %w", err)
 	}
 
 	var sort string
@@ -381,14 +383,20 @@ func browseMediaRequest(
 			rootView = *params.RootView
 		}
 		if cursor != nil && cursor.RootView != "" && cursor.RootView != rootView {
-			return nil, models.ClientErrf("cursor does not match rootView %s", rootView)
+			return nil, models.ClientErrf(
+				models.ErrorCategoryInvalidParams, "cursor does not match rootView %s", rootView,
+			)
 		}
 		if rootView == browseRootViewContents {
 			if len(systems) != 1 {
-				return nil, models.ClientErrf("rootView contents requires exactly one system")
+				return nil, models.ClientErrf(
+					models.ErrorCategoryInvalidParams, "rootView contents requires exactly one system",
+				)
 			}
 			if cursor != nil && cursor.RootView != browseRootViewContents {
-				return nil, models.ClientErrf("cursor does not match rootView contents")
+				return nil, models.ClientErrf(
+					models.ErrorCategoryInvalidParams, "cursor does not match rootView contents",
+				)
 			}
 			return pos.finish(browseSystemRootContents(
 				env, systems, cursor, maxResults, params.Letter, sort, tagFilters, pos,
@@ -402,7 +410,9 @@ func browseMediaRequest(
 
 	path := *params.Path
 	if cursor != nil && cursor.RootView != "" {
-		return nil, models.ClientErrf("rootView contents cursor does not match path browse")
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "rootView contents cursor does not match path browse",
+		)
 	}
 
 	// Source root path: real nested folders below a host-granted root, unlike
@@ -507,7 +517,7 @@ func resolveRelativeBrowsePath(
 			return candidate, true, nil
 		}
 	}
-	return "", true, models.ClientErrf("relative path not found: %s", cleaned)
+	return "", true, models.ClientErrf(models.ErrorCategoryNotFound, "relative path not found: %s", cleaned)
 }
 
 // browseDirRelativePath returns the launcher-relative path of a directory:
@@ -1286,12 +1296,12 @@ func browseFilesystem(
 
 	// Security: reject path traversal attempts
 	if cleaned != filepath.ToSlash(path) && cleaned+"/" != filepath.ToSlash(path) {
-		return nil, models.ClientErrf("invalid path: contains disallowed components")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid path: contains disallowed components")
 	}
 
 	// Security: verify path is within an allowed root
 	if !isPathUnderRoots(cleaned, browseRootDirs(env)) {
-		return nil, models.ClientErrf("path is not within an allowed root directory")
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "path is not within an allowed root directory")
 	}
 
 	// Ensure trailing slash for prefix matching
@@ -1526,7 +1536,9 @@ func browseSourcePath(
 	// below, once a client descends into it specifically.
 	if path == platforms.SourceScheme+"://" {
 		if _, ok := env.Platform.(platforms.SourceRootReader); !ok {
-			return nil, models.ClientErrf("platform does not support source root paths")
+			return nil, models.ClientErrf(
+				models.ErrorCategoryUnsupported, "platform does not support source root paths",
+			)
 		}
 		return browsePathPrefix(env, path, path, cursor, maxResults, letter, sort, systems, tags, pos)
 	}
@@ -1537,18 +1549,18 @@ func browseSourcePath(
 	displayPath := strings.TrimSuffix(path, "/")
 	id, _, err := platforms.SourceLocation(displayPath)
 	if err != nil {
-		return nil, models.ClientErrf("invalid source path: %w", err)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid source path: %w", err)
 	}
 	reader, ok := env.Platform.(platforms.SourceRootReader)
 	if !ok {
-		return nil, models.ClientErrf("platform does not support source root paths")
+		return nil, models.ClientErrf(models.ErrorCategoryUnsupported, "platform does not support source root paths")
 	}
 	roots, err := reader.SourceRoots(env.Context)
 	if err != nil {
 		return nil, fmt.Errorf("error listing source roots: %w", err)
 	}
 	if !slices.Contains(roots, platforms.SourceScheme+"://"+id) {
-		return nil, models.ClientErrf("source root is no longer granted")
+		return nil, models.ClientErrf(models.ErrorCategoryConflict, "source root is no longer granted")
 	}
 
 	return browsePathPrefix(env, displayPath+"/", displayPath, cursor, maxResults, letter, sort, systems, tags, pos)
@@ -1620,7 +1632,7 @@ func browseVirtual(
 ) (any, error) {
 	// Validate scheme is known
 	if !isKnownVirtualScheme(env, schemePath) {
-		return nil, models.ClientErrf("unknown virtual scheme: %s", schemePath)
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown virtual scheme: %s", schemePath)
 	}
 
 	ctx := env.Context

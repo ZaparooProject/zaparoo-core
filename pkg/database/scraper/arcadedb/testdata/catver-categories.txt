@@ -1,0 +1,649 @@
+Arcade / Fortune Teller
+Arcade / Physical Ability
+Arcade / Pinball
+Arcade / Skill Drop
+Arcade / Strength Tester
+Arcade / Unknown
+Ball & Paddle / Breakout
+Ball & Paddle / Jump and Touch
+Ball & Paddle / Misc.
+Ball & Paddle / Pong
+Bartop / Multi-Games
+Board Game / Backgammon Machine
+Board Game / Bridge Machine
+Board Game / Cards
+Board Game / Checker Machine
+Board Game / Chess Console
+Board Game / Chess Machine
+Board Game / Chinese's Chess Machine
+Board Game / Dame Machine
+Board Game / Multi-Games
+Board Game / Multi-Games Machine
+Calculator / Astrological Computer
+Calculator / Chemical Calculations
+Calculator / Desktop Electronic Calculator
+Calculator / Electronic Organizer
+Calculator / Home System
+Calculator / Math Game Learning
+Calculator / Pocket Calculator
+Calculator / Pocket Computer
+Calculator / Talking Calculator
+Card Games / Solitaire
+Casino / Cards
+Climbing / Building
+Climbing / Mountain - Wall
+Climbing / Tree - Plant
+Computer / Business - Terminal
+Computer / Cablenet Controller
+Computer / Child Computer
+Computer / Construction Kit
+Computer / Development System
+Computer / Educational Computer
+Computer / Educational Game
+Computer / Experimental Study
+Computer / Graphics Workstation
+Computer / Graphic Terminal
+Computer Graphic Workstation / Broadcast Television
+Computer / Home System
+Computer / Hybrid TV/Computer
+Computer / Laptop - Notebook - Portable
+Computer / Microcomputer
+Computer / Milling
+Computer / Misc.
+Computer / Pocket Computer
+Computer / Pocket PC
+Computer / Portable Digital Teletype
+Computer / Programming Machine
+Computer / Protocol Analyzer
+Computer / Punched Car
+Computer / Single Board
+Computer / TeleText Terminal
+Computer / Training Board
+Computer / TTL
+Computer / Video Production
+Computer / Word-processing Machine
+Computer / Workstation - Server
+Digital Camera / Kids Creativity Tools
+Digital Simulator / Aquarium
+Driving / 1st Person
+Driving / Ambulance Guide
+Driving / Boat
+Driving / Catch
+Driving / Demolition Derby
+Driving / FireTruck Guide
+Driving / Guide and Collect
+Driving / Guide and Shoot
+Driving / Kiddie Ride
+Driving / Landing
+Driving / Misc.
+Driving / Motorbike
+Driving / Motorbike (Motocross)
+Driving / Plane
+Driving / Race
+Driving / Race 1st Person
+Driving / Race Bike
+Driving / Race (chase view)
+Driving / Race (chase view) Bike
+Driving / Race Track
+Driving / Truck Guide
+Electromechanical / Basketball
+Electromechanical / Beat Up
+Electromechanical / Bingo
+Electromechanical / Bowling
+Electromechanical / Change Money
+Electromechanical / Crane Machine
+Electromechanical / Darts
+Electromechanical / Electronic Dartboard
+Electromechanical / Eremeka
+Electromechanical / Football Quarterback
+Electromechanical / Hockey Table
+Electromechanical / Kids Game Ride
+Electromechanical / Lightgun Shooter
+Electromechanical / Misc.
+Electromechanical / Pachinko
+Electromechanical / Pinball
+Electromechanical / Racing
+Electromechanical / Redemption Game
+Electromechanical / Reels
+Electromechanical / Rocking Car
+Electromechanical / Roll-Down
+Electromechanical / Shooter
+Electromechanical / Shooting
+Electromechanical / Shuffle
+Electromechanical / Skill
+Electromechanical / Skill Game
+Electromechanical / Soccer
+Electromechanical / Truck Driving
+Electromechanical / Utilities
+Fighter / 2.5D
+Fighter / 2D
+Fighter / 3D
+Fighter / Compilation
+Fighter / Driving Vertical
+Fighter / Field
+Fighter / Headbutted
+Fighter / Medieval Tournament
+Fighter / Misc.
+Fighter / Versus
+Fighter / Versus Co-op
+Fighter / Vertical
+Gambling / Bingo
+Gambling / BlackJack
+Gambling / Cards
+Gambling / Cycling
+Gambling / Dice
+Gambling / Horse Racing
+Gambling / Logic
+Gambling / Lottery
+Gambling / Misc.
+Gambling / Multi-Games
+Gambling / Multiplay
+Gambling / Quiz
+Gambling / Racing
+Gambling / Roulette
+Gambling / Skill Game
+Gambling / Stone-Scissor-Paper
+Gambling / Unknown
+Game Console/Computer / Home Videogame/Home System
+Game Console / Educational Computer
+Game Console / Fitness Game
+Game Console / Home Mahjong
+Game Console / Home Videogame
+Game Console / Interactive Card Recognition
+Game Console / Multi-Games
+Game Console / RFID Collectible Toy
+Game Console / Wii Balance Board
+Handheld / 8-bit Game Cases
+Handheld / Barcode Scanner
+Handheld / Chess Console
+Handheld / Child Computer
+Handheld / Console Cartridge
+Handheld / Dedicated Game
+Handheld / E-Book Reading
+Handheld / Educational Computer
+Handheld / Educational Game
+Handheld / Electronic Game
+Handheld / Electronic LCD Game
+Handheld / Electronic World Map
+Handheld / Gachapon Interactive
+Handheld / Handpuppet Toy
+Handheld / Home Drawing Console
+Handheld / Home Videogame
+Handheld / Home Videogame Console
+Handheld / Horoscope
+Handheld / Multi-Games
+Handheld / Music Programmer
+Handheld / Pet Toy
+Handheld / Plug n' Play TV Game
+Handheld / Plug n' Play TV Game / Action
+Handheld / Plug n' Play TV Game / Adventure
+Handheld / Plug n' Play TV Game / Aero-Step
+Handheld / Plug n' Play TV Game / Air Hockey
+Handheld / Plug n' Play TV Game / Baseball
+Handheld / Plug n' Play TV Game / Basketball
+Handheld / Plug n' Play TV Game / Board Game
+Handheld / Plug n' Play TV Game / Bowling
+Handheld / Plug n' Play TV Game / Boxe
+Handheld / Plug n' Play TV Game / Building
+Handheld / Plug n' Play TV Game / Cards
+Handheld / Plug n' Play TV Game / Casino
+Handheld / Plug n' Play TV Game / Compilation
+Handheld / Plug n' Play TV Game / Cooking
+Handheld / Plug n' Play TV Game / Criket
+Handheld / Plug n' Play TV Game / Dance
+Handheld / Plug n' Play TV Game / Dressing
+Handheld / Plug n' Play TV Game / Driving
+Handheld / Plug n' Play TV Game / Drum
+Handheld / Plug n' Play TV Game / Educational Game
+Handheld / Plug n' Play TV Game / Fashion
+Handheld / Plug n' Play TV Game / Fighting
+Handheld / Plug n' Play TV Game / Fishing
+Handheld / Plug n' Play TV Game / Fitness
+Handheld / Plug n' Play TV Game / Football
+Handheld / Plug n' Play TV Game / Game Show
+Handheld / Plug n' Play TV Game / Gold
+Handheld / Plug n' Play TV Game / Golf
+Handheld / Plug n' Play TV Game / Hunting
+Handheld / Plug n' Play TV Game / Karaoke
+Handheld / Plug n' Play TV Game / Mahjong
+Handheld / Plug n' Play TV Game / Maze
+Handheld / Plug n' Play TV Game / Mini-Golf
+Handheld / Plug n' Play TV Game / Misc.
+Handheld / Plug n' Play TV Game / Multi-Games
+Handheld / Plug n' Play TV Game / Multi-Sport
+Handheld / Plug n' Play TV Game / Music
+Handheld / Plug n' Play TV Game / Painting
+Handheld / Plug n' Play TV Game / Pinball
+Handheld / Plug n' Play TV Game / Ping Pong
+Handheld / Plug n' Play TV Game / Puzzle
+Handheld / Plug n' Play TV Game / Quiz
+Handheld / Plug n' Play TV Game / Reader
+Handheld / Plug n' Play TV Game / Role Playing
+Handheld / Plug n' Play TV Game / Shoot 'em Up
+Handheld / Plug n' Play TV Game / Shooter
+Handheld / Plug n' Play TV Game / Shooting Gallery
+Handheld / Plug n' Play TV Game / Skateboard
+Handheld / Plug n' Play TV Game / Skateboarding
+Handheld / Plug n' Play TV Game / Snowboard
+Handheld / Plug n' Play TV Game / Soccer
+Handheld / Plug n' Play TV Game / Sports
+Handheld / Plug n' Play TV Game / Storybook
+Handheld / Plug n' Play TV Game / Sudoku
+Handheld / Plug n' Play TV Game / Tennis
+Handheld / Plug n' Play TV Game / Trail
+Handheld / Plug n' Play TV Game / TV Show
+Handheld / Plug n' Play TV Game / Whac-A-Mole
+Handheld / Plug n' Play TV Game / Wrestling
+Handheld / Pocket Backgammon
+Handheld / Pocket Device - Pad - PDA
+Handheld / Pocket Electronic Drawing
+Handheld / Pocket Electronic Game
+Handheld / Smartwatch
+Handheld / Talking Puppet
+Handheld / Toy Gadget
+Handheld / Virtual Pet Toy
+Luna Park / Kiddie Rides
+Maze / Ball Guide
+Maze / Blocks
+Maze / Change Surface
+Maze / Collect
+Maze / Collect & Put
+Maze / Cross
+Maze / Defeat Enemies
+Maze / Digging
+Maze / Driving
+Maze / Escape
+Maze / Fighter
+Maze / Integrate
+Maze / Ladders
+Maze / Misc.
+Maze / Move and Sort
+Maze / Outline
+Maze / Paint
+Maze / Run Jump
+Maze / Shooter Large
+Maze / Shooter Small
+Maze / Surround
+Medal Game / Action
+Medal Game / Adventure
+Medal Game / Aquarium
+Medal Game / Baseball
+Medal Game / Bingo
+Medal Game / Cards
+Medal Game / Casino
+Medal Game / Children's Game
+Medal Game / Coin Pusher
+Medal Game / Compilation
+Medal Game / Culinary
+Medal Game / Dance
+Medal Game / Driving
+Medal Game / Fighter
+Medal Game / Horse Racing
+Medal Game / Misc.
+Medal Game / Pinball
+Medal Game / Powerboat Racing
+Medal Game / Quiz / Roulette
+Medal Game / Race
+Medal Game / Roulette
+Medal Game / Shoot
+Medal Game / Shooting
+Medal Game / Skill
+Medal Game / Slot
+Medal Game / Sport
+Medal Game / Stone-Scissor-Paper
+Medal Game / Target
+Medal Game / Timing
+Medal Game / Versus
+Medal Game / Video Slot
+Medical Equipment / ECG Unit
+Medical Equipment / Visual Field Screener
+Misc. / Bank-teller Terminal
+Misc. / Car Voice Alert
+Misc. / Cash Counter
+Misc. / Catch
+Misc. / Clock
+Misc. / Coin Pusher
+Misc. / Credit Card Terminal
+Misc. / Dartboard
+Misc. / Demo
+Misc. / Device Programmer
+Misc. / Digital MultiMeter (DMM)
+Misc. / Document Processors
+Misc. / Dog Sitter
+Misc. / Dot-Matrix Display
+Misc. / Educational Game
+Misc. / Electronic Board Game
+Misc. / Electronic Game
+Misc. / Electronic Typewriter
+Misc. / Engine Control Unit
+Misc. / EPROM Programmer
+Misc. / Fingerprint Reader
+Misc. / Fishing
+Misc. / Gambling Board
+Misc. / Graphics Display Controller
+Misc. / Graphic Tablet
+Misc. / Hot-air Balloon
+Misc. / In Circuit Emulator
+Misc. / Jump and Bounce
+Misc. / Laserdisc Player
+Misc. / Laserdisc Simulator
+Misc. / Love Test
+Misc. / Mini-Games
+Misc. / Multiplay
+Misc. / Order
+Misc. / Pachinko
+Misc. / Portable Media Player
+Misc. / Prediction
+Misc. / Print Club
+Misc. / Response Time
+Misc. / Robot Control
+Misc. / Satellite Receiver
+Misc. / Shoot
+Misc. / Shoot Photos
+Misc. / Similar Bowling Game
+Misc. / Spank
+Misc. / Speech Synthesizer
+Misc. / Stress Meter
+Misc. / Teletype
+Misc. / Temperature Controller
+Misc. / Time-Access Control Terminal
+Misc. / Toy Cars
+Misc. / Toy Robot
+Misc. / Unknown
+Misc. / Unknown Arcade Game
+Misc. / Versus
+Misc. / Virtual Environment
+Misc. / VTR Control
+Misc. / Wavetables Generator
+MultiGame / Compilation
+MultiGame / Gambling Board
+MultiGame / Mini-Games
+MultiGame / Misc.
+Multiplay / Compilation
+Multiplay / Mini-Games
+Multiplay / Misc.
+Musical Instrument Accessory / Audio Chip Emulator
+Musical Instrument Accessory / Controller MIDI
+Musical Instrument Accessory / Drum Machine Module
+Musical Instrument Accessory / Guitar Effects
+Musical Instrument Accessory / Keyboard Foot Pedalboard
+Musical Instrument Accessory / Memory Unit
+Musical Instrument Accessory / MIDI-CV Converter
+Musical Instrument Accessory / MIDI Player
+Musical Instrument Accessory / MIDI Sound Generator
+Musical Instrument Accessory / Misc.
+Musical Instrument Accessory / Monophonic Analog Synthesizernalog
+Musical Instrument Accessory / Multi Effect Rack Unit
+Musical Instrument Accessory / Sampler Editor
+Musical Instrument Accessory / Sound Module
+Musical Instrument Accessory / Storage Media
+Musical Instrument Accessory / Synthesizer Expander
+Musical Instrument Accessory / Synthesizer Module
+Musical Instrument Accessory / Vocoder - Harmonizer
+Musical Instrument / Analog Monophonic Synthesizer
+Musical Instrument / Audio Sequencer
+Musical Instrument / Digital Piano
+Musical Instrument / Digital Sampler
+Musical Instrument / Digital Sequencer
+Musical Instrument / Drum Machine
+Musical Instrument / Effects Processor
+Musical Instrument / Electronic Tabletop Drum Machine
+Musical Instrument / GrooveBox
+Musical Instrument / Guitar
+Musical Instrument / Guitar Synthesizer
+Musical Instrument / Guitar Synthesizer Module
+Musical Instrument / Guitar Toy
+Musical Instrument / Instruments
+Musical Instrument / Keyboard
+Musical Instrument / Sequencer
+Musical Instrument / Synthesizer
+Musical Instrument / Tone Generator
+Music Game / Dance
+Music Game / Instruments
+Music Game / Misc.
+Music Player / JukeBox
+Music Player / Karaoke Machine
+Music Player / Player
+Non Arcade / Unknown
+Platform / Fighter
+Platform / Fighter Scrolling
+Platform / Maze
+Platform / Run Jump
+Platform / Run, Jump & Scrolling
+Platform / Shooter
+Platform / Shooter Scrolling
+Player / DVD
+Player / DVD Reader-Writer
+Printer / 3D Printer
+Printer / Barcode Printer
+Printer / Handbook
+Printer / Laser Printer
+Printer / Matrix Printer
+Printer / Plotter
+Printer / Thermal Printer
+Puzzle / Cards
+Puzzle / Drop
+Puzzle / Match
+Puzzle / Maze
+Puzzle / Misc.
+Puzzle / Multi-Games
+Puzzle / Outline
+Puzzle / Paint
+Puzzle / Reconstruction
+Puzzle / Sliding
+Puzzle / Solved Game
+Puzzle / Toss
+Quiz / Hangman game
+Quiz / Questions in Asian
+Quiz / Questions in Chinese
+Quiz / Questions in English
+Quiz / Questions in French
+Quiz / Questions in German
+Quiz / Questions in Greek
+Quiz / Questions in Italian
+Quiz / Questions in Japanese
+Quiz / Questions in Korean
+Quiz / Questions in Norwegian
+Quiz / Questions in Spanish
+Radio / Superheterodyne Radio Receiver
+Redemption Game / Action
+Redemption Game / Cards Game
+Redemption Game / Claw Machine
+Redemption Game / Crane Machine
+Redemption Game / Dog Puppies
+Redemption Game / Driving
+Redemption Game / Fishing
+Redemption Game / Flying
+Redemption Game / Mini-Games
+Redemption Game / Misc.
+Redemption Game / Pinball
+Redemption Game / Reaction
+Redemption Game / Shooter
+Redemption Game / Slot
+Redemption Game / Soccer
+Road Indicator / LED Arrow
+Robot / Interactive Educational
+Shooter / 1st Person
+Shooter / 2.5D
+Shooter / 3rd Person
+Shooter / Balloon Popping
+Shooter / Command
+Shooter / Driving
+Shooter / Driving 1st Person
+Shooter / Driving (chase view)
+Shooter / Driving Diagonal
+Shooter / Driving Horizontal
+Shooter / Driving Vertical
+Shooter / Factory Check Server
+Shooter / Field
+Shooter / Firelock
+Shooter / Flying
+Shooter / Flying 1st Person
+Shooter / Flying (chase view)
+Shooter / Flying Diagonal
+Shooter / Flying Horizontal
+Shooter / Flying Vertical
+Shooter / Gallery
+Shooter / Gun
+Shooter / Light Gun
+Shooter / Misc.
+Shooter / Misc. Horizontal
+Shooter / Misc. Vertical
+Shooter / Motorbike
+Shooter / Outline
+Shooter / Reels
+Shooter / Rifle
+Shooter / Submarine
+Shooter / Tank Driving
+Shooter / Target
+Shooter / Underwater
+Shooter / Versus
+Shooter / Walking
+Simulation / Digital Sound Distribution System
+Simulation / Pet Management Simulation
+Slot Machine / Reels
+Slot Machine / Video Slot
+Sports / Arm Wrestling
+Sports / Baseball
+Sports / Basketball
+Sports / Bowling
+Sports / Boxing
+Sports / Bull Fighting
+Sports / Canoe
+Sports / Cards
+Sports / Darts
+Sports / Dodgeball
+Sports / Fishing
+Sports / Football
+Sports / Golf
+Sports / Gun
+Sports / Handball
+Sports / Hang Gliding
+Sports / Hockey
+Sports / Horse Racing
+Sports / Horseshoes
+Sports / Mini-Golf
+Sports / Misc.
+Sports / Multiplay
+Sports / Ping Pong
+Sports / Pool
+Sports / Roller
+Sports / Rugby Football
+Sports / Shooting Gallery
+Sports / Shuffleboard
+Sports / Skateboarding
+Sports / Skiing
+Sports / SkyDiving
+Sports / Soccer
+Sports / Sumo
+Sports / Swimming
+Sports / Tennis
+Sports / Track & Field
+Sports / Volleyball
+Sports / Volley - Soccer
+Sports / Weightlifting
+Sports / Wrestling
+System / BIOS
+System / Device
+Tablet / Multi-Functional for Children
+Tabletop / Cards
+Tabletop / Chinese's Chess Machine
+Tabletop / Go
+Tabletop / Hanafuda
+Tabletop / Mahjong
+Tabletop / Match
+Tabletop / Misc.
+Tabletop / Multi-Games
+Tabletop / Multiplay
+Tabletop / Othello - Reversi
+Tabletop / Renju
+Tabletop / Shanghai
+Tabletop / Shougi
+Telephone / Car Phone
+Telephone / Computerized Switchboard
+Telephone / ComputerPhone
+Telephone / Landline Phone
+Telephone / Mobile Phone - Smartphone
+Touchscreen / Misc.
+Touchscreen / Multi-Games
+TTL * Ball & Paddle / Breakout
+TTL * Ball & Paddle / Pong
+TTL * Driving / Demolition Derby
+TTL * Driving / Motorbike
+TTL * Driving / Race
+TTL * Driving / Race Track
+TTL * Maze / Shooter Small
+TTL * Quiz / Questions in English
+TTL * Shooter / Field
+TTL * Shooter / Flying 1st Person
+TTL * Shooter / Flying Vertical
+TTL * Shooter / Gallery
+TTL * Shooter / Gun
+TTL * Shooter / Misc. Vertical
+TTL * Shooter / Underwater
+TTL * Shooter / Versus
+TTL * Sports / Baseball
+TTL * Sports / Horse Racing
+TV Bundle / Multi-Games
+Utilities / Analog Filter Module
+Utilities / Analog Telephone Adapter
+Utilities / Arcade Switcher
+Utilities / Arcade System
+Utilities / Automatic Sealing of Envelopes
+Utilities / Car CD Player
+Utilities / Car On-board Computer
+Utilities / Cellphone Ring-tone Vending Machine
+Utilities / Cellular Activation Tester
+Utilities / Clock
+Utilities / Debug Adapter
+Utilities / Dev-Box Unit
+Utilities / Devices Communication
+Utilities / Digital Speech Generators
+Utilities / Disk Unit
+Utilities / Electronic Digital Thermostat
+Utilities / Electronic Typewriter
+Utilities / EPROM Programmer
+Utilities / Factory Check Server
+Utilities / Gaming Charger
+Utilities / Hardware Platform
+Utilities / Image Analyser
+Utilities / Infrared Motion Sensor
+Utilities / Light Gun
+Utilities / Misc.
+Utilities / Modem
+Utilities / Monitor
+Utilities / Network Controller
+Utilities / Network Processor
+Utilities / On-board BUS Ticketing
+Utilities / PAL Demo
+Utilities / Radio Alarm Clock
+Utilities / Redemption Board
+Utilities / Robot Control
+Utilities / Robotic Arm
+Utilities / Router
+Utilities / Speech Synthesizer
+Utilities / Switch Ethernet
+Utilities / Talking Weight Scale
+Utilities / Tester
+Utilities / Test ROM
+Utilities / Thermometer
+Utilities / Tobacco Vending Machine
+Utilities / Traffic Light Controller
+Utilities / TV Test Pattern Generator
+Utilities / Update
+Utilities / Vending Machine
+Utilities / Veterinary Ultrasound Scanner
+Utilities / Videocassette Player/Recorder
+Utilities / Video Switcher
+Utilities / Videosynthesizer
+Utilities / Wave Synthesizer
+Utilities / Weather Forecast Machine
+Utilities / Weather Station
+Utilities / Weight Scale
+Watch / LCD Game
+Whac-A-Mole / Fighter
+Whac-A-Mole / Footsteps
+Whac-A-Mole / Gun
+Whac-A-Mole / Hammer
+Whac-A-Mole / Maze
+Whac-A-Mole / Shooter

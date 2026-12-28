@@ -294,13 +294,14 @@ func TestHandleMediaImage_RecordsCoverTypeAndColor(t *testing.T) {
 		{TypeTag: coverTestBoxart, ContentType: "image/png", Binary: blob},
 	}, nil).Once()
 	want := uint32(0x2080c0)
-	mockDB.On(
-		"PutMediaCoverThumb", mock.Anything, row.DBID, coverTestBoxart, dataThumbSourceKey("image/png", blob), &want,
-	).Return(nil).Once()
+	mockDB.On("PutMediaCoverThumbs", mock.Anything, []database.MediaCoverThumbRecord{{
+		MediaDBID: row.DBID, TypeTag: coverTestBoxart, SourceKey: dataThumbSourceKey("image/png", blob), Color: &want,
+	}}).Return(nil).Once()
 
 	env := makeMediaImageEnv(t, mockDB, mediaImageParams(row, `"maxSize": 256`))
 	_, err := HandleMediaImage(env)
 	require.NoError(t, err)
+	coverRecorder.flush()
 	mockDB.AssertExpectations(t)
 }
 
@@ -317,15 +318,13 @@ func TestHandleMediaImage_SingleTypeRequestDoesNotRecordCover(t *testing.T) {
 		{TypeTag: "property:image-screenshot", ContentType: "image/png", Binary: solidPNG(t, 8, color.RGBA{A: 0xff})},
 	}, nil).Once()
 	mockDB.On("GetMediaTitleProperties", mock.Anything, row.Title.DBID).Return([]database.MediaProperty{}, nil).Once()
-	mockDB.On("PutMediaCoverThumb", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(nil).Maybe()
+	mockDB.On("PutMediaCoverThumbs", mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	env := makeMediaImageEnv(t, mockDB, mediaImageParams(row, `"maxSize": 64, "imageTypes": ["screenshot"]`))
 	_, err := HandleMediaImage(env)
 	require.NoError(t, err)
-	mockDB.AssertNotCalled(
-		t, "PutMediaCoverThumb", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-	)
+	coverRecorder.flush()
+	mockDB.AssertNotCalled(t, "PutMediaCoverThumbs", mock.Anything, mock.Anything)
 }
 
 // Up to the lookup semaphore's capacity, lookups run at the same time.

@@ -24,7 +24,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -32,6 +31,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/tags"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript/titles"
@@ -71,7 +71,7 @@ func ParseTitleLaunch(script string) (system *systemdefs.System, gameName string
 	if cmd.Name != zapscript.ZapScriptCmdLaunchTitle || len(cmd.Args) != 1 {
 		return nil, "", false
 	}
-	systemID, game, found := strings.Cut(cmd.Args[0], "/")
+	systemID, game, found := helpers.CutSystemPath(cmd.Args[0])
 	if !found || systemID == "" || game == "" {
 		return nil, "", false
 	}

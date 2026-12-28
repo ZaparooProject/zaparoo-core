@@ -62,6 +62,11 @@ func TestFormatLogEntry(t *testing.T) {
 			expected: "[gray::b]DEBUG[-:-:-] 13:04:20 loading config",
 		},
 		{
+			name:     "sub-second timestamp",
+			input:    `{"level":"info","time":"2025-11-20T13:04:21.123456789+08:00","message":"launched"}`,
+			expected: "[green::b] INFO[-:-:-] 13:04:21 launched",
+		},
+		{
 			name:     "invalid JSON",
 			input:    "this is not json",
 			expected: "this is not json",

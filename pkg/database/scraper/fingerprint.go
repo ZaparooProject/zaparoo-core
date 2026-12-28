@@ -168,6 +168,14 @@ func SystemUnchanged(
 	return stored == SystemFingerprint(version, sourceState, revision)
 }
 
+// ReadsEveryRow reports whether a run reads every row of a system, so the
+// state it finishes in can be recorded. An ordinary run passes over rows the
+// scraper already wrote; recording it would let the next fill-missing run skip
+// those rows even when the source changed.
+func ReadsEveryRow(opts ScrapeOptions) bool {
+	return opts.Force || opts.FillMissing
+}
+
 // RememberSystem records the state a scraper completed a system in. Pass the
 // source state read before the scraper loaded its source, so a source that
 // changed while the system was being scraped no longer matches and is read

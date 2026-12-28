@@ -67,7 +67,7 @@ type Player interface {
 // A new Play call cancels the previous one-shot; only one scan sound plays at a time.
 type MalgoPlayer struct {
 	currentSrc  *oneshotSource
-	pcmCache    map[string][][2]float64
+	pcmCache    map[string][][2]float32
 	volume      float64
 	playbackGen uint64
 	pcmCacheMu  syncutil.RWMutex
@@ -77,7 +77,7 @@ type MalgoPlayer struct {
 // NewMalgoPlayer creates a new MalgoPlayer instance.
 func NewMalgoPlayer() *MalgoPlayer {
 	return &MalgoPlayer{
-		pcmCache: make(map[string][][2]float64),
+		pcmCache: make(map[string][][2]float32),
 		volume:   1.0,
 	}
 }
@@ -96,7 +96,7 @@ func (p *MalgoPlayer) playWAV(r io.ReadCloser) error {
 	if err != nil {
 		return err
 	}
-	return p.playPCM(samples)
+	return p.playPCM(compactPCM(samples))
 }
 
 // PlayBytes plays audio from a byte slice asynchronously, detecting format from
@@ -128,12 +128,24 @@ func (p *MalgoPlayer) PlayFile(path string) error {
 func (p *MalgoPlayer) ClearFileCache() {
 	p.pcmCacheMu.Lock()
 	defer p.pcmCacheMu.Unlock()
-	p.pcmCache = make(map[string][][2]float64)
+	p.pcmCache = make(map[string][][2]float32)
+}
+
+// compactPCM is how decoded PCM is kept in the cache: float32 frames in a
+// slice of exactly their length. Decoding yields float64 frames in a slice
+// grown by appending, up to twice their length; float32 still carries more
+// precision than the 16-bit sources, and the mix runs in float64 as before.
+func compactPCM(samples [][2]float64) [][2]float32 {
+	out := make([][2]float32, len(samples))
+	for i, frame := range samples {
+		out[i] = [2]float32{float32(frame[0]), float32(frame[1])}
+	}
+	return out
 }
 
 // loadPCMFromFile returns decoded+resampled stereo samples for the given file
 // path, using the PCM cache to avoid repeated decode work.
-func (p *MalgoPlayer) loadPCMFromFile(path string) ([][2]float64, error) {
+func (p *MalgoPlayer) loadPCMFromFile(path string) ([][2]float32, error) {
 	p.pcmCacheMu.RLock()
 	if cached, ok := p.pcmCache[path]; ok {
 		p.pcmCacheMu.RUnlock()
@@ -147,10 +159,11 @@ func (p *MalgoPlayer) loadPCMFromFile(path string) ([][2]float64, error) {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
 
-	samples, err := decodeBytesByExt(data, strings.ToLower(filepath.Ext(path)))
+	decoded, err := decodeBytesByExt(data, strings.ToLower(filepath.Ext(path)))
 	if err != nil {
 		return nil, err
 	}
+	samples := compactPCM(decoded)
 
 	p.pcmCacheMu.Lock()
 	p.pcmCache[path] = samples
@@ -163,7 +176,7 @@ func (p *MalgoPlayer) loadPCMFromFile(path string) ([][2]float64, error) {
 // encoded audio buffer, cached by content hash. Without this, every play of an
 // embedded sound re-decodes and re-resamples it, which is a per-scan CPU spike
 // large enough to stall streaming playback on low-power devices.
-func (p *MalgoPlayer) loadPCMFromBytes(data []byte) ([][2]float64, error) {
+func (p *MalgoPlayer) loadPCMFromBytes(data []byte) ([][2]float32, error) {
 	h := fnv.New64a()
 	_, _ = h.Write(data)
 	key := fmt.Sprintf("bytes:%d:%x", len(data), h.Sum64())
@@ -175,10 +188,11 @@ func (p *MalgoPlayer) loadPCMFromBytes(data []byte) ([][2]float64, error) {
 	}
 	p.pcmCacheMu.RUnlock()
 
-	samples, err := decodeBytesByMagic(data)
+	decoded, err := decodeBytesByMagic(data)
 	if err != nil {
 		return nil, err
 	}
+	samples := compactPCM(decoded)
 
 	p.pcmCacheMu.Lock()
 	p.pcmCache[key] = samples
@@ -189,7 +203,7 @@ func (p *MalgoPlayer) loadPCMFromBytes(data []byte) ([][2]float64, error) {
 
 // playPCM registers a one-shot source for the given pre-decoded samples on the
 // shared output device. Any previously playing sound is cancelled.
-func (p *MalgoPlayer) playPCM(samples [][2]float64) error {
+func (p *MalgoPlayer) playPCM(samples [][2]float32) error {
 	p.playbackMu.Lock()
 	vol := p.volume
 	oldSrc := p.currentSrc
@@ -223,7 +237,7 @@ func (p *MalgoPlayer) playPCM(samples [][2]float64) error {
 // It implements mixSource; the callback sums it into the mix buffer until exhausted.
 type oneshotSource struct {
 	onDrain func()
-	samples [][2]float64
+	samples [][2]float32
 	pos     int
 	volume  float64
 	stopped atomic.Bool
@@ -237,8 +251,8 @@ func (s *oneshotSource) mixAdd(buf [][2]float64, n int) (int, bool) {
 	}
 	written := 0
 	for written < n && s.pos < len(s.samples) {
-		buf[written][0] += s.samples[s.pos][0] * s.volume
-		buf[written][1] += s.samples[s.pos][1] * s.volume
+		buf[written][0] += float64(s.samples[s.pos][0]) * s.volume
+		buf[written][1] += float64(s.samples[s.pos][1]) * s.volume
 		s.pos++
 		written++
 	}

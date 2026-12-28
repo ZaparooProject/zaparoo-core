@@ -96,8 +96,7 @@ func TestDefaultTransportFactory_USBSerialOpenError(t *testing.T) {
 }
 
 func TestDetect_ProbesUSBSerialAdapters(t *testing.T) {
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 
 	origDetect, origList, origProbe := detectAll, listUSBSerial, probeUSBSerial
 	t.Cleanup(func() { detectAll, listUSBSerial, probeUSBSerial = origDetect, origList, origProbe })
@@ -122,15 +121,14 @@ func TestDetect_ProbesUSBSerialAdapters(t *testing.T) {
 		return path == "usbserial:1-4"
 	}
 
-	got := (&Reader{}).Detect([]string{"simple_serial:usbserial:1-2"})
+	got := (&Reader{probes: s}).Detect([]string{"usbserial:1-2"})
 	assert.Equal(t, "pn532_uart:usbserial:1-4", got)
 	assert.Equal(t, []string{"usbserial:1-3", "usbserial:1-4"}, probed,
 		"blocklisted and connected adapters are not probed")
 }
 
 func TestDetect_USBSerialListErrorKeepsDetectionResult(t *testing.T) {
-	resetFailedProbes(t)
-	resetDetectSummary(t)
+	s := newProbeState()
 
 	origDetect, origList := detectAll, listUSBSerial
 	t.Cleanup(func() { detectAll, listUSBSerial = origDetect, origList })
@@ -139,7 +137,7 @@ func TestDetect_USBSerialListErrorKeepsDetectionResult(t *testing.T) {
 	}
 	listUSBSerial = func() ([]usbserial.PortInfo, error) { return nil, errors.New("no sysfs") }
 
-	assert.Equal(t, "pn532_uart:/dev/ttyUSB0", (&Reader{}).Detect(nil))
+	assert.Equal(t, "pn532_uart:/dev/ttyUSB0", (&Reader{probes: s}).Detect(nil))
 }
 
 func TestDetectUSBSerial_SkipsIgnoredAndStopsWhenCancelled(t *testing.T) {
@@ -164,8 +162,13 @@ func TestDetectUSBSerial_SkipsIgnoredAndStopsWhenCancelled(t *testing.T) {
 	assert.Empty(t, probes)
 }
 
-func TestProbeStatPath(t *testing.T) {
-	assert.Equal(t, "/dev/ttyUSB0", probeStatPath("/dev/ttyUSB0"))
-	// An adapter that is not plugged in has no usbfs node to stat.
-	assert.Empty(t, probeStatPath("usbserial:250-9"))
+func TestProbeIdentity(t *testing.T) {
+	stubProbeNodeID(t, map[string]string{"/dev/ttyUSB0": "tty-node"})
+	id, err := probeIdentity("/dev/ttyUSB0")
+	require.NoError(t, err)
+	assert.Equal(t, "tty-node", id, "a serial device node is identified by its node")
+
+	// An adapter that is not plugged in has no usbfs node to identify.
+	_, err = probeIdentity("usbserial:250-9")
+	require.Error(t, err)
 }

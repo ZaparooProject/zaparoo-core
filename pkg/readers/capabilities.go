@@ -19,10 +19,19 @@
 
 package readers
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrNoWritableReader means automatic selection found no write-capable reader.
 var ErrNoWritableReader = errors.New("no readers with write capability connected")
+
+// ErrReaderNotConnected means the named reader exists but is not connected.
+var ErrReaderNotConnected = errors.New("reader not connected")
+
+// ErrReaderCannotWrite means the named reader cannot write tokens.
+var ErrReaderCannotWrite = errors.New("reader does not have write capability")
 
 // CapabilityProvider is an interface for types that can report their
 // capabilities. This allows capability checking without requiring the
@@ -65,10 +74,10 @@ func SelectWriterStrict(rs []Reader, readerID string) (Reader, error) {
 		}
 		if r.ReaderID() == readerID {
 			if !r.Connected() {
-				return nil, errors.New("reader not connected: " + readerID)
+				return nil, fmt.Errorf("%w: %s", ErrReaderNotConnected, readerID)
 			}
 			if !HasCapability(r, CapabilityWrite) {
-				return nil, errors.New("reader does not have write capability: " + readerID)
+				return nil, fmt.Errorf("%w: %s", ErrReaderCannotWrite, readerID)
 			}
 			return r, nil
 		}

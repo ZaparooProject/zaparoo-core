@@ -22,7 +22,11 @@ package platforms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -35,6 +39,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/updatepayload"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/cardmemory"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -54,6 +59,11 @@ var ErrScannerUnavailable = errors.New("optional scanner source is unavailable")
 // timed out, or replied with something other than its API. That is the
 // user's network and setup, not a Core fault. Scanning stays incomplete.
 var ErrScannerSourceUnreachable = errors.New("scanner source is unreachable")
+
+// ErrConsoleUnavailable reports that the device would not show its Linux
+// console, so a visible script or console program cannot run. On MiSTer this
+// is Main ignoring the console key, such as with fb_terminal=0 in MiSTer.ini.
+var ErrConsoleUnavailable = errors.New("the console could not be shown")
 
 // ErrScriptAlreadyRunning reports a script launch refused because the platform's
 // script runner is occupied. The caller must still receive the refusal.
@@ -101,6 +111,17 @@ type MediaReadyPlatform interface {
 	WaitForMediaReady(context.Context, *config.Instance, *models.ActiveMedia) error
 }
 
+// LaunchIndicator is optionally implemented by a platform that can show a
+// media launch is under way without drawing UI of its own, such as a busy
+// pointer. The service calls ShowLaunchIndicator once a launch has run past a
+// short delay and HideLaunchIndicator once the launch's media is ready or the
+// wait is capped. Implementations should return quickly: the service calls
+// both while holding a lock.
+type LaunchIndicator interface {
+	ShowLaunchIndicator()
+	HideLaunchIndicator()
+}
+
 // MediaHistoryHooks gives a platform that writes play history itself what
 // the service's own active-media tracker uses for its own rows.
 type MediaHistoryHooks struct {
@@ -119,12 +140,102 @@ type MediaHistoryRecorder interface {
 	SetMediaHistoryHooks(MediaHistoryHooks)
 }
 
+// MenuReporter is implemented by a platform that can tell whether it is at
+// its own menu with nothing running, which a launch that leaves no active
+// media, such as a core opened without a game, never reports. The service sets
+// the hook before StartPost.
+type MenuReporter interface {
+	SetOnReturnToMenu(hook func())
+	// AtMenu reports whether the platform is at its menu, with no core or
+	// program running and none still loading.
+	AtMenu() bool
+}
+
+// MenuReturn holds the hook of a MenuReporter. A platform embeds it and
+// calls ReturnedToMenu when it is back at its menu.
+type MenuReturn struct {
+	hook atomic.Pointer[func()]
+}
+
+// SetOnReturnToMenu sets the hook ReturnedToMenu runs. Pass nil to clear it.
+func (m *MenuReturn) SetOnReturnToMenu(hook func()) {
+	if hook == nil {
+		m.hook.Store(nil)
+		return
+	}
+	m.hook.Store(&hook)
+}
+
+// ReturnedToMenu runs the hook, if one is set, in the caller's goroutine.
+func (m *MenuReturn) ReturnedToMenu() {
+	if hook := m.hook.Load(); hook != nil {
+		(*hook)()
+	}
+}
+
+// GamepadTarget picks where gamepad input goes. A positive value presses
+// buttons as that player of the running game, where the platform can do that
+// without a device of its own (MiSTer with the Zaparoo Main fork).
+type GamepadTarget int
+
+const (
+	// GamepadVirtual presses buttons on the virtual gamepad, which the game
+	// sees as a controller of its own.
+	GamepadVirtual GamepadTarget = -1
+	// GamepadAuto presses buttons as player 1 where the platform can, and on
+	// the virtual gamepad otherwise or whenever the game cannot take player
+	// input, such as with a menu open.
+	GamepadAuto GamepadTarget = 0
+)
+
+// MaxGamepadPlayer is the highest player a GamepadTarget can name. MiSTer
+// Main drives six players.
+const MaxGamepadPlayer = 6
+
+// ErrInvalidGamepadPlayer reports a player argument that is neither a player
+// number nor "virtual".
+var ErrInvalidGamepadPlayer = errors.New("invalid gamepad player")
+
+// ParseGamepadTarget reads a player argument: empty for GamepadAuto,
+// "virtual" for GamepadVirtual, or a player number from 1 to
+// MaxGamepadPlayer.
+func ParseGamepadTarget(value string) (GamepadTarget, error) {
+	value = strings.TrimSpace(value)
+	switch {
+	case value == "":
+		return GamepadAuto, nil
+	case strings.EqualFold(value, zapscript.PlayerVirtual):
+		return GamepadVirtual, nil
+	}
+	player, err := strconv.Atoi(value)
+	if err != nil || player < 1 || player > MaxGamepadPlayer {
+		return GamepadAuto, fmt.Errorf("%w %q: must be 1 to %d or %q",
+			ErrInvalidGamepadPlayer, value, MaxGamepadPlayer, zapscript.PlayerVirtual)
+	}
+	return GamepadTarget(player), nil
+}
+
+var (
+	// ErrPlayerInputUnsupported reports a press for a player on a platform,
+	// or a MiSTer Main, that cannot press buttons as a player.
+	ErrPlayerInputUnsupported = errors.New("pressing buttons as a player is not supported here")
+	// ErrPlayerInputUnavailable reports a press for a player the running game
+	// cannot take right now, such as while a menu is open.
+	ErrPlayerInputUnavailable = errors.New("the game cannot take player input right now")
+	// ErrPlayerInputMenuOpen reports a press refused because the platform's
+	// own menu is open. It is never redirected to the virtual gamepad.
+	ErrPlayerInputMenuOpen = errors.New("the menu is open")
+	// ErrPlayerInputUnmapped reports a button the running game has no input
+	// for.
+	ErrPlayerInputUnmapped = errors.New("the running game has no input for this button")
+)
+
 // InputSession owns keyboard and gamepad inputs held by one durable client
 // connection. Implementations must isolate held input between sessions and
 // release all owned input when ReleaseAll is called.
 type InputSession interface {
 	KeyboardPressSequence(context.Context, []string, time.Duration) error
-	GamepadPressSequence(context.Context, []string, time.Duration) error
+	GamepadPressSequence(context.Context, GamepadTarget, []string, time.Duration) error
 	ReleaseAll() error
 }
 
@@ -180,23 +291,25 @@ const (
 
 // Control action identifiers for active media control.
 const (
-	ControlSaveState   = "save_state"
-	ControlLoadState   = "load_state"
-	ControlSaveRAM     = "save_ram"
-	ControlToggleMenu  = "toggle_menu"
-	ControlSave        = "save"
-	ControlLoad        = "load"
-	ControlReset       = "reset"
-	ControlTogglePause = "toggle_pause"
-	ControlPause       = "pause"
-	ControlResume      = "resume"
-	ControlStop        = "stop"
-	ControlFastForward = "fast_forward"
-	ControlRewind      = "rewind"
-	ControlNext        = "next"
-	ControlPrevious    = "previous"
-	ControlToggleTray  = "toggle_tray"
-	ControlCheat       = "cheat"
+	ControlSaveState      = "save_state"
+	ControlLoadState      = "load_state"
+	ControlSaveRAM        = "save_ram"
+	ControlToggleMenu     = "toggle_menu"
+	ControlSave           = "save"
+	ControlLoad           = "load"
+	ControlReset          = "reset"
+	ControlTogglePause    = "toggle_pause"
+	ControlPause          = "pause"
+	ControlResume         = "resume"
+	ControlStop           = "stop"
+	ControlFastForward    = "fast_forward"
+	ControlRewind         = "rewind"
+	ControlNext           = "next"
+	ControlPrevious       = "previous"
+	ControlToggleTray     = "toggle_tray"
+	ControlCheat          = "cheat"
+	ControlInsertCoin     = "insert_coin"
+	ControlMouseEmulation = "mouse_emulation"
 )
 
 // ControlParams contains parameters for a control action.
@@ -243,6 +356,15 @@ type LaunchPathNormalizer interface {
 	NormalizeLaunchPath(string) string
 }
 
+// LaunchSettler is a platform whose launch returns before the media it
+// started has settled. A script that runs more commands after a launch waits
+// on it first, so they act on the media that was launched.
+type LaunchSettler interface {
+	// WaitForLaunchSettle returns once the last launch has settled, or when
+	// ctx ends.
+	WaitForLaunchSettle(ctx context.Context) error
+}
+
 // ResolvedLaunch identifies the target after script and launcher resolution.
 // A nil Launcher leaves launcher selection to the platform.
 type ResolvedLaunch struct {
@@ -258,9 +380,45 @@ type ResolvedLaunch struct {
 // asked again on the next command. The zero value is ready to use; a nil
 // snapshot calls Platform.Launchers every time.
 type LauncherSnapshot struct {
-	launchers []Launcher
-	mu        syncutil.Mutex
-	loaded    bool
+	// pathMatches remembers which launchers match a path, by index into
+	// launchers. Choosing a launcher for one launch asks this of the same
+	// path several times.
+	pathMatches map[string][]int
+	launchers   []Launcher
+	mu          syncutil.Mutex
+	loaded      bool
+}
+
+// PathMatches returns the indexes, in order, of the launchers Get returns
+// that match reports true for. match must answer for path alone; its answers
+// are remembered for the life of the snapshot.
+func (s *LauncherSnapshot) PathMatches(
+	pl Platform, cfg *config.Instance, path string, match func(*Launcher) bool,
+) []int {
+	launchers := s.Get(pl, cfg)
+	if s != nil {
+		s.mu.Lock()
+		cached, ok := s.pathMatches[path]
+		s.mu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+	var matches []int
+	for i := range launchers {
+		if match(&launchers[i]) {
+			matches = append(matches, i)
+		}
+	}
+	if s != nil {
+		s.mu.Lock()
+		if s.pathMatches == nil {
+			s.pathMatches = make(map[string][]int)
+		}
+		s.pathMatches[path] = matches
+		s.mu.Unlock()
+	}
+	return matches
 }
 
 // Get returns the snapshot's launchers, asking pl on first use.
@@ -288,7 +446,12 @@ type CmdEnv struct {
 	// ScanCtx ends when a newer scan that launches media or works a playlist
 	// supersedes the scan running this command. Nil when the command did not
 	// come from a scanned token.
-	ScanCtx            context.Context
+	ScanCtx context.Context
+	// InstallCtx ends when a download of remote media this command starts
+	// should stop: a newer scan superseded this one, or its card was lifted
+	// in hold mode. It is a child of ScanCtx. Nil when the command did not
+	// come from a scanned token.
+	InstallCtx         context.Context
 	WaitForMediaReady  func(context.Context) error
 	AcquireMediaLaunch func() (MediaLaunchAccess, error)
 	// RecordMediaStop notes a Core-initiated stop of the current primary media
@@ -334,6 +497,11 @@ type CmdEnv struct {
 	// ActiveMedia returns the media playing in the primary slot, nil when
 	// there is none. Nil when no state is attached.
 	ActiveMedia func() *models.ActiveMedia
+	// ReaderCardText returns the text of the card resting on a reader, named
+	// by its readers.connect name or reader ID, for a readers:// playlist.
+	// False when the reader is empty or unknown. Nil when no state is
+	// attached.
+	ReaderCardText func(reader string) (string, bool)
 	// Library reads and edits the lists the API serves. Nil when no API is
 	// attached.
 	Library         MediaLibrary
@@ -350,6 +518,13 @@ type CmdEnv struct {
 	// PlaylistMemory opens a loaded playlist where it was left last time.
 	// Nil remembers nothing.
 	PlaylistMemory PlaylistMemory
+	// CardMemory is the memory of the card the run was scanned from, shared
+	// by every command of the run. Nil when the run has no card memory.
+	CardMemory *cardmemory.Memory
+	// PrepareArcadeCard puts the arcade card held in the run's card memory
+	// where the emulator about to launch path reads it. Nil when the card
+	// holds no arcade card.
+	PrepareArcadeCard func(launcher *Launcher, path string) (undo func(), err error)
 	// AllowedCommands is the bound the running token carries. It is forwarded
 	// so a playlist opened by this command keeps the same bound, the way
 	// Unsafe does.
@@ -361,7 +536,10 @@ type CmdEnv struct {
 	// command that expands into cmds commands read from size bytes of
 	// script. It returns an error once the run would exceed the budget.
 	SpendExpansion func(cmds, size int) error
-	Source         string
+	// ScanTime is when the token running this command was scanned or
+	// submitted. Zero when the command has no token time.
+	ScanTime time.Time
+	Source   string
 	// PathRoot is an optional per-token root for resolving relative filesystem paths.
 	PathRoot      string
 	Cmd           zapscript.Command
@@ -400,12 +578,19 @@ type ProfileSwitchRequest struct {
 // credential from the card; the service layer resolves it and checks the
 // profile's role, so the command layer never sees a verified identity.
 type PlaytimeExtensionRequest struct {
-	// Mode is models.PlaytimeExtendModeDuration or ...ModeToday.
+	// Mode is models.PlaytimeExtendModeDuration, ...ModeToday or
+	// ...ModeLaunches.
 	Mode string
 	// AuthorizerSwitchID is the switch ID of the authorizing profile.
 	AuthorizerSwitchID string
 	// Duration is the time to add, for duration mode only.
 	Duration time.Duration
+	// Launches is the launches to add for today, carried by a duration
+	// grant or making up a launches grant.
+	Launches int
+	// Paid reports that the card pays for the grant with a credit, so every
+	// tap is a grant of its own.
+	Paid bool
 }
 
 // CmdResult returns a summary of what global side effects may or may not have
@@ -441,6 +626,9 @@ type CmdResult struct {
 	// and can no longer be considered safe. This flag will flow on to any
 	// remaining commands.
 	Unsafe bool
+	// EndRun ends the run after this command without running the rest of
+	// it. The run still succeeds.
+	EndRun bool
 }
 
 type MediaSourceKind string
@@ -473,6 +661,9 @@ type ScanResult struct {
 	// Name is the display name of the media, shown to the users and used for
 	// search queries.
 	Name string
+	// UnicodeFileName is an optional decoded ZIP filename for title and tag parsing.
+	// Path retains the original archive member name for launch and lookup.
+	UnicodeFileName string
 	// LinkTarget is the absolute path of the media this entry is a symlink
 	// alias of, when the launcher indexes its alias trees as links. The index
 	// gives such a row its target's scraped data. A pipeline scanner that
@@ -486,6 +677,10 @@ type ScanResult struct {
 
 // LaunchOptions contains optional parameters that can be passed to launchers.
 type LaunchOptions struct {
+	// Context ends when the launch is no longer wanted, such as when a newer
+	// scan supersedes it. A launcher that takes a while to start should give
+	// up then. Core-supplied and may be nil.
+	Context context.Context //nolint:containedctx // scoped to one launch
 	// ActiveMediaPublisher is the launch-scoped publication callback supplied
 	// by Core. Launchers must not retain or invoke it directly.
 	ActiveMediaPublisher func(*models.ActiveMedia)
@@ -512,6 +707,12 @@ type LaunchOptions struct {
 	// before the launch preempts it. Core-supplied and may be nil; call it
 	// through RecordStop.
 	RecordMediaStop func(reason string) (cancel func())
+	// PrepareStart runs once the media playing before has been stopped and
+	// before the launcher starts anything, for files the new media must find
+	// in place, such as an arcade card. Core-supplied and may be nil. When it
+	// fails the launch is abandoned; the undo it returns, which may be nil,
+	// runs if the launcher then fails to start.
+	PrepareStart func(launcher *Launcher, path string) (undo func(), err error)
 	// RenderScale is the preferred internal rendering size as a percentage of
 	// available output dimensions. It does not change physical display mode.
 	RenderScale *int
@@ -532,6 +733,13 @@ type LaunchOptions struct {
 	// SetName should keep the original game directory. On MiSTer this maps to the
 	// MGL setname same_dir attribute. Unsupported platforms may ignore it.
 	SetNameSameDir string
+	// LoadPath is the implementation file a derived launcher loads in place of
+	// its base's own. Core sets it; only launchers with LoadPathAvailability
+	// honor it.
+	LoadPath string
+	// LoadPathSystemID is the system of the launcher LoadPath belongs to. A
+	// platform's own core identifier can differ from it.
+	LoadPathSystemID string
 	// AudioStream is an http(s) stream Core has already probed, handed to
 	// the native audio launcher so playing it does not connect twice.
 	AudioStream *radio.Probe
@@ -573,11 +781,15 @@ type Launcher struct {
 	// this launcher can play, such as a game in a listing file. Optional. It
 	// must confirm the entry exists, not just that the path has its shape: a
 	// launch of a path that is neither on disk nor vouched for is refused.
-	VirtualPathExists  func(*config.Instance, string) bool
-	Availability       func(*config.Instance) error
-	Preflight          func(*config.Instance, string, *LaunchOptions) error
-	Kill               func(*config.Instance) error
-	Launch             func(*config.Instance, string, *LaunchOptions) (*os.Process, error)
+	VirtualPathExists func(*config.Instance, string) bool
+	Availability      func(*config.Instance) error
+	Preflight         func(*config.Instance, string, *LaunchOptions) error
+	Kill              func(*config.Instance) error
+	Launch            func(*config.Instance, string, *LaunchOptions) (*os.Process, error)
+	// ArcadeCards returns where this launcher's emulator keeps the arcade
+	// card of path, and false when the game has no card support. Optional;
+	// a platform's ArcadeCardLocator is asked when it is nil.
+	ArcadeCards        func(cfg *config.Instance, path string) (ArcadeCardTarget, bool, error)
 	Collection         func(context.Context, *config.Instance, string) ([]CollectionItem, error)
 	BuildLaunchCommand func(*config.Instance, string, *LaunchOptions) (*LaunchCommand, error)
 	WaitForReady       func(context.Context, *config.Instance, *models.ActiveMedia) error
@@ -588,8 +800,17 @@ type Launcher struct {
 	// media of a launcher that says nothing is running is cleared, so a game
 	// that never started is not left playing. Launchers without it, such as
 	// custom launchers that run scripts, are never checked.
-	GameRunning           func(context.Context, *config.Instance, *models.ActiveMedia) (bool, error)
-	ID                    string
+	GameRunning func(context.Context, *config.Instance, *models.ActiveMedia) (bool, error)
+	// LoadPathAvailability reports whether the implementation file at loadPath
+	// can be loaded in place of the launcher's own. Setting it declares that
+	// the launcher honors LaunchOptions.LoadPath, which is what lets a custom
+	// launcher name it as its base.
+	LoadPathAvailability func(cfg *config.Instance, loadPath string) error
+	ID                   string
+	// BaseID and LoadPath are set on a custom launcher derived from another:
+	// the launcher it copies, and the implementation file it loads instead.
+	BaseID                string
+	LoadPath              string
 	SystemID              string
 	UsesRunningInstance   string
 	AvailabilityReason    string
@@ -727,6 +948,40 @@ type Settings struct {
 	// without the other ResourceConstrained effects (audio quality, scanner
 	// walkers, import limits, thumbnail concurrency).
 	ThrottleBackground bool
+}
+
+// ContainerExtensionDeclarer is implemented by a platform that declares
+// which files a launch path can name an entry inside, such as an archive in
+// "Games.zip/game.sfc" or a game list in "list.txt/Game". Platforms that do
+// not implement it use DefaultContainerExtensions.
+type ContainerExtensionDeclarer interface {
+	// ContainerExtensions returns lower-case file extensions with their
+	// leading dot. An empty list declares no containers.
+	ContainerExtensions() []string
+}
+
+// DefaultContainerExtensions returns the container extensions of a platform
+// that does not implement ContainerExtensionDeclarer.
+func DefaultContainerExtensions() []string {
+	return []string{".zip", ".7z", ".txt", ".vhd"}
+}
+
+// ContainerExtensions returns the container extensions pl declares, or
+// DefaultContainerExtensions if it declares none.
+func ContainerExtensions(pl Platform) []string {
+	if declarer, ok := pl.(ContainerExtensionDeclarer); ok {
+		return declarer.ContainerExtensions()
+	}
+	return DefaultContainerExtensions()
+}
+
+// StartPreFinisher is implemented by platforms whose StartPre leaves slow,
+// self-contained setup running so it overlaps the service opening its
+// databases. The service calls FinishStartPre once they are open, before
+// anything else uses the platform, and fails startup on its error as it does
+// on StartPre's.
+type StartPreFinisher interface {
+	FinishStartPre() error
 }
 
 // ServiceBinaryDirProvider is implemented by platforms whose DataDir sits on

@@ -37,7 +37,11 @@ import (
 // pngIEND is the fixed tail that marks a PNG as fully written.
 var pngIEND = []byte{0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82}
 
-const testCaptureTimeout = 500 * time.Millisecond
+// testCaptureTimeout bounds captures that are expected to finish. A capture
+// returns as soon as its file is complete, so this is only a failure ceiling;
+// it must cover a loaded CI runner delivering the watcher event and the 250ms
+// completeness poll. Tests of the timeout itself pass their own short wait.
+const testCaptureTimeout = 10 * time.Second
 
 // TestScreenshotTimeoutCoversMainWriteTime pins the wait to Main's real write
 // time. On a MiSTer with a full-HD output Main creates the PNG at once but

@@ -595,6 +595,7 @@ func TestHandleDeviceBluetooth_Errors(t *testing.T) {
 			_, err := HandleDeviceBluetoothPair(env)
 			var clientErr *models.ClientError
 			require.ErrorAs(t, err, &clientErr, params)
+			assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category, params)
 		}
 		env.Params = []byte(`{"timeoutSeconds":500}`)
 		_, err := HandleDeviceBluetoothScanStart(env)

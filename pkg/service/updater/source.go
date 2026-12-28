@@ -21,7 +21,6 @@ package updater
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -158,7 +157,7 @@ func (s *verifiedSource) manifestGeneration() int64 {
 // them, and enforces the generation watermark. The signature is always fetched
 // fresh; the manifest body is only re-downloaded when the CDN says it changed.
 func (s *verifiedSource) fetchManifest(ctx context.Context, base string) (*otameta.Manifest, error) {
-	sig, err := s.get(ctx, base+"/"+manifestSigFileName, cacheValidators{}, ed25519.SignatureSize)
+	sig, err := s.get(ctx, base+"/"+manifestSigFileName, cacheValidators{}, otameta.MaxSignatureSize)
 	if err != nil {
 		return nil, fmt.Errorf("fetching manifest signature: %w", err)
 	}

@@ -45,6 +45,10 @@ type target struct {
 // so the first beta already counts.
 const newTargetsSince = "2.23.0-0"
 
+// macAppTargetsSince is the first version that ships the signed macOS app
+// bundle as its own universal asset, which bundle installs update from.
+const macAppTargetsSince = "2.25.0-0"
+
 // requiredAt reports whether a release at version must carry this target.
 // Releases from before the target existed, such as the stable release still
 // on its channel when the first beta with a new platform is promoted, or a
@@ -65,6 +69,7 @@ func (t target) requiredAt(version string) bool {
 // mirroring the extension switch in the release build workflow.
 var zipPlatforms = map[string]bool{
 	"mac":    true,
+	"macapp": true,
 	"mister": true,
 	"mistex": true,
 	// Windows is built by a separate signing job but publishes the same
@@ -92,6 +97,7 @@ func expectedTargets() []target {
 		{platform: "libreelec", arches: []string{"amd64", "arm", "arm64"}},
 		{platform: "linux", arches: []string{"amd64", "arm64"}},
 		{platform: "mac", arches: []string{"amd64", "arm64"}},
+		{platform: "macapp", since: macAppTargetsSince, arches: []string{"universal"}},
 		{platform: "mister", arches: []string{"arm"}},
 		{platform: "mistex", arches: []string{"arm64"}},
 		{platform: "muos", since: newTargetsSince, arches: []string{"arm64"}},

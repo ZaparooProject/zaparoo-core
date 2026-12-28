@@ -539,7 +539,8 @@ func TestHandleProfilesVerify_ScanNotASwitchCard(t *testing.T) {
 	_, err := verifyByScan(t, &env, st, &tokens.Token{UID: "04a1", Text: "snes/smw.sfc"})
 	require.ErrorIs(t, err, errNotSwitchCard)
 	var clientErr *models.ClientError
-	assert.ErrorAs(t, err, &clientErr)
+	require.ErrorAs(t, err, &clientErr)
+	assert.Equal(t, models.ErrorCategoryInvalidParams, clientErr.Category)
 }
 
 func TestHandleProfilesVerify_ScanUnknownSwitchID(t *testing.T) {

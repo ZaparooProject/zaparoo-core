@@ -66,7 +66,7 @@ func AsAPIError(err error) (*APIError, bool) {
 // IsRateLimitedError reports a request the server kept refusing with a rate
 // limit after every retry.
 func IsRateLimitedError(err error) bool {
-	return errors.Is(err, errRemoteRateLimited)
+	return errors.Is(err, ErrRemoteRateLimited)
 }
 
 // OnlineClient sends authenticated device requests to a Zaparoo Online
@@ -106,6 +106,11 @@ func (o *OnlineClient) BaseURL() string {
 func (o *OnlineClient) CredentialTag() string {
 	sum := sha256.Sum256([]byte(o.client.bearer))
 	return hex.EncodeToString(sum[:8])
+}
+
+// LibraryLink names the endpoint and device link the client talks under.
+func (o *OnlineClient) LibraryLink() string {
+	return o.client.libraryLink()
 }
 
 // DoJSON sends body encoded as JSON, or no body when it is nil, and decodes a

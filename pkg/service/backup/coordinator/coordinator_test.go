@@ -234,3 +234,34 @@ func TestCoordinatorRemoteDeltaUnsupportedState(t *testing.T) {
 	c.SetRemoteDeltaUnsupported(false)
 	assert.False(t, c.RemoteDeltaUnsupported())
 }
+
+func TestCoordinatorRemotePartsUnsupportedState(t *testing.T) {
+	t.Parallel()
+	c := New()
+
+	assert.False(t, c.RemotePartsUnsupported())
+	c.SetRemotePartsUnsupported(true)
+	assert.True(t, c.RemotePartsUnsupported())
+	assert.False(t, c.RemoteDeltaUnsupported())
+	c.SetRemotePartsUnsupported(false)
+	assert.False(t, c.RemotePartsUnsupported())
+}
+
+func TestCoordinatorBeforeRemoteBackup(t *testing.T) {
+	t.Parallel()
+	c := New()
+
+	// Without a callback it does nothing.
+	c.BeforeRemoteBackup(context.Background())
+
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "run")
+	var got []any
+	c.SetBeforeRemoteBackup(func(ctx context.Context) {
+		// The coordinator lock is not held while the callback runs.
+		_ = c.RemotePartsUnsupported()
+		got = append(got, ctx.Value(ctxKey{}))
+	})
+	c.BeforeRemoteBackup(ctx)
+	assert.Equal(t, []any{"run"}, got)
+}

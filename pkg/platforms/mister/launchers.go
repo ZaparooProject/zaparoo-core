@@ -15,6 +15,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/boolutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/virtualpath"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/catalog"
@@ -25,7 +26,6 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/tracker/activegame"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
 )
 
@@ -255,7 +255,6 @@ func launchWithOptions(
 		if filepath.Ext(strings.ToLower(path)) == ".mgl" {
 			err := mgls.LaunchBasicFile(path)
 			if err != nil {
-				logMGLLaunchError(err)
 				return nil, fmt.Errorf("failed to launch generic file: %w", err)
 			}
 			err = activegame.SetActiveGame(path)
@@ -280,7 +279,7 @@ func launchWithOptions(
 			s = &sn
 		}
 
-		err = mgls.LaunchGameWithOptions(cfg, s, path, options)
+		err = launchGame(cfg, pl, s, path, opts, options...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -317,7 +316,7 @@ func launchArcade(
 						arcadePl.SetArcadeCardLaunch(mra.SetName)
 					}
 					rbf := strings.TrimSpace(mra.Rbf)
-					resolved, resolveErr := resolveArcadeMRAPath(path, rbf, misterconfig.RootDirs(cfg))
+					resolved, resolveErr := resolveArcadeMRAPath(path, rbf, pl.RootDirs(cfg))
 					if resolveErr != nil {
 						log.Warn().Err(resolveErr).Str("path", path).Msg("arcade core not installed")
 						return nil, errMissingCore(rbf)
@@ -339,6 +338,7 @@ func launchArcade(
 }
 
 func launchSinden(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfName string,
@@ -367,7 +367,7 @@ func launchSinden(
 
 		log.Debug().Str("rbf", sn.RBF).Str("launcher", launcherID).Msgf("launching Sinden: %v", sn)
 
-		err = mgls.LaunchGame(cfg, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -389,9 +389,11 @@ const (
 
 // launchAggGnw registers the core's own RBF. Without it, availability and RBF
 // resolution fall back to the GameNWatch system core (_Console/GnW).
-func launchAggGnw() func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+func launchAggGnw(pl platforms.Platform) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
 	cores.GlobalRBFCache.RegisterAltCore(gameAndWatchLauncherID, gameAndWatchRBF)
-	return launchAggGnwPath
+	return func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) (*os.Process, error) {
+		return launchAggGnwPath(cfg, pl, path, opts)
+	}
 }
 
 // gameAndWatchCore is the GameNWatch system pointed at agg23's core and its
@@ -410,21 +412,23 @@ func gameAndWatchCore() (*cores.Core, error) {
 			Mgl: &cores.MGLParams{
 				Delay:  1,
 				Method: "f",
-				Index:  1,
+				Index:  0,
 			},
 		},
 	}
 	return &sn, nil
 }
 
-func launchAggGnwPath(cfg *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
+func launchAggGnwPath(
+	cfg *config.Instance, pl platforms.Platform, path string, opts *platforms.LaunchOptions,
+) (*os.Process, error) {
 	sn, err := gameAndWatchCore()
 	if err != nil {
 		return nil, err
 	}
 	path = checkInZip(path)
 
-	err = mgls.LaunchGame(cfg, sn, path)
+	err = launchGame(cfg, pl, sn, path, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to launch game: %w", err)
 	}
@@ -453,13 +457,60 @@ func validSetName(name string) bool {
 }
 
 func parseSetNameSameDir(value string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "t", "true", "y", "yes", "on":
-		return true, nil
-	case "0", "f", "false", "n", "no", "off":
-		return false, nil
-	default:
+	sameDir, ok := boolutil.Parse(value)
+	if !ok {
 		return false, fmt.Errorf("invalid set_name_same_dir value %q", value)
+	}
+	return sameDir, nil
+}
+
+// launchGameFn is replaced by tests to see the core a launcher loads.
+var launchGameFn = mgls.LaunchGameWithOptions
+
+// customCoreExpecter is told which system a launch is loading a replacement
+// core for, since that core may report a name nothing knows. An empty system
+// means the launch loads no replacement.
+type customCoreExpecter interface {
+	expectCustomCore(systemID string)
+}
+
+// launchGame is how every MiSTer launcher loads a game, so that a derived
+// launcher's replacement core reaches all of them.
+func launchGame(
+	cfg *config.Instance,
+	pl platforms.Platform,
+	core *cores.Core,
+	path string,
+	opts *platforms.LaunchOptions,
+	settings ...mgls.Setting,
+) error {
+	if opts != nil && opts.LoadPath != "" {
+		if _, rbfs := cores.GlobalRBFCache.Count(); rbfs > 0 {
+			if _, ok := cores.GlobalRBFCache.GetByMglPath(opts.LoadPath); !ok {
+				return errMissingCore(opts.LoadPath)
+			}
+		}
+		custom := *core
+		custom.LoadPath = opts.LoadPath
+		core = &custom
+	}
+	// Every launch replaces the expectation, so an older one cannot claim the
+	// core this launch loads.
+	var systemID string
+	if core.LoadPath != "" {
+		systemID = opts.LoadPathSystemID
+	}
+	expectCustomCore(pl, systemID)
+	if err := launchGameFn(cfg, pl, core, path, settings); err != nil {
+		expectCustomCore(pl, "")
+		return err
+	}
+	return nil
+}
+
+func expectCustomCore(pl platforms.Platform, systemID string) {
+	if expecter, ok := pl.(customCoreExpecter); ok {
+		expecter.expectCustomCore(systemID)
 	}
 }
 
@@ -491,30 +542,33 @@ func applySetNameOptions(core *cores.Core, opts *platforms.LaunchOptions) error 
 }
 
 func launchAltCore(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfPath string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return launchAltCoreCandidates(launcherID, systemID, rbfPath)
+	return launchAltCoreCandidates(pl, launcherID, systemID, rbfPath)
 }
 
 func launchAltCoreCandidates(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfPath string,
 	fallbackRBFPaths ...string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
 	return launchAltCoreWithDefaultSetName(
-		launcherID, systemID, rbfPath, "", false, fallbackRBFPaths...,
+		pl, launcherID, systemID, rbfPath, "", false, fallbackRBFPaths...,
 	)
 }
 
 func launchDB9Core(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfName string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return launchAltCore(launcherID, systemID, "_Console/"+rbfName+"_<date>_<hash>_DB9")
+	return launchAltCore(pl, launcherID, systemID, "_Console/"+rbfName+"_<date>_<hash>_DB9")
 }
 
 func retroAchievementsSetName(launcherID string) (string, bool) {
@@ -684,11 +738,12 @@ func applyAltCoreLauncherGroups(launchers []platforms.Launcher) []platforms.Laun
 }
 
 func launchRetroAchievementsCore(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfPath string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return launchAltCoreWithDefinition(retroAchievementsCore(launcherID, systemID, rbfPath))
+	return launchAltCoreWithDefinition(pl, retroAchievementsCore(launcherID, systemID, rbfPath))
 }
 
 // retroAchievementsCore keeps the RA core's settings and saves under its own
@@ -724,6 +779,7 @@ func configureAltCoreWithDefaultSetName(
 }
 
 func launchAltCoreWithDefaultSetName(
+	pl platforms.Platform,
 	launcherID string,
 	systemID string,
 	rbfPath string,
@@ -731,7 +787,7 @@ func launchAltCoreWithDefaultSetName(
 	setNameSameDir bool,
 	fallbackRBFPaths ...string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return launchAltCoreWithDefinition(&cores.Core{
+	return launchAltCoreWithDefinition(pl, &cores.Core{
 		ID: systemID, LauncherID: launcherID, RBF: rbfPath,
 		SetName: setName, SetNameSameDir: setNameSameDir,
 	}, fallbackRBFPaths...)
@@ -749,6 +805,7 @@ func configureAltCoreDefinition(core, definition *cores.Core, opts *platforms.La
 }
 
 func launchAltCoreWithDefinition(
+	pl platforms.Platform,
 	definition *cores.Core,
 	fallbackRBFPaths ...string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
@@ -771,7 +828,7 @@ func launchAltCoreWithDefinition(
 		}
 
 		// A different media protocol cannot safely fall back to the primary RBF.
-		if definition.Slots != nil {
+		if definition.Slots != nil && (opts == nil || opts.LoadPath == "") {
 			if _, ok := cores.GlobalRBFCache.ResolveLauncherStrict(cfg, definition.LauncherID, definition.ID); !ok {
 				corePath := misterExpectedCorePath(cfg, definition.LauncherID, definition.ID)
 				log.Warn().Str("launcher", definition.LauncherID).Str("rbf", corePath).
@@ -782,7 +839,7 @@ func launchAltCoreWithDefinition(
 
 		log.Debug().Str("rbf", sn.RBF).Str("launcher", definition.LauncherID).Msgf("launching alt core: %v", sn)
 
-		err = mgls.LaunchGame(cfg, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -795,22 +852,11 @@ func launchAltCoreWithDefinition(
 	}
 }
 
-func logMGLLaunchError(err error) {
-	// A missing file, or one MiSTer cannot load from where it is, is the
-	// user's media rather than a launcher fault.
-	if zapscript.IsExpectedRunError(err) {
-		log.Warn().Err(err).Msg("error launching mgl")
-	} else {
-		log.Error().Err(err).Msg("error launching mgl")
-	}
-}
-
-func launchDOS() func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
-	return func(cfg *config.Instance, path string, _ *platforms.LaunchOptions) (*os.Process, error) {
+func launchDOS(pl platforms.Platform) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+	return func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) (*os.Process, error) {
 		if filepath.Ext(strings.ToLower(path)) == ".mgl" {
 			err := mgls.LaunchBasicFile(path)
 			if err != nil {
-				logMGLLaunchError(err)
 				return nil, fmt.Errorf("failed to launch generic file: %w", err)
 			}
 			err = activegame.SetActiveGame(path)
@@ -827,7 +873,7 @@ func launchDOS() func(*config.Instance, string, *platforms.LaunchOptions) (*os.P
 
 		path = checkInZip(path)
 
-		err = mgls.LaunchGame(cfg, s, path)
+		err = launchGame(cfg, pl, s, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -848,10 +894,9 @@ func pico8CartTest(_ *config.Instance, path string) bool {
 
 func atari2600BinTest(_ *config.Instance, path string) bool {
 	lowerPath := strings.ToLower(path)
-	// TODO: really, this should specifically check on the root dirs,
-	// 		 but we'd need to modify the test function to have access
-	//       to the platform interface. it's probably a safe enough bet
-	//       that something in an atari2600 subdir is for atari2600
+	// Path matching checks the launcher's folders under the root dirs before
+	// it consults this test. Both Atari 2600 launchers also list ATARI7800,
+	// so this only tells a 2600 .bin apart by its Atari 2600 folder.
 	if (strings.Contains(lowerPath, "/atari2600/") ||
 		strings.Contains(lowerPath, "/atari 2600/")) &&
 		filepath.Ext(lowerPath) == ".bin" {
@@ -892,7 +937,9 @@ func configureAtari2600AltCore(
 	return nil
 }
 
-func launchAtari2600() func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+func launchAtari2600(
+	pl platforms.Platform,
+) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
 	return func(cfg *config.Instance, path string, opts *platforms.LaunchOptions) (*os.Process, error) {
 		s, err := cores.GetCore(systemdefs.SystemAtari2600)
 		if err != nil {
@@ -906,7 +953,7 @@ func launchAtari2600() func(*config.Instance, string, *platforms.LaunchOptions) 
 		}
 		applyAtari2600Slots(&sn)
 
-		err = mgls.LaunchGame(cfg, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -920,6 +967,7 @@ func launchAtari2600() func(*config.Instance, string, *platforms.LaunchOptions) 
 }
 
 func launchAtari2600AltCore(
+	pl platforms.Platform,
 	launcherID string,
 	rbfPath string,
 ) func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
@@ -937,7 +985,7 @@ func launchAtari2600AltCore(
 			return nil, configureErr
 		}
 
-		err = mgls.LaunchGame(cfg, &sn, path)
+		err = launchGame(cfg, pl, &sn, path, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to launch game: %w", err)
 		}
@@ -1315,7 +1363,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DualRAM3DO",
 			SystemID: systemdefs.System3DO,
-			Launch:   launchAltCore("DualRAM3DO", systemdefs.System3DO, "_Console (Dual SDRAM)/3DO"),
+			Launch:   launchAltCore(pl, "DualRAM3DO", systemdefs.System3DO, "_Console (Dual SDRAM)/3DO"),
 		},
 		{
 			ID:         systemdefs.SystemAdventureVision,
@@ -1327,7 +1375,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9AdventureVision",
 			SystemID: systemdefs.SystemAdventureVision,
-			Launch:   launchDB9Core("DB9AdventureVision", systemdefs.SystemAdventureVision, "AdventureVision"),
+			Launch:   launchDB9Core(pl, "DB9AdventureVision", systemdefs.SystemAdventureVision, "AdventureVision"),
 		},
 		{
 			ID:         systemdefs.SystemArcadia,
@@ -1353,14 +1401,14 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9Astrocade",
 			SystemID: systemdefs.SystemAstrocade,
-			Launch:   launchDB9Core("DB9Astrocade", systemdefs.SystemAstrocade, "Astrocade"),
+			Launch:   launchDB9Core(pl, "DB9Astrocade", systemdefs.SystemAstrocade, "Astrocade"),
 		},
 		{
 			ID:         systemdefs.SystemAtari2600,
 			SystemID:   systemdefs.SystemAtari2600,
 			Folders:    []string{"ATARI7800", "Atari2600"},
 			Extensions: []string{".a26"},
-			Launch:     launchAtari2600(),
+			Launch:     launchAtari2600(pl),
 			Test:       atari2600BinTest,
 		},
 		{
@@ -1368,13 +1416,13 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			SystemID:   systemdefs.SystemAtari2600,
 			Folders:    []string{"ATARI7800", "Atari2600"},
 			Extensions: []string{".a26"},
-			Launch:     launchAtari2600AltCore("RAAtari2600", "_RA_Cores/Cores/Atari7800"),
+			Launch:     launchAtari2600AltCore(pl, "RAAtari2600", "_RA_Cores/Cores/Atari7800"),
 			Test:       atari2600BinTest,
 		},
 		{
 			ID:       "LLAPIAtari2600",
 			SystemID: systemdefs.SystemAtari2600,
-			Launch:   launchAltCore("LLAPIAtari2600", systemdefs.SystemAtari2600, "_LLAPI/Atari7800_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIAtari2600", systemdefs.SystemAtari2600, "_LLAPI/Atari7800_LLAPI"),
 		},
 		{
 			ID:         systemdefs.SystemAtari5200,
@@ -1386,7 +1434,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9Atari5200",
 			SystemID: systemdefs.SystemAtari5200,
-			Launch:   launchDB9Core("DB9Atari5200", systemdefs.SystemAtari5200, "Atari5200"),
+			Launch:   launchDB9Core(pl, "DB9Atari5200", systemdefs.SystemAtari5200, "Atari5200"),
 		},
 		{
 			ID:         systemdefs.SystemAtari7800,
@@ -1398,19 +1446,19 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RAAtari7800",
 			SystemID: systemdefs.SystemAtari7800,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAAtari7800", systemdefs.SystemAtari7800, "_RA_Cores/Cores/Atari7800",
 			),
 		},
 		{
 			ID:       "DB9Atari7800",
 			SystemID: systemdefs.SystemAtari7800,
-			Launch:   launchDB9Core("DB9Atari7800", systemdefs.SystemAtari7800, "Atari7800"),
+			Launch:   launchDB9Core(pl, "DB9Atari7800", systemdefs.SystemAtari7800, "Atari7800"),
 		},
 		{
 			ID:       "LLAPIAtari7800",
 			SystemID: systemdefs.SystemAtari7800,
-			Launch:   launchAltCore("LLAPIAtari7800", systemdefs.SystemAtari7800, "_LLAPI/Atari7800_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIAtari7800", systemdefs.SystemAtari7800, "_LLAPI/Atari7800_LLAPI"),
 		},
 		{
 			ID:         systemdefs.SystemAtariLynx,
@@ -1422,7 +1470,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9AtariLynx",
 			SystemID: systemdefs.SystemAtariLynx,
-			Launch:   launchDB9Core("DB9AtariLynx", systemdefs.SystemAtariLynx, "AtariLynx"),
+			Launch:   launchDB9Core(pl, "DB9AtariLynx", systemdefs.SystemAtariLynx, "AtariLynx"),
 		},
 		{
 			ID:         systemdefs.SystemCasioPV1000,
@@ -1434,7 +1482,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9CasioPV1000",
 			SystemID: systemdefs.SystemCasioPV1000,
-			Launch:   launchDB9Core("DB9CasioPV1000", systemdefs.SystemCasioPV1000, "Casio_PV-1000"),
+			Launch:   launchDB9Core(pl, "DB9CasioPV1000", systemdefs.SystemCasioPV1000, "Casio_PV-1000"),
 		},
 		{
 			ID:         systemdefs.SystemCDI,
@@ -1446,7 +1494,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9CDI",
 			SystemID: systemdefs.SystemCDI,
-			Launch:   launchDB9Core("DB9CDI", systemdefs.SystemCDI, "CDi"),
+			Launch:   launchDB9Core(pl, "DB9CDI", systemdefs.SystemCDI, "CDi"),
 		},
 		{
 			ID:         systemdefs.SystemChannelF,
@@ -1465,7 +1513,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9ColecoVision",
 			SystemID: systemdefs.SystemColecoVision,
-			Launch:   launchDB9Core("DB9ColecoVision", systemdefs.SystemColecoVision, "ColecoVision"),
+			Launch:   launchDB9Core(pl, "DB9ColecoVision", systemdefs.SystemColecoVision, "ColecoVision"),
 		},
 		{
 			ID:         systemdefs.SystemCreatiVision,
@@ -1477,7 +1525,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9CreatiVision",
 			SystemID: systemdefs.SystemCreatiVision,
-			Launch:   launchDB9Core("DB9CreatiVision", systemdefs.SystemCreatiVision, "CreatiVision"),
+			Launch:   launchDB9Core(pl, "DB9CreatiVision", systemdefs.SystemCreatiVision, "CreatiVision"),
 		},
 		{
 			ID:         systemdefs.SystemFDS,
@@ -1489,7 +1537,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RAFDS",
 			SystemID: systemdefs.SystemFDS,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAFDS", systemdefs.SystemFDS, "_RA_Cores/Cores/NES",
 			),
 		},
@@ -1510,19 +1558,19 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPIGameboy",
 			SystemID: systemdefs.SystemGameboy,
-			Launch:   launchAltCore("LLAPIGameboy", systemdefs.SystemGameboy, "_LLAPI/Gameboy_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIGameboy", systemdefs.SystemGameboy, "_LLAPI/Gameboy_LLAPI"),
 		},
 		{
 			ID:       "RAGameboy",
 			SystemID: systemdefs.SystemGameboy,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAGameboy", systemdefs.SystemGameboy, "_RA_Cores/Cores/Gameboy",
 			),
 		},
 		{
 			ID:       "DB9Gameboy",
 			SystemID: systemdefs.SystemGameboy,
-			Launch:   launchDB9Core("DB9Gameboy", systemdefs.SystemGameboy, "Gameboy"),
+			Launch:   launchDB9Core(pl, "DB9Gameboy", systemdefs.SystemGameboy, "Gameboy"),
 		},
 		{
 			ID:         systemdefs.SystemGameboyColor,
@@ -1534,7 +1582,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RAGameboyColor",
 			SystemID: systemdefs.SystemGameboyColor,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAGameboyColor", systemdefs.SystemGameboyColor, "_RA_Cores/Cores/Gameboy",
 			),
 		},
@@ -1548,7 +1596,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9Gameboy2P",
 			SystemID: systemdefs.SystemGameboy2P,
-			Launch:   launchDB9Core("DB9Gameboy2P", systemdefs.SystemGameboy2P, "Gameboy2P"),
+			Launch:   launchDB9Core(pl, "DB9Gameboy2P", systemdefs.SystemGameboy2P, "Gameboy2P"),
 		},
 		{
 			ID:         systemdefs.SystemGameGear,
@@ -1560,7 +1608,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RAGameGear",
 			SystemID: systemdefs.SystemGameGear,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAGameGear", systemdefs.SystemGameGear, "_RA_Cores/Cores/SMS",
 			),
 		},
@@ -1583,12 +1631,12 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			SystemID:   systemdefs.SystemGameNWatch,
 			Folders:    []string{"Game and Watch"},
 			Extensions: []string{".gnw"},
-			Launch:     launchAggGnw(),
+			Launch:     launchAggGnw(pl),
 		},
 		{
 			ID:       "DB9GameNWatch",
 			SystemID: systemdefs.SystemGameNWatch,
-			Launch:   launchDB9Core("DB9GameNWatch", systemdefs.SystemGameNWatch, "GnW"),
+			Launch:   launchDB9Core(pl, "DB9GameNWatch", systemdefs.SystemGameNWatch, "GnW"),
 		},
 		{
 			ID:         systemdefs.SystemGBA,
@@ -1600,22 +1648,22 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPIGBA",
 			SystemID: systemdefs.SystemGBA,
-			Launch:   launchAltCore("LLAPIGBA", systemdefs.SystemGBA, "_LLAPI/GBA_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIGBA", systemdefs.SystemGBA, "_LLAPI/GBA_LLAPI"),
 		},
 		{
 			ID:       "RAGBA",
 			SystemID: systemdefs.SystemGBA,
-			Launch:   launchRetroAchievementsCore("RAGBA", systemdefs.SystemGBA, "_RA_Cores/Cores/GBA"),
+			Launch:   launchRetroAchievementsCore(pl, "RAGBA", systemdefs.SystemGBA, "_RA_Cores/Cores/GBA"),
 		},
 		{
 			ID:       "DB9GBA",
 			SystemID: systemdefs.SystemGBA,
-			Launch:   launchDB9Core("DB9GBA", systemdefs.SystemGBA, "GBA"),
+			Launch:   launchDB9Core(pl, "DB9GBA", systemdefs.SystemGBA, "GBA"),
 		},
 		{
 			ID:       "DB9GBAAccuracy",
 			SystemID: systemdefs.SystemGBA,
-			Launch:   launchDB9Core("DB9GBAAccuracy", systemdefs.SystemGBA, "GBA_accuracy"),
+			Launch:   launchDB9Core(pl, "DB9GBAAccuracy", systemdefs.SystemGBA, "GBA_accuracy"),
 		},
 		{
 			ID:         systemdefs.SystemGBA2P,
@@ -1627,7 +1675,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9GBA2P",
 			SystemID: systemdefs.SystemGBA2P,
-			Launch:   launchDB9Core("DB9GBA2P", systemdefs.SystemGBA2P, "GBA2P"),
+			Launch:   launchDB9Core(pl, "DB9GBA2P", systemdefs.SystemGBA2P, "GBA2P"),
 		},
 		{
 			ID:         systemdefs.SystemGenesis,
@@ -1639,34 +1687,34 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "SindenGenesis",
 			SystemID: systemdefs.SystemGenesis,
-			Launch:   launchSinden("SindenGenesis", systemdefs.SystemGenesis, "Genesis"),
+			Launch:   launchSinden(pl, "SindenGenesis", systemdefs.SystemGenesis, "Genesis"),
 		},
 		{
 			ID:       "SindenMegaDrive",
 			SystemID: systemdefs.SystemGenesis,
-			Launch:   launchSinden("SindenMegaDrive", systemdefs.SystemGenesis, "MegaDrive"),
+			Launch:   launchSinden(pl, "SindenMegaDrive", systemdefs.SystemGenesis, "MegaDrive"),
 		},
 		{
 			ID:       "LLAPIMegaDrive",
 			SystemID: systemdefs.SystemGenesis,
-			Launch:   launchAltCore("LLAPIMegaDrive", systemdefs.SystemGenesis, "_LLAPI/MegaDrive_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIMegaDrive", systemdefs.SystemGenesis, "_LLAPI/MegaDrive_LLAPI"),
 		},
 		{
 			ID:       "RAMegaDrive",
 			SystemID: systemdefs.SystemGenesis,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAMegaDrive", systemdefs.SystemGenesis, "_RA_Cores/Cores/MegaDrive",
 			),
 		},
 		{
 			ID:       "DB9MegaDrive",
 			SystemID: systemdefs.SystemGenesis,
-			Launch:   launchDB9Core("DB9MegaDrive", systemdefs.SystemGenesis, "MegaDrive"),
+			Launch:   launchDB9Core(pl, "DB9MegaDrive", systemdefs.SystemGenesis, "MegaDrive"),
 		},
 		{
 			ID:       "DB9Genesis",
 			SystemID: systemdefs.SystemGenesis,
-			Launch:   launchDB9Core("DB9Genesis", systemdefs.SystemGenesis, "Genesis"),
+			Launch:   launchDB9Core(pl, "DB9Genesis", systemdefs.SystemGenesis, "Genesis"),
 		},
 		{
 			ID:         systemdefs.SystemIntellivision,
@@ -1685,7 +1733,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DualRAMJaguar",
 			SystemID: systemdefs.SystemJaguar,
-			Launch:   launchAltCore("DualRAMJaguar", systemdefs.SystemJaguar, "_Console (Dual SDRAM)/Jaguar"),
+			Launch:   launchAltCore(pl, "DualRAMJaguar", systemdefs.SystemJaguar, "_Console (Dual SDRAM)/Jaguar"),
 		},
 		{
 			ID:         systemdefs.SystemJaguarCD,
@@ -1704,24 +1752,24 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "SindenSMS",
 			SystemID: systemdefs.SystemMasterSystem,
-			Launch:   launchSinden("SindenSMS", systemdefs.SystemMasterSystem, "SMS"),
+			Launch:   launchSinden(pl, "SindenSMS", systemdefs.SystemMasterSystem, "SMS"),
 		},
 		{
 			ID:       "LLAPISMS",
 			SystemID: systemdefs.SystemMasterSystem,
-			Launch:   launchAltCore("LLAPISMS", systemdefs.SystemMasterSystem, "_LLAPI/SMS_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPISMS", systemdefs.SystemMasterSystem, "_LLAPI/SMS_LLAPI"),
 		},
 		{
 			ID:       "RASMS",
 			SystemID: systemdefs.SystemMasterSystem,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RASMS", systemdefs.SystemMasterSystem, "_RA_Cores/Cores/SMS",
 			),
 		},
 		{
 			ID:       "DB9SMS",
 			SystemID: systemdefs.SystemMasterSystem,
-			Launch:   launchDB9Core("DB9SMS", systemdefs.SystemMasterSystem, "SMS"),
+			Launch:   launchDB9Core(pl, "DB9SMS", systemdefs.SystemMasterSystem, "SMS"),
 		},
 		{
 			ID:         systemdefs.SystemMegaCD,
@@ -1733,24 +1781,24 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "SindenMegaCD",
 			SystemID: systemdefs.SystemMegaCD,
-			Launch:   launchSinden("SindenMegaCD", systemdefs.SystemMegaCD, "MegaCD"),
+			Launch:   launchSinden(pl, "SindenMegaCD", systemdefs.SystemMegaCD, "MegaCD"),
 		},
 		{
 			ID:       "LLAPIMegaCD",
 			SystemID: systemdefs.SystemMegaCD,
-			Launch:   launchAltCore("LLAPIMegaCD", systemdefs.SystemMegaCD, "_LLAPI/MegaCD_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIMegaCD", systemdefs.SystemMegaCD, "_LLAPI/MegaCD_LLAPI"),
 		},
 		{
 			ID:       "RAMegaCD",
 			SystemID: systemdefs.SystemMegaCD,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAMegaCD", systemdefs.SystemMegaCD, "_RA_Cores/Cores/MegaCD",
 			),
 		},
 		{
 			ID:       "DB9MegaCD",
 			SystemID: systemdefs.SystemMegaCD,
-			Launch:   launchDB9Core("DB9MegaCD", systemdefs.SystemMegaCD, "MegaCD"),
+			Launch:   launchDB9Core(pl, "DB9MegaCD", systemdefs.SystemMegaCD, "MegaCD"),
 		},
 		{
 			ID:         systemdefs.SystemMegaDuck,
@@ -1762,24 +1810,24 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPINeoGeo",
 			SystemID: systemdefs.SystemNeoGeo,
-			Launch:   launchAltCore("LLAPINeoGeo", systemdefs.SystemNeoGeo, "_LLAPI/NeoGeo_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPINeoGeo", systemdefs.SystemNeoGeo, "_LLAPI/NeoGeo_LLAPI"),
 		},
 		{
 			ID:       "RANeoGeo",
 			SystemID: systemdefs.SystemNeoGeo,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RANeoGeo", systemdefs.SystemNeoGeo, "_RA_Cores/Cores/NeoGeo",
 			),
 		},
 		{
 			ID:       "DB9NeoGeo",
 			SystemID: systemdefs.SystemNeoGeo,
-			Launch:   launchDB9Core("DB9NeoGeo", systemdefs.SystemNeoGeo, "NeoGeo"),
+			Launch:   launchDB9Core(pl, "DB9NeoGeo", systemdefs.SystemNeoGeo, "NeoGeo"),
 		},
 		{
 			ID:       "DB9NeoGeo24MHz",
 			SystemID: systemdefs.SystemNeoGeo,
-			Launch:   launchDB9Core("DB9NeoGeo24MHz", systemdefs.SystemNeoGeo, "NeoGeo_24MHz_cpu_only"),
+			Launch:   launchDB9Core(pl, "DB9NeoGeo24MHz", systemdefs.SystemNeoGeo, "NeoGeo_24MHz_cpu_only"),
 		},
 		{
 			ID:         systemdefs.SystemNeoGeoCD,
@@ -1791,7 +1839,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RANeoGeoCD",
 			SystemID: systemdefs.SystemNeoGeoCD,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RANeoGeoCD", systemdefs.SystemNeoGeoCD, "_RA_Cores/Cores/NeoGeo",
 			),
 		},
@@ -1807,7 +1855,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			SystemID:   systemdefs.SystemNeoGeoPocketColor,
 			Folders:    []string{"NGPC"},
 			Extensions: []string{".ngc", ".npc"},
-			Launch:     launchAltCoreWithDefinition(&kitrinxNGPCCore),
+			Launch:     launchAltCoreWithDefinition(pl, &kitrinxNGPCCore),
 		},
 		{
 			ID:         systemdefs.SystemNeoGeoPocketColor,
@@ -1826,7 +1874,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "SindenNES",
 			SystemID: systemdefs.SystemNES,
-			Launch:   launchSinden("SindenNES", systemdefs.SystemNES, "NES"),
+			Launch:   launchSinden(pl, "SindenNES", systemdefs.SystemNES, "NES"),
 		},
 		{
 			ID:         systemdefs.SystemNESMusic,
@@ -1838,17 +1886,17 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPINES",
 			SystemID: systemdefs.SystemNES,
-			Launch:   launchAltCore("LLAPINES", systemdefs.SystemNES, "_LLAPI/NES_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPINES", systemdefs.SystemNES, "_LLAPI/NES_LLAPI"),
 		},
 		{
 			ID:       "RANES",
 			SystemID: systemdefs.SystemNES,
-			Launch:   launchRetroAchievementsCore("RANES", systemdefs.SystemNES, "_RA_Cores/Cores/NES"),
+			Launch:   launchRetroAchievementsCore(pl, "RANES", systemdefs.SystemNES, "_RA_Cores/Cores/NES"),
 		},
 		{
 			ID:       "DB9NES",
 			SystemID: systemdefs.SystemNES,
-			Launch:   launchDB9Core("DB9NES", systemdefs.SystemNES, "NES"),
+			Launch:   launchDB9Core(pl, "DB9NES", systemdefs.SystemNES, "NES"),
 		},
 		{
 			ID:         systemdefs.SystemNintendo64,
@@ -1860,34 +1908,42 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPINintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch:   launchAltCore("LLAPINintendo64", systemdefs.SystemNintendo64, "_LLAPI/N64_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPINintendo64", systemdefs.SystemNintendo64, "_LLAPI/N64_LLAPI"),
 		},
 		{
 			ID:       "LLAPI80MHzNintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch:   launchAltCore("LLAPI80MHzNintendo64", systemdefs.SystemNintendo64, "_LLAPI/N64_80MHz_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPI80MHzNintendo64", systemdefs.SystemNintendo64, "_LLAPI/N64_80MHz_LLAPI"),
 		},
 		{
 			ID:       "80MHzNintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch:   launchAltCore("80MHzNintendo64", systemdefs.SystemNintendo64, "_Other/N64_80MHz"),
+			Launch:   launchAltCore(pl, "80MHzNintendo64", systemdefs.SystemNintendo64, "_Other/N64_80MHz"),
+		},
+		{
+			ID:       "94MHzNintendo64",
+			SystemID: systemdefs.SystemNintendo64,
+			Launch: launchAltCoreCandidates(
+				pl, "94MHzNintendo64", systemdefs.SystemNintendo64,
+				"_Other/N64_94MHz", "_Console/N64_94MHz",
+			),
 		},
 		{
 			ID:       "PWMNintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch:   launchAltCore("PWMNintendo64", systemdefs.SystemNintendo64, "_ConsolePWM/N64_PWM"),
+			Launch:   launchAltCore(pl, "PWMNintendo64", systemdefs.SystemNintendo64, "_ConsolePWM/N64_PWM"),
 		},
 		{
 			ID:       "PWM80MHzNintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch: launchAltCore(
+			Launch: launchAltCore(pl,
 				"PWM80MHzNintendo64", systemdefs.SystemNintendo64, "_ConsolePWM/_Turbo/N64_80MHz_PWM",
 			),
 		},
 		{
 			ID:       "RANintendo64",
 			SystemID: systemdefs.SystemNintendo64,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RANintendo64", systemdefs.SystemNintendo64, "_RA_Cores/Cores/N64",
 			),
 		},
@@ -1901,7 +1957,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "DB9Odyssey2",
 			SystemID: systemdefs.SystemOdyssey2,
-			Launch:   launchDB9Core("DB9Odyssey2", systemdefs.SystemOdyssey2, "Odyssey2"),
+			Launch:   launchDB9Core(pl, "DB9Odyssey2", systemdefs.SystemOdyssey2, "Odyssey2"),
 		},
 		{
 			ID:         systemdefs.SystemPocketChallengeV2,
@@ -1927,47 +1983,47 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPIPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchAltCore("LLAPIPSX", systemdefs.SystemPSX, "_LLAPI/PSX_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIPSX", systemdefs.SystemPSX, "_LLAPI/PSX_LLAPI"),
 		},
 		{
 			ID:       "SindenPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchSinden("SindenPSX", systemdefs.SystemPSX, "PSX"),
+			Launch:   launchSinden(pl, "SindenPSX", systemdefs.SystemPSX, "PSX"),
 		},
 		{
 			ID:       "2XPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchAltCore("2XPSX", systemdefs.SystemPSX, "_Other/PSX2XCPU"),
+			Launch:   launchAltCore(pl, "2XPSX", systemdefs.SystemPSX, "_Other/PSX2XCPU"),
 		},
 		{
 			ID:       "PWMPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchAltCore("PWMPSX", systemdefs.SystemPSX, "_ConsolePWM/PSX_PWM"),
+			Launch:   launchAltCore(pl, "PWMPSX", systemdefs.SystemPSX, "_ConsolePWM/PSX_PWM"),
 		},
 		{
 			ID:       "PWM2XPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchAltCore("PWM2XPSX", systemdefs.SystemPSX, "_ConsolePWM/_Turbo/PSX2XCPU_PWM"),
+			Launch:   launchAltCore(pl, "PWM2XPSX", systemdefs.SystemPSX, "_ConsolePWM/_Turbo/PSX2XCPU_PWM"),
 		},
 		{
 			ID:       "DualRAMPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchAltCore("DualRAMPSX", systemdefs.SystemPSX, "_Console (Dual SDRAM)/PSX"),
+			Launch:   launchAltCore(pl, "DualRAMPSX", systemdefs.SystemPSX, "_Console (Dual SDRAM)/PSX"),
 		},
 		{
 			ID:       "RAPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchRetroAchievementsCore("RAPSX", systemdefs.SystemPSX, "_RA_Cores/Cores/PSX"),
+			Launch:   launchRetroAchievementsCore(pl, "RAPSX", systemdefs.SystemPSX, "_RA_Cores/Cores/PSX"),
 		},
 		{
 			ID:       "DB9PSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchDB9Core("DB9PSX", systemdefs.SystemPSX, "PSX"),
+			Launch:   launchDB9Core(pl, "DB9PSX", systemdefs.SystemPSX, "PSX"),
 		},
 		{
 			ID:       "DB9DualRAMPSX",
 			SystemID: systemdefs.SystemPSX,
-			Launch:   launchDB9Core("DB9DualRAMPSX", systemdefs.SystemPSX, "PSX_DualSDRAM"),
+			Launch:   launchDB9Core(pl, "DB9DualRAMPSX", systemdefs.SystemPSX, "PSX_DualSDRAM"),
 		},
 		{
 			ID:         systemdefs.SystemSega32X,
@@ -1979,19 +2035,19 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPIS32X",
 			SystemID: systemdefs.SystemSega32X,
-			Launch:   launchAltCore("LLAPIS32X", systemdefs.SystemSega32X, "_LLAPI/S32X_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPIS32X", systemdefs.SystemSega32X, "_LLAPI/S32X_LLAPI"),
 		},
 		{
 			ID:       "RAS32X",
 			SystemID: systemdefs.SystemSega32X,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RAS32X", systemdefs.SystemSega32X, "_RA_Cores/Cores/S32X",
 			),
 		},
 		{
 			ID:       "DB9Sega32X",
 			SystemID: systemdefs.SystemSega32X,
-			Launch:   launchDB9Core("DB9Sega32X", systemdefs.SystemSega32X, "S32X"),
+			Launch:   launchDB9Core(pl, "DB9Sega32X", systemdefs.SystemSega32X, "S32X"),
 		},
 		{
 			ID:         systemdefs.SystemSG1000,
@@ -2010,19 +2066,19 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RASuperGameboy",
 			SystemID: systemdefs.SystemSuperGameboy,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RASuperGameboy", systemdefs.SystemSuperGameboy, "_RA_Cores/Cores/Gameboy",
 			),
 		},
 		{
 			ID:       "DB9SuperGameboy",
 			SystemID: systemdefs.SystemSuperGameboy,
-			Launch:   launchDB9Core("DB9SuperGameboy", systemdefs.SystemSuperGameboy, "SGB"),
+			Launch:   launchDB9Core(pl, "DB9SuperGameboy", systemdefs.SystemSuperGameboy, "SGB"),
 		},
 		{
 			ID:       "LLAPISuperGameboy",
 			SystemID: systemdefs.SystemSuperGameboy,
-			Launch:   launchAltCore("LLAPISuperGameboy", systemdefs.SystemSuperGameboy, "_LLAPI/SGB_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPISuperGameboy", systemdefs.SystemSuperGameboy, "_LLAPI/SGB_LLAPI"),
 		},
 		{
 			ID:         systemdefs.SystemSuperVision,
@@ -2041,34 +2097,34 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RASaturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RASaturn", systemdefs.SystemSaturn, "_RA_Cores/Cores/Saturn",
 			),
 		},
 		{
 			ID:       "LLAPISaturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch:   launchAltCore("LLAPISaturn", systemdefs.SystemSaturn, "_LLAPI/Saturn_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPISaturn", systemdefs.SystemSaturn, "_LLAPI/Saturn_LLAPI"),
 		},
 		{
 			ID:       "PWMSaturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch:   launchAltCore("PWMSaturn", systemdefs.SystemSaturn, "_ConsolePWM/Saturn_PWM"),
+			Launch:   launchAltCore(pl, "PWMSaturn", systemdefs.SystemSaturn, "_ConsolePWM/Saturn_PWM"),
 		},
 		{
 			ID:       "DualRAMSaturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch:   launchAltCore("DualRAMSaturn", systemdefs.SystemSaturn, "_Console (Dual SDRAM)/Saturn"),
+			Launch:   launchAltCore(pl, "DualRAMSaturn", systemdefs.SystemSaturn, "_Console (Dual SDRAM)/Saturn"),
 		},
 		{
 			ID:       "DB9Saturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch:   launchDB9Core("DB9Saturn", systemdefs.SystemSaturn, "Saturn"),
+			Launch:   launchDB9Core(pl, "DB9Saturn", systemdefs.SystemSaturn, "Saturn"),
 		},
 		{
 			ID:       "DB9DualRAMSaturn",
 			SystemID: systemdefs.SystemSaturn,
-			Launch:   launchDB9Core("DB9DualRAMSaturn", systemdefs.SystemSaturn, "Saturn_DualSDRAM"),
+			Launch:   launchDB9Core(pl, "DB9DualRAMSaturn", systemdefs.SystemSaturn, "Saturn_DualSDRAM"),
 		},
 		{
 			ID:         systemdefs.SystemSNES,
@@ -2080,22 +2136,22 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPISNES",
 			SystemID: systemdefs.SystemSNES,
-			Launch:   launchAltCore("LLAPISNES", systemdefs.SystemSNES, "_LLAPI/SNES_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPISNES", systemdefs.SystemSNES, "_LLAPI/SNES_LLAPI"),
 		},
 		{
 			ID:       "RASNES",
 			SystemID: systemdefs.SystemSNES,
-			Launch:   launchRetroAchievementsCore("RASNES", systemdefs.SystemSNES, "_RA_Cores/Cores/SNES"),
+			Launch:   launchRetroAchievementsCore(pl, "RASNES", systemdefs.SystemSNES, "_RA_Cores/Cores/SNES"),
 		},
 		{
 			ID:       "DB9SNES",
 			SystemID: systemdefs.SystemSNES,
-			Launch:   launchDB9Core("DB9SNES", systemdefs.SystemSNES, "SNES"),
+			Launch:   launchDB9Core(pl, "DB9SNES", systemdefs.SystemSNES, "SNES"),
 		},
 		{
 			ID:       "SindenSNES",
 			SystemID: systemdefs.SystemSNES,
-			Launch:   launchSinden("SindenSNES", systemdefs.SystemSNES, "SNES"),
+			Launch:   launchSinden(pl, "SindenSNES", systemdefs.SystemSNES, "SNES"),
 		},
 		{
 			ID:         systemdefs.SystemSNESMusic,
@@ -2114,7 +2170,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPISuperGrafx",
 			SystemID: systemdefs.SystemSuperGrafx,
-			Launch:   launchAltCore("LLAPISuperGrafx", systemdefs.SystemSuperGrafx, "_LLAPI/TurboGrafx16_LLAPI"),
+			Launch:   launchAltCore(pl, "LLAPISuperGrafx", systemdefs.SystemSuperGrafx, "_LLAPI/TurboGrafx16_LLAPI"),
 		},
 		{
 			ID:         systemdefs.SystemTurboGrafx16,
@@ -2126,19 +2182,21 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "LLAPITurboGrafx16",
 			SystemID: systemdefs.SystemTurboGrafx16,
-			Launch:   launchAltCore("LLAPITurboGrafx16", systemdefs.SystemTurboGrafx16, "_LLAPI/TurboGrafx16_LLAPI"),
+			Launch: launchAltCore(
+				pl, "LLAPITurboGrafx16", systemdefs.SystemTurboGrafx16, "_LLAPI/TurboGrafx16_LLAPI",
+			),
 		},
 		{
 			ID:       "RATurboGrafx16",
 			SystemID: systemdefs.SystemTurboGrafx16,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RATurboGrafx16", systemdefs.SystemTurboGrafx16, "_RA_Cores/Cores/TurboGrafx16",
 			),
 		},
 		{
 			ID:       "DB9TurboGrafx16",
 			SystemID: systemdefs.SystemTurboGrafx16,
-			Launch:   launchDB9Core("DB9TurboGrafx16", systemdefs.SystemTurboGrafx16, "TurboGrafx16"),
+			Launch:   launchDB9Core(pl, "DB9TurboGrafx16", systemdefs.SystemTurboGrafx16, "TurboGrafx16"),
 		},
 		{
 			ID:         systemdefs.SystemTurboGrafx16CD,
@@ -2150,7 +2208,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       "RATurboGrafx16CD",
 			SystemID: systemdefs.SystemTurboGrafx16CD,
-			Launch: launchRetroAchievementsCore(
+			Launch: launchRetroAchievementsCore(pl,
 				"RATurboGrafx16CD", systemdefs.SystemTurboGrafx16CD, "_RA_Cores/Cores/TurboGrafx16",
 			),
 		},
@@ -2161,17 +2219,19 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			Extensions: []string{".bin"},
 			Launch:     launch(pl, systemdefs.SystemVC4000),
 		},
+		// The core loads a game's .art overlay from beside its ROM by itself,
+		// so overlays are not games.
 		{
 			ID:         systemdefs.SystemVectrex,
 			SystemID:   systemdefs.SystemVectrex,
 			Folders:    []string{"VECTREX"},
-			Extensions: []string{".vec", ".bin", ".rom"}, // TODO: overlays (.ovr)
+			Extensions: []string{".vec", ".bin", ".rom"},
 			Launch:     launch(pl, systemdefs.SystemVectrex),
 		},
 		{
 			ID:       "DB9Vectrex",
 			SystemID: systemdefs.SystemVectrex,
-			Launch:   launchDB9Core("DB9Vectrex", systemdefs.SystemVectrex, "Vectrex"),
+			Launch:   launchDB9Core(pl, "DB9Vectrex", systemdefs.SystemVectrex, "Vectrex"),
 		},
 		{
 			ID:         systemdefs.SystemVirtualBoy,
@@ -2240,7 +2300,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:         systemdefs.SystemPCFX,
 			SystemID:   systemdefs.SystemPCFX,
 			Folders:    []string{"PCFX"},
-			Extensions: []string{".cue", ".chd"},
+			Extensions: []string{".cue", ".chd", ".iso"},
 			Launch:     launch(pl, systemdefs.SystemPCFX),
 		},
 		{
@@ -2349,11 +2409,13 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			Extensions: []string{".c10"},
 			Launch:     launch(pl, systemdefs.SystemAliceMC10),
 		},
+		// .eXX files are expansion ROM pages the core loads into the system,
+		// not games.
 		{
 			ID:         systemdefs.SystemAmstrad,
 			SystemID:   systemdefs.SystemAmstrad,
 			Folders:    []string{"Amstrad"},
-			Extensions: []string{".dsk", ".cdt", ".sna"}, // TODO: globbing support? for .e??
+			Extensions: []string{".dsk", ".cdt", ".sna"},
 			Launch:     launch(pl, systemdefs.SystemAmstrad),
 		},
 		{
@@ -2368,7 +2430,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			SystemID:   systemdefs.SystemDOS,
 			Folders:    []string{"AO486", "/media/fat/_DOS Games"},
 			Extensions: []string{".mgl", ".vhd", ".img", ".ima", ".vfd", ".iso", ".cue", ".chd"},
-			Launch:     launchDOS(),
+			Launch:     launchDOS(pl),
 		},
 		{
 			ID:         systemdefs.SystemApogee,
@@ -2514,7 +2576,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:         systemdefs.SystemMSX,
 			SystemID:   systemdefs.SystemMSX,
 			Folders:    []string{"MSX"},
-			Extensions: []string{".vhd"},
+			Extensions: []string{".dsk", ".rom", ".cas", ".vhd"},
 			Launch:     launch(pl, systemdefs.SystemMSX),
 		},
 		{
@@ -3003,7 +3065,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			SystemID:   systemdefs.SystemOpenBOR,
 			Folders:    []string{"OpenBOR"},
 			Extensions: []string{".pak"},
-			Launch: launchAltCoreCandidates(
+			Launch: launchAltCoreCandidates(pl,
 				systemdefs.SystemOpenBOR,
 				systemdefs.SystemOpenBOR,
 				filepath.Join("_Other", "OpenBOR_4086"),
@@ -3014,7 +3076,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ID:         "OpenBOR7533",
 			SystemID:   systemdefs.SystemOpenBOR,
 			Extensions: []string{".pak"},
-			Launch: launchAltCore(
+			Launch: launchAltCore(pl,
 				"OpenBOR7533", systemdefs.SystemOpenBOR, filepath.Join("_Other", "OpenBOR_7533"),
 			),
 		},
@@ -3046,7 +3108,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		{
 			ID:       hybridDVDCore.LauncherID,
 			SystemID: systemdefs.SystemDVDPlayer,
-			Launch:   launchAltCoreWithDefinition(&hybridDVDCore, "_Other/DVD_Player"),
+			Launch:   launchAltCoreWithDefinition(pl, &hybridDVDCore, "_Other/DVD_Player"),
 		},
 		{
 			ID:         systemdefs.SystemTamagotchi,
@@ -3103,7 +3165,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 		},
 	}
 
-	unstable := createUnstableLaunchers()
+	unstable := createUnstableLaunchers(pl)
 	all := make([]platforms.Launcher, 0, len(launchers)+len(unstable))
 	all = append(all, launchers...)
 	all = append(all, unstable...)

@@ -37,7 +37,9 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/client"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/tui"
 	widgetmodels "github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/widgets/models"
 	"github.com/gdamore/tcell/v2"
@@ -244,6 +246,73 @@ func watchCompletion(
 	}()
 }
 
+// progressPollInterval is how often a loader rereads its progress file.
+// Core rewrites it at most once a second.
+const progressPollInterval = 500 * time.Millisecond
+
+// maxProgressFileSize bounds how much of a progress file is read.
+const maxProgressFileSize = 64 * 1024
+
+// progressFile reads a loader's progress file, reporting new text only when
+// the file changed since it was last read.
+type progressFile struct {
+	modTime time.Time
+	fs      afero.Fs
+	path    string
+	size    int64
+}
+
+// read returns the progress text and whether it is new. A missing, oversized
+// or malformed file has nothing new.
+func (f *progressFile) read() (string, bool) {
+	info, err := f.fs.Stat(f.path)
+	if err != nil || info.Size() > maxProgressFileSize {
+		return "", false
+	}
+	if info.ModTime().Equal(f.modTime) && info.Size() == f.size {
+		return "", false
+	}
+	data, err := afero.ReadFile(f.fs, f.path)
+	if err != nil || len(data) > maxProgressFileSize {
+		return "", false
+	}
+	var progress widgetmodels.NoticeProgress
+	if err := json.Unmarshal(data, &progress); err != nil || progress.Text == "" {
+		return "", false
+	}
+	f.modTime = info.ModTime()
+	f.size = info.Size()
+	return progress.Text, true
+}
+
+// watchProgress shows each new text written to a loader's progress file
+// until ctx ends.
+func watchProgress(
+	ctx context.Context,
+	app *tview.Application,
+	file *progressFile,
+	interval time.Duration,
+	show func(string),
+) {
+	if file.path == "" {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if text, changed := file.read(); changed {
+					app.QueueUpdateDraw(func() { show(text) })
+				}
+			}
+		}
+	}()
+}
+
 func NoticeUIBuilder(
 	cfg *config.Instance,
 	pl platforms.Platform,
@@ -274,7 +343,7 @@ func buildNoticeUI(
 	}
 
 	if noticeArgs.Text == "" && loader {
-		noticeArgs.Text = "Loading..."
+		noticeArgs.Text = i18n.T("Loading...")
 	}
 
 	app := tview.NewApplication()
@@ -297,8 +366,17 @@ func buildNoticeUI(
 		return x, y, w, h
 	})
 
-	handleTimeout(noticeArgs.Timeout, cancelWatch)
+	orphanTimer, orphanTimeout := handleTimeout(noticeArgs.Timeout, cancelWatch)
 	watchCompletion(watchCtx, app, fs, noticeArgs.Complete, stopApp)
+	watchProgress(watchCtx, app, &progressFile{fs: fs, path: noticeArgs.Progress}, progressPollInterval,
+		func(text string) {
+			view.SetText(text)
+			// Progress shows Core is still there, so a long download is
+			// not mistaken for an orphaned widget.
+			if orphanTimer != nil {
+				orphanTimer.Reset(time.Duration(orphanTimeout) * time.Second)
+			}
+		})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() != tcell.KeyEsc && event.Rune() != 'q' && event.Key() != tcell.KeyEnter {
@@ -329,6 +407,7 @@ func buildNoticeUI(
 
 // NoticeUI displays a message with an optional loading spinner.
 func NoticeUI(cfg *config.Instance, pl platforms.Platform, argsPath string, loader bool) error {
+	setWidgetLanguage(pl)
 	return runNoticeUI(cfg, pl, argsPath, loader, tui.BuildWidgetAndRetry)
 }
 
@@ -553,7 +632,7 @@ func buildPickerUI(
 	}
 
 	if pickerArgs.EventID == "" || pickerArgs.Dismissible {
-		list.AddItem("Cancel", "", 0, dismiss)
+		list.AddItem(i18n.T("Cancel"), "", 0, dismiss)
 	}
 
 	timer, cto := handleTimeout(pickerArgs.Timeout, cancelWatch)
@@ -576,6 +655,7 @@ func buildPickerUI(
 
 // PickerUI displays a list picker of ZapScript commands to run.
 func PickerUI(cfg *config.Instance, pl platforms.Platform, argsPath string) error {
+	setWidgetLanguage(pl)
 	return runPickerUI(cfg, pl, argsPath, tui.BuildWidgetAndRetry)
 }
 
@@ -633,4 +713,11 @@ func runPickerUI(
 		return fmt.Errorf("failed to build and run picker UI: %w", err)
 	}
 	return nil
+}
+
+// setWidgetLanguage draws the widget in the language picked in the TUI config.
+// The widget runs in its own process, so it reads the file itself. A language
+// the console font cannot draw falls back to English.
+func setWidgetLanguage(pl platforms.Platform) {
+	i18n.SetLanguage(i18n.DrawableLanguage(config.ReadTUILanguage(helpers.ConfigDir(pl)), tui.ScreenGlyphs()))
 }

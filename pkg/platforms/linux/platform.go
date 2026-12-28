@@ -24,6 +24,7 @@ package linux
 
 import (
 	"context"
+	"path/filepath"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -206,5 +207,7 @@ func (p *Platform) emulationOptions() linuxemu.Options {
 	if p.emulationOptionsOverride != nil {
 		return *p.emulationOptionsOverride
 	}
-	return linuxemu.DesktopEmulationOptions(nil, linuxRetroArchOptions())
+	options := linuxemu.DesktopEmulationOptions(nil, linuxRetroArchOptions())
+	options.CardsDir = filepath.Join(helpers.DataDir(p), config.ArcadeCardsDir)
+	return options
 }
