@@ -490,7 +490,8 @@ func (d *sharedDevice) manage(
 		case <-played:
 			played = nil
 			d.devMu.Lock()
-			idle := !hasActiveSource(d.sources)
+			// Another sound that has just drained still has its own queue to play.
+			idle := !hasActiveSource(d.sources) && !d.drainPending.Load()
 			d.devMu.Unlock()
 			if idle {
 				return
