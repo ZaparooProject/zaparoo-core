@@ -51,7 +51,9 @@ const ForegroundGraceMs int64 = 2000
 // PolicyVersion is stamped on every segment this package produces, so a
 // later change to the grace period or state machine never reinterprets
 // already-closed intervals.
-const PolicyVersion = 1
+//
+// Version 2 stops reading a stop as the target leaving the foreground.
+const PolicyVersion = 2
 
 // ForegroundEvent is already filtered by the host to one target package
 // (never a specific activity - a launch whose intent forwards through more
@@ -153,10 +155,16 @@ func ReconcileForeground(
 				result.Status = "suspended"
 			}
 			openSegment(event.TimestampMs)
-		case TargetPaused, TargetStopped:
+		case TargetPaused:
 			if target && pausedAt == 0 {
 				pausedAt = event.TimestampMs
 			}
+		case TargetStopped:
+			// A stop is never the end. After a pause it adds nothing. While the
+			// target is resumed it is either an earlier activity of the same
+			// app, such as a splash screen, going away behind the one now in
+			// front, or the app dying, and then whatever comes forward in its
+			// place ends the session.
 		case OtherResumed:
 			if result.Confirmed {
 				if pausedAt > 0 {
