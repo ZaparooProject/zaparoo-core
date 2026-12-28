@@ -160,10 +160,11 @@ func ReconcileForeground(
 				pausedAt = event.TimestampMs
 			}
 		case TargetStopped:
-			// An activity pauses before it stops, so a stop says nothing the
-			// pause did not. One that arrives while the target is resumed is
-			// an earlier activity of the same app, such as a splash screen,
-			// going away behind the one now in front.
+			// A stop is never the end. After a pause it adds nothing. While the
+			// target is resumed it is either an earlier activity of the same
+			// app, such as a splash screen, going away behind the one now in
+			// front, or the app dying, and then whatever comes forward in its
+			// place ends the session.
 		case OtherResumed:
 			if result.Confirmed {
 				if pausedAt > 0 {

@@ -268,3 +268,18 @@ func TestReconcileForegroundStopAfterPauseKeepsThePauseAsTheEnd(t *testing.T) {
 	require.Equal(t, "closed", result.Status)
 	require.Equal(t, []ForegroundSegment{{StartMs: 1000, EndMs: 5000}}, result.Segments)
 }
+
+// An app that crashes or is killed stops without pausing, and Android brings
+// something else forward at once.
+func TestReconcileForegroundEndsAppDeathAtTheNextApp(t *testing.T) {
+	t.Parallel()
+	events := seeded(1000, true, true,
+		ForegroundEvent{Kind: TargetResumed, TimestampMs: 1000},
+		ForegroundEvent{Kind: TargetStopped, TimestampMs: 5000},
+		ForegroundEvent{Kind: OtherResumed, TimestampMs: 5040},
+	)
+	result, err := ReconcileForeground(1000, 60000, 0, events)
+	require.NoError(t, err)
+	require.Equal(t, "closed", result.Status)
+	require.Equal(t, []ForegroundSegment{{StartMs: 1000, EndMs: 5040}}, result.Segments)
+}
