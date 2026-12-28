@@ -9,9 +9,12 @@ package firmware
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/jellyfin"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxemu"
@@ -153,4 +156,33 @@ func TestAppliancePSXCommand(t *testing.T) {
 		"HOME=" + userdataPath("home"),
 		"LD_LIBRARY_PATH=" + filepath.Join(pack, "lib"),
 	}, spec.Env)
+}
+
+func TestReturnToMenuStopsRunningGame(t *testing.T) {
+	t.Parallel()
+
+	for name, stop := range map[string]func(*Platform) error{
+		"return to menu": (*Platform).ReturnToMenu,
+		"menu system": func(p *Platform) error {
+			return p.LaunchSystem(nil, platforms.SystemMenu)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), "sleep", "60")
+			require.NoError(t, cmd.Start())
+			platform := NewPlatform()
+			platform.SetTrackedProcess(cmd.Process)
+
+			require.NoError(t, stop(platform))
+			require.ErrorIs(t, cmd.Process.Signal(syscall.Signal(0)), os.ErrProcessDone)
+		})
+	}
+}
+
+func TestLaunchSystemRejectsOtherSystems(t *testing.T) {
+	t.Parallel()
+
+	require.Error(t, NewPlatform().LaunchSystem(nil, "SNES"))
 }
