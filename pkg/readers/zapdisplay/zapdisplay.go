@@ -128,11 +128,9 @@ type Reader struct {
 	cachedID   string
 	path       string
 	info       string
-	cachedPix  []byte
-	// Dimensions the cached cover was encoded at. Artwork is not a fixed slot,
-	// so re-selecting a cover the device already holds has to restate its size.
-	cachedW        int
-	cachedH        int
+	// The cover the device was last sent, kept in case it loses it. Its size also
+	// has to be restated each time the cover is selected.
+	cached         encodedCover
 	mu             syncutil.RWMutex
 	wg             sync.WaitGroup
 	connected      atomic.Bool
@@ -369,7 +367,7 @@ func (r *Reader) Open(
 	r.appliedKey = ""
 	r.cachedKey = ""
 	r.cachedID = ""
-	r.cachedPix = nil
+	r.cached = encodedCover{}
 	r.recentSent = false
 	// Always a fresh context so re-opening after Close works.
 	r.workerCtx, r.workerCancel = context.WithCancel(context.Background())
@@ -810,7 +808,7 @@ func (r *Reader) sendRecentCovers(ctx context.Context) {
 		if artErr != nil {
 			continue
 		}
-		encoded, encodeErr := encodeRecentCover(art.Data, art.ContentType)
+		encoded, encodeErr := encodeRecentCover(art.Data, art.ContentType, sess.wantsJPEG())
 		if encodeErr != nil {
 			log.Debug().Err(encodeErr).Str("path", media.Path).Msg("zapdisplay: could not encode recent cover")
 			continue
@@ -824,7 +822,7 @@ func (r *Reader) sendRecentCovers(ctx context.Context) {
 			return
 		}
 		cover := covers[i]
-		if err := sess.uploadCover(ctx, cover.id, cover.encoded.pixels); err != nil {
+		if err := sess.uploadCover(ctx, cover.id, cover.encoded); err != nil {
 			r.handleRenderError(err)
 			return
 		}
@@ -886,9 +884,7 @@ func (r *Reader) applyCover(
 	source := r.artwork
 	cachedKey := r.cachedKey
 	assetID := r.cachedID
-	pixels := r.cachedPix
-	width := r.cachedW
-	height := r.cachedH
+	cover := r.cached
 	r.mu.RUnlock()
 
 	if cachedKey != key || assetID == "" {
@@ -902,14 +898,11 @@ func (r *Reader) applyCover(
 			}
 			return false
 		}
-		encoded, err := encodeCover(art.Data, art.ContentType)
+		cover, err = encodeCover(art.Data, art.ContentType, sess.wantsJPEG())
 		if err != nil {
 			log.Debug().Err(err).Str("media", media.Name).Msg("zapdisplay: could not encode cover")
 			return false
 		}
-		pixels = encoded.pixels
-		width = encoded.width
-		height = encoded.height
 		assetID = coverAssetID(media.SystemID, media.Path, art.Data)
 
 		// Resolving artwork is the variable part of a media change: a database
@@ -923,20 +916,18 @@ func (r *Reader) applyCover(
 			}
 		}
 
-		if err := sess.uploadCover(ctx, assetID, pixels); err != nil {
+		if err := sess.uploadCover(ctx, assetID, cover); err != nil {
 			log.Debug().Err(err).Msg("zapdisplay: cover upload failed")
 			return false
 		}
 		r.mu.Lock()
 		r.cachedKey = key
 		r.cachedID = assetID
-		r.cachedPix = pixels
-		r.cachedW = width
-		r.cachedH = height
+		r.cached = cover
 		r.mu.Unlock()
 	}
 
-	err := sess.useCover(ctx, assetID, width, height)
+	err := sess.useCover(ctx, assetID, cover.width, cover.height)
 	if err == nil {
 		return true
 	}
@@ -947,11 +938,11 @@ func (r *Reader) applyCover(
 
 	// The device lost the asset, which normally means it rebooted. Send it once
 	// more before giving up on artwork for this scene.
-	if err := sess.uploadCover(ctx, assetID, pixels); err != nil {
+	if err := sess.uploadCover(ctx, assetID, cover); err != nil {
 		log.Debug().Err(err).Msg("zapdisplay: cover re-upload failed")
 		return false
 	}
-	if err := sess.useCover(ctx, assetID, width, height); err != nil {
+	if err := sess.useCover(ctx, assetID, cover.width, cover.height); err != nil {
 		log.Debug().Err(err).Msg("zapdisplay: could not select cover after re-upload")
 		return false
 	}

@@ -257,7 +257,7 @@ func TestRawUploadIsBinaryClean(t *testing.T) {
 	sess := newRenderSession(dev, "assets-raw")
 	ctx := context.Background()
 
-	require.NoError(t, sess.uploadCover(ctx, "cover1", pixels))
+	require.NoError(t, sess.uploadCover(ctx, "cover1", encodedCover{mime: mimeRGB565, data: pixels}))
 	require.NoError(t, sess.useCover(ctx, "cover1", width, height))
 
 	assert.Equal(t, pixels, dev.committedPayload())
@@ -274,7 +274,7 @@ func TestRawUploadStopsWhenTheDeviceRejectsAChunk(t *testing.T) {
 	dev.rejectCommand("ASSET_CHUNK_RAW")
 	sess := newRenderSession(dev, "assets-raw")
 
-	err := sess.uploadCover(context.Background(), "cover1", make([]byte, 64))
+	err := sess.uploadCover(context.Background(), "cover1", encodedCover{mime: mimeRGB565, data: make([]byte, 64)})
 	var protoErr *protocolError
 	require.ErrorAs(t, err, &protoErr)
 	assert.Equal(t, "rejected", protoErr.reason)
@@ -287,7 +287,7 @@ func TestRawUploadSurfacesAFailedPayloadWrite(t *testing.T) {
 	dev := newFakeDevice()
 	sess := newRenderSession(rawWriteFailPort{dev}, "assets-raw")
 
-	err := sess.uploadCover(context.Background(), "cover1", make([]byte, 64))
+	err := sess.uploadCover(context.Background(), "cover1", encodedCover{mime: mimeRGB565, data: make([]byte, 64)})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write payload")
 	assert.Zero(t, dev.countCommands("ASSET_END"), "a failed upload is never committed")

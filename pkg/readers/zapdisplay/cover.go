@@ -74,22 +74,32 @@ func fitCover(width, height int) (fittedWidth, fittedHeight int) {
 	return coverMaxWidth, scaledH
 }
 
-// encodedCover is artwork ready for the device: packed pixels plus the size
-// they were packed at. The size travels with the pixels because artwork is not
-// a fixed slot, so ASSET_USE has to restate it.
+const (
+	mimeRGB565 = "image/rgb565"
+	mimeJPEG   = "image/jpeg"
+
+	// jpegQuality is high enough that the panel's 16-bit color hides the loss.
+	jpegQuality = 90
+)
+
+// encodedCover is artwork ready for the device: what is sent, its type, and the
+// size it unpacks to. The size travels with the data because artwork is not a
+// fixed slot, so ASSET_USE has to restate it.
 type encodedCover struct {
-	pixels []byte
+	mime   string
+	data   []byte
 	width  int
 	height int
 }
 
-// encodeCover converts artwork into the little-endian RGB565 buffer the device
-// renders, along with the dimensions it was encoded at.
+// encodeCover scales artwork to the size the device shows it at and converts it to
+// what gets sent, along with that size: a JPEG for a device that can unpack one, or
+// the little-endian RGB565 pixels it renders.
 //
 // The device is told the size rather than assuming one, so box art keeps its
 // own aspect: portrait for most console art, landscape for the roughly 4:3
 // covers several systems use, and wider still for a marquee or a screenshot.
-func encodeCover(data []byte, contentType string) (encodedCover, error) {
+func encodeCover(data []byte, contentType string, asJPEG bool) (encodedCover, error) {
 	src, err := decodeImage(data, contentType)
 	if err != nil {
 		return encodedCover{}, err
@@ -100,13 +110,13 @@ func encodeCover(data []byte, contentType string) (encodedCover, error) {
 		return encodedCover{}, fmt.Errorf("cover has no pixels: %dx%d", src.Bounds().Dx(), src.Bounds().Dy())
 	}
 
-	return packRGB565(src, src.Bounds(), width, height)
+	return packCover(src, src.Bounds(), width, height, asJPEG)
 }
 
 // encodeRecentCover makes the small cover the attract screen uses. It is cropped
 // to the slot around its middle, as the device would do, so only the pixels that
 // end up on the panel are sent.
-func encodeRecentCover(data []byte, contentType string) (encodedCover, error) {
+func encodeRecentCover(data []byte, contentType string, asJPEG bool) (encodedCover, error) {
 	src, err := decodeImage(data, contentType)
 	if err != nil {
 		return encodedCover{}, err
@@ -115,7 +125,7 @@ func encodeRecentCover(data []byte, contentType string) (encodedCover, error) {
 	if crop.Empty() {
 		return encodedCover{}, fmt.Errorf("cover has no pixels: %v", src.Bounds())
 	}
-	return packRGB565(src, crop, recentWidth, recentHeight)
+	return packCover(src, crop, recentWidth, recentHeight, asJPEG)
 }
 
 // centerCrop returns the largest part of bounds with the aspect of width by
@@ -132,11 +142,22 @@ func centerCrop(bounds image.Rectangle, width, height int) image.Rectangle {
 	return image.Rect(left, top, left+cropW, top+cropH)
 }
 
-// packRGB565 scales part of an image to width by height and packs it the way the
-// device stores pixels.
-func packRGB565(src image.Image, part image.Rectangle, width, height int) (encodedCover, error) {
+// packCover scales part of an image to width by height and packs it for sending.
+//
+// A JPEG is about a sixth of the size of the pixels, which decides how long a cover
+// takes to appear: MiSTer's USB host sends the display about 70 KB a second, so the
+// pixels alone take up to four seconds.
+func packCover(src image.Image, part image.Rectangle, width, height int, asJPEG bool) (encodedCover, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, part, draw.Src, nil)
+
+	if asJPEG {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: jpegQuality}); err != nil {
+			return encodedCover{}, fmt.Errorf("encode JPEG cover: %w", err)
+		}
+		return encodedCover{mime: mimeJPEG, data: out.Bytes(), width: width, height: height}, nil
+	}
 
 	out := make([]byte, 0, width*height*2)
 	for y := range height {
@@ -155,7 +176,7 @@ func packRGB565(src image.Image, part image.Rectangle, width, height int) (encod
 	if len(out) != width*height*2 {
 		return encodedCover{}, fmt.Errorf("encoded cover is %d bytes, expected %d", len(out), width*height*2)
 	}
-	return encodedCover{pixels: out, width: width, height: height}, nil
+	return encodedCover{mime: mimeRGB565, data: out, width: width, height: height}, nil
 }
 
 // decodeImage decodes the formats Core's artwork pipeline can produce. It

@@ -27,6 +27,7 @@ import (
 	"image/png"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,12 +83,13 @@ func TestEncodeCoverPreservesSourceAspect(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := encodeCover(solidPNG(t, tc.w, tc.h, color.RGBA{R: 10, G: 20, B: 30, A: 255}), "image/png")
+			art := solidPNG(t, tc.w, tc.h, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+			out, err := encodeCover(art, "image/png", false)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantW, out.width)
 			assert.Equal(t, tc.wantH, out.height)
-			assert.Len(t, out.pixels, out.width*out.height*2)
-			assert.LessOrEqual(t, len(out.pixels), coverMaxBytes)
+			assert.Len(t, out.data, out.width*out.height*2)
+			assert.LessOrEqual(t, len(out.data), coverMaxBytes)
 		})
 	}
 }
@@ -96,13 +98,13 @@ func TestEncodeCoverPacksLittleEndianRGB565(t *testing.T) {
 	t.Parallel()
 
 	// Pure red is 0xF800 in RGB565, so every pixel must be 0x00 then 0xF8.
-	out, err := encodeCover(solidPNG(t, 60, 90, color.RGBA{R: 255, A: 255}), "image/png")
+	out, err := encodeCover(solidPNG(t, 60, 90, color.RGBA{R: 255, A: 255}), "image/png", false)
 	require.NoError(t, err)
-	require.Len(t, out.pixels, out.width*out.height*2)
+	require.Len(t, out.data, out.width*out.height*2)
 
-	for i := 0; i < len(out.pixels); i += 2 {
-		require.Equalf(t, byte(0x00), out.pixels[i], "low byte at %d", i)
-		require.Equalf(t, byte(0xF8), out.pixels[i+1], "high byte at %d", i)
+	for i := 0; i < len(out.data); i += 2 {
+		require.Equalf(t, byte(0x00), out.data[i], "low byte at %d", i)
+		require.Equalf(t, byte(0xF8), out.data[i+1], "high byte at %d", i)
 	}
 }
 
@@ -110,24 +112,24 @@ func TestEncodeCoverDetectsFormatFromMagicBytes(t *testing.T) {
 	t.Parallel()
 
 	// A wrong or missing content type must not stop a decodable image.
-	out, err := encodeCover(solidPNG(t, 120, 180, color.RGBA{B: 255, A: 255}), "application/octet-stream")
+	out, err := encodeCover(solidPNG(t, 120, 180, color.RGBA{B: 255, A: 255}), "application/octet-stream", false)
 	require.NoError(t, err)
-	assert.Len(t, out.pixels, out.width*out.height*2)
+	assert.Len(t, out.data, out.width*out.height*2)
 
-	out, err = encodeCover(solidJPEG(t, 120, 180, color.RGBA{G: 255, A: 255}), "")
+	out, err = encodeCover(solidJPEG(t, 120, 180, color.RGBA{G: 255, A: 255}), "", false)
 	require.NoError(t, err)
-	assert.Len(t, out.pixels, out.width*out.height*2)
+	assert.Len(t, out.data, out.width*out.height*2)
 }
 
 func TestEncodeCoverRejectsUndecodableInput(t *testing.T) {
 	t.Parallel()
 
-	_, err := encodeCover([]byte("not an image at all"), "image/png")
+	_, err := encodeCover([]byte("not an image at all"), "image/png", false)
 	require.Error(t, err)
 
 	// Truncated PNG: the header matches but the body does not decode.
 	full := solidPNG(t, 40, 40, color.White)
-	_, err = encodeCover(full[:20], "image/png")
+	_, err = encodeCover(full[:20], "image/png", false)
 	require.Error(t, err)
 }
 
@@ -206,16 +208,16 @@ func TestEncodeCoverDecodesWebP(t *testing.T) {
 		t.Run("type="+contentType, func(t *testing.T) {
 			t.Parallel()
 
-			out, err := encodeCover(redWebP, contentType)
+			out, err := encodeCover(redWebP, contentType, false)
 			require.NoError(t, err)
 			// 2:1 is too wide to fill the 288-pixel height, so it fills the
 			// 512-pixel width instead.
 			assert.Equal(t, 512, out.width)
 			assert.Equal(t, 256, out.height)
-			require.Len(t, out.pixels, out.width*out.height*2)
-			for i := 0; i < len(out.pixels); i += 2 {
-				require.Equalf(t, byte(0x00), out.pixels[i], "low byte at %d", i)
-				require.Equalf(t, byte(0xF8), out.pixels[i+1], "high byte at %d", i)
+			require.Len(t, out.data, out.width*out.height*2)
+			for i := 0; i < len(out.data); i += 2 {
+				require.Equalf(t, byte(0x00), out.data[i], "low byte at %d", i)
+				require.Equalf(t, byte(0xF8), out.data[i+1], "high byte at %d", i)
 			}
 		})
 	}
@@ -242,9 +244,44 @@ func TestEncodeCoverRejectsCorruptImagesOfEveryFormat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := encodeCover(tc.data, tc.contentType)
+			_, err := encodeCover(tc.data, tc.contentType, false)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+func TestCoversAreSentAsJPEGWhenTheDeviceUnpacksThem(t *testing.T) {
+	t.Parallel()
+
+	source := &stubArtwork{
+		contentType: "image/png", data: solidPNG(t, 200, 300, colorRed()), recent: playedGames("A", "B"),
+	}
+	dev := newFakeDeviceWithFeatures(recentFeatures + ",assets-jpeg")
+	r, _ := newTestReader(t, dev)
+	openTestReader(t, r)
+	r.SetArtworkSource(source)
+	require.Eventually(t, func() bool { return len(dev.recentCovers()) == 2 }, 5*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, r.OnMediaChange(testMedia("SNES", "C")))
+	scene := waitForSettledScene(t, dev, func(s fakeScene) bool { return s.scene == "playing" })
+	assert.NotEmpty(t, scene.coverID)
+	assert.Equal(t, 3, dev.jpegCount(), "two recent covers and the one playing")
+	assert.Equal(t, 192*288*2, dev.committedSize(), "the device ends up with the same pixels")
+}
+
+func TestEncodeCoverAsJPEG(t *testing.T) {
+	t.Parallel()
+
+	cover, err := encodeCover(solidPNG(t, 200, 300, colorRed()), "image/png", true)
+	require.NoError(t, err)
+	assert.Equal(t, mimeJPEG, cover.mime)
+	img, err := jpeg.Decode(bytes.NewReader(cover.data))
+	require.NoError(t, err)
+	assert.Equal(t, cover.width, img.Bounds().Dx())
+	assert.Equal(t, cover.height, img.Bounds().Dy())
+	red, green, blue, _ := img.At(50, 50).RGBA()
+	assert.Greater(t, red>>8, uint32(245))
+	assert.Less(t, green>>8, uint32(10))
+	assert.Less(t, blue>>8, uint32(10))
 }

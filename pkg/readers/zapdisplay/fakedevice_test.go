@@ -20,10 +20,12 @@
 package zapdisplay
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"image/jpeg"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,6 +92,7 @@ type fakeDevice struct {
 	awaitingBytes int
 	awaitingIndex int
 	stagingBytes  int
+	jpegs         int
 	nextChunk     int
 	committedW    int
 	committedH    int
@@ -407,8 +410,20 @@ func (f *fakeDevice) handleAssetEndLocked(id string) {
 	case crc32.ChecksumIEEE(f.stagingData) != f.stagingCRC:
 		f.replyLocked("ERR crc")
 	default:
+		sent := len(f.stagingData)
+		if f.stagingMime == mimeJPEG {
+			// The firmware unpacks a JPEG here, and only keeps its pixels.
+			img, err := jpeg.Decode(bytes.NewReader(f.stagingData))
+			if err != nil {
+				f.replyLocked("ERR bad-image")
+				return
+			}
+			f.jpegs++
+			f.stagingMime = mimeRGB565
+			f.stagingData = make([]byte, img.Bounds().Dx()*img.Bounds().Dy()*2)
+		}
 		f.stagingDone = true
-		f.replyLocked("OK ASSET %s bytes=%d crc=%08x", id, len(f.stagingData), f.stagingCRC)
+		f.replyLocked("OK ASSET %s bytes=%d crc=%08x", id, sent, f.stagingCRC)
 	}
 }
 
@@ -449,7 +464,7 @@ func (f *fakeDevice) handleAssetUseLocked(args string) {
 		f.replyLocked("ERR asset-missing")
 		return
 	}
-	if f.stagingMime != "image/rgb565" {
+	if f.stagingMime != mimeRGB565 {
 		f.replyLocked("ERR bad-asset-mime")
 		return
 	}
@@ -587,6 +602,13 @@ func (f *fakeDevice) recentCovers() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.recent)
+}
+
+// jpegCount returns how many covers arrived as a JPEG.
+func (f *fakeDevice) jpegCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.jpegs
 }
 
 // isClosed reports whether the driver has released the port.

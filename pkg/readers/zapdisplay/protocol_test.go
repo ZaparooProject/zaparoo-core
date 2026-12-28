@@ -169,11 +169,12 @@ func TestUploadCoverRejectsSizesTheDeviceCannotHold(t *testing.T) {
 	// Any aspect within the device's bounds is legal now, so only an empty
 	// buffer or one that overruns the asset limit is rejected up front.
 	sess := newSession(&stallingPort{})
-	err := sess.uploadCover(context.Background(), "abc", nil)
+	err := sess.uploadCover(context.Background(), "abc", encodedCover{mime: mimeRGB565, data: nil})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bytes")
 
-	err = sess.uploadCover(context.Background(), "abc", make([]byte, coverMaxBytes+2))
+	tooLarge := encodedCover{mime: mimeRGB565, data: make([]byte, coverMaxBytes+2)}
+	err = sess.uploadCover(context.Background(), "abc", tooLarge)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bytes")
 }

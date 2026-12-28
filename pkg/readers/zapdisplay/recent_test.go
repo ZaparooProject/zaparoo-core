@@ -182,14 +182,14 @@ func TestEncodeRecentCoverFillsTheSlot(t *testing.T) {
 	t.Parallel()
 
 	for _, size := range [][2]int{{200, 300}, {400, 300}, {900, 100}, {100, 900}, {10, 10}} {
-		cover, err := encodeRecentCover(solidPNG(t, size[0], size[1], colorRed()), "image/png")
+		cover, err := encodeRecentCover(solidPNG(t, size[0], size[1], colorRed()), "image/png", false)
 		require.NoError(t, err, size)
-		assert.Len(t, cover.pixels, recentWidth*recentHeight*2, size)
+		assert.Len(t, cover.data, recentWidth*recentHeight*2, size)
 	}
 
-	_, err := encodeRecentCover([]byte("not an image"), "image/png")
+	_, err := encodeRecentCover([]byte("not an image"), "image/png", false)
 	require.Error(t, err)
-	_, err = encodeRecentCover(solidPNG(t, 1000, 1, color.White), "image/png")
+	_, err = encodeRecentCover(solidPNG(t, 1000, 1, color.White), "image/png", false)
 	require.Error(t, err, "a sliver has nothing to crop")
 
 	crop := centerCrop(image.Rect(10, 20, 410, 320), recentWidth, recentHeight)

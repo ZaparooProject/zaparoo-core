@@ -347,29 +347,29 @@ func parseFeatures(info string) map[string]bool {
 // The ordering matters. The device holds the committed cover separately from
 // the upload buffer, so ASSET_USE is what makes a freshly uploaded image
 // visible, and re-sending ASSET_USE alone re-selects an image it already has.
-func (s *session) uploadCover(ctx context.Context, assetID string, pixels []byte) error {
-	if len(pixels) == 0 || len(pixels) > coverMaxBytes {
-		return fmt.Errorf("cover must be 1..%d bytes, got %d", coverMaxBytes, len(pixels))
+func (s *session) uploadCover(ctx context.Context, assetID string, cover encodedCover) error {
+	if len(cover.data) == 0 || len(cover.data) > coverMaxBytes {
+		return fmt.Errorf("cover must be 1..%d bytes, got %d", coverMaxBytes, len(cover.data))
 	}
 
-	sum := crc32.ChecksumIEEE(pixels)
-	begin := fmt.Sprintf("ASSET_BEGIN %s image/rgb565 %d %08x", assetID, len(pixels), sum)
+	sum := crc32.ChecksumIEEE(cover.data)
+	begin := fmt.Sprintf("ASSET_BEGIN %s %s %d %08x", assetID, cover.mime, len(cover.data), sum)
 	if _, err := s.command(ctx, begin, uploadTimeout, "OK ASSET_BEGIN"); err != nil {
 		return err
 	}
 
 	var err error
 	if s.features["assets-raw"] {
-		err = s.uploadRawChunks(ctx, pixels)
+		err = s.uploadRawChunks(ctx, cover.data)
 	} else {
-		err = s.uploadBase64Chunks(ctx, pixels)
+		err = s.uploadBase64Chunks(ctx, cover.data)
 	}
 	if err != nil {
 		return err
 	}
 
 	end := "ASSET_END " + assetID
-	want := fmt.Sprintf("OK ASSET %s bytes=%d crc=%08x", assetID, len(pixels), sum)
+	want := fmt.Sprintf("OK ASSET %s bytes=%d crc=%08x", assetID, len(cover.data), sum)
 	if _, err := s.command(ctx, end, uploadTimeout, want); err != nil {
 		return err
 	}
@@ -439,6 +439,11 @@ func (s *session) addRecentCover(ctx context.Context, assetID string, width, hei
 	text := fmt.Sprintf("ASSET_USE recent %s %d %d rgb565", assetID, width, height)
 	_, err := s.command(ctx, text, commandTimeout, "OK")
 	return err
+}
+
+// wantsJPEG reports whether the device unpacks JPEG covers itself.
+func (s *session) wantsJPEG() bool {
+	return s.features["assets-jpeg"]
 }
 
 // setRotation turns the panel for a display mounted the other way up.
