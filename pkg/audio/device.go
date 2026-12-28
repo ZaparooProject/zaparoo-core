@@ -386,7 +386,7 @@ func (d *sharedDevice) startWhenFree(
 			return nil, errNotWanted
 		}
 		device, err := start()
-		if !errors.Is(err, malgo.ErrBusy) || time.Now().After(deadline) {
+		if !errors.Is(err, malgo.ErrBusy) || !time.Now().Before(deadline) {
 			return device, err
 		}
 		select {
