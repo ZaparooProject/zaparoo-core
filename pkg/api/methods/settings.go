@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,8 @@ func HandleSettings(env requests.RequestEnv) (any, error) { //nolint:gocritic //
 			ScanMode: rc.ScanMode,
 			Features: knownReaderFeatures(rc.Features),
 			Name:     readerConnectionName(rc.Name),
+
+			ReceiverGain: readerConnectionGain(rc.ReceiverGain),
 		})
 	}
 
@@ -342,6 +345,7 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 	// Reader connections are built after the reload: a connection the request
 	// sends without a name keeps the one the file gives it now.
 	var readerConnections []config.ReadersConnect
+	gainPending := false
 	if params.ReadersConnect != nil {
 		var err error
 		readerConnections, err = buildReaderConnections(*params.ReadersConnect, env.Config.Readers().Connect)
@@ -534,7 +538,10 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 
 	if params.ReadersConnect != nil {
 		log.Debug().Int("count", len(*params.ReadersConnect)).Msg("updating readers.connect")
+		before := connectedReaderGains(&env)
 		env.Config.SetReaderConnections(readerConnections)
+		// A reader takes its gain when it is opened, and stays open.
+		gainPending = !maps.Equal(before, connectedReaderGains(&env))
 	}
 
 	if params.SystemDefaults != nil {
@@ -616,6 +623,9 @@ func HandleSettingsUpdate(env requests.RequestEnv) (any, error) {
 			log.Error().Err(err).Msg("error refreshing launcher dependencies after launcher defaults change")
 		}
 		env.LauncherCache.Refresh(env.Platform, env.Config)
+	}
+	if gainPending {
+		adminChanges.need("readersConnect", models.SettingNeedsRestart)
 	}
 	result := settingsUpdateResult(&params, env.Config.RestartRequired(), adminChanges.needs)
 	releaseConfig()
@@ -821,6 +831,10 @@ func buildReaderConnections(
 			}
 			names[key] = rc.ConnectionLabel()
 		}
+		receiverGain := existingReaderGain(existing, rc.Driver, rc.Path)
+		if rc.ReceiverGain != nil {
+			receiverGain = *rc.ReceiverGain
+		}
 		out = append(out, config.ReadersConnect{
 			Enabled:  rc.Enabled,
 			Driver:   rc.Driver,
@@ -829,6 +843,8 @@ func buildReaderConnections(
 			ScanMode: scanMode,
 			Features: features,
 			Name:     name,
+
+			ReceiverGain: receiverGain,
 		})
 	}
 	return out, nil
@@ -845,6 +861,41 @@ func existingReaderName(existing []config.ReadersConnect, driver, path string) s
 		}
 	}
 	return ""
+}
+
+// connectedReaderGains returns the receiver gain the config gives each
+// connected reader.
+func connectedReaderGains(env *requests.RequestEnv) map[string]int {
+	gains := make(map[string]int)
+	if env.State == nil {
+		return gains
+	}
+	for _, r := range env.State.ListReaders() {
+		gains[r.ReaderID()] = env.Config.ReaderReceiverGain(readers.DriverIDs(r), r.Path())
+	}
+	return gains
+}
+
+// existingReaderGain returns the receiver gain the config already gives the
+// connection for driver and path, so a client that does not know the field
+// keeps it.
+func existingReaderGain(existing []config.ReadersConnect, driver, path string) int {
+	for i := range existing {
+		if readers.NormalizeDriverID(existing[i].Driver) == readers.NormalizeDriverID(driver) &&
+			existing[i].Path == path {
+			return existing[i].ReceiverGain
+		}
+	}
+	return 0
+}
+
+// readerConnectionGain reports a configured receiver gain to a client, leaving
+// the field out when the entry has none.
+func readerConnectionGain(gain int) *int {
+	if gain == 0 {
+		return nil
+	}
+	return &gain
 }
 
 // readerConnectionName reports a configured name to a client, leaving the

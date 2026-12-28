@@ -43,8 +43,8 @@ github.com/ZaparooProject/expr v0.0.0-20261211003710-336d3eb6fa4d h1:q57pCiFuqp7
 github.com/ZaparooProject/expr v0.0.0-20261211003710-336d3eb6fa4d/go.mod h1:8/vRC7+7HBzESEqt5kKpYXxrxkr31SaO8r40VO/1IT4=
 github.com/ZaparooProject/go-gameid v0.2.0 h1:nYDxozhwsJXacdh/lwHOJofz4SlA609WKTD38UOQy+0=
 github.com/ZaparooProject/go-gameid v0.2.0/go.mod h1:gPQg1jQ4jgkguOJeKUiIqZeucz0GsSR67UQ/JOgYUDI=
-github.com/ZaparooProject/go-pn532 v0.29.0 h1:pNj1XtXO7oPbiEPklF5yc85Ry7l5TfMJKsP48h40Pqg=
-github.com/ZaparooProject/go-pn532 v0.29.0/go.mod h1:fSidCDd3a43w9TN9sHIpJdl1gQ5CTX/WgtnrniAdV+4=
+github.com/ZaparooProject/go-pn532 v0.30.0 h1:VDyPsiQwJ/9sBjeBdnAPd2wt55UrGLd0QsaQpfn/SeM=
+github.com/ZaparooProject/go-pn532 v0.30.0/go.mod h1:fSidCDd3a43w9TN9sHIpJdl1gQ5CTX/WgtnrniAdV+4=
 github.com/ZaparooProject/go-slugs v0.1.1 h1:zHT3hxvefm4WO+RCPn7JD+Q9U74MENfan3rpA28nD2k=
 github.com/ZaparooProject/go-slugs v0.1.1/go.mod h1:4dFEMjN39QX3d4ZUcHQ3tQwA+NOzXipOljafrkeGR+U=
 github.com/ZaparooProject/go-zapscript v0.30.0 h1:M0zXM+C/Eo3zZA7oBNAN50wRbCKup87BIWHiaEoZ86I=

@@ -50,8 +50,8 @@ import (
 var ErrNoStagedToken = errors.New("no staged token to confirm")
 
 type toConnectDevice struct {
-	device           config.ReadersConnect
 	connectionString string
+	device           config.ReadersConnect
 }
 
 // manualReaders holds the readers connectReaders opened from a

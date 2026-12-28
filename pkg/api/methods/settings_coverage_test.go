@@ -58,6 +58,7 @@ const (
 	reasonInput     = "input mode and command blocks bound what a token may type or run; " +
 		"opening them remotely is close to running code"
 	reasonExecDir         = "Core runs programs found in this folder"
+	reasonDriverGain      = "a driver-wide default; clients set the gain per reader through readersConnect"
 	reasonDriverFeatures  = "a driver-wide default; clients set features per reader through readersConnect"
 	reasonLogins          = "saved logins are sent to this server"
 	reasonRoots           = "widens what media.asset, browse and launch accept"
@@ -164,11 +165,13 @@ var configKeyAPI = map[string]any{
 	"readers.connect.id_source":                 settingsField("readersConnect"),
 	"readers.connect.name":                      settingsField("readersConnect"),
 	"readers.connect.path":                      settingsField("readersConnect"),
+	"readers.connect.receiver_gain":             settingsField("readersConnect"),
 	"readers.connect.scan_mode":                 settingsField("readersConnect"),
 	"readers.drivers.audio_cd_launcher":         adminField("readersDrivers"),
 	"readers.drivers.auto_detect":               adminField("readersDrivers"),
 	"readers.drivers.enabled":                   adminField("readersDrivers"),
 	"readers.drivers.features":                  fileOnly(reasonDriverFeatures),
+	"readers.drivers.receiver_gain":             fileOnly(reasonDriverGain),
 	"readers.drivers.keep_reading":              adminField("readersDrivers"),
 	"readers.drivers.launch_order":              adminField("readersDrivers"),
 	"readers.drivers.rotation":                  fileOnly(reasonDisplayRotation),

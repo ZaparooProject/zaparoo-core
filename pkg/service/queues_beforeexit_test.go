@@ -374,6 +374,35 @@ func TestRunTokenZapScript_PlaylistStopSkippedWhenBeforeExitLaunchedMedia(t *tes
 		"the playlist stop must be skipped once before_exit replaced the outgoing media")
 }
 
+// Returning to the menu ends the running game too.
+func TestRunTokenZapScript_MenuRunsBeforeExit(t *testing.T) {
+	t.Parallel()
+
+	hookGame := filepath.Join(t.TempDir(), "hook.nes")
+	require.NoError(t, os.WriteFile(hookGame, []byte("rom"), 0o600))
+
+	for name, tt := range map[string]struct {
+		hook  string
+		stops int
+	}{
+		"harmless hook":                       {hook: keypressHook, stops: 1},
+		"hook that launches is not cut short": {hook: "**launch:" + hookGame},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := setupExitTestEnv(t, tt.hook)
+			env.publishActiveMediaOnLaunch()
+			env.setNESMediaRunning()
+
+			require.NoError(t, env.run(t, "**launch.system:menu"))
+
+			assert.Equal(t, 1, env.rec.count("before_exit")+env.rec.count("launch"), "the hook runs once")
+			assert.Equal(t, tt.stops, env.rec.count("stop"))
+		})
+	}
+}
+
 // Without a launching hook the stop still happens; the guard must not swallow
 // ordinary stops.
 func TestRunTokenZapScript_StopStillHappensWithHarmlessHook(t *testing.T) {

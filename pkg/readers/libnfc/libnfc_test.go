@@ -667,9 +667,9 @@ func TestToLibnfcConnStrEndToEnd(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		device   config.ReadersConnect
 		name     string
 		expected string
+		device   config.ReadersConnect
 		mode     readerMode
 	}{
 		{

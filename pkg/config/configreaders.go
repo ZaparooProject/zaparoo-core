@@ -49,6 +49,9 @@ type DriverConfig struct {
 	ScanMode        string    `toml:"scan_mode,omitempty"`
 	LaunchOrder     string    `toml:"launch_order,omitempty"`
 	AudioCDLauncher string    `toml:"audio_cd_launcher,omitempty"`
+	// ReceiverGain is the receiver gain in dB for every reader of the driver.
+	// See Instance.ReaderReceiverGain.
+	ReceiverGain int `toml:"receiver_gain,omitempty"`
 	// Rotation turns a display accessory's output, in degrees clockwise, for a
 	// panel mounted the other way up. Degrees rather than a flip flag so
 	// quarter turns do not need a new field later. A driver whose hardware
@@ -120,6 +123,9 @@ type ReadersConnect struct {
 	// readers:// playlist lists its readers by name, so slot order survives
 	// a reconnect that changes the reader's ID.
 	Name string `toml:"name,omitempty"`
+	// ReceiverGain replaces the driver's receiver gain, in dB, for this
+	// reader.
+	ReceiverGain int `toml:"receiver_gain,omitempty"`
 }
 
 // DriverInfo contains driver metadata needed for enabled/auto-detect checks.
@@ -392,6 +398,47 @@ func (c *Instance) readerFeaturesLocked(driverIDs []string, path string) []strin
 		}
 	}
 	return nil
+}
+
+// ReaderReceiverGain returns the receiver gain set for a connected reader, in
+// dB, or 0 to leave the reader at its own. The [[readers.connect]] entry the
+// reader was opened from, the first enabled one that matches, replaces the
+// [readers.drivers.<id>] value if it sets one.
+//
+// Only the PN532 driver uses it. The chip starts at 38 dB, which a card held
+// almost against a cheap module's antenna can overload; 33 dB reads such cards
+// for a little less range.
+//
+// driverIDs is every ID the reader answers to. Callers pass readers.DriverIDs.
+func (c *Instance) ReaderReceiverGain(driverIDs []string, path string) int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	for _, conn := range c.vals.Readers.Connect {
+		if !conn.IsEnabled() || conn.Path != path || !matchesAnyDriverID(driverIDs, conn.Driver) {
+			continue
+		}
+		if conn.ReceiverGain != 0 {
+			return conn.ReceiverGain
+		}
+		break
+	}
+	for _, id := range driverIDs {
+		normalizedID := normalizeDriverID(id)
+		matched, gain := "", 0
+		for key, driver := range c.vals.Readers.Drivers {
+			if driver.ReceiverGain == 0 || normalizeDriverID(key) != normalizedID {
+				continue
+			}
+			if matched == "" || key < matched {
+				matched, gain = key, driver.ReceiverGain
+			}
+		}
+		if matched != "" {
+			return gain
+		}
+	}
+	return 0
 }
 
 // NormalizeReaderFeatures returns the features in raw that Core knows, in

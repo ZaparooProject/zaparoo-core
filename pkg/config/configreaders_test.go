@@ -36,8 +36,8 @@ func TestConnectionStringNormalization(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		rc       ReadersConnect
 		expected string
+		rc       ReadersConnect
 	}{
 		{
 			name: "simple_serial normalizes to simpleserial",
@@ -246,8 +246,8 @@ func TestReadersConnect_IsEnabled(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		rc       ReadersConnect
 		name     string
+		rc       ReadersConnect
 		expected bool
 	}{
 		{
@@ -1177,6 +1177,72 @@ path = "/dev/ttyUSB1"
 	require.NoError(t, cfg.Save())
 	require.NoError(t, cfg.Load())
 	check()
+}
+
+func TestReaderReceiverGain(t *testing.T) {
+	t.Parallel()
+
+	memFs := afero.NewMemMapFs()
+	cfg, err := NewConfigWithFs("/config", BaseDefaults, memFs)
+	require.NoError(t, err)
+	pn532 := []string{"pn532", "pn532i2c"}
+	assert.Zero(t, cfg.ReaderReceiverGain(pn532, "/dev/i2c-1"))
+
+	require.NoError(t, cfg.LoadTOML(`
+[readers.drivers.pn532]
+receiver_gain = 33
+
+[[readers.connect]]
+driver = "pn532_i2c"
+path = "/dev/i2c-1"
+receiver_gain = 23
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/ttyUSB0"
+`))
+
+	check := func() {
+		t.Helper()
+		assert.Equal(t, 23, cfg.ReaderReceiverGain(pn532, "/dev/i2c-1"), "the reader's own value")
+		assert.Equal(t, 33, cfg.ReaderReceiverGain(pn532, "/dev/ttyUSB0"), "inherits the driver's")
+		assert.Equal(t, 33, cfg.ReaderReceiverGain(pn532, "/dev/ttyUSB9"), "found by auto-detect")
+		assert.Zero(t, cfg.ReaderReceiverGain([]string{"acr122pcsc"}, "/dev/i2c-1"))
+	}
+	check()
+
+	require.NoError(t, cfg.Save())
+	require.NoError(t, cfg.Load())
+	check()
+}
+
+func TestReaderReceiverGain_FollowsTheEntryInUse(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := NewConfigWithFs("/config", BaseDefaults, afero.NewMemMapFs())
+	require.NoError(t, err)
+	require.NoError(t, cfg.LoadTOML(`
+[readers.drivers.pn532]
+receiver_gain = 33
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/a"
+enabled = false
+receiver_gain = 23
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/b"
+
+[[readers.connect]]
+driver = "pn532"
+path = "/dev/b"
+receiver_gain = 48
+`))
+
+	assert.Equal(t, 33, cfg.ReaderReceiverGain([]string{"pn532"}, "/dev/a"), "a disabled entry opens nothing")
+	assert.Equal(t, 33, cfg.ReaderReceiverGain([]string{"pn532"}, "/dev/b"), "a second entry for a path is ignored")
 }
 
 func TestNormalizeReaderFeature(t *testing.T) {

@@ -13,10 +13,11 @@ on:
         type: boolean
         default: false
 
-# Cancel in-progress runs when new commits are pushed
+# Cancel in-progress runs when new commits are pushed. A rerun of an older
+# commit waits instead of cancelling the run for a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 permissions:
   contents: read
