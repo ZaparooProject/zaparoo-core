@@ -58,10 +58,14 @@ func sourceTrackResolver(
 	if err := os.RemoveAll(dir); err != nil {
 		log.Warn().Err(err).Str("dir", dir).Msg("clear source track copies")
 	}
-	return func(path string) (string, func(), error) {
+	return func(playCtx context.Context, path string) (string, func(), error) {
 		if !platforms.IsSourcePath(path) {
 			return path, func() {}, nil
 		}
+		// The copy ends with the service or once the track is not wanted.
+		copyCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(playCtx, cancel)()
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", nil, fmt.Errorf("create source track dir: %w", err)
 		}
@@ -75,12 +79,12 @@ func sourceTrackResolver(
 			}
 		}
 		local := filepath.Join(playDir, sourceTrackCopyName(path))
-		if err := copySourceFile(ctx, copier, path, local); err != nil {
+		if err := copySourceFile(copyCtx, copier, path, local); err != nil {
 			release()
 			return "", nil, fmt.Errorf("copy source track: %w", err)
 		}
 		if strings.EqualFold(filepath.Ext(local), ".cue") {
-			if err := copyCueFiles(ctx, copier, path, local); err != nil {
+			if err := copyCueFiles(copyCtx, copier, path, local); err != nil {
 				release()
 				return "", nil, fmt.Errorf("copy source cue files: %w", err)
 			}

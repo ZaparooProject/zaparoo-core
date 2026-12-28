@@ -63,14 +63,14 @@ func TestSourceTrackResolverCopiesAndReleasesSourceTracks(t *testing.T) {
 	_, err := os.Stat(stale)
 	require.ErrorIs(t, err, os.ErrNotExist, "copies from a previous run are cleared")
 
-	local, release, err := resolve("/media/Music/Track.flac")
+	local, release, err := resolve(t.Context(), "/media/Music/Track.flac")
 	require.NoError(t, err)
 	assert.Equal(t, "/media/Music/Track.flac", local, "a local path is played as it is")
 	release()
 	assert.Empty(t, copier.copied)
 
 	const track = "source://root/Music/Album/01%20Track.flac"
-	local, release, err = resolve(track)
+	local, release, err = resolve(t.Context(), track)
 	require.NoError(t, err)
 	assert.Equal(t, "01 Track.flac", filepath.Base(local), "the copy keeps the track's decoded name")
 	content, err := os.ReadFile(filepath.Clean(local))
@@ -83,7 +83,7 @@ func TestSourceTrackResolverCopiesAndReleasesSourceTracks(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "release removes the copy")
 
 	copier.err = errors.New("host unavailable")
-	_, _, err = resolve(track)
+	_, _, err = resolve(t.Context(), track)
 	require.Error(t, err)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestSourceTrackResolverCopiesTheFilesOfACueSheet(t *testing.T) {
 	}
 	resolve := sourceTrackResolver(t.Context(), tree, dir)
 
-	local, release, err := resolve("source://root/Music/Album/Disc%201.cue")
+	local, release, err := resolve(t.Context(), "source://root/Music/Album/Disc%201.cue")
 	require.NoError(t, err)
 	album, _, err := cdda.ReadCue(nil, local)
 	require.NoError(t, err, "the decoder finds every file the sheet names")
@@ -196,7 +196,7 @@ func TestSourceTrackResolverRejectsBadCueSheets(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "tracks")
 			tree := sourceTree{"Music/Album/Disc.cue": sheet, "secret.bin": "secret"}
-			_, _, err := sourceTrackResolver(t.Context(), tree, dir)("source://root/Music/Album/Disc.cue")
+			_, _, err := sourceTrackResolver(t.Context(), tree, dir)(t.Context(), "source://root/Music/Album/Disc.cue")
 			require.Error(t, err)
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)

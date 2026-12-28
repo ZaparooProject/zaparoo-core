@@ -133,10 +133,12 @@ type LongformPlaybackManager struct {
 	levelDone chan struct{}
 	// metaPending is the newest tag request of each slot, metaReaders how
 	// many workers are reading them; both are guarded by metaMu.
-	metaPending     map[string]*streamingSource
-	midiSoundFont   atomic.Pointer[func() string]
-	normalize       atomic.Pointer[func() bool]
-	fileResolver    atomic.Pointer[FileResolver]
+	metaPending   map[string]*streamingSource
+	midiSoundFont atomic.Pointer[func() string]
+	normalize     atomic.Pointer[func() bool]
+	fileResolver  atomic.Pointer[FileResolver]
+	// opening is the play still opening in each slot, held under mu.
+	opening         map[string]*pendingPlay
 	resampleQuality int
 	metaMaxBytes    atomic.Int64
 	// levelRuns counts level measurements, for tests.
@@ -160,6 +162,7 @@ func NewLongformPlaybackManager(lowPowerAudio bool) *LongformPlaybackManager {
 	m := &LongformPlaybackManager{
 		drainCallbacks:   make(map[string]func(natural bool)),
 		failureCallbacks: make(map[string]func()),
+		opening:          make(map[string]*pendingPlay),
 		readMeta:         trackmeta.Read,
 		resampleQuality:  quality,
 		lowPower:         lowPowerAudio,
@@ -203,8 +206,43 @@ func (m *LongformPlaybackManager) SetNormalizeSource(fn func() bool) {
 
 // FileResolver returns a local file the decoders can open for path, and a
 // release to call once it is no longer read. A path it does not handle, such
-// as a local file, comes back unchanged with a release that does nothing.
-type FileResolver func(path string) (local string, release func(), err error)
+// as a local file, comes back unchanged with a release that does nothing. ctx
+// is canceled when the track is no longer wanted.
+type FileResolver func(ctx context.Context, path string) (local string, release func(), err error)
+
+// pendingPlay is a play that has not installed its source yet.
+type pendingPlay struct {
+	cancel context.CancelFunc
+}
+
+// beginPlay makes a new play the one opening in slot key, in place of any
+// other still opening there.
+func (m *LongformPlaybackManager) beginPlay(key string) (context.Context, *pendingPlay) {
+	ctx, cancel := context.WithCancel(context.Background())
+	play := &pendingPlay{cancel: cancel}
+	m.mu.Lock()
+	m.cancelPlayLocked(key)
+	m.opening[key] = play
+	m.mu.Unlock()
+	return ctx, play
+}
+
+// endPlay forgets play once it has installed its source or failed.
+func (m *LongformPlaybackManager) endPlay(key string, play *pendingPlay) {
+	play.cancel()
+	m.mu.Lock()
+	if m.opening[key] == play {
+		delete(m.opening, key)
+	}
+	m.mu.Unlock()
+}
+
+func (m *LongformPlaybackManager) cancelPlayLocked(key string) {
+	if play := m.opening[key]; play != nil {
+		play.cancel()
+		delete(m.opening, key)
+	}
+}
 
 // SetFileResolver registers fn to turn a track path into a local file before
 // it is opened, for media a platform keeps somewhere the decoders cannot open
@@ -220,7 +258,9 @@ func (m *LongformPlaybackManager) SetFileResolver(fn FileResolver) {
 
 // resolveFile returns the local file to open for path. A single track of a
 // multi-track file, <file>/<n>, resolves its file and keeps the track.
-func (m *LongformPlaybackManager) resolveFile(path string) (local string, release func(), err error) {
+func (m *LongformPlaybackManager) resolveFile(
+	ctx context.Context, path string,
+) (local string, release func(), err error) {
 	fn := m.fileResolver.Load()
 	if fn == nil || IsStreamURL(path) {
 		return path, func() {}, nil
@@ -232,7 +272,7 @@ func (m *LongformPlaybackManager) resolveFile(path string) (local string, releas
 		cut := strings.LastIndexAny(path, `/\`)
 		file, track = path[:cut], path[cut:]
 	}
-	local, release, err = (*fn)(file)
+	local, release, err = (*fn)(ctx, file)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve track file: %w", err)
 	}
@@ -300,6 +340,11 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 		return err
 	}
 
+	// Opening can take a while: a track may be copied first, or a stream
+	// answer slowly. A stop or a newer play in the meantime wins.
+	ctx, play := m.beginPlay(key)
+	defer m.endPlay(key, play)
+
 	// A live stream's title changes as it plays. The source is not known
 	// until it opens, so the callback looks it up, and a title that arrives
 	// while it is still opening is held for it.
@@ -330,7 +375,7 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 	}
 	local, release := path, func() {}
 	if opts.Stream == nil {
-		local, release, err = m.resolveFile(path)
+		local, release, err = m.resolveFile(ctx, path)
 		if err != nil {
 			return err
 		}
@@ -361,6 +406,11 @@ func (m *LongformPlaybackManager) Play(slot, path string, opts PlaybackOptions) 
 	src.levelsOn = &m.levelsOn
 
 	m.mu.Lock()
+	if m.opening[key] != play {
+		m.mu.Unlock()
+		src.close()
+		return fmt.Errorf("play %s: stopped or replaced while opening: %w", path, context.Canceled)
+	}
 	old := m.getSourceLocked(key)
 	m.setSourceLocked(key, src)
 	m.mu.Unlock()
@@ -509,6 +559,7 @@ func (m *LongformPlaybackManager) Stop(slot string) error {
 		return err
 	}
 	m.mu.Lock()
+	m.cancelPlayLocked(key)
 	src := m.getSourceLocked(key)
 	m.setSourceLocked(key, nil)
 	m.mu.Unlock()
@@ -899,23 +950,27 @@ func (s *streamingSource) startPrefetch() {
 	go s.prefetch(ctx, done)
 }
 
+// close closes the decoder and its file, and releases a resolved copy. Once
+// startPrefetch has run, only the prefetch goroutine calls it.
+func (s *streamingSource) close() {
+	if err := s.decoder.Close(); err != nil {
+		log.Warn().Err(err).Str("path", s.path).Msg("close audio decoder")
+	}
+	if s.file != nil {
+		if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
+		}
+	}
+	if s.release != nil {
+		s.release()
+	}
+}
+
 // prefetch runs in a background goroutine, filling the single-producer,
 // single-consumer ring buffer from the decoder.
 func (s *streamingSource) prefetch(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	defer func() {
-		if err := s.decoder.Close(); err != nil {
-			log.Warn().Err(err).Str("path", s.path).Msg("close audio decoder")
-		}
-		if s.file != nil {
-			if err := s.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-				log.Warn().Err(err).Str("path", s.path).Msg("close audio file")
-			}
-		}
-		if s.release != nil {
-			s.release()
-		}
-	}()
+	defer s.close()
 
 	interval := s.tickInterval
 	if interval <= 0 {
