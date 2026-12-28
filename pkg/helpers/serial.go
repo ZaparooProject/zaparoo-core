@@ -120,6 +120,31 @@ func SerialDeviceVIDPID(path string) (vid, pid string, ok bool) {
 	return strings.ToLower(vid), strings.ToLower(pid), vid != "" && pid != ""
 }
 
+// Interface names of the Zaparoo display accessory, which is one USB device with
+// two serial ports: its own protocol, and a bridge to an NFC reader wired to the
+// same board. The firmware sets them; see usb_ports.c in zaparoo-display-firmware.
+const (
+	DisplayPortInterface       = "Zaparoo Display"
+	DisplayReaderPortInterface = "Zaparoo Reader Port"
+)
+
+// SerialDeviceInterface returns the name a USB device gives the interface
+// behind a serial port, or an empty string when it has none or it cannot be
+// read. A device with several serial ports has one vendor and product ID for all
+// of them, so this name is what tells them apart.
+func SerialDeviceInterface(path string) string {
+	return usbInterfaceName(serialSysTTYDir, path)
+}
+
+func usbInterfaceName(sysTTY, path string) string {
+	name, err := os.ReadFile(filepath.Join( //nolint:gosec // sysfs path
+		sysTTY, filepath.Base(path), "device", "interface"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(name))
+}
+
 // serialLister lists the USB serial ports in a device directory. Reader
 // auto-detection asks on every pass, so the answer is kept until the
 // directory changes, which it does whenever a node is added or removed.

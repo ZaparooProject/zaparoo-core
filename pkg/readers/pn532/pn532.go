@@ -40,6 +40,7 @@ import (
 	"github.com/ZaparooProject/go-pn532/transport/uart"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
@@ -139,14 +140,30 @@ type unprobedEntry struct {
 
 // probeNodeID, listProbePorts and guardProbes are indirected for tests.
 var (
-	probeNodeID    = serialport.NodeID
-	probeClock     = clockwork.NewRealClock()
-	listProbePorts = serialport.USBPorts
+	probeNodeID      = serialport.NodeID
+	probeClock       = clockwork.NewRealClock()
+	listProbePorts   = serialport.USBPorts
+	listDisplayPorts = displayPorts
 	// listNonUSBPorts is never probed: on macOS it holds Bluetooth serial
 	// ports, and opening one makes macOS connect to the paired device.
 	listNonUSBPorts = serialport.NonUSBPorts
 	guardProbes     = serialport.GuardProbes
 )
+
+// displayPorts returns the ports a Zaparoo display uses for its own protocol.
+// The display can have a PN532 wired to it, on a second port of the same USB
+// device, so its vendor ID cannot rule it out. Probing the display's own port
+// would leave PN532 frames in front of the next command it is sent.
+func displayPorts() []string {
+	ports, err := helpers.GetUSBCDCDeviceList()
+	if err != nil {
+		log.Debug().Err(err).Msg("PN532: cannot list ports to look for a display")
+		return nil
+	}
+	return slices.DeleteFunc(ports, func(path string) bool {
+		return helpers.SerialDeviceInterface(path) != helpers.DisplayPortInterface
+	})
+}
 
 // failedProbeCount is how many probes a device node has left unanswered.
 type failedProbeCount struct {
@@ -1009,6 +1026,7 @@ func (r *Reader) Detect(ignore []string) string {
 		return ""
 	}
 	ignorePaths = append(ignorePaths, nonUSB...)
+	ignorePaths = append(ignorePaths, listDisplayPorts()...)
 
 	// Ports another program has open are left alone, and the rest get their
 	// settings put back once probing shows they are not a PN532.

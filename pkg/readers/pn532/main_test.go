@@ -31,5 +31,6 @@ func TestMain(m *testing.M) {
 	guardProbes = func([]string) *serialport.ProbeGuard { return &serialport.ProbeGuard{} }
 	listProbePorts = func() []serialport.USBPort { return nil }
 	listNonUSBPorts = func() ([]string, error) { return nil, nil }
+	listDisplayPorts = func() []string { return nil }
 	goleak.VerifyTestMain(m)
 }

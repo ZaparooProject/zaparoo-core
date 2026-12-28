@@ -90,12 +90,17 @@ var (
 // without a real device attached.
 type vendorLookup func(path string) (vid, pid string, ok bool)
 
+// interfaceLookup reports the USB interface name behind a serial device, or an
+// empty string when it is unknown.
+type interfaceLookup func(path string) string
+
 // Reader is a Zaparoo display accessory.
 type Reader struct {
 	cfg          *config.Instance
 	portFactory  serialPortFactory
 	clock        clockwork.Clock
 	vendorIDs    vendorLookup
+	interfaces   interfaceLookup
 	artwork      readers.ArtworkSource
 	session      *session
 	workerCtx    context.Context
@@ -138,6 +143,7 @@ func NewReaderWithDefaults(cfg *config.Instance, defaultEnabled bool) *Reader {
 		portFactory:    openSerialPort,
 		clock:          clockwork.NewRealClock(),
 		vendorIDs:      helpers.SerialDeviceVIDPID,
+		interfaces:     helpers.SerialDeviceInterface,
 		wake:           make(chan struct{}, 1),
 		defaultEnabled: defaultEnabled,
 	}
@@ -241,15 +247,17 @@ func (r *Reader) Detect(connected []string) string {
 //
 // Auto-detect runs every second, so without this the driver would write its
 // handshake to every unrelated serial device on the machine, repeatedly. When
-// the vendor cannot be determined the port is still probed: that is the case on
-// platforms without udevadm, where refusing would make the display
-// undetectable.
+// the vendor cannot be determined the port is still probed: that is the case
+// everywhere but Linux, where refusing would make the display undetectable.
+//
+// A display with an NFC reader wired to it has a second port that leads straight
+// to the reader. It belongs to the reader's driver, so the handshake stays off it.
 func (r *Reader) couldBeDisplay(path string) bool {
 	vid, _, ok := r.vendorIDs(path)
 	if !ok {
 		return true
 	}
-	return vid == espressifVID
+	return vid == espressifVID && r.interfaces(path) != helpers.DisplayReaderPortInterface
 }
 
 // pathClaimed reports whether any connected reader already owns this port.

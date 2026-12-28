@@ -269,3 +269,17 @@ func TestDetectDoesNotReprobeAPortThatFailed(t *testing.T) {
 	assert.Empty(t, r.Detect(nil))
 	assert.Len(t, factory.opened(), first)
 }
+
+func TestCouldBeDisplayLeavesTheReaderPortAlone(t *testing.T) {
+	t.Parallel()
+
+	r := newProbeReader(&countingFactory{}, espressifVID)
+	name := ""
+	r.interfaces = func(string) string { return name }
+
+	assert.True(t, r.couldBeDisplay(testPort), "firmware with one port does not name it")
+	name = helpers.DisplayPortInterface
+	assert.True(t, r.couldBeDisplay(testPort))
+	name = helpers.DisplayReaderPortInterface
+	assert.False(t, r.couldBeDisplay(testPort), "this port leads to an NFC reader")
+}
