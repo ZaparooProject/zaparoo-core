@@ -393,7 +393,7 @@ func (p *Port) Read(b []byte) (int, error) {
 			wait = max(min(remaining, readSlice), pollWait)
 		}
 
-		data, err := p.receive(wait)
+		data, _, err := p.receive(wait)
 		switch {
 		case errors.Is(err, errTimeout), err == nil && len(data) == 0:
 			if timeout == 0 {
@@ -410,16 +410,16 @@ func (p *Port) Read(b []byte) (int, error) {
 }
 
 // receive reads one packet and returns the data in it, which is only valid
-// until the next call. Callers hold readMu.
-func (p *Port) receive(wait time.Duration) ([]byte, error) {
+// until the next call, and the size of the whole packet. Callers hold readMu.
+func (p *Port) receive(wait time.Duration) (data []byte, received int, err error) {
 	n, err := p.dev.transfer(p.in, p.buf, wait)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // callers match the package's own errors
+		return nil, 0, err //nolint:wrapcheck // callers match the package's own errors
 	}
 	if f, ok := p.chip.(framer); ok {
-		return f.payload(p.buf[:n]), nil
+		return f.payload(p.buf[:n]), n, nil
 	}
-	return p.buf[:n], nil
+	return p.buf[:n], n, nil
 }
 
 // Write sends b. It returns once the adapter has taken every byte.
@@ -478,8 +478,10 @@ func (p *Port) ResetInputBuffer() error {
 	}
 	p.pending = p.pending[:0]
 	for range resetDrainReads {
-		data, err := p.receive(pollWait)
-		if errors.Is(err, errTimeout) || (err == nil && len(data) == 0) {
+		// Counted before a chip's own bytes are dropped: a packet with no data
+		// in it does not mean there is none behind it.
+		_, received, err := p.receive(pollWait)
+		if errors.Is(err, errTimeout) || (err == nil && received == 0) {
 			return nil
 		}
 		if err != nil {

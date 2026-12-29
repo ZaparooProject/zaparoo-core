@@ -1208,8 +1208,11 @@ func detectUSBSerial(
 			break
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, usbSerialProbeTimeout)
-		found := probeUSBSerial(probeCtx, info.Path)
+		found, probed := probeUSBSerial(probeCtx, info.Path)
 		cancel()
+		if !probed {
+			continue
+		}
 		probes = append(probes, detection.ProbeResult{
 			Transport: detection.TransportUART,
 			Path:      info.Path,
@@ -1227,20 +1230,21 @@ func detectUSBSerial(
 }
 
 // probeUSBSerialPort reports whether a PN532 answers a firmware version
-// request on the usbserial adapter at path.
-func probeUSBSerialPort(ctx context.Context, path string) bool {
+// request on the usbserial adapter at path. probed is false when another
+// program has the adapter, which says nothing about what is behind it.
+func probeUSBSerialPort(ctx context.Context, path string) (found, probed bool) {
 	transport, err := newUSBSerialTransport(path)
 	if err != nil {
 		log.Debug().Err(err).Str("path", path).Msg("PN532: opening USB serial adapter failed")
-		return false
+		return false, !errors.Is(err, usbserial.ErrDriverBound)
 	}
 	defer func() { _ = transport.Close() }()
 	device, err := pn532.New(transport)
 	if err != nil {
-		return false
+		return false, true
 	}
 	_, err = device.GetFirmwareVersion(ctx)
-	return err == nil
+	return err == nil, true
 }
 
 // logDetectionSummary reports the state of PN532 auto-detect once per change.

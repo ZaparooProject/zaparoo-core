@@ -23,6 +23,7 @@ package pn532
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,13 @@ func TestDefaultTransportFactory_USBSerialOpenError(t *testing.T) {
 	require.ErrorIs(t, err, errOpen)
 
 	// The default probe treats an adapter that will not open as no PN532.
-	assert.False(t, probeUSBSerialPort(context.Background(), "usbserial:1-2"))
+	found, probed := probeUSBSerialPort(context.Background(), "usbserial:1-2")
+	assert.False(t, found)
+	assert.True(t, probed)
+
+	swapUSBSerialOpen(t, func(string, *serial.Mode) (serial.Port, error) { return nil, usbserial.ErrDriverBound })
+	_, probed = probeUSBSerialPort(context.Background(), "usbserial:1-2")
+	assert.False(t, probed, "another program having the adapter is not a failed probe")
 }
 
 func TestDetect_ProbesUSBSerialAdapters(t *testing.T) {
@@ -117,12 +124,12 @@ func TestDetect_ProbesUSBSerialAdapters(t *testing.T) {
 		}, nil
 	}
 	var probed []string
-	probeUSBSerial = func(ctx context.Context, path string) bool {
+	probeUSBSerial = func(ctx context.Context, path string) (found, answered bool) {
 		deadline, ok := ctx.Deadline()
 		assert.True(t, ok)
 		assert.LessOrEqual(t, time.Until(deadline), usbSerialProbeTimeout)
 		probed = append(probed, path)
-		return path == "usbserial:1-4"
+		return path == "usbserial:1-4", true
 	}
 
 	got := (&Reader{probes: s}).Detect([]string{"usbserial:1-2"})
@@ -150,9 +157,9 @@ func TestDetectUSBSerial_SkipsIgnoredAndStopsWhenCancelled(t *testing.T) {
 	listUSBSerial = func() ([]usbserial.PortInfo, error) {
 		return []usbserial.PortInfo{{Path: "usbserial:1-1"}, {Path: "usbserial:1-2"}}, nil
 	}
-	probeUSBSerial = func(context.Context, string) bool {
+	probeUSBSerial = func(context.Context, string) (found, probed bool) {
 		t.Fatal("no adapter may be probed")
-		return false
+		return false, true
 	}
 
 	devices, probes := detectUSBSerial(context.Background(), []string{"usbserial:1-1", "usbserial:1-2"})
@@ -182,6 +189,9 @@ func TestProbeIdentity(t *testing.T) {
 //
 //nolint:paralleltest // replaces package seams and the attached Bus
 func TestDetect_HostUSB(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("usbfs is Linux's")
+	}
 	origDetect, origList, origProbe, origClock := detectAll, listUSBSerial, probeUSBSerial, probeClock
 	t.Cleanup(func() {
 		detectAll, listUSBSerial, probeUSBSerial, probeClock = origDetect, origList, origProbe, origClock
@@ -193,10 +203,13 @@ func TestDetect_HostUSB(t *testing.T) {
 	}
 	clock := clockwork.NewFakeClock()
 	probeClock = clock
-	probes, answers := 0, false
-	probeUSBSerial = func(context.Context, string) bool {
+	probes, answers, taken := 0, false, false
+	probeUSBSerial = func(context.Context, string) (found, probed bool) {
+		if taken {
+			return false, false
+		}
 		probes++
-		return answers
+		return answers, true
 	}
 
 	bus := usbhost.New(nil)
@@ -219,6 +232,12 @@ func TestDetect_HostUSB(t *testing.T) {
 		require.NoError(t, bus.SetDevices([]usbhost.Device{{Node: node, Descriptors: descriptors}}))
 	}
 	plug("/dev/bus/usb/001/002")
+	taken = true
+	for range 10 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Hour)
+	}
+	taken = false
 	for range 10 {
 		assert.Empty(t, reader.Detect(nil))
 		clock.Advance(time.Hour)

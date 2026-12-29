@@ -31,6 +31,10 @@ const (
 	cdcSetLineCoding  = 0x20
 	cdcSetControlLine = 0x22
 	cdcSendBreak      = 0x23
+
+	// cdcMaxBreak is the longest timed break in milliseconds. The next value
+	// means a break with no end.
+	cdcMaxBreak = 0xFFFE
 )
 
 // claimer is a usbDevice that can take a second interface.
@@ -84,7 +88,11 @@ func (*cdcACM) modemStatus() (*serial.ModemStatusBits, error) {
 }
 
 func (c *cdcACM) sendBreak(d time.Duration, _ func([]byte) error, sleep func(time.Duration)) error {
-	millis := min(max(d.Milliseconds(), 1), 0xFFFE)
+	// Rounded up, so the break is never shorter than asked for.
+	millis := max((d + time.Millisecond - 1).Milliseconds(), 1)
+	if millis > cdcMaxBreak {
+		return fmt.Errorf("a break of %s is too long", d)
+	}
 	err := controlOut(c.dev, reqTypeClassOut, cdcSendBreak, uint16(millis), c.control, nil) //nolint:gosec // bounded
 	if err != nil {
 		return err

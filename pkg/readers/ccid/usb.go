@@ -88,6 +88,12 @@ func (*usbBackend) Name() string {
 	return backendUSB
 }
 
+// pinned returns the backend with one state of the tree, so an operation that
+// reads several files of a reader cannot mix two sets of devices.
+func (b *usbBackend) pinned() *usbBackend {
+	return &usbBackend{fs: b.sysfs(), open: b.open}
+}
+
 // sysfs is the tree to find readers in.
 func (b *usbBackend) sysfs() afero.Fs {
 	if b.fs != nil {
@@ -233,6 +239,7 @@ func (b *usbBackend) info(target *usbTarget) readerInfo {
 }
 
 func (b *usbBackend) List(context.Context) ([]readerInfo, error) {
+	b = b.pinned()
 	entries, err := afero.ReadDir(b.sysfs(), sysfsUSBDevices)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", sysfsUSBDevices, err)
@@ -269,7 +276,7 @@ func (b *usbBackend) resolve(readerPath string) (*usbTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := b.targets(sysName)
+	targets := b.pinned().targets(sysName)
 	for i := range targets {
 		if targets[i].iface.Number == ifaceNumber {
 			return &targets[i], nil

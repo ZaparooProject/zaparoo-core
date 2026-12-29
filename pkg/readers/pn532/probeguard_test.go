@@ -286,10 +286,10 @@ func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
 	}
 	var probedAt []time.Duration
 	start := clock.Now()
-	probeUSBSerial = func(context.Context, string) bool {
+	probeUSBSerial = func(context.Context, string) (found, probed bool) {
 		probedAt = append(probedAt, clock.Since(start))
 		nodeTime++
-		return false
+		return false, true
 	}
 	orig := detectAll
 	t.Cleanup(func() { detectAll = orig })

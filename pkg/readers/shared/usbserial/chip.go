@@ -22,6 +22,7 @@ package usbserial
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -164,7 +165,7 @@ func lineFromMode(mode *serial.Mode) (lineSettings, error) {
 	if mode == nil {
 		return line, nil
 	}
-	if mode.BaudRate < 0 {
+	if mode.BaudRate < 0 || int64(mode.BaudRate) > math.MaxUint32 {
 		return line, fmt.Errorf("invalid baud rate %d", mode.BaudRate)
 	}
 	if mode.BaudRate > 0 {

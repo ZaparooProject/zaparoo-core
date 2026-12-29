@@ -152,6 +152,11 @@ func TestCDCACM(t *testing.T) {
 		sending(out(reqTypeClassOut, cdcSetLineCoding, 0, 0), 0x00, 0xC2, 0x01, 0x00, 0, 0, 8),
 		out(reqTypeClassOut, cdcSetControlLine, 3, 0),
 	}, dev.takeCalls())
+	require.NoError(t, c.sendBreak(1500*time.Microsecond, nil, noSleep))
+	assert.Equal(t, []ctrlCall{out(reqTypeClassOut, cdcSendBreak, 2, 0)}, dev.takeCalls())
+	require.Error(t, c.sendBreak(time.Hour, nil, noSleep))
+	assert.Empty(t, dev.takeCalls())
+
 	_, err = newCDCACM(dev, serialInterface{number: 0})
 	require.ErrorIs(t, err, ErrUnsupportedChip)
 }
@@ -173,6 +178,9 @@ func TestHostOnlyChips(t *testing.T) {
 //
 //nolint:paralleltest // the attached Bus is process-wide
 func TestHostDevices(t *testing.T) {
+	if !supported {
+		t.Skip("no usbfs here")
+	}
 	var opened []string
 	bus := usbhost.New(func(node string) (*os.File, error) {
 		opened = append(opened, node)
@@ -221,4 +229,32 @@ func TestPortReadsPastFTDIStatusPackets(t *testing.T) {
 	n, err = port.Read(buf)
 	require.NoError(t, err)
 	assert.Equal(t, "c", string(buf[:n]))
+}
+
+// Clearing the input must get past a packet that only holds FTDI's status
+// bytes, or data queued behind it is read as the reply to the next command.
+func TestResetInputBufferPastFTDIStatusPackets(t *testing.T) {
+	t.Parallel()
+	packets := [][]byte{{1, 0x60}, {1, 0x60, 'o', 'l', 'd'}, {1, 0x60}}
+	dev := &fakeDevice{onTransfer: func(_ uint8, data []byte, _ time.Duration) (int, error) {
+		if len(packets) == 0 {
+			return 0, errTimeout
+		}
+		n := copy(data, packets[0])
+		packets = packets[1:]
+		return n, nil
+	}}
+	port := &Port{dev: dev, chip: &ftdi{dev: dev}, clock: clockwork.NewRealClock(), buf: make([]byte, 64)}
+	require.NoError(t, port.ResetInputBuffer())
+	assert.Empty(t, packets)
+}
+
+func TestLineFromModeRefusesRatesTheChipsCannotEncode(t *testing.T) {
+	t.Parallel()
+	rate := int64(1) << 33
+	if int64(int(rate)) != rate {
+		t.Skip("int is 32 bits")
+	}
+	_, err := lineFromMode(&serial.Mode{BaudRate: int(rate)})
+	require.Error(t, err)
 }

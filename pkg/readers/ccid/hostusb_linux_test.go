@@ -67,7 +67,13 @@ func TestPlatformBackends_HostUSB(t *testing.T) {
 	require.ErrorContains(t, err, "claim USB interface")
 	assert.Equal(t, []string{node}, opened)
 
+	usb, ok := backends[0].(*usbBackend)
+	require.True(t, ok)
+	before := usb.pinned()
 	require.NoError(t, bus.SetDevices(nil))
+	infos, err = before.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, infos, 1, "one operation sees one set of devices")
 	_, err = backends[0].Open(context.Background(), &infos[0])
 	require.ErrorIs(t, err, errReaderGone)
 }
