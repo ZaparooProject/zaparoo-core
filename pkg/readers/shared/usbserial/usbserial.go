@@ -28,6 +28,11 @@
 // "usbserial:1-1.2". The name follows the physical port, so it survives
 // unplugging and matches the topology Core uses to identify readers on
 // /dev/ttyUSB ports.
+//
+// Where a host application offers the USB devices (see usbhost), as on
+// Android, the package drives those instead. There it also takes CP210x, FTDI
+// and WCH's CDC adapters, which everywhere else are the kernel's, and detaches
+// a kernel driver from an adapter the user has given the application.
 package usbserial
 
 import (

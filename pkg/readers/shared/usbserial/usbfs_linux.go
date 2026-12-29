@@ -1,4 +1,4 @@
-//go:build linux && !android
+//go:build linux
 
 // Zaparoo Core
 // Copyright (c) 2026 The Zaparoo Project Contributors.
@@ -28,6 +28,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"golang.org/x/sys/unix"
 )
 
@@ -40,6 +41,11 @@ const (
 	usbfsClaimInterface   = 0x8004550F
 	usbfsReleaseInterface = 0x80045510
 	usbfsClearHalt        = 0x80045515
+	usbfsDisconnectClaim  = 0x8108551B
+
+	// usbfsExceptDriver makes a disconnect-claim fail when the named driver
+	// has the interface, instead of detaching it.
+	usbfsExceptDriver = 0x02
 
 	// usbfsMaxTimeout keeps a transfer timeout well inside uint32
 	// milliseconds; usbfs treats zero as no timeout.
@@ -69,6 +75,13 @@ type usbfsBulkArg struct {
 	data    unsafe.Pointer
 }
 
+// usbfsDisconnectClaimArg is struct usbdevfs_disconnect_claim.
+type usbfsDisconnectClaimArg struct {
+	iface  uint32
+	flags  uint32
+	driver [256]byte
+}
+
 var (
 	// _IOWR('U', 0, struct usbdevfs_ctrltransfer)
 	usbfsControl = uintptr(3)<<30 | unsafe.Sizeof(usbfsCtrlArg{})<<16 | uintptr('U')<<8
@@ -85,7 +98,26 @@ type usbfsDevice struct {
 // openUSBDevice opens a usbfs node and claims an interface. The claim is a
 // plain one: it fails with EBUSY when any driver has the interface, so a
 // kernel driver is never detached.
+//
+// A device a host application offers is opened by the host. There a kernel
+// driver is detached: the user gave the device to this app, and the serial port
+// the driver makes is out of the app's reach.
 func openUSBDevice(node string, iface uint8) (usbDevice, error) {
+	if bus := usbhost.Current(); bus != nil {
+		file, err := bus.Open(node)
+		if err != nil {
+			if errors.Is(err, usbhost.ErrGone) {
+				return nil, fmt.Errorf("open %s: %w", node, ErrDeviceGone)
+			}
+			return nil, fmt.Errorf("open %s: %w", node, err)
+		}
+		dev := &usbfsDevice{file: file, iface: uint32(iface)}
+		if err := dev.claim(iface); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+		return dev, nil
+	}
 	file, err := os.OpenFile(node, os.O_RDWR, 0) //nolint:gosec // node is built from sysfs bus and device numbers
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -97,12 +129,27 @@ func openUSBDevice(node string, iface uint8) (usbDevice, error) {
 	number := dev.iface
 	if _, err := dev.ioctl(usbfsClaimInterface, unsafe.Pointer(&number)); err != nil { //nolint:gosec // ioctl argument
 		_ = file.Close()
-		if errors.Is(err, unix.EBUSY) {
-			return nil, fmt.Errorf("claim interface %d: %w", iface, ErrDriverBound)
-		}
-		return nil, fmt.Errorf("claim interface %d: %w", iface, mapErrno(err))
+		return nil, claimError(iface, err)
 	}
 	return dev, nil
+}
+
+func claimError(iface uint8, err error) error {
+	if errors.Is(err, unix.EBUSY) {
+		return fmt.Errorf("claim interface %d: %w", iface, ErrDriverBound)
+	}
+	return fmt.Errorf("claim interface %d: %w", iface, mapErrno(err))
+}
+
+// claim takes an interface, detaching a kernel driver but never another
+// program. Closing the device gives up every interface it holds.
+func (d *usbfsDevice) claim(iface uint8) error {
+	arg := usbfsDisconnectClaimArg{iface: uint32(iface), flags: usbfsExceptDriver}
+	copy(arg.driver[:], "usbfs")
+	if _, err := d.ioctl(usbfsDisconnectClaim, unsafe.Pointer(&arg)); err != nil { //nolint:gosec // ioctl argument
+		return claimError(iface, err)
+	}
+	return nil
 }
 
 // ioctl runs one request and returns the kernel's errno unchanged. It goes

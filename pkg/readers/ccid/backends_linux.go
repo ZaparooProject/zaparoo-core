@@ -23,12 +23,21 @@ along with Zaparoo Core.  If not, see <http://www.gnu.org/licenses/>.
 
 package ccid
 
-import "github.com/spf13/afero"
+import (
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
+	"github.com/spf13/afero"
+)
 
 // platformBackends returns the ways this platform reaches readers, in order
 // of preference. A reader the PC/SC service holds is used through it; one
 // that nothing holds, as on a system with no such service, is used over USB.
+//
+// Where a host application offers the USB devices, that is the only way: there
+// is no PC/SC service to ask.
 func platformBackends() []backend {
+	if usbhost.Current() != nil {
+		return hostBackends()
+	}
 	return []backend{
 		newPCSCBackend(establishPCSC),
 		&usbBackend{fs: afero.NewOsFs(), open: openUSBFS},

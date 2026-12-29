@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/jonboulle/clockwork"
 	"github.com/rs/zerolog/log"
@@ -302,7 +303,17 @@ func (s *lineState) discard() {
 // change time, which the kernel may move when a program sends the device
 // control transfers, as probing a USB serial adapter does. A replug creates
 // a new node, with a new inode and usually a new device number.
+//
+// A device a host application offers has no node Core may stat, so the host's
+// own record of it answers instead.
 func PlugID(path string) (string, error) {
+	if bus := usbhost.Current(); bus != nil {
+		id, err := bus.PlugID(path)
+		if err != nil {
+			return "", fmt.Errorf("identify USB device: %w", err)
+		}
+		return id, nil
+	}
 	var stat unix.Stat_t
 	if err := unix.Stat(path, &stat); err != nil {
 		return "", fmt.Errorf("stat %s: %w", path, err)

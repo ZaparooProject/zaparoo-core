@@ -23,11 +23,15 @@ package pn532
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZaparooProject/go-pn532/detection"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
+	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.bug.st/serial"
@@ -171,4 +175,60 @@ func TestProbeIdentity(t *testing.T) {
 	// An adapter that is not plugged in has no usbfs node to identify.
 	_, err = probeIdentity("usbserial:250-9")
 	require.Error(t, err)
+}
+
+// Where a host application offers the USB devices, only those are looked at,
+// and one that never answers is not probed for as long as it stays plugged in.
+//
+//nolint:paralleltest // replaces package seams and the attached Bus
+func TestDetect_HostUSB(t *testing.T) {
+	origDetect, origList, origProbe, origClock := detectAll, listUSBSerial, probeUSBSerial, probeClock
+	t.Cleanup(func() {
+		detectAll, listUSBSerial, probeUSBSerial, probeClock = origDetect, origList, origProbe, origClock
+	})
+	listUSBSerial = usbserial.List
+	detectAll = func(context.Context, *detection.Options) ([]detection.DeviceInfo, error) {
+		t.Error("the system's own serial ports must not be probed")
+		return nil, detection.ErrNoDevicesFound
+	}
+	clock := clockwork.NewFakeClock()
+	probeClock = clock
+	probes, answers := 0, false
+	probeUSBSerial = func(context.Context, string) bool {
+		probes++
+		return answers
+	}
+
+	bus := usbhost.New(nil)
+	t.Cleanup(usbhost.Attach(bus))
+	reader := NewReader(&config.Instance{})
+	reader.probes = newProbeState()
+	assert.Empty(t, reader.Detect(nil))
+	assert.Zero(t, probes)
+
+	// A CH340, as its descriptors read.
+	descriptors := []byte{
+		18, 1, 0x10, 0x01, 0xFF, 0, 0, 8, 0x86, 0x1a, 0x23, 0x75, 0x64, 0x02, 0, 2, 0, 1,
+		9, 2, 39, 0, 1, 1, 0, 0x80, 49,
+		9, 4, 0, 0, 3, 0xFF, 1, 2, 0,
+		7, 5, 0x82, 2, 32, 0, 0,
+		7, 5, 0x02, 2, 32, 0, 0,
+		7, 5, 0x81, 3, 8, 0, 1,
+	}
+	plug := func(node string) {
+		require.NoError(t, bus.SetDevices([]usbhost.Device{{Node: node, Descriptors: descriptors}}))
+	}
+	plug("/dev/bus/usb/001/002")
+	for range 10 {
+		assert.Empty(t, reader.Detect(nil))
+		clock.Advance(time.Hour)
+	}
+	assert.Equal(t, maxFailedProbes, probes)
+
+	answers = true
+	plug("/dev/bus/usb/001/003")
+	found := reader.Detect(nil)
+	assert.Regexp(t, `^pn532_uart:usbserial:0-[0-9]+$`, found)
+	path := strings.TrimPrefix(found, "pn532_uart:")
+	assert.Empty(t, reader.Detect([]string{path}), "a connected reader is left alone")
 }
