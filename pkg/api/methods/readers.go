@@ -34,6 +34,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/scanmode"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
@@ -356,6 +358,9 @@ func listReaderPorts(r readers.Reader) ([]readers.Port, error) {
 	if r.Metadata().PathKind != readers.PathKindSerial {
 		return nil, nil
 	}
+	if usbhost.Current() != nil {
+		return hostSerialPorts()
+	}
 	paths, err := helpers.GetSerialDeviceList()
 	if err != nil {
 		return nil, fmt.Errorf("list serial devices: %w", err)
@@ -363,6 +368,20 @@ func listReaderPorts(r readers.Reader) ([]readers.Port, error) {
 	ports := make([]readers.Port, 0, len(paths))
 	for _, p := range paths {
 		ports = append(ports, readers.Port{Path: p})
+	}
+	return ports, nil
+}
+
+// hostSerialPorts lists the USB serial adapters a host application offers,
+// which are the only serial ports Core can open there.
+func hostSerialPorts() ([]readers.Port, error) {
+	adapters, err := usbserial.List()
+	if err != nil {
+		return nil, fmt.Errorf("list USB serial adapters: %w", err)
+	}
+	ports := make([]readers.Port, 0, len(adapters))
+	for i := range adapters {
+		ports = append(ports, readers.Port{Path: adapters[i].Path, Description: adapters[i].Name})
 	}
 	return ports, nil
 }

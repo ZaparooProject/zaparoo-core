@@ -97,3 +97,5 @@ Device profiles are named buckets of preferences and limits, with no passwords o
 ## Reader Auto-Detection
 
 13 reader types: ccid, externaldrive, file, libnfc, mqtt, operator (MiSTer only), opticaldrive, pn532, rs232barcode, simpleserial, simpleserialble (Nordic UART Service over Bluetooth LE, manual configuration only), tty2oled, zapdisplay
+
+An app that embeds Core and has to open USB devices for it, as on Android, offers them through `pkg/readers/shared/usbhost`. The `pn532` and `ccid` drivers then use those devices instead of looking in sysfs.

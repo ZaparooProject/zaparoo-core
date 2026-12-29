@@ -33,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/ccid/proto"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/spf13/afero"
 )
 
@@ -74,6 +75,8 @@ type usbTarget struct {
 // usbBackend reaches readers by speaking CCID over USB itself, for systems
 // with no PC/SC service. Readers are found through sysfs, which costs nothing
 // and touches no device, so it is safe to do on every auto-detect tick.
+// usbBackend reaches readers over USB, finding them in fs. A nil fs means the
+// devices a host application offers.
 type usbBackend struct {
 	fs   afero.Fs
 	open func(target *usbTarget) (usbLink, error)
@@ -83,6 +86,23 @@ var _ backend = (*usbBackend)(nil)
 
 func (*usbBackend) Name() string {
 	return backendUSB
+}
+
+// pinned returns the backend with one state of the tree, so an operation that
+// reads several files of a reader cannot mix two sets of devices.
+func (b *usbBackend) pinned() *usbBackend {
+	return &usbBackend{fs: b.sysfs(), open: b.open}
+}
+
+// sysfs is the tree to find readers in.
+func (b *usbBackend) sysfs() afero.Fs {
+	if b.fs != nil {
+		return b.fs
+	}
+	if bus := usbhost.Current(); bus != nil {
+		return bus.FS()
+	}
+	return afero.NewMemMapFs()
 }
 
 // usbPath is a reader's identity: the port it is plugged into and the
@@ -110,7 +130,7 @@ func parseUSBPath(readerPath string) (sysName string, ifaceNumber uint8, err err
 // readTrimmed reads a small sysfs attribute. Like descriptors, sysfs reports
 // every attribute as 4 KiB, which afero.ReadFile would allocate per read.
 func (b *usbBackend) readTrimmed(name string) string {
-	file, err := b.fs.Open(name)
+	file, err := b.sysfs().Open(name)
 	if err != nil {
 		return ""
 	}
@@ -127,7 +147,7 @@ func (b *usbBackend) readTrimmed(name string) string {
 // buffer from that, so reading it that way allocated 64 KiB per USB device on
 // every auto-detect pass for a few hundred bytes of data.
 func (b *usbBackend) readDescriptors(dir string) ([]byte, error) {
-	file, err := b.fs.Open(path.Join(dir, "descriptors"))
+	file, err := b.sysfs().Open(path.Join(dir, "descriptors"))
 	if err != nil {
 		return nil, fmt.Errorf("open descriptors: %w", err)
 	}
@@ -142,7 +162,7 @@ func (b *usbBackend) readDescriptors(dir string) ([]byte, error) {
 // interfaceDriver returns the kernel driver bound to an interface, or an
 // empty string when it is free.
 func (b *usbBackend) interfaceDriver(sysName string, ifaceNumber uint8) string {
-	entries, err := afero.ReadDir(b.fs, path.Join(sysfsUSBDevices, sysName))
+	entries, err := afero.ReadDir(b.sysfs(), path.Join(sysfsUSBDevices, sysName))
 	if err != nil {
 		return ""
 	}
@@ -219,7 +239,8 @@ func (b *usbBackend) info(target *usbTarget) readerInfo {
 }
 
 func (b *usbBackend) List(context.Context) ([]readerInfo, error) {
-	entries, err := afero.ReadDir(b.fs, sysfsUSBDevices)
+	b = b.pinned()
+	entries, err := afero.ReadDir(b.sysfs(), sysfsUSBDevices)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", sysfsUSBDevices, err)
 	}
@@ -255,7 +276,7 @@ func (b *usbBackend) resolve(readerPath string) (*usbTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := b.targets(sysName)
+	targets := b.pinned().targets(sysName)
 	for i := range targets {
 		if targets[i].iface.Number == ifaceNumber {
 			return &targets[i], nil

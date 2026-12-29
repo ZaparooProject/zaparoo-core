@@ -48,6 +48,7 @@ const testReference = "content://org.example.documents/tree/games"
 // fakeHost is an in-memory Host: packages are installed unless listed in
 // failures, and one media folder holds nes/Game.nes and psx/Game.chd.
 type fakeHost struct {
+	usbOpened       []string
 	dispatchErr     error
 	foldersErr      error
 	readErr         error
@@ -192,6 +193,11 @@ func (h *fakeHost) ReadFile(
 		content = content[:limit+1]
 	}
 	return content, nil
+}
+
+func (h *fakeHost) OpenUSB(node string) (*os.File, error) {
+	h.usbOpened = append(h.usbOpened, node)
+	return nil, errors.New("no such device")
 }
 
 func (h *fakeHost) CopyFile(

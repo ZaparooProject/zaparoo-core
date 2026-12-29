@@ -22,6 +22,7 @@ package usbserial
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -51,6 +52,9 @@ type chipKind int
 const (
 	chipCH34x chipKind = iota + 1
 	chipPL2303
+	chipCP210x
+	chipFTDI
+	chipCDC
 )
 
 func (k chipKind) String() string {
@@ -59,6 +63,12 @@ func (k chipKind) String() string {
 		return "CH34x"
 	case chipPL2303:
 		return "PL2303"
+	case chipCP210x:
+		return "CP210x"
+	case chipFTDI:
+		return "FTDI"
+	case chipCDC:
+		return "CDC ACM"
 	default:
 		return "unknown"
 	}
@@ -98,6 +108,48 @@ func supportedChip(vendor, product uint16) (chipKind, bool) {
 	}
 }
 
+const (
+	ftdiProductFT2232 = 0x6010
+	ftdiProductFT4232 = 0x6011
+)
+
+// hostDevices are the adapters driven only where a host application offers
+// them. On a system with its own USB drivers the kernel serves these, and one
+// left without a driver usually has another program using it, as FTDI chips
+// often do.
+var hostDevices = map[usbID]chipKind{
+	{0x10c4, 0xea60}: chipCP210x, // CP2102, CP2102N, CP2104
+	{0x10c4, 0xea70}: chipCP210x, // CP2105
+	{0x10c4, 0xea71}: chipCP210x, // CP2108
+
+	{0x0403, 0x6001}:            chipFTDI, // FT232R
+	{0x0403, ftdiProductFT2232}: chipFTDI,
+	{0x0403, ftdiProductFT4232}: chipFTDI,
+	{0x0403, 0x6014}:            chipFTDI, // FT232H
+	{0x0403, 0x6015}:            chipFTDI, // FT230X, FT231X
+
+	{vendorWCH, 0x55d3}: chipCDC, // CH343
+	{vendorWCH, 0x55d4}: chipCDC, // CH9102
+	{vendorWCH, 0x55d8}: chipCDC, // CH9101
+}
+
+// hostChip returns the chip family of an adapter a host application offers.
+func hostChip(vendor, product uint16) (chipKind, bool) {
+	if kind, ok := supportedChip(vendor, product); ok {
+		return kind, true
+	}
+	kind, ok := hostDevices[usbID{vendor: vendor, product: product}]
+	return kind, ok
+}
+
+// HostSupports reports whether this package can drive the USB device with
+// these IDs when a host application offers it, so the host knows which devices
+// to ask the user for.
+func HostSupports(vendor, product uint16) bool {
+	_, ok := hostChip(vendor, product)
+	return ok
+}
+
 // lineSettings is a validated serial.Mode.
 type lineSettings struct {
 	baud     int
@@ -113,7 +165,7 @@ func lineFromMode(mode *serial.Mode) (lineSettings, error) {
 	if mode == nil {
 		return line, nil
 	}
-	if mode.BaudRate < 0 {
+	if mode.BaudRate < 0 || int64(mode.BaudRate) > math.MaxUint32 {
 		return line, fmt.Errorf("invalid baud rate %d", mode.BaudRate)
 	}
 	if mode.BaudRate > 0 {
@@ -154,6 +206,12 @@ type chipDriver interface {
 	sendBreak(d time.Duration, write func([]byte) error, sleep func(time.Duration)) error
 }
 
+// framer is a chipDriver whose received packets hold more than the data.
+type framer interface {
+	// payload returns the data in a received packet, which may be none.
+	payload(packet []byte) []byte
+}
+
 // newChipDriver initialises the adapter behind dev.
 func newChipDriver(dev usbDevice, t *target) (chipDriver, error) {
 	switch t.chip {
@@ -161,6 +219,12 @@ func newChipDriver(dev usbDevice, t *target) (chipDriver, error) {
 		return newCH34x(dev)
 	case chipPL2303:
 		return newPL2303(dev, t.desc, t.iface)
+	case chipCP210x:
+		return newCP210x(dev, t.iface)
+	case chipFTDI:
+		return newFTDI(dev, t.desc, t.iface)
+	case chipCDC:
+		return newCDCACM(dev, t.iface)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedChip, t.chip)
 	}

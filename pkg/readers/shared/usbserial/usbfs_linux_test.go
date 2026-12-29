@@ -1,4 +1,4 @@
-//go:build linux && !android
+//go:build linux
 
 // Zaparoo Core
 // Copyright (c) 2026 The Zaparoo Project Contributors.

@@ -22,6 +22,7 @@ package android
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
@@ -152,6 +153,9 @@ type Host interface {
 	ForegroundEvents(
 		ctx context.Context, launchID, target string, fromMs, toMs int64,
 	) (database.ForegroundEvidence, error)
+	// OpenUSB opens the USB device at node, one of those last given to
+	// SetUSBDevices, with no interface claimed. The caller owns the file.
+	OpenUSB(node string) (*os.File, error)
 	// Interactive cheaply reports whether the display is interactive right
 	// now, with no Usage Access query or boot/elapsed-clock sampling — unlike
 	// ForegroundState, this is meant to be called often by a background

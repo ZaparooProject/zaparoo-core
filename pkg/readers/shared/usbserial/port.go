@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/jonboulle/clockwork"
 	"github.com/spf13/afero"
 	"go.bug.st/serial"
@@ -54,14 +55,14 @@ const (
 	settleTime = 3 * time.Second
 )
 
-// opener finds and opens adapters. The default one uses the host's sysfs and
-// usbfs; tests swap both.
+// opener finds and opens adapters. The default one uses the system's sysfs
+// and usbfs, or the devices a host application offers; tests swap both.
 type opener struct {
-	sys        sysfs
 	openDevice func(node string, iface uint8) (usbDevice, error)
 	clock      clockwork.Clock
 	sleep      func(time.Duration)
 	seen       *plugTimes
+	sys        sysfs
 }
 
 // hostPlugTimes remembers the plug-in times of the host's adapters across
@@ -69,8 +70,12 @@ type opener struct {
 var hostPlugTimes = newPlugTimes()
 
 func defaultOpener() opener {
+	sys := sysfs{fs: afero.NewOsFs()}
+	if bus := usbhost.Current(); bus != nil {
+		sys = sysfs{fs: bus.FS(), host: true}
+	}
 	return opener{
-		sys:        sysfs{fs: afero.NewOsFs()},
+		sys:        sys,
 		openDevice: openUSBDevice,
 		clock:      clockwork.NewRealClock(),
 		sleep:      time.Sleep,
@@ -388,9 +393,9 @@ func (p *Port) Read(b []byte) (int, error) {
 			wait = max(min(remaining, readSlice), pollWait)
 		}
 
-		n, err := p.dev.transfer(p.in, p.buf, wait)
+		data, _, err := p.receive(wait)
 		switch {
-		case errors.Is(err, errTimeout), err == nil && n == 0:
+		case errors.Is(err, errTimeout), err == nil && len(data) == 0:
 			if timeout == 0 {
 				return 0, nil
 			}
@@ -398,10 +403,23 @@ func (p *Port) Read(b []byte) (int, error) {
 		case err != nil:
 			return 0, p.wrap(err)
 		}
-		copied := copy(b, p.buf[:n])
-		p.pending = append(p.pending[:0], p.buf[copied:n]...)
+		copied := copy(b, data)
+		p.pending = append(p.pending[:0], data[copied:]...)
 		return copied, nil
 	}
+}
+
+// receive reads one packet and returns the data in it, which is only valid
+// until the next call, and the size of the whole packet. Callers hold readMu.
+func (p *Port) receive(wait time.Duration) (data []byte, received int, err error) {
+	n, err := p.dev.transfer(p.in, p.buf, wait)
+	if err != nil {
+		return nil, 0, err //nolint:wrapcheck // callers match the package's own errors
+	}
+	if f, ok := p.chip.(framer); ok {
+		return f.payload(p.buf[:n]), n, nil
+	}
+	return p.buf[:n], n, nil
 }
 
 // Write sends b. It returns once the adapter has taken every byte.
@@ -460,8 +478,10 @@ func (p *Port) ResetInputBuffer() error {
 	}
 	p.pending = p.pending[:0]
 	for range resetDrainReads {
-		n, err := p.dev.transfer(p.in, p.buf, pollWait)
-		if errors.Is(err, errTimeout) || (err == nil && n == 0) {
+		// Counted before a chip's own bytes are dropped: a packet with no data
+		// in it does not mean there is none behind it.
+		_, received, err := p.receive(pollWait)
+		if errors.Is(err, errTimeout) || (err == nil && received == 0) {
 			return nil
 		}
 		if err != nil {

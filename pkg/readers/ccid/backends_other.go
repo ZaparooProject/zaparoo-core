@@ -1,4 +1,4 @@
-//go:build (!linux || android) && !windows && !darwin
+//go:build !linux && !windows && !darwin
 
 /*
 Zaparoo Core

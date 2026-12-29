@@ -53,7 +53,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	platformids "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/ids"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
@@ -66,8 +66,8 @@ var errFolderUnavailable = errors.New("media folder is no longer granted")
 // names a folder, not a file whose content could be read.
 var errNotAFile = errors.New("source path names no file")
 
-// Platform implements platforms.Platform for Android. Token readers, input
-// and screenshots have no host capability yet and report ErrNotSupported.
+// Platform implements platforms.Platform for Android. Input and screenshots
+// have no host capability yet and report ErrNotSupported.
 type Platform struct {
 	// MenuReturn tells the service when the user is back from a launched app.
 	platforms.MenuReturn
@@ -86,6 +86,8 @@ type Platform struct {
 	deviceStatus     *DeviceStatus
 	db               *database.Database
 	settings         platforms.Settings
+	usb              *usbhost.Bus
+	usbDetach        func()
 	entries          []catalogEntry
 	mu               syncutil.RWMutex
 	deviceMu         syncutil.RWMutex
@@ -121,12 +123,16 @@ func New(settings platforms.Settings, host Host) (*Platform, error) {
 	if err := validateBuiltEntries(entryByID); err != nil {
 		return nil, err
 	}
-	return &Platform{
+	p := &Platform{
 		host:      host,
 		settings:  settings,
 		entries:   entries,
 		entryByID: entryByID,
-	}, nil
+	}
+	if host != nil {
+		p.usb = usbhost.New(host.OpenUSB)
+	}
+	return p, nil
 }
 
 // systemFolders is every folder name a system's media may sit in, directly
@@ -173,7 +179,10 @@ func validateBuiltEntries(catalog map[string]*catalogEntry) error {
 
 func (*Platform) ID() string { return platformids.Android }
 
-func (*Platform) StartPre(*config.Instance) error { return nil }
+func (p *Platform) StartPre(*config.Instance) error {
+	p.attachUSB()
+	return nil
+}
 
 func (p *Platform) StartPost(
 	ctx context.Context,
@@ -201,6 +210,7 @@ func (p *Platform) StartPost(
 // cancelled context: leaving it in place makes launcherContext's readiness
 // check pass with a dead context instead of refusing the launch.
 func (p *Platform) Stop() error {
+	p.detachUSB()
 	p.mu.Lock()
 	p.launcherContexts = nil
 	p.db = nil
@@ -284,8 +294,6 @@ func (p *Platform) Interactive() bool {
 }
 
 func (*Platform) ScanHook(*tokens.Token) error { return nil }
-
-func (*Platform) SupportedReaders(*config.Instance) []readers.Reader { return nil }
 
 // RootDirs is empty: media comes from the host's media folders, which Core
 // indexes as source roots.

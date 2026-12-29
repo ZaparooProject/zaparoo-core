@@ -45,6 +45,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/nfctag"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/serialport"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
@@ -1038,6 +1039,9 @@ func (r *Reader) Detect(ignore []string) string {
 	}
 	ignorePaths = append(ignorePaths, state.exhaustedProbes()...)
 	state.mu.Unlock()
+	if usbhost.Current() != nil {
+		return r.detectHostUSB(ignore, ignorePaths)
+	}
 	nonUSB, err := listNonUSBPorts()
 	if err != nil {
 		// Without the list, a Bluetooth port could be probed, and opening
@@ -1144,6 +1148,24 @@ func (r *Reader) Detect(ignore []string) string {
 	return ""
 }
 
+// detectHostUSB looks for a PN532 on the USB serial adapters a host
+// application offers. The host has no serial ports Core could open besides, so
+// nothing else is probed.
+func (r *Reader) detectHostUSB(connected, ignorePaths []string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), quickDetectionTimeout)
+	defer cancel()
+	devices, probes := detectUSBSerial(ctx, ignorePaths)
+	state := r.probeState()
+	state.logDetectionSummary(probes, ignorePaths, devices, nil)
+	state.recordFailedProbes(probes, devices, nil)
+	for _, device := range devices {
+		if !slices.Contains(connected, device.Path) {
+			return fmt.Sprintf("pn532_%s:%s", device.Transport, device.Path)
+		}
+	}
+	return ""
+}
+
 // listUSBSerial and probeUSBSerial are the usbserial enumeration and PN532
 // probe, indirected so tests can drive Detect without hardware.
 var (
@@ -1186,8 +1208,11 @@ func detectUSBSerial(
 			break
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, usbSerialProbeTimeout)
-		found := probeUSBSerial(probeCtx, info.Path)
+		found, probed := probeUSBSerial(probeCtx, info.Path)
 		cancel()
+		if !probed {
+			continue
+		}
 		probes = append(probes, detection.ProbeResult{
 			Transport: detection.TransportUART,
 			Path:      info.Path,
@@ -1205,20 +1230,21 @@ func detectUSBSerial(
 }
 
 // probeUSBSerialPort reports whether a PN532 answers a firmware version
-// request on the usbserial adapter at path.
-func probeUSBSerialPort(ctx context.Context, path string) bool {
+// request on the usbserial adapter at path. probed is false when another
+// program has the adapter, which says nothing about what is behind it.
+func probeUSBSerialPort(ctx context.Context, path string) (found, probed bool) {
 	transport, err := newUSBSerialTransport(path)
 	if err != nil {
 		log.Debug().Err(err).Str("path", path).Msg("PN532: opening USB serial adapter failed")
-		return false
+		return false, !errors.Is(err, usbserial.ErrDriverBound)
 	}
 	defer func() { _ = transport.Close() }()
 	device, err := pn532.New(transport)
 	if err != nil {
-		return false
+		return false, true
 	}
 	_, err = device.GetFirmwareVersion(ctx)
-	return err == nil
+	return err == nil, true
 }
 
 // logDetectionSummary reports the state of PN532 auto-detect once per change.

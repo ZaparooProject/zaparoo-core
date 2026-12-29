@@ -58,6 +58,8 @@ func (t *target) node() string {
 // device, so it is cheap enough for every auto-detect tick.
 type sysfs struct {
 	fs afero.Fs
+	// host is set when fs holds the devices a host application offers.
+	host bool
 }
 
 func (s sysfs) readTrimmed(name string) string {
@@ -111,7 +113,11 @@ func (s sysfs) lookup(sysName string) (*target, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrNotFound, sysName, err)
 	}
-	chip, ok := supportedChip(desc.vendorID, desc.productID)
+	chipOf := supportedChip
+	if s.host {
+		chipOf = hostChip
+	}
+	chip, ok := chipOf(desc.vendorID, desc.productID)
 	if !ok || len(ifaces) == 0 {
 		return nil, fmt.Errorf("%w: %s is %04x:%04x", ErrNotFound, sysName, desc.vendorID, desc.productID)
 	}

@@ -1,4 +1,4 @@
-//go:build linux && !android
+//go:build linux
 
 /*
 Zaparoo Core
@@ -32,6 +32,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbhost"
 	"golang.org/x/sys/unix"
 )
 
@@ -83,6 +84,28 @@ func openUSBFS(target *usbTarget) (usbLink, error) {
 	return openUSBFSNode(fmt.Sprintf(usbDeviceNode, target.bus, target.dev), target)
 }
 
+// hostBackends reaches the readers a host application offers, and no others.
+func hostBackends() []backend {
+	return []backend{&usbBackend{open: openHostUSB}}
+}
+
+// openHostUSB opens a reader through the host application that offers it.
+func openHostUSB(target *usbTarget) (usbLink, error) {
+	node := fmt.Sprintf(usbDeviceNode, target.bus, target.dev)
+	bus := usbhost.Current()
+	if bus == nil {
+		return nil, fmt.Errorf("%w: no USB host", errReaderGone)
+	}
+	file, err := bus.Open(node)
+	if err != nil {
+		if errors.Is(err, usbhost.ErrGone) {
+			return nil, fmt.Errorf("%w: %w", errReaderGone, err)
+		}
+		return nil, fmt.Errorf("open USB device: %w", err)
+	}
+	return newUSBFSLink(file, target)
+}
+
 func openUSBFSNode(node string, target *usbTarget) (usbLink, error) {
 	file, err := os.OpenFile(node, os.O_RDWR, 0) //nolint:gosec // path is built from sysfs bus and device numbers
 	if err != nil {
@@ -91,7 +114,11 @@ func openUSBFSNode(node string, target *usbTarget) (usbLink, error) {
 		}
 		return nil, fmt.Errorf("open USB device: %w", err)
 	}
+	return newUSBFSLink(file, target)
+}
 
+// newUSBFSLink claims the reader's interface, closing file when that fails.
+func newUSBFSLink(file *os.File, target *usbTarget) (usbLink, error) {
 	link := &usbfsLink{
 		file:   file,
 		iface:  uint32(target.iface.Number),
