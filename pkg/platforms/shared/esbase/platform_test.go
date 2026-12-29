@@ -341,6 +341,8 @@ func TestBatoceraGameLaunchersUseBuiltInScanner(t *testing.T) {
 		// Should have Folders defined (for built-in scanner to use)
 		assert.NotEmpty(t, launcher.Folders,
 			"Batocera game launcher %s should have Folders defined", launcher.ID)
+		assert.True(t, launcher.FixedFolders,
+			"Batocera game launcher %s can only launch from folders ES lists", launcher.ID)
 	}
 
 	// Verify we found some game system launchers to test

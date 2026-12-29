@@ -29,6 +29,7 @@ import (
 	"github.com/ZaparooProject/go-slugs"
 	gozapscript "github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/notifications"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
@@ -121,6 +122,18 @@ func launchAdmission(svc *ServiceContext, profileAlreadySatisfied bool) (string,
 		}
 	}
 	return "", nil
+}
+
+// remoteLaunchAdmission is launchAdmission for a launch that did not come through
+// the token queue, which raises the limit notification for the ones that do.
+func remoteLaunchAdmission(svc *ServiceContext) error {
+	limitReason, err := launchAdmission(svc, false)
+	if err != nil && limitReason != "" {
+		notifications.PlaytimeLimitReached(svc.State.Notifications, models.PlaytimeLimitReachedParams{
+			Reason: limitReason,
+		})
+	}
+	return err
 }
 
 // recheckConfirmedLaunch repeats admission checks that may have changed since

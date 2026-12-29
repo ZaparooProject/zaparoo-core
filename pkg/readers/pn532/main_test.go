@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/serialport"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/shared/usbserial"
 	"go.uber.org/goleak"
 )
 
@@ -31,5 +32,7 @@ func TestMain(m *testing.M) {
 	guardProbes = func([]string) *serialport.ProbeGuard { return &serialport.ProbeGuard{} }
 	listProbePorts = func() []serialport.USBPort { return nil }
 	listNonUSBPorts = func() ([]string, error) { return nil, nil }
+	listDisplayPorts = func() []string { return nil }
+	listUSBSerial = func() ([]usbserial.PortInfo, error) { return nil, nil }
 	goleak.VerifyTestMain(m)
 }

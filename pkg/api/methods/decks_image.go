@@ -161,7 +161,7 @@ func HandleDecksImage(env requests.RequestEnv) (any, error) {
 	if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
-	localPath := params.Delivery == mediaImageDeliveryPath
+	localPath := params.Delivery == MediaImageDeliveryLocalPath
 	if localPath && (params.MaxSize == nil || *params.MaxSize <= 0) {
 		return nil, models.ClientErrf(
 			models.ErrorCategoryInvalidParams, "decks.image: localPath delivery requires a positive maxSize",
