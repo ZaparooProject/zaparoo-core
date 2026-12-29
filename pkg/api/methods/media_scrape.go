@@ -1001,6 +1001,11 @@ func startMediaScrapeOperation(
 	// Use app-scoped context — scraping outlives the API request.
 	scrapeCtx, cancelFunc := context.WithCancel(env.State.GetContext())
 	scrapingStatusInstance.setCancelFunc(cancelFunc)
+	// One queued while this run was being admitted found nothing running to
+	// stop. It is seen here instead.
+	if mediaWork.indexQueued() {
+		scrapingStatusInstance.yield(false)
+	}
 
 	// Reconcile with current primary-media state before reporting initial
 	// paused status. This clears stale pauses left by non-primary media events.
@@ -1043,15 +1048,35 @@ func startMediaScrapeOperation(
 		} else if startErr != nil {
 			log.WithLevel(scrapeStartFailureLevel(startErr)).Err(startErr).Str("scraper", scraperID).
 				Msg("failed to start scraper")
+			yielded, dropped := scrapingStatusInstance.stopReason(scraperID)
 			cancelFunc()
 			scrapingStatusInstance.clear()
 			failureStatus := mediadb.IndexingStatusFailed
-			if env.State.GetContext().Err() != nil && !scrapingStatusInstance.userCancelled() {
+			switch {
+			case yielded || env.State.GetContext().Err() != nil && !scrapingStatusInstance.userCancelled():
 				failureStatus = mediadb.IndexingStatusPending
+			case dropped:
+				failureStatus = mediadb.IndexingStatusCancelled
 			}
 			statusErr := scrapingStatusInstance.persistTerminal(env.Database.MediaDB, &operation, failureStatus)
 			if statusErr != nil {
 				log.Warn().Err(statusErr).Msg("failed to persist scraping failure status")
+			}
+			switch {
+			case yielded:
+				// The job is stored as it was, and starts over after the index.
+				waiting := queuedScrapingStatus(scraperID, params.Force, params.SkipImages)
+				publishScrapingStatus(ns, &waiting)
+				return
+			case dropped:
+				if err := db.MediaDB.ClearScrapingOperation(); err != nil {
+					log.Warn().Err(err).Msg("failed to clear cancelled scraping operation")
+				}
+				publishScrapingStatus(ns, &models.ScrapingStatusResponse{
+					ScraperID: scraperID, State: scrapeStateCancelled, Done: true,
+					Force: params.Force, SkipImages: params.SkipImages,
+				})
+				return
 			}
 			publishScrapingStatus(ns, &models.ScrapingStatusResponse{
 				ScraperID:  scraperID,
@@ -1143,10 +1168,8 @@ func startMediaScrapeOperation(
 				if yielded {
 					// To a client the scrape is not over, so it is not reported
 					// as cancelled.
-					terminal = &models.ScrapingStatusResponse{
-						ScraperID: scraperID, State: scrapeStateRunning, Scraping: true, Queued: true,
-						Force: params.Force, SkipImages: params.SkipImages,
-					}
+					waiting := queuedScrapingStatus(scraperID, params.Force, params.SkipImages)
+					terminal = &waiting
 				}
 			}
 			operation.Pending = scrapingStatusInstance.withoutDropped(operation.Pending)
@@ -1417,10 +1440,7 @@ func HandleMediaScrapeCancel(env requests.RequestEnv) (any, error) { //nolint:go
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
-	dequeued := mediaWork.dropScrapes(params.ScraperID)
-	if dequeued && db != nil && env.State != nil {
-		mediaWork.save(env.State.GetContext(), db)
-	}
+	dequeued := mediaWork.dropScrapes(env.Database, params.ScraperID)
 	var cancelled bool
 	var err error
 	if params.ScraperID != "" {

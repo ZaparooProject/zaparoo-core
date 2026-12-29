@@ -183,6 +183,14 @@ func (s *scrapingStatus) dropScraper(db database.MediaDBI, scraperID string) (bo
 			s.dropped = make(map[string]struct{})
 		}
 		s.dropped[scraperID] = struct{}{}
+		// Stored too: the run may step aside or be cut short before it moves
+		// on, and whatever resumes it reads the stored jobs.
+		if job.found && len(kept) < len(jobs) && s.scraperID != scraperID {
+			job.operation.Pending = kept[1:]
+			if err := db.SetScrapingOperation(job.operation); err != nil {
+				return true, fmt.Errorf("persist scrape jobs after cancellation: %w", err)
+			}
+		}
 		if s.scraperID == scraperID && s.cancelFunc != nil {
 			s.cancelFunc()
 		}

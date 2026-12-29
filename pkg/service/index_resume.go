@@ -782,9 +782,21 @@ func retryDurableMediaWriteOperationsWith(
 	// An index a restart interrupted is finished first. The queued one would
 	// otherwise be taken for its remainder and skip the systems it had passed,
 	// which are the ones a folder may have been added to since.
-	if methods.IsIndexQueued() && checkAndResumeIndexing(pl, cfg, db, st, indexPauser) {
-		deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
-		return discovered && !foundQueued
+	if methods.IsIndexQueued() {
+		interrupted, err := indexInterrupted(db.MediaDB)
+		if err == nil && interrupted {
+			if checkAndResumeIndexing(pl, cfg, db, st, indexPauser) {
+				deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
+				return discovered && !foundQueued
+			}
+			// Giving up on the interrupted one ends it too.
+			interrupted, err = indexInterrupted(db.MediaDB)
+		}
+		if err != nil || interrupted {
+			log.Warn().Err(err).Msg("queued media indexing waits: the interrupted one could not be resumed")
+			deferMediaWriteRetry(pending)
+			return false
+		}
 	}
 	indexStarted, scrapesQueued := methods.StartQueuedMediaWork(&requests.RequestEnv{
 		Context: st.GetContext(), Platform: pl, Config: cfg, State: st, Database: db,
@@ -975,6 +987,15 @@ func markInterruptedScrapeTags(ctx context.Context, mediaDB database.MediaDBI, s
 	}
 }
 
+// indexInterrupted reports whether an index was left unfinished.
+func indexInterrupted(mediaDB database.MediaDBI) (bool, error) {
+	status, err := mediaDB.GetIndexingStatus()
+	if err != nil {
+		return false, fmt.Errorf("read indexing status: %w", err)
+	}
+	return status == mediadb.IndexingStatusRunning || status == mediadb.IndexingStatusPending, nil
+}
+
 func checkAndResumeScraping(
 	pl platforms.Platform,
 	cfg *config.Instance,
@@ -987,7 +1008,8 @@ func checkAndResumeScraping(
 		log.Debug().Err(err).Msg("failed to get scraping status during startup check")
 		return
 	}
-	if activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone {
+	// A queued index goes first; the watcher starts both in that order.
+	if activeMediaWriteOperation(db.MediaDB) != database.MediaWriteOperationNone || methods.IsIndexQueued() {
 		deferMediaWriteRetry(mediaWriteRetryScraping)
 		return
 	}

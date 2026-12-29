@@ -2057,10 +2057,7 @@ func HandleMediaGenerateCancel(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received media generate cancel request")
 
 	// Cancelling means no scan, so one waiting behind the running one goes too.
-	dequeued := mediaWork.takeIndex() != nil
-	if dequeued && env.State != nil && env.Database != nil {
-		mediaWork.save(env.State.GetContext(), env.Database.MediaDB)
-	}
+	dequeued := mediaWork.dropIndex(env.Database)
 
 	if statusInstance.cancel() || dequeued {
 		log.Info().Msg("media indexing cancellation requested")

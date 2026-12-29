@@ -408,6 +408,12 @@ type BankPlay struct {
 // ProfileID of the device's active profile.
 const DeviceStateKeyActiveProfile = "active_profile_id"
 
+// DeviceStateKeyQueuedMediaWork is the DeviceState key holding the media
+// requests that wait for the running media job. They are kept here and not in
+// the media database, where an index holds the write lock, rolls back with its
+// transaction when it is cancelled, and may start from a new file.
+const DeviceStateKeyQueuedMediaWork = "queued_media_work"
+
 // DeviceStateKeyMediaPreferencesRevision invalidates browse cursor totals when
 // durable media preferences change. The counter survives unhide and rebuild.
 const DeviceStateKeyMediaPreferencesRevision = "media_preferences_revision"
@@ -1968,10 +1974,6 @@ type MediaDBI interface {
 	GetIndexingSkippedSystems() ([]string, error)
 	SetScrapingStatus(status string) error
 	GetScrapingStatus() (string, error)
-	// SetQueuedMediaWork stores media requests waiting for the running media
-	// job, in the caller's own encoding; an empty value removes them.
-	SetQueuedMediaWork(value string) error
-	GetQueuedMediaWork() (string, error)
 	SetScrapingOperation(operation ScrapingOperation) error
 	GetScrapingOperation() (ScrapingOperation, bool, error)
 	ClearScrapingOperation() error

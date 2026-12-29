@@ -2768,24 +2768,6 @@ func (m *MockMediaDBI) GetScrapingStatus() (string, error) {
 	return args.String(0), args.Error(1)
 }
 
-func (m *MockMediaDBI) SetQueuedMediaWork(value string) error {
-	if !m.hasExpectation("SetQueuedMediaWork") {
-		return nil
-	}
-	if err := m.Called(value).Error(0); err != nil {
-		return fmt.Errorf("mock operation failed: %w", err)
-	}
-	return nil
-}
-
-func (m *MockMediaDBI) GetQueuedMediaWork() (string, error) {
-	if !m.hasExpectation("GetQueuedMediaWork") {
-		return "", nil
-	}
-	args := m.Called()
-	return args.String(0), args.Error(1)
-}
-
 //nolint:gocritic // Implements the existing MediaDBI value-parameter contract.
 func (m *MockMediaDBI) SetScrapingOperation(operation database.ScrapingOperation) error {
 	if !m.hasExpectation("SetScrapingOperation") {
@@ -3896,6 +3878,9 @@ func NewMockUserDBI() *MockUserDBI {
 		Return(map[database.MediaUserRef]database.MediaUserData{}, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyMediaPreferencesRevision).Return("", false, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyKiosk).Return("", false, nil).Maybe()
+	m.On("GetDeviceState", database.DeviceStateKeyQueuedMediaWork).Return("", false, nil).Maybe()
+	m.On("SetDeviceState", database.DeviceStateKeyQueuedMediaWork, mock.Anything).Return(nil).Maybe()
+	m.On("DeleteDeviceState", database.DeviceStateKeyQueuedMediaWork).Return(nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyKioskHostLock).Return("", false, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyPINAttempts).Return("", false, nil).Maybe()
 	m.On("SetDeviceState", database.DeviceStateKeyPINAttempts, mock.Anything).Return(nil).Maybe()

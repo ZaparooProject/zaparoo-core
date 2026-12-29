@@ -20,12 +20,9 @@
 package methods
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
-	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -36,19 +33,33 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-const (
-	mediaQueueSaveAttempts = 30
-	mediaQueueSaveDelay    = 2 * time.Second
-	// maxQueuedScrapes bounds what clients can leave waiting. The stored
-	// scrape queue these jobs join has the same order of limit.
-	maxQueuedScrapes = 32
-)
+// maxQueuedScrapes bounds what clients can leave waiting. The stored scrape
+// jobs these join have the same order of limit.
+const maxQueuedScrapes = 32
 
 // queuedIndex is one more index to run. Any number of requests made while
 // another job is running become one: every system any of them named.
 type queuedIndex struct {
 	// Systems is empty for every system.
 	Systems []string `json:"systems,omitempty"`
+}
+
+func (q *queuedIndex) merge(other *queuedIndex) *queuedIndex {
+	switch {
+	case q == nil:
+		return other
+	case other == nil:
+		return q
+	case len(q.Systems) == 0 || len(other.Systems) == 0:
+		return &queuedIndex{}
+	}
+	merged := &queuedIndex{Systems: slices.Clone(q.Systems)}
+	for _, id := range other.Systems {
+		if !slices.Contains(merged.Systems, id) {
+			merged.Systems = append(merged.Systems, id)
+		}
+	}
+	return merged
 }
 
 // queuedMediaWork is the stored form of what is waiting.
@@ -59,25 +70,20 @@ type queuedMediaWork struct {
 
 // mediaWorkQueue holds media requests made with "queue" while another media
 // job owned the database. The service watcher starts them once it is free, an
-// index ahead of any scrape.
+// index ahead of any scrape. Every change is stored as it is made.
 //
-// Memory is what this process acts on. The stored copy is only for a restart
-// and is written behind the request, because the running job can hold the
-// database's write lock for longer than a client waits.
+// Its lock may be held while taking scrapingStatus's, never the other way.
 type mediaWorkQueue struct {
-	wakeCh  chan struct{}
-	index   *queuedIndex
-	scrapes []database.ScrapeJob
-	mu      syncutil.Mutex
-	dirty   bool
-	saving  bool
+	wakeCh chan struct{}
+	index  *queuedIndex
+	// starting is the index the watcher has taken to start. It still counts as
+	// waiting, for a cancellation and for the stored copy, until it has.
+	starting *queuedIndex
+	scrapes  []database.ScrapeJob
+	mu       syncutil.Mutex
 }
 
-func newMediaWorkQueue() *mediaWorkQueue {
-	return &mediaWorkQueue{wakeCh: make(chan struct{}, 1)}
-}
-
-var mediaWork = newMediaWorkQueue()
+var mediaWork = &mediaWorkQueue{wakeCh: make(chan struct{}, 1)}
 
 // MediaWorkQueued signals that queued media work may be able to start.
 func MediaWorkQueued() <-chan struct{} {
@@ -93,7 +99,7 @@ func IsIndexQueued() bool {
 func ClearQueuedMediaWork() {
 	mediaWork.mu.Lock()
 	defer mediaWork.mu.Unlock()
-	mediaWork.index, mediaWork.scrapes = nil, nil
+	mediaWork.index, mediaWork.starting, mediaWork.scrapes = nil, nil, nil
 	select {
 	case <-mediaWork.wakeCh:
 	default:
@@ -107,32 +113,35 @@ func (q *mediaWorkQueue) wake() {
 	}
 }
 
-// addIndex merges a request into the one index that is waiting. An empty list
-// asks for every system.
-func (q *mediaWorkQueue) addIndex(systems []string) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.index == nil {
-		q.index = &queuedIndex{Systems: slices.Clone(systems)}
+// storeLocked keeps the queue for a restart. What waits runs without it, so a
+// failure is only logged.
+func (q *mediaWorkQueue) storeLocked(db *database.Database) {
+	if db == nil || db.UserDB == nil {
 		return
 	}
-	if len(q.index.Systems) == 0 || len(systems) == 0 {
-		q.index.Systems = nil
-		return
-	}
-	for _, id := range systems {
-		if !slices.Contains(q.index.Systems, id) {
-			q.index.Systems = append(q.index.Systems, id)
+	index := q.index.merge(q.starting)
+	var err error
+	if index == nil && len(q.scrapes) == 0 {
+		err = db.UserDB.DeleteDeviceState(database.DeviceStateKeyQueuedMediaWork)
+	} else {
+		var raw []byte
+		raw, err = json.Marshal(queuedMediaWork{Index: index, Scrapes: q.scrapes})
+		if err == nil {
+			err = db.UserDB.SetDeviceState(database.DeviceStateKeyQueuedMediaWork, string(raw))
 		}
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("failed to store queued media work")
 	}
 }
 
-func (q *mediaWorkQueue) takeIndex() *queuedIndex {
+// addIndex merges a request into the one index that is waiting. An empty list
+// asks for every system.
+func (q *mediaWorkQueue) addIndex(db *database.Database, systems []string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	index := q.index
-	q.index = nil
-	return index
+	q.index = q.index.merge(&queuedIndex{Systems: slices.Clone(systems)})
+	q.storeLocked(db)
 }
 
 func (q *mediaWorkQueue) indexQueued() bool {
@@ -141,8 +150,48 @@ func (q *mediaWorkQueue) indexQueued() bool {
 	return q.index != nil
 }
 
+// takeIndex hands the waiting index to the watcher to start, or nil.
+// indexStarted or returnIndex follows.
+func (q *mediaWorkQueue) takeIndex() *queuedIndex {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.starting, q.index = q.index, nil
+	return q.starting
+}
+
+// indexStarted ends the taken index's wait. It reports false when it was
+// cancelled while it was starting.
+func (q *mediaWorkQueue) indexStarted(db *database.Database) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	kept := q.starting != nil
+	q.starting = nil
+	q.storeLocked(db)
+	return kept
+}
+
+// returnIndex puts back an index that could not start yet, unless it was
+// cancelled meanwhile.
+func (q *mediaWorkQueue) returnIndex() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.index, q.starting = q.index.merge(q.starting), nil
+}
+
+// dropIndex forgets the waiting index and reports whether there was one.
+func (q *mediaWorkQueue) dropIndex(db *database.Database) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.index == nil && q.starting == nil {
+		return false
+	}
+	q.index, q.starting = nil, nil
+	q.storeLocked(db)
+	return true
+}
+
 // addScrapes queues jobs, dropping any that already wait.
-func (q *mediaWorkQueue) addScrapes(jobs []database.ScrapeJob) error {
+func (q *mediaWorkQueue) addScrapes(db *database.Database, jobs []database.ScrapeJob) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queued := slices.Clone(q.scrapes)
@@ -157,15 +206,8 @@ func (q *mediaWorkQueue) addScrapes(jobs []database.ScrapeJob) error {
 		return models.ClientErrf(models.ErrorCategoryBusy, "too many scrapes are already queued")
 	}
 	q.scrapes = queued
+	q.storeLocked(db)
 	return nil
-}
-
-func (q *mediaWorkQueue) takeScrapes() []database.ScrapeJob {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	jobs := q.scrapes
-	q.scrapes = nil
-	return jobs
 }
 
 func (q *mediaWorkQueue) firstScrape() (database.ScrapeJob, bool) {
@@ -177,81 +219,52 @@ func (q *mediaWorkQueue) firstScrape() (database.ScrapeJob, bool) {
 	return q.scrapes[0], true
 }
 
+// moveScrapes hands every waiting scrape to store. They stay queued when it
+// fails. The lock is held throughout, so a cancellation finds them in one
+// place or the other.
+func (q *mediaWorkQueue) moveScrapes(
+	db *database.Database, store func([]database.ScrapeJob) error,
+) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.scrapes) == 0 {
+		return false, nil
+	}
+	if err := store(q.scrapes); err != nil {
+		return false, err
+	}
+	q.scrapes = nil
+	q.storeLocked(db)
+	return true, nil
+}
+
 // dropScrapes forgets waiting scrapes, all of them or one scraper's, and
 // reports whether there were any.
-func (q *mediaWorkQueue) dropScrapes(scraperID string) bool {
+func (q *mediaWorkQueue) dropScrapes(db *database.Database, scraperID string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	before := len(q.scrapes)
 	q.scrapes = slices.DeleteFunc(q.scrapes, func(job database.ScrapeJob) bool {
 		return scraperID == "" || job.ScraperID == scraperID
 	})
-	return len(q.scrapes) != before
-}
-
-func (q *mediaWorkQueue) encode() (string, error) {
-	if q.index == nil && len(q.scrapes) == 0 {
-		return "", nil
+	if len(q.scrapes) == before {
+		return false
 	}
-	raw, err := json.Marshal(queuedMediaWork{Index: q.index, Scrapes: q.scrapes})
-	if err != nil {
-		return "", fmt.Errorf("encode queued media work: %w", err)
-	}
-	return string(raw), nil
-}
-
-// save stores the queue in the background. One writer runs at a time and
-// always stores the latest state.
-func (q *mediaWorkQueue) save(ctx context.Context, db database.MediaDBI) {
-	q.mu.Lock()
-	q.dirty = true
-	if q.saving {
-		q.mu.Unlock()
-		return
-	}
-	q.saving = true
-	q.mu.Unlock()
-
-	db.TrackBackgroundOperation()
-	go func() {
-		defer db.BackgroundOperationDone()
-		for attempt := 0; ; {
-			q.mu.Lock()
-			if !q.dirty || attempt >= mediaQueueSaveAttempts || ctx.Err() != nil {
-				q.saving = false
-				q.mu.Unlock()
-				return
-			}
-			q.dirty = false
-			raw, err := q.encode()
-			q.mu.Unlock()
-			if err == nil {
-				err = db.SetQueuedMediaWork(raw)
-			}
-			if err == nil {
-				continue
-			}
-			attempt++
-			log.Debug().Err(err).Int("attempt", attempt).Msg("queued media work not stored yet")
-			q.mu.Lock()
-			q.dirty = true
-			q.mu.Unlock()
-			select {
-			case <-ctx.Done():
-			case <-time.After(mediaQueueSaveDelay):
-			}
-		}
-	}()
+	q.storeLocked(db)
+	return true
 }
 
 // RestoreQueuedMediaWork loads what was still waiting when Core last stopped.
-func RestoreQueuedMediaWork(db database.MediaDBI) {
-	raw, err := db.GetQueuedMediaWork()
+func RestoreQueuedMediaWork(db *database.Database) {
+	if db == nil || db.UserDB == nil {
+		return
+	}
+	raw, found, err := db.UserDB.GetDeviceState(database.DeviceStateKeyQueuedMediaWork)
 	if err != nil {
 		log.Warn().Err(err).Msg("failed to read queued media work")
 		return
 	}
-	if raw == "" {
+	if !found || raw == "" {
 		return
 	}
 	var stored queuedMediaWork
@@ -259,12 +272,10 @@ func RestoreQueuedMediaWork(db database.MediaDBI) {
 		log.Warn().Err(err).Msg("ignoring unreadable queued media work")
 		return
 	}
-	if stored.Index != nil {
-		mediaWork.addIndex(stored.Index.Systems)
-	}
-	if err := mediaWork.addScrapes(stored.Scrapes); err != nil {
-		log.Warn().Err(err).Msg("ignoring queued scrapes")
-	}
+	mediaWork.mu.Lock()
+	mediaWork.index = mediaWork.index.merge(stored.Index)
+	mediaWork.scrapes = append(mediaWork.scrapes, stored.Scrapes...)
+	mediaWork.mu.Unlock()
 	log.Info().Bool("index", stored.Index != nil).Int("scrapes", len(stored.Scrapes)).
 		Msg("restored queued media work")
 	mediaWork.wake()
@@ -280,11 +291,10 @@ func isMediaBusy(err error) bool {
 // art for a library can take hours, and games the user just added should not
 // wait for art.
 func queueIndex(env *requests.RequestEnv, systems []string) models.MediaQueuedResponse {
-	mediaWork.addIndex(systems)
+	mediaWork.addIndex(env.Database, systems)
 	if scrapingStatusInstance.yield(false) {
 		log.Info().Msg("media scraping is stepping aside for a queued index")
 	}
-	mediaWork.save(env.State.GetContext(), env.Database.MediaDB)
 	mediaWork.wake()
 	return models.MediaQueuedResponse{Queued: true}
 }
@@ -293,13 +303,12 @@ func queueIndex(env *requests.RequestEnv, systems []string) models.MediaQueuedRe
 // user asked for goes ahead of the fill-missing runs an index queued, so such
 // a run steps aside for it.
 func queueScrapes(env *requests.RequestEnv, jobs []database.ScrapeJob) error {
-	if err := mediaWork.addScrapes(jobs); err != nil {
+	if err := mediaWork.addScrapes(env.Database, jobs); err != nil {
 		return err
 	}
 	if slices.ContainsFunc(jobs, func(job database.ScrapeJob) bool { return !job.FillMissing }) {
 		scrapingStatusInstance.yield(true)
 	}
-	mediaWork.save(env.State.GetContext(), env.Database.MediaDB)
 	mediaWork.wake()
 	return nil
 }
@@ -308,35 +317,32 @@ func queueScrapes(env *requests.RequestEnv, jobs []database.ScrapeJob) error {
 // running. It starts a queued index, or adds queued scrapes to the stored
 // scrape jobs for the caller to start.
 func StartQueuedMediaWork(env *requests.RequestEnv) (indexing, scrapes bool) {
-	db := env.Database.MediaDB
 	if index := mediaWork.takeIndex(); index != nil {
 		err := startQueuedIndex(env, index)
-		switch {
-		case err == nil:
-			mediaWork.save(env.State.GetContext(), db)
-			return true, false
-		case isMediaBusy(err):
-			mediaWork.addIndex(index.Systems)
+		if err != nil && isMediaBusy(err) {
+			mediaWork.returnIndex()
+			// Whatever got in first may be a scrape, which gives way.
+			scrapingStatusInstance.yield(false)
 			return false, false
-		default:
-			mediaWork.save(env.State.GetContext(), db)
-			log.WithLevel(database.StorageFailureLevel(err)).Err(err).Msg("failed to start queued media indexing")
-			notifications.MediaIndexing(env.State.Notifications, indexingFailedStatus(db, 0, err))
 		}
+		kept := mediaWork.indexStarted(env.Database)
+		if err == nil {
+			if !kept {
+				statusInstance.cancel()
+			}
+			return true, false
+		}
+		log.WithLevel(database.StorageFailureLevel(err)).Err(err).Msg("failed to start queued media indexing")
+		notifications.MediaIndexing(
+			env.State.Notifications, indexingFailedStatus(env.Database.MediaDB, 0, err))
 	}
-	jobs := mediaWork.takeScrapes()
-	if len(jobs) == 0 {
-		return false, false
-	}
-	if err := enqueueScrapeJobs(db, jobs, env.Platform.Scrapers(env.Config)); err != nil {
+	moved, err := mediaWork.moveScrapes(env.Database, func(jobs []database.ScrapeJob) error {
+		return enqueueScrapeJobs(env.Database.MediaDB, jobs, env.Platform.Scrapers(env.Config))
+	})
+	if err != nil {
 		log.Warn().Err(err).Msg("failed to add queued scrapes to the stored jobs")
-		if addErr := mediaWork.addScrapes(jobs); addErr != nil {
-			log.Warn().Err(addErr).Msg("dropping queued scrapes")
-		}
-		return false, false
 	}
-	mediaWork.save(env.State.GetContext(), db)
-	return false, true
+	return false, moved
 }
 
 func startQueuedIndex(env *requests.RequestEnv, index *queuedIndex) error {

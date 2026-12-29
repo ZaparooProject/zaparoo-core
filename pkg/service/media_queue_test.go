@@ -23,7 +23,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +175,13 @@ func (f *mediaQueueFixture) scrapeStatus() models.ScrapingStatusResponse {
 	return status
 }
 
+func (f *mediaQueueFixture) stored() string {
+	f.t.Helper()
+	value, _, err := f.env.Database.UserDB.GetDeviceState(database.DeviceStateKeyQueuedMediaWork)
+	require.NoError(f.t, err)
+	return value
+}
+
 func TestQueuedIndexRunsAheadOfARunningScrape(t *testing.T) {
 	f := newMediaQueueFixture(t, "covers")
 	require.Equal(t, models.MediaQueuedResponse{},
@@ -254,8 +260,15 @@ func TestCancellingOneScraperKeepsTheOthers(t *testing.T) {
 	require.NoError(t, methods.ResumeMediaScrape(&f.env, op))
 	f.waitFor("start covers")
 
-	// One that waits, then the one that runs.
+	// One that waits, then the one that runs. The first is out of the stored
+	// jobs at once, so nothing that resumes them brings it back.
 	f.call(methods.HandleMediaScrapeCancel, `{"scraperId":"extra"}`)
+	stored, found, err := db.GetScrapingOperation()
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "covers", stored.ScraperID)
+	require.Len(t, stored.Pending, 1)
+	require.Equal(t, "screens", stored.Pending[0].ScraperID)
 	f.call(methods.HandleMediaScrapeCancel, `{"scraperId":"covers"}`)
 	close(f.release["screens"])
 	f.waitFor("start covers", "stop covers", "start screens", "finish screens")
@@ -296,23 +309,19 @@ func TestQueuedMediaWorkIsRestoredAfterARestart(t *testing.T) {
 	f.call(methods.HandleGenerateMedia, `{}`)
 	f.call(methods.HandleGenerateMedia, `{"queue":true,"systems":["SNES"]}`)
 	f.call(methods.HandleMediaScrape, `{"scraperId":"covers","queue":true}`)
-	require.Eventually(t, func() bool {
-		stored, err := f.env.Database.MediaDB.GetQueuedMediaWork()
-		return err == nil && strings.Contains(stored, "SNES") && strings.Contains(stored, "covers")
-	}, mediaQueueWait, 5*time.Millisecond)
+	stored := f.stored()
+	require.Contains(t, stored, "SNES")
+	require.Contains(t, stored, "covers")
 
 	methods.ClearQueuedMediaWork()
 	media, ok := f.call(methods.HandleMedia, "").(models.MediaResponse)
 	require.True(t, ok)
 	require.False(t, media.Database.Queued)
-	methods.RestoreQueuedMediaWork(f.env.Database.MediaDB)
+	methods.RestoreQueuedMediaWork(f.env.Database)
 	close(f.release["covers"])
 	f.env.IndexPauser.Resume()
 	f.waitFor("index", "index", "start covers", "finish covers")
-	require.Eventually(t, func() bool {
-		left, err := f.env.Database.MediaDB.GetQueuedMediaWork()
-		return err == nil && left == ""
-	}, mediaQueueWait, 5*time.Millisecond, "nothing is left to restore a second time")
+	require.Empty(t, f.stored(), "nothing is left to restore a second time")
 }
 
 // An index a restart cut short resumes from the system it reached. The one
@@ -323,8 +332,9 @@ func TestQueuedIndexRunsAfterAnInterruptedOne(t *testing.T) {
 	require.NoError(t, db.SetIndexingStatus(mediadb.IndexingStatusRunning))
 	require.NoError(t, db.SetIndexingSystems([]string{"NES", "SNES"}))
 	require.NoError(t, db.SetLastIndexedSystem("NES"))
-	require.NoError(t, db.SetQueuedMediaWork(`{"index":{}}`))
-	methods.RestoreQueuedMediaWork(db)
+	require.NoError(t, f.env.Database.UserDB.SetDeviceState(
+		database.DeviceStateKeyQueuedMediaWork, `{"index":{}}`))
+	methods.RestoreQueuedMediaWork(f.env.Database)
 	f.waitFor("index", "index")
 	status, err := db.GetIndexingStatus()
 	require.NoError(t, err)
@@ -337,4 +347,34 @@ func TestRebuildCannotBeQueued(t *testing.T) {
 	env.Params = json.RawMessage(`{"rebuild":true,"queue":true}`)
 	_, err := methods.HandleGenerateMedia(env)
 	require.Equal(t, models.ErrorCategoryInvalidParams, models.ErrorCategoryOf(err))
+}
+
+// Cancelling an index takes its uncommitted writes with it. What waits behind
+// it was accepted, and is kept.
+func TestQueuedScrapeOutlivesACancelledIndex(t *testing.T) {
+	f := newMediaQueueFixture(t, "covers")
+	f.env.IndexPauser.Pause()
+	f.call(methods.HandleGenerateMedia, `{}`)
+	f.call(methods.HandleMediaScrape, `{"scraperId":"covers","queue":true}`)
+	f.call(methods.HandleMediaGenerateCancel, "")
+	f.env.IndexPauser.Resume()
+	close(f.release["covers"])
+	f.waitFor("index", "start covers", "finish covers")
+}
+
+// A start with both waiting: the index first, and the scrape does not begin
+// only to step aside.
+func TestRestoredIndexStartsBeforeAnInterruptedScrape(t *testing.T) {
+	f := newMediaQueueFixture(t, "covers")
+	op := database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusRunning, ScraperID: "covers", Systems: []string{},
+	}
+	require.NoError(t, f.env.Database.MediaDB.SetScrapingOperation(op))
+	require.NoError(t, f.env.Database.MediaDB.SetScrapingStatus(mediadb.IndexingStatusRunning))
+	require.NoError(t, f.env.Database.UserDB.SetDeviceState(
+		database.DeviceStateKeyQueuedMediaWork, `{"index":{}}`))
+	close(f.release["covers"])
+	methods.RestoreQueuedMediaWork(f.env.Database)
+	checkAndResumeScraping(f.env.Platform, f.env.Config, f.env.Database, f.env.State, f.env.ScrapePauser)
+	f.waitFor("index", "start covers", "finish covers")
 }
