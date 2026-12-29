@@ -92,6 +92,7 @@ type State struct {
 	readerTokens           map[string]tokens.Token
 	tokenRedactor          TokenRedactor
 	pendingWrite           *PendingWrite
+	artworkSource          readers.ArtworkSource
 	backupCoordinator      *backupcoordinator.Coordinator
 	launcherManager        *LauncherManager
 	kiosk                  atomic.Pointer[kiosk.Service]
@@ -540,14 +541,7 @@ func (s *State) SetReader(reader readers.Reader) {
 
 	s.mu.Lock()
 
-	existing, ok := s.readers[readerID]
-	if ok && existing != nil {
-		err := existing.Close()
-		if err != nil {
-			log.Warn().Err(err).Msg("error closing existing reader")
-		}
-	}
-
+	existing := s.readers[readerID]
 	s.readers[readerID] = reader
 
 	// Prepare payload inside lock
@@ -556,11 +550,62 @@ func (s *State) SetReader(reader readers.Reader) {
 		Driver:    reader.Metadata().ID,
 		Path:      reader.Path(),
 	}
+	artworkSource := s.artworkSource
 
 	s.mu.Unlock()
 
+	// Everything below calls into a reader or the notification channel, so it
+	// must stay outside the lock. That includes closing the old reader: it waits
+	// for its worker, which may be waiting to read the state.
+	if existing != nil {
+		if err := existing.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing existing reader")
+		}
+	}
+	if consumer, ok := reader.(readers.ArtworkConsumer); ok && artworkSource != nil {
+		consumer.SetArtworkSource(artworkSource)
+	}
+
 	// Send notification outside lock to prevent deadlock
 	notifications.ReadersAdded(s.Notifications, payload)
+
+	// A display connected part way through a session has no media change to
+	// react to, so hand it the current state instead of leaving it on an idle
+	// screen while a game is running.
+	//
+	// The media can change while the reader is being told about it, and the reader
+	// may hear of that change first, so go on until what it heard last is current.
+	var told *models.ActiveMedia
+	for current := s.ActiveMedia(); current != told; current = s.ActiveMedia() {
+		s.safeNotifyReader(reader, current)
+		told = current
+	}
+}
+
+// SetArtworkSource sets the source display readers use to resolve cover art.
+// Called during service startup once the database is ready.
+func (s *State) SetArtworkSource(source readers.ArtworkSource) {
+	s.mu.Lock()
+	s.artworkSource = source
+	consumers := make([]readers.ArtworkConsumer, 0, len(s.readers))
+	for _, r := range s.readers {
+		if consumer, ok := r.(readers.ArtworkConsumer); ok {
+			consumers = append(consumers, consumer)
+		}
+	}
+	s.mu.Unlock()
+
+	// Outside the lock, as in SetReader, because a reader may call back in.
+	for _, consumer := range consumers {
+		consumer.SetArtworkSource(source)
+	}
+}
+
+// ArtworkSource returns the cover art source, or nil if one was never set.
+func (s *State) ArtworkSource() readers.ArtworkSource {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.artworkSource
 }
 
 // RemoveReader removes a reader by its ReaderID and closes it.
@@ -572,10 +617,6 @@ func (s *State) RemoveReader(readerID string) {
 	if ok && r != nil {
 		driverID = r.Metadata().ID
 		path = r.Path()
-		err := r.Close()
-		if err != nil {
-			log.Warn().Err(err).Msg("error closing reader")
-		}
 	}
 	// Read before the reader is dropped: only a reader that reports removal
 	// has its card reported.
@@ -603,6 +644,14 @@ func (s *State) RemoveReader(readerID string) {
 	}
 
 	s.mu.Unlock()
+
+	// Closing waits for the reader's worker, which may be waiting to read the
+	// state, so it must stay outside the lock.
+	if r != nil {
+		if err := r.Close(); err != nil {
+			log.Warn().Err(err).Msg("error closing reader")
+		}
+	}
 
 	// Send notification outside lock to prevent deadlock
 	notifications.ReadersRemoved(s.Notifications, payload)

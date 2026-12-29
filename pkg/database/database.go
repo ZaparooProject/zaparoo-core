@@ -2069,6 +2069,8 @@ type MediaDBI interface {
 	BrowseCacheNeedsRebuild(ctx context.Context) (bool, error)
 
 	IndexedSystems() ([]string, error)
+	// SystemCoverCounts counts each system's present media that has an image.
+	SystemCoverCounts(ctx context.Context) ([]SystemMediaCount, error)
 	SystemMediaCounts(
 		ctx context.Context, tags []zapscript.TagFilter, excludeHidden bool,
 	) ([]SystemMediaCount, error)

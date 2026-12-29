@@ -54,6 +54,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/artwork"
 	backupsvc "github.com/ZaparooProject/zaparoo-core/v2/pkg/service/backup"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/broker"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/decks"
@@ -786,6 +787,10 @@ func startServiceWithOptions(
 	st.SetInbox(inbox.NewService(db.UserDB, st.Notifications))
 	methods.SetIndexingInbox(st.Inbox())
 
+	// Display readers render cover art from Core's own media metadata, so give
+	// them a way to reach it now the database is open.
+	st.SetArtworkSource(artwork.New(pl, cfg, db, st.ActiveProfile))
+
 	if mediaDBReset != nil {
 		notifyMediaDBSchemaReset(st, mediaDBReset.userDataLost, mediaDBReset.corrupt)
 	}
@@ -1248,6 +1253,7 @@ func startServiceWithOptions(
 	startDeviceMonitor(st.GetContext(), deviceMonitor, backgroundWG)
 	go watchGameForIndexPause(st.GetContext(), notifBroker, st, cfg, st.Notifications, db.MediaDB, indexPauser)
 	go watchDecksForPlaylistRefresh(st.GetContext(), notifBroker, svc)
+	go watchDisplayNotices(st.GetContext(), notifBroker, st.ListReaders)
 	// Joined before plq closes: a refresh in flight sends on it.
 	backgroundWG.Go(func() { watchReadersForPlaylistRefresh(st.GetContext(), notifBroker, svc) })
 	go watchGameForScrapePause(st.GetContext(), notifBroker, st, cfg, st.Notifications, scrapePauser)
@@ -1477,10 +1483,7 @@ func startServiceWithOptions(
 		IndexPauser: indexPauser, ScrapePauser: scrapePauser, BackupPauser: backupPauser,
 		Methods:     api.NewMethodMap(),
 		LibraryHint: svc.State.NotifyLibraryHint, PipeState: svc.State.SetLibraryPipeState,
-		LaunchAdmission: func() error {
-			_, err := launchAdmission(svc, false)
-			return err
-		},
+		LaunchAdmission: func() error { return remoteLaunchAdmission(svc) },
 		RunZapScript: func(
 			runCtx context.Context, token tokens.Token, plsc playlists.PlaylistController,
 			exprEnv *gozapscript.ArgExprEnv, inHookContext bool,

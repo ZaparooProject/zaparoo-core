@@ -109,6 +109,42 @@ func usbSerialIDs(sysDevice string) (vid, pid string) {
 	return "", ""
 }
 
+// SerialDeviceVIDPID returns the USB vendor and product IDs of a serial port,
+// lowercased.
+//
+// ok is false when they cannot be determined, which is the case for a port that
+// is not on USB and on every system but Linux. A caller deciding whether to
+// probe a port should treat that as "cannot rule out" rather than as a mismatch.
+func SerialDeviceVIDPID(path string) (vid, pid string, ok bool) {
+	vid, pid = usbSerialIDs(filepath.Join(serialSysTTYDir, filepath.Base(path), "device"))
+	return strings.ToLower(vid), strings.ToLower(pid), vid != "" && pid != ""
+}
+
+// Interface names of the Zaparoo display accessory, which is one USB device with
+// two serial ports: its own protocol, and a bridge to an NFC reader wired to the
+// same board. The firmware sets them; see usb_ports.c in zaparoo-display-firmware.
+const (
+	DisplayPortInterface       = "Zaparoo Display"
+	DisplayReaderPortInterface = "Zaparoo Reader Port"
+)
+
+// SerialDeviceInterface returns the name a USB device gives the interface
+// behind a serial port, or an empty string when it has none or it cannot be
+// read. A device with several serial ports has one vendor and product ID for all
+// of them, so this name is what tells them apart.
+func SerialDeviceInterface(path string) string {
+	return usbInterfaceName(serialSysTTYDir, path)
+}
+
+func usbInterfaceName(sysTTY, path string) string {
+	name, err := os.ReadFile(filepath.Join( //nolint:gosec // sysfs path
+		sysTTY, filepath.Base(path), "device", "interface"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(name))
+}
+
 // serialLister lists the USB serial ports in a device directory. Reader
 // auto-detection asks on every pass, so the answer is kept until the
 // directory changes, which it does whenever a node is added or removed.
@@ -244,4 +280,41 @@ func GetSerialDeviceList() ([]string, error) {
 		}
 		return ports, nil
 	}
+}
+
+// IsUSBCDCDeviceName reports whether a serial device path looks like a USB
+// CDC-ACM node for the current platform.
+//
+// Split out from the listing function so the naming rules can be tested without
+// the host actually having such a device attached.
+func IsUSBCDCDeviceName(goos, path string) bool {
+	name := filepath.Base(path)
+	switch goos {
+	case "linux":
+		return strings.HasPrefix(name, "ttyACM")
+	case "darwin":
+		// Native-USB devices appear as tty.usbmodem; tty.usbserial is a
+		// USB-to-UART bridge and never a CDC-ACM device.
+		return strings.HasPrefix(name, "tty.usbmodem")
+	case "windows":
+		// Windows exposes every serial port as COMn with no way to tell a
+		// CDC-ACM device from a bridge, so the caller's handshake has to.
+		return strings.HasPrefix(name, "COM")
+	default:
+		return true
+	}
+}
+
+// GetUSBCDCDeviceList returns the ports from GetSerialDeviceList that are USB
+// CDC-ACM interfaces, which is how a microcontroller with a native USB
+// peripheral such as the ESP32-S3 enumerates. The narrower list keeps a driver's
+// probes away from bridge-attached hardware it could never be.
+func GetUSBCDCDeviceList() ([]string, error) {
+	paths, err := GetSerialDeviceList()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(paths, func(path string) bool {
+		return !IsUSBCDCDeviceName(runtime.GOOS, path)
+	}), nil
 }

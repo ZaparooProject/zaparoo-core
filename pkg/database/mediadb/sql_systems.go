@@ -427,3 +427,36 @@ func sqlGetAllSystems(ctx context.Context, db *sql.DB) ([]database.System, error
 	}
 	return systems, rows.Err()
 }
+
+// sqlSystemCoverCounts counts each system's present media that has an image,
+// its own or its title's: what a browse entry reports as hasCover.
+func sqlSystemCoverCounts(ctx context.Context, db sqlQueryable) ([]database.SystemMediaCount, error) {
+	imageTagIDs, err := resolveImagePropertyTagDBIDs(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if len(imageTagIDs) == 0 {
+		return []database.SystemMediaCount{}, nil
+	}
+	tagPlaceholders := prepareVariadic("?", ",", len(imageTagIDs))
+	args := make([]any, 0, 2*len(imageTagIDs))
+	for range 2 {
+		for _, id := range imageTagIDs {
+			args = append(args, id)
+		}
+	}
+	return querySystemMediaCounts(ctx, db, `
+		SELECT Systems.SystemID, COUNT(*)
+		FROM Media
+		INNER JOIN Systems ON Systems.DBID = Media.SystemDBID
+		WHERE Media.IsMissing = 0
+		AND (EXISTS (
+			SELECT 1 FROM MediaProperties mp
+			WHERE mp.MediaDBID = Media.DBID AND mp.TypeTagDBID IN (`+tagPlaceholders+`)
+		) OR EXISTS (
+			SELECT 1 FROM MediaTitleProperties mtp
+			WHERE mtp.MediaTitleDBID = Media.MediaTitleDBID AND mtp.TypeTagDBID IN (`+tagPlaceholders+`)
+		))
+		GROUP BY Media.SystemDBID, Systems.SystemID
+		ORDER BY Systems.SystemID`, args...)
+}

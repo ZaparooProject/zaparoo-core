@@ -842,6 +842,9 @@ type Launcher struct {
 	// NoActiveMedia marks a launcher that runs an action instead of starting
 	// media, so Core publishes no active media for its launches.
 	NoActiveMedia bool
+	// FixedFolders marks a launcher whose frontend only starts games from the
+	// folders it knows, so no other folder name is scanned on its behalf.
+	FixedFolders bool
 }
 
 // CollectionItem is one piece of media inside a launcher's collection. A

@@ -665,6 +665,7 @@ func carryReaderDriverSettings(previous, next map[string]config.DriverConfig) {
 	for id, driver := range next {
 		driver.Features = previous[id].Features
 		driver.ReceiverGain = previous[id].ReceiverGain
+		driver.Rotation = previous[id].Rotation
 		next[id] = driver
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -149,6 +150,85 @@ type OpenOpts struct {
 	// log connection failures at Trace level instead of Error since
 	// failures are expected when probing devices without a matching reader.
 	Probing bool
+}
+
+// ErrNoArtwork is returned by an ArtworkSource when a media item has no usable
+// artwork. Display drivers treat it as an ordinary outcome and render without a
+// cover rather than failing the whole update.
+var ErrNoArtwork = errors.New("no artwork available")
+
+// MediaArtwork is cover art for a media item, resolved from Core's own stored
+// metadata rather than from a driver-specific asset pack.
+type MediaArtwork struct {
+	// ContentType names the encoding of Data: whatever Core's artwork
+	// pipeline produced, which is PNG, JPEG or WebP.
+	ContentType string
+	// TypeTag records the property the image came from, for example
+	// "property:image-boxart".
+	TypeTag string
+	Data    []byte
+}
+
+// ArtworkSource resolves cover art for a media item. Display drivers that
+// render Core's stored artwork are handed one when they are registered, so they
+// do not need a database handle of their own.
+//
+// Media is addressed by system ID and path because ActiveMedia carries no media
+// ID in-process; only API handlers populate that field.
+//
+// maxSize is a hint for the longest edge in pixels. Core snaps it onto a
+// standard thumbnail tier, so the image may come back larger than requested and
+// callers should scale to their own dimensions.
+type ArtworkSource interface {
+	Artwork(ctx context.Context, systemID, path string, maxSize int) (*MediaArtwork, error)
+	// Details returns what is known about the same media item. Any field may be
+	// empty, and all of them are for media that was never scraped.
+	Details(ctx context.Context, systemID, path string) (*MediaDetails, error)
+	// PlayStats returns the active profile's play of a media item that has been
+	// running since started.
+	PlayStats(ctx context.Context, systemID, path string, started time.Time) (*PlayStats, error)
+	// RecentMedia returns what the active profile played last, newest first.
+	RecentMedia(ctx context.Context, limit int) ([]MediaRef, error)
+}
+
+// MediaRef addresses a media item the way ArtworkSource looks it up.
+type MediaRef struct {
+	SystemID string
+	Path     string
+}
+
+// PlayStats is what a player's history says about the media they are playing.
+type PlayStats struct {
+	// Today is the time played today across all media, including the running
+	// session. It is nil when the clock cannot be trusted to know what today is.
+	Today *time.Duration
+	// Player is the active profile's name, empty when there is none.
+	Player string
+	// PlayCount is how many times this media has been played, counting now.
+	PlayCount int
+}
+
+// MediaDetails is catalogue information about a media item, ready to show.
+type MediaDetails struct {
+	Year      string
+	Developer string
+	Genre     string
+	// Players is a count or a range, such as "1" or "1-4".
+	Players string
+}
+
+// NoticeConsumer is implemented by display drivers that can put a short message
+// over whatever they are showing. ShowNotice must not block, and may drop the
+// message if the display is busy or gone.
+type NoticeConsumer interface {
+	ShowNotice(text string, duration time.Duration)
+}
+
+// ArtworkConsumer is implemented by display drivers that render Core's stored
+// artwork. Core calls SetArtworkSource once, when the reader is registered, and
+// a driver must cope with never being called at all.
+type ArtworkConsumer interface {
+	SetArtworkSource(ArtworkSource)
 }
 
 type Reader interface {

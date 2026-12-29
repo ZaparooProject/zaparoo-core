@@ -957,6 +957,7 @@ Titles Core knows to be the same game under different names (see [Versions and l
 | manufacturer | string | No       | Manufacturer of the system (e.g., "Nintendo", "Sega").                   |
 | manufacturerId | string | No     | Stable lowercase key of `manufacturer` (e.g., "nintendo", "sega"). Omitted when the system has no manufacturer. |
 | mediaCount   | number | No       | Populated only in `systems` responses; not included on System objects nested in `media.search` results. Exact non-missing indexed media-row count for this system, or exact matching count when `systems.tags` is set. Zero means the system is supported but empty. Omitted by older Core versions or when counts are unavailable. |
+| coverCount   | number | No       | Only in `systems` responses to a request with `covers`: how many of this system's non-missing media have an image, the ones a browse entry reports with `hasCover`. Hidden media is counted, so it can differ from `mediaCount` by that much. Omitted for virtual systems, and when the count is unavailable. |
 
 Clients should use `categories` and fall back to `[category]` only when connected to older Core versions that do not send it. Custom category strings are literal display values configured in Core TOML. Core matches configured references case-insensitively but returns canonical built-in spelling or custom declaration spelling. References to undeclared categories are ignored, and a virtual system whose primary category is undeclared reports `Other`. Clients display unknown custom values as received.
 
@@ -3981,6 +3982,7 @@ Set `tags` to return only systems containing matching non-missing media. Tagged 
 | includeHidden | boolean | No | Include hidden media in system counts. Defaults to `false`; required user tag filters and `~` groups of user tags also include hidden entries. |
 | all  | boolean  | No       | Include systems with unavailable launchers. Defaults to `false`. Indexed systems remain listed. |
 | tags | string[] | No       | Return systems with matching media. Uses the same tag syntax and operators as `media.search`.    |
+| covers | boolean | No    | Add each system's `coverCount`. It reads the whole library, so ask only when the number is shown. Defaults to `false`. |
 
 #### Result
 

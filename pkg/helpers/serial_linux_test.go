@@ -110,3 +110,27 @@ func TestSerialListerKeepsListUntilDirectoryChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dev, "ttyUSB0"), again[0])
 }
+
+// A device with two serial ports has one vendor and product ID for both, so the
+// interface name is the only thing that tells them apart.
+func TestUSBInterfaceNameTellsPortsOfOneDeviceApart(t *testing.T) {
+	t.Parallel()
+
+	sysTTY := filepath.Join(t.TempDir(), "sys", "class", "tty")
+	for name, iface := range map[string]string{
+		"ttyACM0": DisplayPortInterface + "\n",
+		"ttyACM1": DisplayReaderPortInterface + "\n",
+		"ttyACM2": "",
+	} {
+		device := filepath.Join(sysTTY, name, "device")
+		require.NoError(t, os.MkdirAll(device, 0o750))
+		if iface != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(device, "interface"), []byte(iface), 0o600))
+		}
+	}
+
+	assert.Equal(t, DisplayPortInterface, usbInterfaceName(sysTTY, "/dev/ttyACM0"))
+	assert.Equal(t, DisplayReaderPortInterface, usbInterfaceName(sysTTY, "/dev/ttyACM1"))
+	assert.Empty(t, usbInterfaceName(sysTTY, "/dev/ttyACM2"), "a device need not name its interfaces")
+	assert.Empty(t, usbInterfaceName(sysTTY, "/dev/ttyACM9"))
+}

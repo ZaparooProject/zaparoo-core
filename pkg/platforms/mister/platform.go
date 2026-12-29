@@ -65,6 +65,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/simpleserial"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/simpleserialble"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/tty2oled"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/readers/zapdisplay"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/idle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/consolefont"
@@ -267,6 +268,7 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 		opticaldrive.NewReader(cfg),
 		mqtt.NewReader(cfg),
 		externaldrive.NewReader(cfg),
+		zapdisplay.NewReaderWithDefaults(cfg, true),
 	}
 
 	var enabled []readers.Reader

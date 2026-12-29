@@ -304,3 +304,23 @@ func TestDetect_StopsProbingAUSBSerialAdapterWhoseNodeTimeMoves(t *testing.T) {
 	}
 	assert.Equal(t, []time.Duration{0, 30 * time.Second}, probedAt)
 }
+
+func TestDetect_LeavesTheDisplayPortAlone(t *testing.T) {
+	// A Zaparoo display with a PN532 wired to it offers both on one USB device.
+	stubGuard(t, nil)
+	origDisplay := listDisplayPorts
+	t.Cleanup(func() { listDisplayPorts = origDisplay })
+	listDisplayPorts = func() []string { return []string{"/dev/ttyACM0"} }
+
+	orig := detectAll
+	t.Cleanup(func() { detectAll = orig })
+	var ignored []string
+	detectAll = func(_ context.Context, opts *detection.Options) ([]detection.DeviceInfo, error) {
+		ignored = opts.IgnorePaths
+		return []detection.DeviceInfo{{Transport: "uart", Path: "/dev/ttyACM1"}}, nil
+	}
+
+	assert.Contains(t, (&Reader{probes: newProbeState()}).Detect(nil), "/dev/ttyACM1")
+	assert.Contains(t, ignored, "/dev/ttyACM0")
+	assert.NotContains(t, ignored, "/dev/ttyACM1")
+}

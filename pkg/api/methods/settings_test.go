@@ -923,7 +923,8 @@ func TestHandleSettingsUpdate_ReaderDriversKeepOtherSettings(t *testing.T) {
 	require.NoError(t, err)
 	features := []string{config.ReaderFeatureFeliCa}
 	cfg.SetReaderDrivers(map[string]config.DriverConfig{
-		"pn532": {ReceiverGain: 33, Features: &features, ScanMode: config.ScanModeHold},
+		"pn532":      {ReceiverGain: 33, Features: &features, ScanMode: config.ScanModeHold},
+		"zapdisplay": {Rotation: config.RotationHalf},
 	})
 	require.NoError(t, cfg.Save())
 	appState, ns := state.NewState(mockPlatform, "test-boot-uuid")
@@ -931,7 +932,9 @@ func TestHandleSettingsUpdate_ReaderDriversKeepOtherSettings(t *testing.T) {
 
 	_, err = HandleSettingsUpdate(requests.RequestEnv{
 		Context: context.Background(), Platform: mockPlatform, Config: cfg, State: appState, IsLocal: true,
-		Params: json.RawMessage(`{"readersDrivers":[{"id":"pn532","enabled":true},{"id":"libnfcauto"}]}`),
+		Params: json.RawMessage(`{"readersDrivers":[
+			{"id":"pn532","enabled":true},{"id":"libnfcauto"},{"id":"zapdisplay"}
+		]}`),
 	})
 	require.NoError(t, err)
 	require.NoError(t, cfg.Load())
@@ -939,6 +942,7 @@ func TestHandleSettingsUpdate_ReaderDriversKeepOtherSettings(t *testing.T) {
 	drivers := cfg.Readers().Drivers
 	assert.Equal(t, 33, drivers["pn532"].ReceiverGain)
 	assert.Equal(t, &features, drivers["pn532"].Features)
+	assert.Equal(t, config.RotationHalf, drivers["zapdisplay"].Rotation)
 	assert.Empty(t, drivers["pn532"].ScanMode, "a setting the API carries is replaced")
 	assert.Zero(t, drivers["libnfcauto"].ReceiverGain)
 }
