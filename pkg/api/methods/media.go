@@ -622,6 +622,7 @@ func indexingFailedStatus(mediaDB database.MediaDBI, total int, err error) *mode
 // a client forget how many titles the library holds. The counts are read from
 // stored values, so this is cheap enough for every notification.
 func WithMediaCounts(resp *models.IndexingStatusResponse, mediaDB database.MediaDBI) *models.IndexingStatusResponse {
+	resp.Queued = mediaWork.indexQueued()
 	if resp.Indexing || !resp.Exists || mediaDB == nil {
 		return resp
 	}
@@ -750,6 +751,9 @@ func startPostIndexOptimization(
 		// largest allocations Core makes, and the name catalogs indexing
 		// loaded are not read again until the next index or scrape.
 		defer releaseMediaJobMemory("post-index optimization")
+		// The lease is free on every path out of here, so whatever waited for
+		// the index and its optimization can start.
+		defer mediaWork.wake()
 		// An index that changed nothing leaves the optimization status at
 		// completed instead of queueing a pass: everything the pass rebuilds
 		// is still current.
@@ -863,6 +867,7 @@ func startMediaDBGeneration(
 		defer func() {
 			if !leaseTransferred {
 				lease.Release()
+				mediaWork.wake()
 			}
 		}()
 		defer db.MediaDB.BackgroundOperationDone()
@@ -1005,6 +1010,7 @@ func startMediaDBGeneration(
 					SystemsTotal:       &systemsTotal,
 				}
 				setScanProgress(&resp, status.WalkEntries, status.WalkPath)
+				resp.Queued = mediaWork.indexQueued()
 				notifications.MediaIndexing(ns, &resp)
 
 				log.Debug().Msgf("indexing status: %v", indexingStatusVals{
@@ -1114,7 +1120,7 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 
 	var systems []systemdefs.System
 	var isSelectiveIndexing bool
-	var rebuild bool
+	var rebuild, queue bool
 
 	if len(env.Params) > 0 {
 		var params models.MediaIndexParams
@@ -1134,6 +1140,10 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 			// afterwards would silently drop every other system's media.
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
 				"rebuild cannot be combined with a systems filter")
+		}
+		queue = params.Queue
+		if rebuild && queue {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "rebuild cannot be queued")
 		}
 
 		fuzzy := params.FuzzySystem != nil && *params.FuzzySystem
@@ -1156,6 +1166,37 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 		systems = systemdefs.AllSystems()
 	}
 
+	// Ensure at least one resolved system is specified for selective indexing.
+	// Process-local lease ownership, not persisted optimization status, decides conflicts.
+	if isSelectiveIndexing && len(systems) == 0 {
+		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
+			"at least one system must be specified for selective indexing")
+	}
+
+	err := startRequestedIndex(&env, systems, isSelectiveIndexing, rebuild)
+	switch {
+	case err != nil && queue && isMediaBusy(err):
+		var ids []string
+		if isSelectiveIndexing {
+			for i := range systems {
+				ids = append(ids, systems[i].ID)
+			}
+		}
+		return queueIndex(&env, ids), nil
+	case err != nil:
+		return nil, err
+	case queue:
+		return models.MediaQueuedResponse{}, nil
+	default:
+		return NoContent{}, nil
+	}
+}
+
+// startRequestedIndex starts an index a client asked for, now or from the
+// queue.
+func startRequestedIndex(
+	env *requests.RequestEnv, systems []systemdefs.System, isSelectiveIndexing, rebuild bool,
+) error {
 	// A database file keeps the page size it was created with, and the size
 	// new databases get makes bulk writes several times cheaper on slow
 	// storage. A full index is the one point where every row is about to be
@@ -1164,13 +1205,6 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	if !rebuild && !isSelectiveIndexing && env.Database.MediaDB.StoragePageSizeOutdated() {
 		log.Info().Msg("media database uses an outdated page size, rebuilding it for this full index")
 		rebuild = true
-	}
-
-	// Ensure at least one resolved system is specified for selective indexing.
-	// Process-local lease ownership, not persisted optimization status, decides conflicts.
-	if isSelectiveIndexing && len(systems) == 0 {
-		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams,
-			"at least one system must be specified for selective indexing")
 	}
 
 	// Reconcile with current primary-media state before reporting initial
@@ -1184,11 +1218,11 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	// would sit out its lock before the refusal was sent.
 	coordinator, err := database.GetMediaDBWriteCoordinator(env.Database.MediaDB)
 	if err != nil {
-		return nil, fmt.Errorf("get media database write coordinator for indexing: %w", err)
+		return fmt.Errorf("get media database write coordinator for indexing: %w", err)
 	}
 	lease, err := coordinator.AcquireMediaWrite(database.MediaWriteOperationIndexing)
 	if err != nil {
-		return nil, mediaWriteClientError(err, database.MediaWriteOperationIndexing)
+		return mediaWriteClientError(err, database.MediaWriteOperationIndexing)
 	}
 
 	// An index the user starts covers every system it names again, including
@@ -1201,7 +1235,7 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 	}
 
 	// Use app-scoped context — indexing outlives the API request
-	err = startMediaDBGeneration(
+	return startMediaDBGeneration(
 		env.State.GetContext(),
 		env.Platform,
 		env.Config,
@@ -1212,11 +1246,6 @@ func HandleGenerateMedia(env requests.RequestEnv) (any, error) {
 		rebuild,
 		lease,
 	)
-	if err != nil {
-		return nil, err
-	}
-
-	return NoContent{}, nil
 }
 
 func searchResultSystem(
@@ -1873,6 +1902,8 @@ func HandleMedia(env requests.RequestEnv) (any, error) { //nolint:gocritic // si
 		resp.Database.Exists = mediaDBHasUsableData(env.Database.MediaDB)
 	}
 
+	resp.Database.Queued = mediaWork.indexQueued()
+
 	// Get media counts if database exists and is not indexing
 	if resp.Database.Exists && !resp.Database.Indexing {
 		totalCount, err := env.Database.MediaDB.GetTotalMediaCount()
@@ -2025,7 +2056,10 @@ func ActiveMediaEntry(env *requests.RequestEnv, slot string) *models.ActiveMedia
 func HandleMediaGenerateCancel(env requests.RequestEnv) (any, error) {
 	log.Info().Msg("received media generate cancel request")
 
-	if statusInstance.cancel() {
+	// Cancelling means no scan, so one waiting behind the running one goes too.
+	dequeued := mediaWork.dropIndex(env.Database)
+
+	if statusInstance.cancel() || dequeued {
 		log.Info().Msg("media indexing cancellation requested")
 		return map[string]any{
 			"message": "Media indexing cancelled successfully",

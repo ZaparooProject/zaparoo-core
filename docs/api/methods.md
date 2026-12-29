@@ -764,6 +764,7 @@ None.
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
 | paused             | boolean| Yes      | True if indexing is paused.                      |
 | throttled          | boolean| No       | True if indexing is running at reduced speed while media plays. |
+| queued             | boolean| No       | True if another index is waiting to run. |
 | missingMedia       | number | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove. |
 | systemsCompleted   | number | No       | Number of systems indexed so far, so clients can serve partial results during a scan. |
 | systemsTotal       | number | No       | Number of systems the current scan covers.       |
@@ -2066,6 +2067,7 @@ Optionally, an object:
 | systems     | string[] | No       | List of system IDs to restrict indexing to. Other system indexes will remain as is. |
 | fuzzySystem | boolean  | No       | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
 | rebuild     | boolean  | No       | Discard the media database entirely and index from scratch ("fresh start"). Scraped metadata is lost and must be re-scraped; favourites and launcher overrides are preserved (they live in the user database and are re-applied after indexing). Cannot be combined with `systems`. |
+| queue       | boolean  | No       | Run the index after the media job that is running instead of refusing it. See [Queueing](#queueing-an-index) below. Cannot be combined with `rebuild`. Default is false. |
 
 An omitted or `null` value parameters key is also valid and will index every system.
 
@@ -2078,9 +2080,18 @@ An omitted or `null` value parameters key is also valid and will index every sys
 - A request refused because indexing, scraping, optimization, maintenance or recovery is already running returns an error whose `data.category` is `busy`. See [media database busy errors](#media-database-busy-errors).
 - Resume functionality will validate that the system configuration hasn't changed between indexing sessions
 
+##### Queueing an index
+
+With `queue`, a request made while another media job is running is accepted and waits, so a client can add a folder at any time:
+
+- Behind an index: any number of waiting requests become one more index, covering every system any of them named.
+- Behind a scrape: the scrape steps aside, the index runs, and the scrape carries on as the same run from where it was. While it waits it is reported with `queued`, not as cancelled.
+- Behind optimization, maintenance or recovery: it runs when they finish.
+- What waits is remembered across a restart, and is dropped by `media.generate.cancel`.
+
 #### Result
 
-Returns `null` on success. Indexing runs in the background after the response is sent. Track progress using [media.indexing](./notifications.md) notifications.
+Returns `null` on success, or with `queue` an object whose `queued` is true when the index waits and false when it started. Indexing runs in the background after the response is sent. Track progress using [media.indexing](./notifications.md) notifications.
 
 #### Examples
 
@@ -2131,7 +2142,7 @@ Returns `null` on success. Indexing runs in the background after the response is
 
 **Access:** All clients.
 
-Cancel any currently running media database indexing operation.
+Cancel the running media database index, and any index waiting behind it.
 
 #### Parameters
 
@@ -3485,6 +3496,7 @@ An object:
 | scope     | object   | No       | Select one indexed media item or one directory subtree; see below. |
 | force     | boolean  | No       | Re-scrape records that already have this scraper's sentinel tag, within the selected scope. Default is false. |
 | skipImages | boolean | No       | Import metadata (tags, descriptions) without images, videos or manuals. Art already stored is kept, and records are not marked scraped, so a later run without `skipImages` still adds their art. Only for scrapers whose `supportsSkipImages` is true; other scrapers reject it. Default is false. |
+| queue     | boolean  | No       | Run the scrape after the media job that is running instead of refusing it. It waits for an index to finish, and runs ahead of scrapes an index queued by itself. An identical scrape that already waits is not added twice. What waits is remembered across a restart. Default is false. |
 
 #### Scope
 
@@ -3518,7 +3530,7 @@ These are parameter fragments; `scraperId` is still required.
 
 #### Result
 
-Returns `null` on success. The scraper continues after the response is sent.
+Returns `null` on success, or with `queue` an object whose `queued` is true when the scrape waits and false when it started. The scraper continues after the response is sent.
 
 #### Example
 
@@ -3572,6 +3584,7 @@ None.
 | totalScraped | integer | Yes  | Number of media records already marked scraped.             |
 | scraping  | boolean | Yes      | Whether a scrape is currently running.                     |
 | skipImages | boolean | No      | True while the active run imports metadata without art.    |
+| queued    | boolean | No       | True while the scrape waits for its turn: it has not started, or it stepped aside for an index. `scraping` is true too. |
 | done      | boolean | Yes      | Whether the latest scrape reached a terminal state.        |
 | paused    | boolean | Yes      | Whether the active scrape is paused because media is running or until resumed. |
 | state     | string  | No       | Explicit lifecycle state: `idle`, `running`, `paused`, `completed`, `cancelled`, or `failed`. |
@@ -3631,11 +3644,15 @@ None.
 
 **Access:** All clients.
 
-Cancel the currently running metadata scraper operation.
+Cancel the running metadata scrape and every scrape waiting behind it.
 
 #### Parameters
 
-None.
+Optionally, an object:
+
+| Key       | Type   | Required | Description                                                                 |
+| :-------- | :----- | :------- | :-------------------------------------------------------------------------- |
+| scraperId | string | No       | Cancel only this scraper's running and waiting scrapes. The others carry on, so a client can swap one source for another: cancel the old one, then scrape with the new one and `queue`. |
 
 #### Result
 

@@ -165,14 +165,9 @@ func enqueueScrapeJobs(
 	}
 	var queued []database.ScrapeJob
 	if found && op.IsResumable(status) {
-		queued = append(queued, database.ScrapeJob{
-			ScraperID: op.ScraperID, RunID: op.RunID,
-			Systems: op.Systems, Force: op.Force, FillMissing: op.FillMissing, SkipImages: op.SkipImages,
-			// A scoped run that is in flight when an index finishes is folded
-			// back into the queue here. Dropping its scope would turn a
-			// single-file request into a scrape of the whole system.
-			Scope: op.Scope,
-		})
+		// A run that is in flight when an index finishes is folded back into
+		// the queue here.
+		queued = append(queued, operationJob(&op))
 		queued = append(queued, op.Pending...)
 	}
 	for i := range jobs {
@@ -187,14 +182,7 @@ func enqueueScrapeJobs(
 		}
 	}
 	sortScrapeQueue(queued, scrapers)
-	first := queued[0]
-	op = database.ScrapingOperation{
-		Version: 1, Status: mediadb.IndexingStatusPending,
-		ScraperID: first.ScraperID, Systems: first.Systems, RunID: first.RunID, Force: first.Force,
-		FillMissing: first.FillMissing, SkipImages: first.SkipImages, Pending: queued[1:],
-		// The head becomes the current operation again, scope included.
-		Scope: first.Scope,
-	}
+	op = pendingOperation(queued)
 	if err := op.Validate(); err != nil {
 		return fmt.Errorf("validate scrape queue: %w", err)
 	}

@@ -473,6 +473,7 @@ Sent during media database generation to indicate indexing progress and completi
 | scan               | object | No       | The current system's folder scan, only included while a scan is running: `path` is the folder being read and `entries` the files and folders read so far. |
 | paused             | boolean | Yes      | True if indexing is paused.                                                                      |
 | throttled          | boolean | No       | True if indexing is running at reduced speed while media plays.                                  |
+| queued             | boolean | No       | True if another index is waiting to run after this one.                                          |
 | missingMedia       | number  | No       | Number of indexed media entries missing on disk, which `media.clean.orphans` would remove.        |
 | systemsCompleted   | number  | No       | Number of systems indexed so far, so clients can serve partial results during a scan.            |
 | systemsTotal       | number  | No       | Number of systems the current scan covers.                                                       |
@@ -552,6 +553,7 @@ The first notification for a scraper run identifies the scraper and sets `scrapi
 | totalScraped | number | Yes   | Number of media records already marked scraped, across the scraper/library rather than the current scope. |
 | scraping  | boolean | Yes      | True while scraping is active.                                    |
 | skipImages | boolean | No      | True while the active run imports metadata without art (`skipImages` on `media.scrape`). |
+| queued    | boolean | No       | True while the scrape waits for its turn, for example after stepping aside for an index. `scraping` is true too. |
 | done      | boolean | Yes      | True on the terminal update for the scraper run.                  |
 | paused    | boolean | Yes      | True when the active scrape is paused.                            |
 | state     | string  | No       | Explicit lifecycle state: `idle`, `running`, `paused`, `completed`, `cancelled`, or `failed`. |

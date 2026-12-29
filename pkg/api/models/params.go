@@ -114,6 +114,9 @@ type MediaIndexParams struct {
 	// Incompatible with a systems filter: a fresh database indexed selectively
 	// would silently drop every other system's media.
 	Rebuild *bool `json:"rebuild,omitempty"`
+	// Queue runs the index after the media job that is running instead of
+	// refusing it. A running scrape steps aside for it.
+	Queue bool `json:"queue,omitempty"`
 }
 
 type RunParams struct {
@@ -771,6 +774,15 @@ type MediaScrapeParams struct {
 	// SkipImages imports metadata only, leaving out images, videos and
 	// manuals. Only scrapers reporting supportsSkipImages accept it.
 	SkipImages bool `json:"skipImages,omitempty"`
+	// Queue runs the scrape after the media job that is running instead of
+	// refusing it.
+	Queue bool `json:"queue,omitempty"`
+}
+
+// MediaScrapeCancelParams names one scraper to stop. Without it every running
+// and waiting scrape is cancelled.
+type MediaScrapeCancelParams struct {
+	ScraperID string `json:"scraperId,omitempty"`
 }
 
 type MediaLookupCandidatesParams struct {

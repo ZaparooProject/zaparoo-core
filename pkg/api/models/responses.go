@@ -607,6 +607,14 @@ type IndexingStatusResponse struct {
 	// Throttled reports that indexing is running at reduced speed while
 	// media plays.
 	Throttled bool `json:"throttled,omitempty"`
+	// Queued reports that another index is waiting to run.
+	Queued bool `json:"queued,omitempty"`
+}
+
+// MediaQueuedResponse answers a media request made with queue: whether it
+// waits for the running media job, or started.
+type MediaQueuedResponse struct {
+	Queued bool `json:"queued"`
 }
 
 // IndexingScanResponse is a running folder scan: the files and folders read so
@@ -884,6 +892,9 @@ type ScrapingStatusResponse struct {
 	Force     bool `json:"force"`
 	// SkipImages reports a run importing metadata without art.
 	SkipImages bool `json:"skipImages,omitempty"`
+	// Queued reports a scrape that waits for its turn: it has not started, or
+	// it stepped aside for an index and carries on afterwards.
+	Queued bool `json:"queued,omitempty"`
 }
 
 type MediaLookupMatch struct {

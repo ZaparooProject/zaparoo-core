@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -113,7 +114,7 @@ func (s *scrapingStatus) persistStart(db database.MediaDBI, operation *database.
 	if err := db.SetScrapingOperation(*operation); err != nil {
 		return fmt.Errorf("persist scrape job: %w", err)
 	}
-	s.force, s.skipImages = operation.Force, operation.SkipImages
+	s.force, s.skipImages, s.fillMissing = operation.Force, operation.SkipImages, operation.FillMissing
 	if err := db.SetScrapingStatus(mediadb.IndexingStatusRunning); err != nil {
 		return fmt.Errorf("failed to persist scraping status: %w", err)
 	}
@@ -143,6 +144,92 @@ func (s *scrapingStatus) cancelPersisted(db database.MediaDBI) (bool, error) {
 	statusErr := db.SetScrapingStatus(mediadb.IndexingStatusCancelled)
 	clearErr := db.ClearScrapingOperation()
 	return true, errors.Join(statusErr, clearErr)
+}
+
+// withoutDropped leaves out the jobs of scrapers cancelled by name.
+func (s *scrapingStatus) withoutDropped(jobs []database.ScrapeJob) []database.ScrapeJob {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.withoutDroppedLocked(jobs)
+}
+
+func (s *scrapingStatus) withoutDroppedLocked(jobs []database.ScrapeJob) []database.ScrapeJob {
+	if len(s.dropped) == 0 {
+		return jobs
+	}
+	return slices.DeleteFunc(slices.Clone(jobs), func(job database.ScrapeJob) bool {
+		_, dropped := s.dropped[job.ScraperID]
+		return dropped
+	})
+}
+
+// dropScraper cancels one scraper's runs and leaves the rest of the queue. A
+// running worker owns the stored job, so it is told and stores the result;
+// otherwise the stored job is rewritten here.
+func (s *scrapingStatus) dropScraper(db database.MediaDBI, scraperID string) (bool, error) {
+	if db == nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, err := readStoredScrapeJob(db)
+	if err != nil {
+		return false, err
+	}
+	jobs := append([]database.ScrapeJob{operationJob(&job.operation)}, job.operation.Pending...)
+	kept := slices.DeleteFunc(slices.Clone(jobs), func(j database.ScrapeJob) bool { return j.ScraperID == scraperID })
+	if s.running {
+		if s.dropped == nil {
+			s.dropped = make(map[string]struct{})
+		}
+		s.dropped[scraperID] = struct{}{}
+		// Stored too: the run may step aside or be cut short before it moves
+		// on, and whatever resumes it reads the stored jobs.
+		if job.found && len(kept) < len(jobs) && s.scraperID != scraperID {
+			job.operation.Pending = kept[1:]
+			if err := db.SetScrapingOperation(job.operation); err != nil {
+				return true, fmt.Errorf("persist scrape jobs after cancellation: %w", err)
+			}
+		}
+		if s.scraperID == scraperID && s.cancelFunc != nil {
+			s.cancelFunc()
+		}
+		return s.scraperID == scraperID || job.found && len(kept) < len(jobs), nil
+	}
+	if !job.found || !job.resumable || len(kept) == len(jobs) {
+		return false, nil
+	}
+	if len(kept) == 0 {
+		return true, errors.Join(
+			db.SetScrapingStatus(mediadb.IndexingStatusCancelled), db.ClearScrapingOperation())
+	}
+	if err := db.SetScrapingOperation(pendingOperation(kept)); err != nil {
+		return true, fmt.Errorf("persist scrape jobs after cancellation: %w", err)
+	}
+	return true, nil
+}
+
+// operationJob is the job an operation is on, as a queue entry.
+func operationJob(op *database.ScrapingOperation) database.ScrapeJob {
+	return database.ScrapeJob{
+		ScraperID: op.ScraperID, RunID: op.RunID,
+		Systems: op.Systems, Force: op.Force, FillMissing: op.FillMissing, SkipImages: op.SkipImages,
+		// Dropping the scope would turn a single-file request into a scrape
+		// of the whole system.
+		Scope: op.Scope,
+	}
+}
+
+// pendingOperation stores jobs as an operation waiting on the first of them.
+func pendingOperation(jobs []database.ScrapeJob) database.ScrapingOperation {
+	first := jobs[0]
+	return database.ScrapingOperation{
+		Version: 1, Status: mediadb.IndexingStatusPending,
+		ScraperID: first.ScraperID, Systems: first.Systems, RunID: first.RunID, Force: first.Force,
+		FillMissing: first.FillMissing, SkipImages: first.SkipImages, Pending: jobs[1:],
+		// The head becomes the current operation again, scope included.
+		Scope: first.Scope,
+	}
 }
 
 // persistTerminal keeps versioned failure/shutdown state in the job record.
@@ -178,14 +265,15 @@ func (s *scrapingStatus) advance(
 	if s.cancelRequested || ctx.Err() != nil {
 		return database.ScrapingOperation{}, context.Canceled
 	}
-	if len(current.Pending) == 0 {
+	pending := s.withoutDroppedLocked(current.Pending)
+	if len(pending) == 0 {
 		return database.ScrapingOperation{}, errors.New("scraper queue is empty")
 	}
-	job := current.Pending[0]
+	job := pending[0]
 	next := database.ScrapingOperation{
 		Version: 1, Status: mediadb.IndexingStatusPending,
 		ScraperID: job.ScraperID, Systems: job.Systems, Force: job.Force,
-		FillMissing: job.FillMissing, SkipImages: job.SkipImages, RunID: job.RunID, Pending: current.Pending[1:],
+		FillMissing: job.FillMissing, SkipImages: job.SkipImages, RunID: job.RunID, Pending: pending[1:],
 		// Without this a queued single-file request is promoted to a
 		// whole-system scrape when its turn comes.
 		Scope: job.Scope,
@@ -197,6 +285,7 @@ func (s *scrapingStatus) advance(
 		return database.ScrapingOperation{}, fmt.Errorf("persist next scrape job: %w", err)
 	}
 	s.scraperID, s.force, s.skipImages = next.ScraperID, next.Force, next.SkipImages
+	s.fillMissing = next.FillMissing
 	s.countCache = scrapedCountCache{}
 	return next, nil
 }
