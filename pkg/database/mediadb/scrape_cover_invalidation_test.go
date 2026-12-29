@@ -70,6 +70,9 @@ func TestApplyScrapeResult_InvalidatesCoverAvailabilityIndex(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, mediaDB.CommitTransaction())
+	covers, err := mediaDB.SystemCoverCounts(ctx)
+	require.NoError(t, err)
+	require.Empty(t, covers)
 
 	// Build the index while the title has no artwork, so it caches "no cover".
 	firstPass := []database.SearchResultWithCursor{{MediaID: media.DBID, MediaTitleID: title.DBID}}
@@ -97,4 +100,7 @@ func TestApplyScrapeResult_InvalidatesCoverAvailabilityIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[int64]bool{media.DBID: true}, statuses,
 		"scraped artwork must be visible without restarting Core")
+	covers, err = mediaDB.SystemCoverCounts(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []database.SystemMediaCount{{SystemID: "NES", Count: 1}}, covers)
 }

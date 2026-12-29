@@ -86,6 +86,8 @@ type SystemsParams struct {
 	Tags          *[]string `json:"tags,omitempty" validate:"omitempty,dive,min=1"`
 	All           bool      `json:"all,omitempty"`
 	IncludeHidden bool      `json:"includeHidden,omitempty"`
+	// Covers adds how many of each system's media have a cover.
+	Covers bool `json:"covers,omitempty"`
 }
 
 // LaunchersParams filters the launchers list. Systems is intentionally not

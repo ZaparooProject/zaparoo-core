@@ -4543,6 +4543,19 @@ func (db *MediaDB) IndexedSystems() ([]string, error) {
 	return systems, err
 }
 
+// SystemCoverCounts counts each system's present media that has an image. It
+// reads the whole library, so it is for a caller that asked for it.
+func (db *MediaDB) SystemCoverCounts(ctx context.Context) ([]database.SystemMediaCount, error) {
+	if db.sql.Load() == nil {
+		return nil, ErrNullSQL
+	}
+	counts, err := sqlSystemCoverCounts(ctx, db.sql.Load())
+	if database.IsCorruptionError(err) {
+		db.NoteCorruption(err)
+	}
+	return counts, err
+}
+
 func (db *MediaDB) SystemMediaCounts(
 	ctx context.Context,
 	tagFilters []zapscript.TagFilter,

@@ -108,6 +108,21 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		}
 	}
 
+	// Like the media counts, art counts that cannot be read are left out
+	// rather than failing the list.
+	var coverCounts map[string]int
+	if params.Covers {
+		counts, err := env.Database.MediaDB.SystemCoverCounts(env.Context)
+		if err != nil {
+			log.WithLevel(database.UnavailableLevel(err)).Err(err).Msg("error getting system cover counts")
+		} else {
+			coverCounts = make(map[string]int, len(counts))
+			for _, count := range counts {
+				coverCounts[count.SystemID] = count.Count
+			}
+		}
+	}
+
 	countsDuration := time.Since(countsStarted)
 	endCounts()
 	if len(indexed) == 0 {
@@ -162,6 +177,10 @@ func HandleSystems(env requests.RequestEnv) (any, error) { //nolint:gocritic // 
 		if mediaCountsAvailable {
 			count := mediaCounts[id]
 			sr.MediaCount = &count
+		}
+		if coverCounts != nil {
+			count := coverCounts[id]
+			sr.CoverCount = &count
 		}
 		sm, metadataErr := assets.GetSystemMetadata(id)
 		if metadataErr != nil {
