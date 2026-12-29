@@ -351,6 +351,36 @@ func TestSyncInventory_TooLargeIsRecordedOncePerGeneration(t *testing.T) {
 	assert.Equal(t, librarysync.InventoryUploaded, result.Outcome)
 }
 
+func TestSyncInventory_TooLargeIsOfferedAgainAfterADay(t *testing.T) {
+	f := newSyncFixture(t, nesPath("Metroid (USA).nes"))
+	f.online.setPutError("inventory_too_large")
+	result, err := f.svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, librarysync.InventoryTooLarge, result.Outcome)
+	f.online.resetCalls()
+
+	f.advance(23 * time.Hour)
+	_, err = f.svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	assert.Zero(t, f.online.count(putInventory), "the refusal stands for a day")
+
+	f.advance(time.Hour)
+	result, err = f.svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, librarysync.InventoryTooLarge, result.Outcome)
+	assert.Equal(t, 1, f.online.count(putInventory))
+	_, err = f.svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.online.count(putInventory), "a second refusal stands for another day")
+
+	f.online.setPutError("")
+	f.advance(24 * time.Hour)
+	result, err = f.svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, librarysync.InventoryUploaded, result.Outcome, "a raised limit reaches an unchanged library")
+	assert.Len(t, f.heldOrdinals(), 1)
+}
+
 func TestSyncInventory_RejectedIdentityRetriedAfterAWeek(t *testing.T) {
 	f := newSyncFixture(t, nesPath("Metroid (USA).nes"))
 	identity, found, err := database.LookupMediaIdentity(f.ctx, f.db.MediaDB, "NES", nesPath("Metroid (USA).nes"))
@@ -724,6 +754,18 @@ func TestSyncInventory_TooLargeTellsTheUser(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "a message carries the library-too-large category")
+
+	for i := range messages {
+		require.NoError(t, f.db.UserDB.DeleteInboxMessage(messages[i].DBID))
+	}
+	f.online.resetCalls()
+	f.advance(25 * time.Hour)
+	_, err = svc.SyncInventory(f.ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, f.online.count(putInventory))
+	messages, err = f.db.UserDB.GetInboxMessages()
+	require.NoError(t, err)
+	assert.Empty(t, messages, "a retry of the same library does not repeat a dismissed message")
 }
 
 func TestSyncInventory_TwoRefusedTitlesInOnePage(t *testing.T) {
