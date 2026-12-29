@@ -77,6 +77,36 @@ func TestHandleSystems_IncludesIndexedAndAvailableLauncherSystems(t *testing.T) 
 	mockMediaDB.AssertExpectations(t)
 }
 
+func TestHandleSystems_CountsCoversOnlyWhenAsked(t *testing.T) {
+	mockMediaDB := testhelpers.NewMockMediaDBI()
+	expectUntaggedSystemMediaCounts(mockMediaDB, []database.SystemMediaCount{
+		{SystemID: "NES", Count: 12}, {SystemID: "SNES", Count: 3},
+	}, nil)
+	env := requests.RequestEnv{Database: &database.Database{MediaDB: mockMediaDB}}
+	result, err := HandleSystems(env)
+	require.NoError(t, err)
+	response, ok := result.(models.SystemsResponse)
+	require.True(t, ok)
+	assert.Nil(t, response.Systems[0].CoverCount)
+	mockMediaDB.AssertNotCalled(t, "SystemCoverCounts", mock.Anything)
+
+	mockMediaDB = testhelpers.NewMockMediaDBI()
+	expectUntaggedSystemMediaCounts(mockMediaDB, []database.SystemMediaCount{
+		{SystemID: "NES", Count: 12}, {SystemID: "SNES", Count: 3},
+	}, nil)
+	mockMediaDB.On("SystemCoverCounts", mock.Anything).
+		Return([]database.SystemMediaCount{{SystemID: "NES", Count: 7}}, nil)
+	env.Database.MediaDB = mockMediaDB
+	env.Params = []byte(`{"covers":true}`)
+	result, err = HandleSystems(env)
+	require.NoError(t, err)
+	response, ok = result.(models.SystemsResponse)
+	require.True(t, ok)
+	require.Len(t, response.Systems, 2)
+	assert.Equal(t, 7, *response.Systems[0].CoverCount)
+	assert.Equal(t, 0, *response.Systems[1].CoverCount, "a system without art is counted, not left out")
+}
+
 func TestHandleSystems_IncludesLiteralCategoryMemberships(t *testing.T) {
 	t.Parallel()
 

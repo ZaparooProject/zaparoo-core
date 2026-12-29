@@ -2114,6 +2114,19 @@ func (m *MockMediaDBI) ScopedTagCounts(
 	return tags, nil
 }
 
+// SystemCoverCounts mocks counting the media with an image per system.
+func (m *MockMediaDBI) SystemCoverCounts(ctx context.Context) ([]database.SystemMediaCount, error) {
+	args := m.Called(ctx)
+	counts, ok := args.Get(0).([]database.SystemMediaCount)
+	if !ok {
+		counts = nil
+	}
+	if err := args.Error(1); err != nil {
+		return counts, fmt.Errorf("mock operation failed: %w", err)
+	}
+	return counts, nil
+}
+
 func (m *MockMediaDBI) SystemMediaCounts(
 	ctx context.Context,
 	tags []zapscript.TagFilter,
