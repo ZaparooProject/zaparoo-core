@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
@@ -366,6 +367,44 @@ func TestCmdPlaylistOpen_UsesGlobalUIEvent(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "**test")
 	require.NoError(t, ui.Respond(event.ID, apimodels.UIResponseActionDismiss, ""))
+}
+
+// A remote operation cancels its context when the command returns, so the
+// picker must not be tied to it.
+func TestCmdPlaylistOpen_PickerOutlivesCommandContext(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ui := uievents.New(clockwork.NewFakeClock(), nil, nil)
+		commandCtx, endCommand := context.WithCancel(t.Context())
+		defer endCommand()
+		env := platforms.CmdEnv{
+			ServiceCtx: commandCtx,
+			UI:         ui,
+			Cmd:        zapscript.Command{Name: "playlist.open"},
+			Cfg:        &config.Instance{},
+			Playlist: playlists.PlaylistController{
+				Active: &playlists.Playlist{
+					ID:    "test-playlist",
+					Name:  "Test Playlist",
+					Items: []playlists.PlaylistItem{{Name: "Item", ZapScript: "**test"}},
+				},
+				Queue: make(chan *playlists.Playlist, 1),
+			},
+		}
+
+		_, err := cmdPlaylistOpen(newPlaylistTestPlatform(), env)
+		require.NoError(t, err)
+		require.Len(t, ui.State().Events, 1)
+
+		endCommand()
+		synctest.Wait()
+		assert.Len(t, ui.State().Events, 1, "picker closed with the command that opened it")
+
+		ui.Shutdown()
+		synctest.Wait()
+		assert.Empty(t, ui.State().Events)
+	})
 }
 
 func TestCmdPlaylistOpen_PickerUnavailableKeepsPlaylistUpdate(t *testing.T) {
