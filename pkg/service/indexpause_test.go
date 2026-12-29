@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/methods"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
@@ -503,6 +504,8 @@ func TestHandleScrapePauseNotifications_IgnoresBackgroundStarted(t *testing.T) {
 }
 
 func TestHandleScrapePauseNotifications_PausesOnStarted(t *testing.T) {
+	methods.SetScrapingForTest()
+	t.Cleanup(methods.ClearScrapingStatus)
 	ch := make(chan models.Notification, 1)
 	ns := make(chan models.Notification, 10)
 	pauser := syncutil.NewPauser()
@@ -525,6 +528,8 @@ func TestHandleScrapePauseNotifications_PausesOnStarted(t *testing.T) {
 }
 
 func TestHandleScrapePauseNotifications_ResumesOnStopped(t *testing.T) {
+	methods.SetScrapingForTest()
+	t.Cleanup(methods.ClearScrapingStatus)
 	ch := make(chan models.Notification, 2)
 	ns := make(chan models.Notification, 10)
 	pauser := syncutil.NewPauser()
@@ -624,6 +629,8 @@ func TestHandleIndexPauseNotifications_NilRestrictModeDefaultsToThrottle(t *test
 }
 
 func TestHandleScrapePauseNotifications_ThrottlesOnStartedInThrottleMode(t *testing.T) {
+	methods.SetScrapingForTest()
+	t.Cleanup(methods.ClearScrapingStatus)
 	ch := make(chan models.Notification, 1)
 	ns := make(chan models.Notification, 10)
 	pauser := syncutil.NewPauser()

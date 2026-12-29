@@ -28,11 +28,16 @@
 package scraper
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 )
+
+// ErrUnavailable is why a run fails when its source could not be reached or
+// had nothing to give, as opposed to having nothing for the user's games.
+var ErrUnavailable = errors.New("source unavailable")
 
 // MapResult holds the tag and property writes produced by a MapToDB call.
 type MapResult struct {

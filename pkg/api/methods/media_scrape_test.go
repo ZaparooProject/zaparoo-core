@@ -2785,6 +2785,13 @@ func TestScrapingStatusFromUpdate_CancelIsNotAFailure(t *testing.T) {
 	status = scrapingStatusFromUpdate(context.Background(), "media-folder", false, &failed, false, false)
 	assert.Equal(t, scrapeStateFailed, status.State)
 	assert.Equal(t, "disk gone", status.Error)
+	assert.Empty(t, status.ErrorCategory)
+
+	// A source that is down is told apart from one that broke.
+	down := scraper.ScrapeUpdate{Done: true, FatalErr: fmt.Errorf("x: %w", scraper.ErrUnavailable)}
+	status = scrapingStatusFromUpdate(context.Background(), "media-folder", false, &down, false, false)
+	assert.Equal(t, scrapeStateFailed, status.State)
+	assert.Equal(t, models.ErrorCategoryUnavailable, status.ErrorCategory)
 
 	// A cancelled run is stored as cancelled whatever error it ended on, and
 	// is reported the same way.
@@ -3235,4 +3242,27 @@ func TestHandleMediaScrape_RefusedForQueuedJobsLeavesStatusAlone(t *testing.T) {
 			"a refused scrape must not publish a scraping status")
 	}
 	mockDB.AssertNotCalled(t, "SetScrapingOperation", assertmock.Anything)
+}
+
+func TestScrapingStatusSetPausedLeavesAFinishedRunFinished(t *testing.T) {
+	t.Parallel()
+	status := &scrapingStatus{}
+	_, ok := status.setPaused(true, false)
+	require.False(t, ok, "nothing is running")
+
+	require.True(t, status.startIfNotRunning("libretro-thumbnails", true, false))
+	paused, ok := status.setPaused(true, false)
+	require.True(t, ok)
+	require.True(t, paused.Paused)
+	require.True(t, paused.Force)
+	require.Equal(t, scrapeStatePaused, paused.State)
+
+	failed := models.ScrapingStatusResponse{
+		State: scrapeStateFailed, Done: true, ErrorCategory: models.ErrorCategoryUnavailable,
+	}
+	status.setLatest(&failed)
+	_, ok = status.setPaused(false, false)
+	require.False(t, ok, "the run has ended, though its goroutine still owns it")
+	require.False(t, status.getLatest().Scraping)
+	require.Equal(t, scrapeStateFailed, status.getLatest().State)
 }

@@ -356,6 +356,8 @@ base_url = "http://192.168.1.10:8080"
 
 It must be an `http` or `https` URL with a host; a trailing `/` is dropped, and an empty or invalid value falls back to `https://thumbnails.libretro.com` (an invalid one with a warning in the log).
 
+When the server gives nothing for the first system asked about, the run looks at its front page. One that cannot be read or lists no playlist is an outage: the rest of the run only uses images already on disk, and if there are none it fails with `scraper.ErrUnavailable`, which the API reports as `errorCategory: "unavailable"`. A playlist the server lacks, on a server that has others, is an ordinary "no art".
+
 `gamelist.xml` deliberately does not scrape user-state fields such as favorite, hidden, or kidgame. It also does not overwrite filename-parser-owned fields such as disc and track.
 
 ## MiSTer Arcade Gamelists

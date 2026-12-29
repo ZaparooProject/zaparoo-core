@@ -298,6 +298,7 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 		return
 	}
 	var all counts
+	checked := false
 	for step, systemID := range systems {
 		if err := r.wait(ctx); err != nil {
 			ch <- scraper.ScrapeUpdate{FatalErr: err, Done: true}
@@ -311,6 +312,20 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 			ch <- scraper.ScrapeUpdate{FatalErr: fatal, Done: true}
 			return
 		}
+		if !checked && r.client.silent() {
+			checked = true
+			r.client.checkServer(ctx)
+		}
+	}
+	// Art already on disk is still matched without the server. With none of
+	// that either, the run did nothing, and must not read as having looked.
+	if r.client.down.Load() && all.matched == 0 {
+		ch <- scraper.ScrapeUpdate{
+			FatalErr:  fmt.Errorf("libretro-thumbnails: %w: %w", scraper.ErrUnavailable, errServerDown),
+			Processed: all.processed, Total: all.processed, Skipped: all.skipped,
+			TotalSteps: len(systems), CurrentStep: len(systems), Done: true,
+		}
+		return
 	}
 	ch <- scraper.ScrapeUpdate{
 		Processed: all.processed, Total: all.processed, Matched: all.matched, Skipped: all.skipped,

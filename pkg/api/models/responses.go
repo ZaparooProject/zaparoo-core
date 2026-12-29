@@ -866,14 +866,17 @@ type ScrapingStatusResponse struct {
 	SystemID           string                        `json:"systemId,omitempty"`
 	State              string                        `json:"state,omitempty"`
 	Error              string                        `json:"error,omitempty"`
-	Processed          int                           `json:"processed"`
-	Total              int                           `json:"total"`
-	Matched            int                           `json:"matched"`
-	Skipped            int                           `json:"skipped"`
-	TotalScraped       int                           `json:"totalScraped"`
-	Scraping           bool                          `json:"scraping"`
-	Done               bool                          `json:"done"`
-	Paused             bool                          `json:"paused"`
+	// ErrorCategory is "unavailable" when Error is that the source itself
+	// could not be reached or had nothing to give.
+	ErrorCategory string `json:"errorCategory,omitempty"`
+	Processed     int    `json:"processed"`
+	Total         int    `json:"total"`
+	Matched       int    `json:"matched"`
+	Skipped       int    `json:"skipped"`
+	TotalScraped  int    `json:"totalScraped"`
+	Scraping      bool   `json:"scraping"`
+	Done          bool   `json:"done"`
+	Paused        bool   `json:"paused"`
 	// Throttled reports that scraping is running at reduced speed while
 	// media plays.
 	Throttled bool `json:"throttled,omitempty"`
