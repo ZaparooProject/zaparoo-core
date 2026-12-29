@@ -70,6 +70,7 @@ type scrapedCountCache struct {
 
 type scrapingStatus struct {
 	cancelFunc      context.CancelFunc
+	dropped         map[string]struct{}
 	scraperID       string
 	countCache      scrapedCountCache
 	latest          models.ScrapingStatusResponse
@@ -77,7 +78,9 @@ type scrapingStatus struct {
 	force           bool
 	skipImages      bool
 	running         bool
+	fillMissing     bool
 	cancelRequested bool
+	yieldRequested  bool
 }
 
 func (s *scrapingStatus) startIfNotRunning(scraperID string, force, skipImages bool) bool {
@@ -88,6 +91,9 @@ func (s *scrapingStatus) startIfNotRunning(scraperID string, force, skipImages b
 	}
 	s.running = true
 	s.cancelRequested = false
+	s.yieldRequested = false
+	s.dropped = nil
+	s.fillMissing = false
 	s.scraperID = scraperID
 	s.force = force
 	s.skipImages = skipImages
@@ -184,9 +190,38 @@ func (s *scrapingStatus) setCancelFunc(cancelFunc context.CancelFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cancelFunc = cancelFunc
-	if s.cancelRequested {
+	if _, dropped := s.dropped[s.scraperID]; dropped || s.cancelRequested || s.yieldRequested {
 		cancelFunc()
 	}
+}
+
+// yield stops the run without ending it: its job stays stored, with the
+// markers that let it carry on from where it was. With fillMissingOnly, a run
+// the user asked for is left alone. It reports whether a run was stopped.
+func (s *scrapingStatus) yield(fillMissingOnly bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.running || s.cancelRequested || fillMissingOnly && !s.fillMissing {
+		return false
+	}
+	s.yieldRequested = true
+	if s.cancelFunc != nil {
+		s.cancelFunc()
+	}
+	return true
+}
+
+// stopReason tells why a run's context ended: it stepped aside, or its own
+// scraper was cancelled by name. Neither holds once the user has cancelled
+// everything.
+func (s *scrapingStatus) stopReason(scraperID string) (yielded, dropped bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cancelRequested {
+		return false, false
+	}
+	_, dropped = s.dropped[scraperID]
+	return s.yieldRequested && !dropped, dropped
 }
 
 func (s *scrapingStatus) cancel() bool {
@@ -799,7 +834,31 @@ func HandleMediaScrape(env requests.RequestEnv) (any, error) { //nolint:gocritic
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 
-	return startMediaScrape(&env, params)
+	if !params.Queue {
+		return startMediaScrape(&env, params)
+	}
+	_, err := startMediaScrape(&env, params)
+	if err == nil {
+		return models.MediaQueuedResponse{}, nil
+	}
+	if !isMediaBusy(err) {
+		return nil, err
+	}
+	scope, err := resolveScrapeScope(&env, params)
+	if err != nil {
+		return nil, err
+	}
+	job := database.ScrapeJob{
+		ScraperID: params.ScraperID, Systems: params.Systems, Force: params.Force,
+		SkipImages: params.SkipImages, Scope: scope,
+	}
+	if scope != nil {
+		job.Systems = []string{scope.SystemID}
+	}
+	if err := queueScrapes(&env, []database.ScrapeJob{job}); err != nil {
+		return nil, err
+	}
+	return models.MediaQueuedResponse{Queued: true}, nil
 }
 
 //nolint:gocritic // Preserve the existing service resume contract.
@@ -966,6 +1025,9 @@ func startMediaScrapeOperation(
 	go func() {
 		// Runs last: a scrape run's pack and catalog buffers are freed by now.
 		defer releaseMediaJobMemory("scrape run")
+		// After the lease is free, so whatever this run stepped aside for or
+		// kept waiting can start at once.
+		defer mediaWork.wake()
 		defer lease.Release()
 		defer func() { scrapingStatusInstance.clearIfOwner(scraperID) }()
 		defer cancelFunc()
@@ -1069,12 +1131,25 @@ func startMediaScrapeOperation(
 				}
 			}
 
+			dropped := false
 			if scrapeCtx.Err() != nil {
 				finalStatus = mediadb.IndexingStatusCancelled
-				if env.State.GetContext().Err() != nil && !scrapingStatusInstance.userCancelled() {
+				var yielded bool
+				yielded, dropped = scrapingStatusInstance.stopReason(scraperID)
+				if yielded || env.State.GetContext().Err() != nil && !scrapingStatusInstance.userCancelled() {
 					finalStatus = mediadb.IndexingStatusPending
+					dropped = false
+				}
+				if yielded {
+					// To a client the scrape is not over, so it is not reported
+					// as cancelled.
+					terminal = &models.ScrapingStatusResponse{
+						ScraperID: scraperID, State: scrapeStateRunning, Scraping: true, Queued: true,
+						Force: params.Force, SkipImages: params.SkipImages,
+					}
 				}
 			}
+			operation.Pending = scrapingStatusInstance.withoutDropped(operation.Pending)
 			sourceErrs.report(env.State.Inbox())
 			rowErrs.report(env.State.Inbox(), scraperDisplayName(env, scraperID))
 			// Scrapers write only to a linked row's target. Copying onto the
@@ -1145,7 +1220,8 @@ func startMediaScrapeOperation(
 				terminal = &terminalStatus
 			}
 			persistedStatus := finalStatus
-			if len(operation.Pending) > 0 && scrapeCtx.Err() == nil {
+			queueContinues := len(operation.Pending) > 0 && (scrapeCtx.Err() == nil || dropped)
+			if queueContinues {
 				// Until the next queue position is durable, recovery must retain this
 				// job's markers and replay its completion rather than lose pending work.
 				persistedStatus = mediadb.IndexingStatusPending
@@ -1154,7 +1230,7 @@ func startMediaScrapeOperation(
 				log.Warn().Err(err).Str("scraper", scraperID).Msg("failed to persist scraping terminal status")
 				return
 			}
-			if finalStatus == mediadb.IndexingStatusCancelled ||
+			if (finalStatus == mediadb.IndexingStatusCancelled && !queueContinues) ||
 				(finalStatus == mediadb.IndexingStatusCompleted && len(operation.Pending) == 0) {
 				if err := db.MediaDB.ClearScrapingOperation(); err != nil {
 					log.Warn().Err(err).Str("scraper", scraperID).Msg("failed to clear scraping operation")
@@ -1176,10 +1252,16 @@ func startMediaScrapeOperation(
 				return
 			}
 			log.Info().Str("scraper", scraperID).Str("status", finalStatus).Msg("scraper run complete")
-			if scrapeCtx.Err() != nil || len(operation.Pending) == 0 {
+			if !queueContinues {
 				return
 			}
-			next, nextErr := scrapingStatusInstance.advance(scrapeCtx, db.MediaDB, &operation)
+			// A scraper cancelled by name took this run's context with it. The
+			// jobs behind it are stored, and the service starts them again.
+			advanceCtx := scrapeCtx
+			if dropped {
+				advanceCtx = env.State.GetContext()
+			}
+			next, nextErr := scrapingStatusInstance.advance(advanceCtx, db.MediaDB, &operation)
 			if nextErr != nil {
 				log.Error().Err(nextErr).Msg("failed to advance scraper queue")
 				return
@@ -1189,6 +1271,11 @@ func startMediaScrapeOperation(
 				if cleanupErr != nil {
 					log.Warn().Err(cleanupErr).Msg("failed to clear completed scrape markers")
 				}
+			}
+			if dropped {
+				// advance named the next job's scraper as the owner to clear.
+				scraperID = next.ScraperID
+				return
 			}
 			refreshScrapedTags(env.State.GetContext(), db.MediaDB)
 			publishTerminal()
@@ -1255,11 +1342,15 @@ func checkpointScrapingWAL(mediaDB database.MediaDBI, scraperID string) (corrupt
 //nolint:gocritic // API handler signature; large env param cannot be passed by pointer
 func HandleMediaScrapeStatus(env requests.RequestEnv) (any, error) {
 	status, running := scrapingStatusInstance.getLatestAndRunning()
-	if !running && !status.Scraping {
+	if !running && (!status.Scraping || status.Queued) {
 		// Jobs queued by indexing, or left for resume, are reported ahead of
 		// the last finished run: a new scrape is refused until they run.
 		if persisted, ok := persistedScrapingStatus(env); ok {
 			status = persisted
+		} else if job, ok := mediaWork.firstScrape(); ok {
+			status = queuedScrapingStatus(job.ScraperID, job.Force, job.SkipImages)
+		} else if status.Queued {
+			status = models.ScrapingStatusResponse{}
 		}
 	}
 	if status.State == "" {
@@ -1304,13 +1395,15 @@ func persistedScrapingStatus(env requests.RequestEnv) (models.ScrapingStatusResp
 	if err != nil || !found || operation.ScraperID == "" || !operation.IsResumable(status) {
 		return models.ScrapingStatusResponse{}, false
 	}
+	return queuedScrapingStatus(operation.ScraperID, operation.Force, operation.SkipImages), true
+}
+
+// queuedScrapingStatus reports a scrape that is waiting for its turn.
+func queuedScrapingStatus(scraperID string, force, skipImages bool) models.ScrapingStatusResponse {
 	return models.ScrapingStatusResponse{
-		ScraperID:  operation.ScraperID,
-		Scraping:   true,
-		State:      scrapeStateRunning,
-		Force:      operation.Force,
-		SkipImages: operation.SkipImages,
-	}, true
+		ScraperID: scraperID, Scraping: true, State: scrapeStateRunning, Queued: true,
+		Force: force, SkipImages: skipImages,
+	}
 }
 
 func HandleMediaScrapeCancel(env requests.RequestEnv) (any, error) { //nolint:gocritic // API handler signature
@@ -1318,10 +1411,27 @@ func HandleMediaScrapeCancel(env requests.RequestEnv) (any, error) { //nolint:go
 	if env.Database != nil {
 		db = env.Database.MediaDB
 	}
-	cancelled, err := scrapingStatusInstance.cancelPersisted(db)
+	var params models.MediaScrapeCancelParams
+	if len(env.Params) > 0 {
+		if err := validation.ValidateAndUnmarshal(env.Params, &params); err != nil {
+			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
+		}
+	}
+	dequeued := mediaWork.dropScrapes(params.ScraperID)
+	if dequeued && db != nil && env.State != nil {
+		mediaWork.save(env.State.GetContext(), db)
+	}
+	var cancelled bool
+	var err error
+	if params.ScraperID != "" {
+		cancelled, err = scrapingStatusInstance.dropScraper(db, params.ScraperID)
+	} else {
+		cancelled, err = scrapingStatusInstance.cancelPersisted(db)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to persist scraping cancellation: %w", err)
 	}
+	cancelled = cancelled || dequeued
 	if cancelled {
 		return map[string]any{"message": "scraping cancelled"}, nil
 	}

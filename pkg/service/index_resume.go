@@ -707,6 +707,8 @@ func watchMediaDBRecovery(
 			}
 			checkAndRecoverCorruptMediaDB(pl, cfg, db, st, indexPauser)
 			retry(true)
+		case <-methods.MediaWorkQueued():
+			retry(true)
 		case <-ticker.C:
 			checkAndRecoverMarkedCorruptMediaDB(pl, cfg, db, st, indexPauser)
 			retry(false)
@@ -773,6 +775,28 @@ func retryDurableMediaWriteOperationsWith(
 			// The queued job is looked for again once indexing ends.
 			return discovered && !foundQueued
 		}
+	}
+	// Work a client queued while the database was busy. An index goes ahead of
+	// every scrape: a scrape stepped aside for it, or would have to.
+	//
+	// An index a restart interrupted is finished first. The queued one would
+	// otherwise be taken for its remainder and skip the systems it had passed,
+	// which are the ones a folder may have been added to since.
+	if methods.IsIndexQueued() && checkAndResumeIndexing(pl, cfg, db, st, indexPauser) {
+		deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
+		return discovered && !foundQueued
+	}
+	indexStarted, scrapesQueued := methods.StartQueuedMediaWork(&requests.RequestEnv{
+		Context: st.GetContext(), Platform: pl, Config: cfg, State: st, Database: db,
+		IndexPauser: indexPauser, ScrapePauser: scrapePauser,
+	})
+	if indexStarted {
+		deferMediaWriteRetry(pending &^ mediaWriteRetryIndexing)
+		return discovered && !foundQueued
+	}
+	if scrapesQueued {
+		pending |= mediaWriteRetryScraping
+		foundQueued = true
 	}
 	if pending&mediaWriteRetryScraping != 0 {
 		checkAndResumeScraping(pl, cfg, db, st, scrapePauser)

@@ -1968,6 +1968,10 @@ type MediaDBI interface {
 	GetIndexingSkippedSystems() ([]string, error)
 	SetScrapingStatus(status string) error
 	GetScrapingStatus() (string, error)
+	// SetQueuedMediaWork stores media requests waiting for the running media
+	// job, in the caller's own encoding; an empty value removes them.
+	SetQueuedMediaWork(value string) error
+	GetQueuedMediaWork() (string, error)
 	SetScrapingOperation(operation ScrapingOperation) error
 	GetScrapingOperation() (ScrapingOperation, bool, error)
 	ClearScrapingOperation() error

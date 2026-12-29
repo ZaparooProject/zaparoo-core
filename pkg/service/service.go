@@ -1083,6 +1083,9 @@ func startServiceWithOptions(
 	// Recover before resuming persisted media work. A running status may be stale after
 	// a crash, while the sidecar marker remains authoritative and must win.
 	checkAndRecoverCorruptMediaDB(pl, cfg, db, st, indexPauser)
+	if db != nil && db.MediaDB != nil {
+		methods.RestoreQueuedMediaWork(db.MediaDB)
+	}
 	checkAndResumeScraping(pl, cfg, db, st, scrapePauser)
 
 	// Active gameplay pauses indexing through indexPauser independently of the

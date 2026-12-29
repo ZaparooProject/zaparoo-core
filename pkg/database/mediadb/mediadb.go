@@ -2089,6 +2089,25 @@ func (db *MediaDB) GetScrapingStatus() (string, error) {
 	return sqlGetScrapingStatus(db.ctx, sqlDB)
 }
 
+// SetQueuedMediaWork stores the media requests waiting for the running job.
+func (db *MediaDB) SetQueuedMediaWork(value string) error {
+	db.sqlMu.Lock()
+	defer db.sqlMu.Unlock()
+	if db.sql.Load() == nil {
+		return ErrNullSQL
+	}
+	return sqlSetQueuedMediaWork(db.ctx, db.conn(), value)
+}
+
+// GetQueuedMediaWork reads what SetQueuedMediaWork stored, or "".
+func (db *MediaDB) GetQueuedMediaWork() (string, error) {
+	sqlDB, err := db.readConn()
+	if err != nil {
+		return "", err
+	}
+	return sqlGetQueuedMediaWork(db.ctx, sqlDB)
+}
+
 //nolint:gocritic // Preserve the existing MediaDBI value-parameter contract.
 func (db *MediaDB) SetScrapingOperation(operation database.ScrapingOperation) error {
 	db.sqlMu.Lock()

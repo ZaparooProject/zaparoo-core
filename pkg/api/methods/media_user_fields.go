@@ -693,7 +693,9 @@ func refillMediaAfterReset(env *requests.RequestEnv, row *database.MediaFullRow)
 			queuedScrapeRuns.remove(jobs[i].RunID)
 			jobs[i].RunID = ""
 		}
-		if queueErr := enqueueScrapeJobs(env.Database.MediaDB, jobs, scrapers); queueErr != nil {
+		// Not the stored jobs directly: a scrape that is running owns them and
+		// would write over these when it moves on.
+		if queueErr := queueScrapes(env, jobs); queueErr != nil {
 			log.Warn().Err(errors.Join(startErr, queueErr)).Str("path", row.Path).
 				Msg("failed to scrape a file again after a metadata reset")
 		}

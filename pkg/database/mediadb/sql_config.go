@@ -41,6 +41,7 @@ const (
 	DBConfigIndexingStatus         = "IndexingStatus"
 	DBConfigScrapingStatus         = "ScrapingStatus"
 	DBConfigScrapingOperation      = "ScrapingOperation"
+	DBConfigQueuedMediaWork        = "QueuedMediaWork"
 	DBConfigLastIndexedSystem      = "LastIndexedSystem"
 	DBConfigIndexingSystems        = "IndexingSystems"
 	DBConfigIndexingPlanSystems    = "IndexingPlanSystems"
@@ -475,6 +476,34 @@ func sqlGetScrapingOperation(ctx context.Context, db *sql.DB) (database.Scraping
 		return database.ScrapingOperation{}, true, fmt.Errorf("invalid stored scraping operation: %w", err)
 	}
 	return operation, true, nil
+}
+
+// sqlSetQueuedMediaWork stores the media requests waiting for the running job,
+// or removes the record when nothing waits.
+func sqlSetQueuedMediaWork(ctx context.Context, db sqlQueryable, value string) error {
+	var err error
+	if value == "" {
+		_, err = db.ExecContext(ctx, "DELETE FROM DBConfig WHERE Name = ?", DBConfigQueuedMediaWork)
+	} else {
+		_, err = db.ExecContext(ctx,
+			"INSERT OR REPLACE INTO DBConfig (Name, Value) VALUES (?, ?)", DBConfigQueuedMediaWork, value)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to store queued media work: %w", err)
+	}
+	return nil
+}
+
+func sqlGetQueuedMediaWork(ctx context.Context, db *sql.DB) (string, error) {
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT Value FROM DBConfig WHERE Name = ?", DBConfigQueuedMediaWork).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read queued media work: %w", err)
+	}
+	return value, nil
 }
 
 func sqlClearScrapingOperation(ctx context.Context, db sqlQueryable) error {
