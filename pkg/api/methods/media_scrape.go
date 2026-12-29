@@ -144,6 +144,28 @@ func (s *scrapingStatus) setLatest(status *models.ScrapingStatusResponse) {
 	s.latest = *status
 }
 
+// setPaused records a pause or resume of the active run. It reports false, and
+// changes nothing, once the run has reached a terminal state: the run stays
+// owned until its goroutine winds down, and must not read as active again.
+func (s *scrapingStatus) setPaused(paused, throttled bool) (models.ScrapingStatusResponse, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.running || s.latest.Done {
+		return models.ScrapingStatusResponse{}, false
+	}
+	s.latest.Scraping = true
+	s.latest.Paused = paused
+	s.latest.Throttled = throttled
+	s.latest.State = scrapeStateRunning
+	if paused {
+		s.latest.State = scrapeStatePaused
+	}
+	status := s.latest
+	status.Force = s.force
+	status.SkipImages = s.skipImages
+	return status, true
+}
+
 func (s *scrapingStatus) getLatest() models.ScrapingStatusResponse {
 	status, _ := s.getLatestAndRunning()
 	return status
@@ -710,15 +732,9 @@ func innermostError(err error) error {
 }
 
 func PublishScrapePauseStatus(ns chan<- models.Notification, paused, throttled bool) {
-	status := scrapingStatusInstance.getLatest()
-	status.Scraping = true
-	status.Paused = paused
-	status.Throttled = throttled
-	status.State = scrapeStateRunning
-	if paused {
-		status.State = scrapeStatePaused
+	if status, ok := scrapingStatusInstance.setPaused(paused, throttled); ok {
+		notifications.MediaScraping(ns, &status)
 	}
-	publishScrapingStatus(ns, &status)
 }
 
 var scrapingStatusInstance = &scrapingStatus{}
@@ -762,6 +778,11 @@ func ScrapeRunQueuedHere(runID string) bool {
 // ClearScrapingStatus resets the global scraping status — used for testing.
 func ClearScrapingStatus() {
 	scrapingStatusInstance.clear()
+}
+
+// SetScrapingForTest marks a scrape as in progress - used for testing.
+func SetScrapingForTest() {
+	scrapingStatusInstance.startIfNotRunning("test", false, false)
 }
 
 // IsScrapingRunning reports whether a media.scrape operation is currently active.

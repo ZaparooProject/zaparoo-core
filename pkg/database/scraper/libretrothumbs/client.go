@@ -446,34 +446,51 @@ func mergeNames(listed, local []string) []string {
 // image returns the local path of one thumbnail, downloading it unless an
 // earlier run already did (or force asks again). It answers errNotFound when
 // the server has no such image, and a lowDiskSpaceError instead of starting
-// a download that would leave the filesystem short of space.
+// a download that would leave the filesystem short of space. A forced
+// download that brings nothing back leaves the image already on disk in use.
 func (c *client) image(ctx context.Context, playlist, kind, name string, force bool) (string, error) {
 	path := filepath.Join(c.dir, playlist, kind, name+".png")
-	if info, err := c.fs.Stat(path); err == nil && info.Size() > 0 && !force {
+	existing, err := c.existingImage(playlist, kind, name)
+	if err != nil {
+		return "", err
+	}
+	if existing != "" && !force {
+		return existing, nil
+	}
+	if err := c.checkFreeSpace(); err != nil {
+		return "", err
+	}
+	data, err := c.get(ctx, c.folderURL(playlist, kind)+url.PathEscape(name+".png"), imageMaxBytes)
+	if err == nil && !bytes.HasPrefix(data, pngMagic) {
+		err = fmt.Errorf("%s/%s/%s is not a PNG image", playlist, kind, name)
+	}
+	if err != nil {
+		if existing != "" && ctx.Err() == nil {
+			return existing, nil
+		}
+		return "", err
+	}
+	if err := c.writeFile(path, data); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// existingImage returns the thumbnail already on disk, or "" without one.
+func (c *client) existingImage(playlist, kind, name string) (string, error) {
+	path := filepath.Join(c.dir, playlist, kind, name+".png")
+	if info, err := c.fs.Stat(path); err == nil && info.Size() > 0 {
 		return path, nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("stat %s: %w", path, err)
 	}
 	// A file the user saved with different letter casing than the listed name
 	// is the same thumbnail; fetching it again would ignore their copy.
-	if actual, ok := c.localSpelling(playlist, kind, name); ok && actual != name && !force {
+	if actual, ok := c.localSpelling(playlist, kind, name); ok && actual != name {
 		alt := filepath.Join(c.dir, playlist, kind, actual+".png")
 		if info, err := c.fs.Stat(alt); err == nil && info.Size() > 0 {
 			return alt, nil
 		}
 	}
-	if err := c.checkFreeSpace(); err != nil {
-		return "", err
-	}
-	data, err := c.get(ctx, c.folderURL(playlist, kind)+url.PathEscape(name+".png"), imageMaxBytes)
-	if err != nil {
-		return "", err
-	}
-	if !bytes.HasPrefix(data, pngMagic) {
-		return "", fmt.Errorf("%s/%s/%s is not a PNG image", playlist, kind, name)
-	}
-	if err := c.writeFile(path, data); err != nil {
-		return "", err
-	}
-	return path, nil
+	return "", nil
 }

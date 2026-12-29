@@ -312,7 +312,7 @@ func (r *run) loop(ctx context.Context, ch chan<- scraper.ScrapeUpdate) {
 			ch <- scraper.ScrapeUpdate{FatalErr: fatal, Done: true}
 			return
 		}
-		if !checked && all.matched == 0 && r.client.silent() {
+		if !checked && r.client.silent() {
 			checked = true
 			r.client.checkServer(ctx)
 		}

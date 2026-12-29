@@ -215,8 +215,9 @@ func TestScrapeDownloadsMatchedThumbnailsOnce(t *testing.T) {
 	require.Equal(t, indexRequests, server.count("/"+nesPlaylist+"/Named_Boxarts/"),
 		"the index and box art come from the cache")
 	// Only images the server lacked are asked for again: 8 Eyes' snap and
-	// title, and 3-D WorldRunner's title.
-	require.Len(t, server.requests, imageRequests+3)
+	// title, and 3-D WorldRunner's title. With no answer to any of them, the
+	// front page is looked at once.
+	require.Len(t, server.requests, imageRequests+4)
 }
 
 func TestScrapeSkipsCompletedAndUnsupported(t *testing.T) {
@@ -542,6 +543,49 @@ func TestScrapeUsesLocalThumbnailsWhenTheServerIsUnreachable(t *testing.T) {
 // A download that fails costs only that image: the ones the row already has
 // are written, and the row is not marked done, so the next run fetches the
 // rest.
+// Replacing art needs the server; losing the art already there would not.
+func TestForcedScrapeKeepsLocalThumbnailsWhenTheServerIsDown(t *testing.T) {
+	t.Parallel()
+	fs := afero.NewMemMapFs()
+	writeLocalThumbnail(t, fs, nesPlaylist, "Named_Boxarts", "Homebrew")
+	db := &fakeDB{media: []database.MediaWithFullPath{{DBID: 1, Path: "/roms/NES/Homebrew.nes"}}}
+	last := runScrape(t, http.NotFoundHandler(), fs, db, scraper.ScrapeOptions{Force: true})
+	require.NoError(t, last.FatalErr)
+	require.Equal(t, 1, last.Matched)
+	require.Len(t, db.writes, 1)
+}
+
+type twoSystemDB struct{ fakeDB }
+
+func (*twoSystemDB) IndexedSystems() ([]string, error) { return []string{"NES", "SNES"}, nil }
+
+// Local art for the first system says nothing about the server, so the second
+// must not wait on one that is down.
+func TestScrapeStopsAskingADownServerAfterLocalMatches(t *testing.T) {
+	t.Parallel()
+	fs := afero.NewMemMapFs()
+	writeLocalThumbnail(t, fs, nesPlaylist, "Named_Boxarts", "Homebrew")
+	server := &fakeServer{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.mu.Lock()
+		server.requests = append(server.requests, r.URL.Path)
+		server.mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	db := &twoSystemDB{fakeDB{media: []database.MediaWithFullPath{{DBID: 1, Path: "/roms/Homebrew.nes"}}}}
+	updates := make(chan scraper.ScrapeUpdate, 64)
+	require.NoError(t, newScraper(ts.URL, testDir, nil).Scrape(t.Context(), nil, nil, fs,
+		&database.Database{MediaDB: db}, scraper.ScrapeOptions{}, platforms.ScraperCustomOptions{}, updates))
+	var last scraper.ScrapeUpdate
+	for update := range updates {
+		last = update
+	}
+	require.NoError(t, last.FatalErr)
+	require.Equal(t, 1, last.Matched)
+	require.Zero(t, server.count("/Nintendo - Super Nintendo"))
+}
+
 func TestScrapeKeepsPartialThumbnailsAndLeavesTheRowUnmarked(t *testing.T) {
 	t.Parallel()
 	fs := afero.NewMemMapFs()
