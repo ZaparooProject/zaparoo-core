@@ -96,7 +96,10 @@ type mediaHistoryTracker struct {
 	requestPlaySync           func()
 	// historyFinished is called after a row is closed, so the play it holds
 	// comes off any time bank as the game ends. Nil does nothing.
-	historyFinished    func()
+	historyFinished func()
+	// recordedElsewhere reports media whose history the platform writes. Nil
+	// means there is none.
+	recordedElsewhere  func(*models.ActiveMedia) bool
 	currentHistoryID   string
 	currentHistoryDBID int64
 	closingHistoryDBID int64
@@ -157,6 +160,9 @@ func (t *mediaHistoryTracker) listen(notificationChan <-chan models.Notification
 
 			// Media started - create new history entry
 			activeMedia := t.st.ActiveMedia()
+			if activeMedia != nil && t.recordedElsewhere != nil && t.recordedElsewhere(activeMedia) {
+				continue
+			}
 			if activeMedia != nil {
 				now := t.clock.Now()
 				nowMono := time.Now() // Monotonic clock for duration calculation

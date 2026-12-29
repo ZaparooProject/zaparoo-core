@@ -95,7 +95,7 @@ func (p *Platform) scummVMLauncher(snapshot *hostSnapshot) platforms.Launcher {
 	launcher := media
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
-	launcher.Lifecycle = platforms.LifecycleExternal
+	launcher.Lifecycle = platforms.LifecycleFireAndForget
 	launcher.Available = availability == nil
 	launcher.Availability = func(*config.Instance) error { return availability }
 	launcher.Detected = detected(entry, snapshot, target)

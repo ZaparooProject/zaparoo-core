@@ -153,6 +153,11 @@ type Host interface {
 	ForegroundEvents(
 		ctx context.Context, launchID, target string, fromMs, toMs int64,
 	) (database.ForegroundEvidence, error)
+	// ShowMenu brings the host's own UI to the front, over whatever app is
+	// there, and leaves that app as Android leaves any other the user goes
+	// away from. A *HostError with FailureForegroundRequired says Android will
+	// not let the host do so.
+	ShowMenu() error
 	// OpenUSB opens the USB device at node, one of those last given to
 	// SetUSBDevices, with no interface claimed. The caller owns the file.
 	OpenUSB(node string) (*os.File, error)

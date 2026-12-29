@@ -290,6 +290,9 @@ func retroArchDefinition(profile *retroArchProfile, file, name string) LaunchDef
 		Strategy:      StrategyFilesystemPath,
 		StorageAccess: "legacy_read",
 		MaxTargetSDK:  28,
+		// RetroArch 1.22's activity exits when it is sent another ROM or core
+		// and leaves starting it again to whoever sent it.
+		QuitsForNewMedia: true,
 		Extras: []LaunchExtra{
 			{Name: "ROM", Type: "string", Source: extraSourceMedia},
 			{Name: "LIBRETRO", Type: "string", Source: "application_data", Suffix: "cores/" + file},

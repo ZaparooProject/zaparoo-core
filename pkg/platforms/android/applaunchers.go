@@ -73,7 +73,7 @@ func (p *Platform) appLauncher(entry *catalogEntry, snapshot *hostSnapshot) plat
 		Groups:             []string{entry.group},
 		Schemes:            []string{shared.SchemeAndroid},
 		SkipFilesystemScan: true,
-		Lifecycle:          platforms.LifecycleExternal,
+		Lifecycle:          platforms.LifecycleFireAndForget,
 		Available:          availability == nil,
 		Availability:       func(*config.Instance) error { return availability },
 		Detected:           detected(entry, snapshot, target),
@@ -126,7 +126,7 @@ func (p *Platform) installedAppsLauncherFor(snapshot *hostSnapshot, isGame bool)
 		Groups:             []string{installedAppsGroup},
 		Schemes:            []string{shared.SchemeAndroid},
 		SkipFilesystemScan: true,
-		Lifecycle:          platforms.LifecycleExternal,
+		Lifecycle:          platforms.LifecycleFireAndForget,
 		Available:          true,
 		Availability:       func(*config.Instance) error { return nil },
 		Test: func(_ *config.Instance, candidate string) bool {

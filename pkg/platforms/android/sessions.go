@@ -35,8 +35,9 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// A launcher with LifecycleExternal (every Android launcher) leaves Core's
-// process, so the active-media tracker never sees it end. track persists a
+// Every Android launcher leaves Core's process, so the service's own tracker
+// could not time it: a game left running behind Zaparoo looks the same as one
+// being played. track persists a
 // pending session before asking the host to dispatch, and later
 // reconciliation - never dispatch itself - is what may confirm and time it.
 // No database, or a UserDB that does not implement ExternalSessionStore,
@@ -113,6 +114,7 @@ type departure struct {
 func (p *Platform) leaveMenu(elapsedMs int64, dispatch func() error) error {
 	left := &departure{elapsedMs: elapsedMs}
 	previous := p.away.Swap(left)
+	p.departures.Add(1)
 	err := dispatch()
 	if err != nil && definitelyFailed(err) {
 		p.away.CompareAndSwap(left, previous)
@@ -130,7 +132,7 @@ func (p *Platform) returnedToMenu(observed HostReturn) {
 		return
 	}
 	if p.away.CompareAndSwap(left, nil) {
-		p.ReturnedToMenu()
+		p.endGame()
 	}
 }
 

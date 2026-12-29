@@ -104,6 +104,9 @@ type LaunchDefinition struct {
 	MaxTargetSDK int           `json:"maxTargetSdk,omitempty"`
 	GrantReadURI bool          `json:"grantReadUri,omitempty"`
 	ClipData     bool          `json:"clipData,omitempty"`
+	// QuitsForNewMedia marks an app that closes itself when it is asked for
+	// other media than it is running, and expects to be started again.
+	QuitsForNewMedia bool `json:"quitsForNewMedia,omitempty"`
 }
 
 // copy returns a definition that shares nothing with the receiver, so a caller

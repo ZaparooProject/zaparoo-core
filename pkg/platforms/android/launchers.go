@@ -193,7 +193,7 @@ func (p *Platform) launcher(entry *catalogEntry, snapshot *hostSnapshot) platfor
 	launcher := media
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
-	launcher.Lifecycle = platforms.LifecycleExternal
+	launcher.Lifecycle = platforms.LifecycleFireAndForget
 	launcher.Available = availability == nil
 	launcher.Availability = func(*config.Instance) error { return availability }
 	launcher.Detected = detected(entry, snapshot, target)
@@ -317,6 +317,8 @@ func (p *Platform) LaunchMedia(
 		DB:       db,
 		Options:  options,
 		Path:     path,
+
+		SetActiveMedia: p.publishLaunch(p.departures.Load()),
 	}, helpers.GetPathName)
 	if err != nil {
 		return fmt.Errorf("launch media: error launching: %w", err)
@@ -325,8 +327,7 @@ func (p *Platform) LaunchMedia(
 }
 
 // dispatch asks the host to start the file at path. A dispatch is not
-// evidence of gameplay: the launcher is LifecycleExternal, so no active media
-// or playtime is published from here.
+// evidence of gameplay, so no playtime is recorded from here.
 func (p *Platform) dispatch(entry *catalogEntry, path string) error {
 	definition := &entry.definition
 	ctx := p.launcherContext()

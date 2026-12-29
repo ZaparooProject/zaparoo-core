@@ -134,7 +134,7 @@ func (p *Platform) gameNativeLauncher(entry *gameNativeEntry, snapshot *hostSnap
 	launcher := media
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
-	launcher.Lifecycle = platforms.LifecycleExternal
+	launcher.Lifecycle = platforms.LifecycleFireAndForget
 	launcher.Available = availability == nil
 	launcher.Availability = func(*config.Instance) error { return availability }
 	launcher.Detected = detected(&entry.catalogEntry, snapshot, target)

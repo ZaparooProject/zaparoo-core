@@ -131,13 +131,15 @@ type MediaHistoryHooks struct {
 	Changed func()
 }
 
-// MediaHistoryRecorder is implemented by a platform whose launchers are
-// LifecycleExternal and so write play history themselves - from host
-// foreground evidence, or a bounded host-return estimate - instead of
-// through the service's active-media tracker. The service sets the hooks
-// before StartPost.
+// MediaHistoryRecorder is implemented by a platform that writes play history
+// itself for media running in other apps - from host foreground evidence, or a
+// bounded host-return estimate - instead of through the service's active-media
+// tracker. The service sets the hooks before StartPost.
 type MediaHistoryRecorder interface {
 	SetMediaHistoryHooks(MediaHistoryHooks)
+	// RecordsHistory reports whether the platform writes the history of media,
+	// which the service then leaves alone.
+	RecordsHistory(media *models.ActiveMedia) bool
 }
 
 // MenuReporter is implemented by a platform that can tell whether it is at

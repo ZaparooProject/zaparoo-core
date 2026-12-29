@@ -48,6 +48,7 @@ const testReference = "content://org.example.documents/tree/games"
 // fakeHost is an in-memory Host: packages are installed unless listed in
 // failures, and one media folder holds nes/Game.nes and psx/Game.chd.
 type fakeHost struct {
+	menuErr         error
 	usbOpened       []string
 	dispatchErr     error
 	foldersErr      error
@@ -75,6 +76,7 @@ type fakeHost struct {
 	notInteractive  bool
 	scanned         bool
 	appsScanned     bool
+	menus           int
 }
 
 // calls reports how often each host sweep ran.
@@ -193,6 +195,11 @@ func (h *fakeHost) ReadFile(
 		content = content[:limit+1]
 	}
 	return content, nil
+}
+
+func (h *fakeHost) ShowMenu() error {
+	h.menus++
+	return h.menuErr
 }
 
 func (h *fakeHost) OpenUSB(node string) (*os.File, error) {
@@ -357,7 +364,7 @@ func TestPlatformIdentityAndUnsupportedOperations(t *testing.T) {
 	assert.Empty(t, platform.Launchers(nil), "no host means nothing can be started")
 	require.NoError(t, platform.ScanHook(nil))
 
-	require.ErrorIs(t, platform.ReturnToMenu(), platforms.ErrNotSupported)
+	require.NoError(t, platform.ReturnToMenu(), "Zaparoo is already in front")
 	require.ErrorIs(t, platform.LaunchSystem(nil, "NES"), platforms.ErrNotSupported)
 	require.ErrorIs(t, platform.KeyboardPress("a"), platforms.ErrNotSupported)
 	_, err = platform.Screenshot()
@@ -436,21 +443,21 @@ func TestLaunchersFollowCatalogOrderAndShareInspections(t *testing.T) {
 		assert.Empty(t, built.Schemes)
 		assert.NotEmpty(t, built.Folders)
 		assert.False(t, built.SkipFilesystemScan, "media folders are indexed like root directories")
-		assert.Equal(t, platforms.LifecycleExternal, built.Lifecycle)
+		assert.Equal(t, platforms.LifecycleFireAndForget, built.Lifecycle)
 	}
 	launchers = launchers[len(gameNativeEntries)+1:]
 	for i := range platform.entries {
 		assert.Equal(t, platform.entries[i].definition.ID, launchers[i].ID)
 		if platform.entries[i].definition.Strategy == StrategyApp {
 			assert.Equal(t, []string{"android"}, launchers[i].Schemes)
-			assert.Equal(t, platforms.LifecycleExternal, launchers[i].Lifecycle)
+			assert.Equal(t, platforms.LifecycleFireAndForget, launchers[i].Lifecycle)
 			assert.NotEmpty(t, launchers[i].SystemID)
 			continue
 		}
 		assert.Empty(t, launchers[i].Schemes)
 		assert.NotEmpty(t, launchers[i].Folders)
 		assert.False(t, launchers[i].SkipFilesystemScan, "media folders are indexed like root directories")
-		assert.Equal(t, platforms.LifecycleExternal, launchers[i].Lifecycle)
+		assert.Equal(t, platforms.LifecycleFireAndForget, launchers[i].Lifecycle)
 		assert.NotEmpty(t, launchers[i].SystemID)
 	}
 	assert.ElementsMatch(t, []string{

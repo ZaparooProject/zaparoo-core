@@ -1316,3 +1316,26 @@ func TestMediaHistoryTracker_Listen_IgnoresBackgroundSlot(t *testing.T) {
 	mockUserDB.AssertExpectations(t)
 	assert.Equal(t, 1, finished, "the game's row closes once, when the game stops")
 }
+
+// A platform that times media itself writes its own row, and a second one from
+// here would count the same play twice.
+func TestMediaHistoryTracker_LeavesMediaRecordedElsewhereAlone(t *testing.T) {
+	t.Parallel()
+	mockPlatform := mocks.NewMockPlatform()
+	mockUserDB := &testhelpers.MockUserDBI{}
+	st, _ := state.NewState(mockPlatform, "test-boot-uuid")
+	tracker := &mediaHistoryTracker{
+		st: st, db: &database.Database{UserDB: mockUserDB}, clock: clockwork.NewFakeClock(),
+		recordedElsewhere: func(media *models.ActiveMedia) bool { return media.LauncherID == "elsewhere" },
+	}
+	st.SetActiveMedia(&models.ActiveMedia{SystemID: "nes", Path: "/a.nes", Name: "A", LauncherID: "elsewhere"})
+
+	notifChan := make(chan models.Notification, 2)
+	notifChan <- models.Notification{Method: models.NotificationStarted}
+	notifChan <- models.Notification{Method: models.NotificationStopped}
+	close(notifChan)
+	tracker.listen(notifChan)
+
+	mockUserDB.AssertNotCalled(t, "AddMediaHistory", mock.Anything)
+	mockUserDB.AssertNotCalled(t, "CloseMediaHistory", mock.Anything, mock.Anything, mock.Anything)
+}

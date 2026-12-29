@@ -76,6 +76,8 @@ type Platform struct {
 	away             atomic.Pointer[departure]
 	snapshotAt       time.Time
 	launcherContexts platforms.LauncherContextManager
+	activeMedia      func() *models.ActiveMedia
+	setActiveMedia   func(*models.ActiveMedia)
 	host             Host
 	historyHooks     platforms.MediaHistoryHooks
 	deviceChanged    func()
@@ -92,6 +94,8 @@ type Platform struct {
 	mu               syncutil.RWMutex
 	deviceMu         syncutil.RWMutex
 	snapshotMu       syncutil.Mutex
+	// departures counts the launches that took the user out of Zaparoo.
+	departures atomic.Uint64
 }
 
 var (
@@ -188,13 +192,15 @@ func (p *Platform) StartPost(
 	ctx context.Context,
 	_ *config.Instance,
 	launcherContexts platforms.LauncherContextManager,
-	_ func() *models.ActiveMedia,
-	_ func(*models.ActiveMedia),
+	activeMedia func() *models.ActiveMedia,
+	setActiveMedia func(*models.ActiveMedia),
 	db *database.Database,
 	_ *idle.Scheduler,
 ) error {
 	p.mu.Lock()
 	p.launcherContexts = launcherContexts
+	p.activeMedia = activeMedia
+	p.setActiveMedia = setActiveMedia
 	p.db = db
 	p.mu.Unlock()
 	go func() {
@@ -213,14 +219,57 @@ func (p *Platform) Stop() error {
 	p.detachUSB()
 	p.mu.Lock()
 	p.launcherContexts = nil
+	p.activeMedia = nil
+	p.setActiveMedia = nil
 	p.db = nil
 	p.mu.Unlock()
 	return nil
 }
 
+// RecordsHistory reports whether this platform writes the play history of
+// media itself: everything that runs in another app. Media Core plays, such as
+// music, is left to the service.
+func (p *Platform) RecordsHistory(media *models.ActiveMedia) bool {
+	if media == nil {
+		return false
+	}
+	switch media.LauncherID {
+	case installedAppsID, installedAppsNonGameID, scummVMStandaloneID:
+		return true
+	}
+	_, registered := p.entryByID[media.LauncherID]
+	return registered || gameNativeEntryByID(media.LauncherID) != nil
+}
+
+// endGame ends the active media of a game the user has left and tells the
+// service Zaparoo is in front again.
+func (p *Platform) endGame() {
+	p.mu.RLock()
+	active, set := p.activeMedia, p.setActiveMedia
+	p.mu.RUnlock()
+	if active != nil && set != nil && p.RecordsHistory(active()) {
+		set(nil)
+	}
+	p.ReturnedToMenu()
+}
+
+// publishLaunch passes launched media on as the active media, unless the user
+// was already back from it by then.
+func (p *Platform) publishLaunch(departuresBefore uint64) func(*models.ActiveMedia) {
+	return func(media *models.ActiveMedia) {
+		p.mu.RLock()
+		set := p.setActiveMedia
+		p.mu.RUnlock()
+		if set == nil || (media != nil && p.departures.Load() != departuresBefore && p.AtMenu()) {
+			return
+		}
+		set(media)
+	}
+}
+
 // SetMediaHistoryHooks receives the service's profile and history
-// notification hooks. Android history for a LifecycleExternal launcher comes
-// from session reconciliation, not the active-media tracker.
+// notification hooks. Android history for a game in another app comes from
+// session reconciliation, not the active-media tracker.
 func (p *Platform) SetMediaHistoryHooks(hooks platforms.MediaHistoryHooks) {
 	p.mu.Lock()
 	p.historyHooks = hooks
@@ -299,13 +348,35 @@ func (*Platform) ScanHook(*tokens.Token) error { return nil }
 // indexes as source roots.
 func (*Platform) RootDirs(*config.Instance) []string { return nil }
 
-func (*Platform) StopActiveLauncher(platforms.StopIntent) error { return unsupported("stop launcher") }
+// StopActiveLauncher ends the running game as far as Android allows, which is
+// to bring Zaparoo back in front of it. An app may not close another one: the
+// game stays paused in the background until Android needs the memory.
+//
+// Nothing is done ahead of another launch. The new game comes up in front of
+// the old one, and an app that runs one game at a time replaces it by itself.
+func (p *Platform) StopActiveLauncher(intent platforms.StopIntent) error {
+	if intent == platforms.StopForPreemption || p.AtMenu() {
+		return nil
+	}
+	if p.host == nil {
+		return unsupported("stop launcher")
+	}
+	if err := p.host.ShowMenu(); err != nil {
+		// The game is still in front.
+		return fmt.Errorf("%w: show Zaparoo: %w", platforms.ErrStopFailed, err)
+	}
+	if left := p.away.Swap(nil); left != nil {
+		p.endGame()
+	}
+	return nil
+}
 
 // AtMenu reports whether Zaparoo itself is in front, rather than an app a
 // launch started.
 func (p *Platform) AtMenu() bool { return p.away.Load() == nil }
 
-func (*Platform) ReturnToMenu() error { return unsupported("return to menu") }
+// ReturnToMenu brings Zaparoo back in front of the running game.
+func (p *Platform) ReturnToMenu() error { return p.StopActiveLauncher(platforms.StopForMenu) }
 
 func (*Platform) SetTrackedProcess(*os.Process) {}
 

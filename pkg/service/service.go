@@ -1295,6 +1295,9 @@ func startServiceWithOptions(
 		requestPlaySync: requestPlaySync,
 		historyFinished: limitsManager.FoldBanks,
 	}
+	if recorder, ok := pl.(platforms.MediaHistoryRecorder); ok {
+		historyTracker.recordedElsewhere = recorder.RecordsHistory
+	}
 	historyNotifications, _ := notifBroker.Subscribe(100, models.NotificationStarted, models.NotificationStopped)
 	historyListenDone := make(chan struct{})
 	go func() {
