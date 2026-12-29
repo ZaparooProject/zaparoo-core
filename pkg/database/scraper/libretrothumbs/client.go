@@ -32,6 +32,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
@@ -60,6 +61,10 @@ var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 
 // errNotFound is a thumbnail the server does not have.
 var errNotFound = errors.New("thumbnail not found")
+
+// errServerDown answers every request after the server was found to have
+// nothing to give, so the rest of a run does not wait on it.
+var errServerDown = errors.New("the libretro thumbnail server is not answering")
 
 // freeSpaceFloor is the free space a download must leave on the image
 // folder's filesystem. A variable so tests can lower it.
@@ -95,6 +100,11 @@ type client struct {
 	baseURL   string
 	dir       string
 	localMu   syncutil.RWMutex
+	// asked and answered say whether the server was asked for anything in
+	// this run, and whether it ever gave something. down stops asking.
+	asked    atomic.Bool
+	answered atomic.Bool
+	down     atomic.Bool
 }
 
 func newClient(fs afero.Fs, dir, baseURL string) *client {
@@ -135,6 +145,40 @@ func (c *client) imagePath(file string) (string, error) {
 }
 
 func (c *client) get(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
+	if c.down.Load() {
+		return nil, errServerDown
+	}
+	c.asked.Store(true)
+	data, err := c.fetch(ctx, rawURL, maxBytes)
+	if err == nil {
+		c.answered.Store(true)
+	}
+	return data, err
+}
+
+// silent reports whether the server was asked and gave nothing at all.
+func (c *client) silent() bool {
+	return c.asked.Load() && !c.answered.Load()
+}
+
+var rootEntry = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`href="[^"./?][^"?]*/"`)
+})
+
+// checkServer looks at the server's front page after it was silent. A
+// playlist it does not have is an ordinary answer. A front page without any
+// playlist is an outage: the server has answered "not found" for everything
+// for weeks at a time, which reads the same as having no art for a game.
+func (c *client) checkServer(ctx context.Context) {
+	page, err := c.fetch(ctx, c.baseURL+"/", indexMaxBytes)
+	if ctx.Err() != nil || (err == nil && rootEntry().Match(page)) {
+		return
+	}
+	log.Warn().Err(err).Str("url", c.baseURL).Msg("libretro thumbnails: the server has nothing to give")
+	c.down.Store(true)
+}
+
+func (c *client) fetch(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)

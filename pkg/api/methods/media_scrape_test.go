@@ -2785,6 +2785,13 @@ func TestScrapingStatusFromUpdate_CancelIsNotAFailure(t *testing.T) {
 	status = scrapingStatusFromUpdate(context.Background(), "media-folder", false, &failed, false, false)
 	assert.Equal(t, scrapeStateFailed, status.State)
 	assert.Equal(t, "disk gone", status.Error)
+	assert.Empty(t, status.ErrorCategory)
+
+	// A source that is down is told apart from one that broke.
+	down := scraper.ScrapeUpdate{Done: true, FatalErr: fmt.Errorf("x: %w", scraper.ErrUnavailable)}
+	status = scrapingStatusFromUpdate(context.Background(), "media-folder", false, &down, false, false)
+	assert.Equal(t, scrapeStateFailed, status.State)
+	assert.Equal(t, models.ErrorCategoryUnavailable, status.ErrorCategory)
 
 	// A cancelled run is stored as cancelled whatever error it ended on, and
 	// is reported the same way.

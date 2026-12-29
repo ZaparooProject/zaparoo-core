@@ -556,6 +556,7 @@ The first notification for a scraper run identifies the scraper and sets `scrapi
 | paused    | boolean | Yes      | True when the active scrape is paused.                            |
 | state     | string  | No       | Explicit lifecycle state: `idle`, `running`, `paused`, `completed`, `cancelled`, or `failed`. |
 | error     | string  | No       | Fatal scrape error on failed terminal updates.                    |
+| errorCategory | string | No   | `unavailable` when the run failed because its source could not be reached or had nothing to give, such as a server that is down. Nothing is marked as looked up, so a later run tries every game again. |
 | totalSteps | number | No       | Total systems in the scrape run, when known.                      |
 | currentStep | number | No      | 1-based current system step, when known.                          |
 | currentStepDisplay | string | No | Display name for the current system step, falling back to system ID. |

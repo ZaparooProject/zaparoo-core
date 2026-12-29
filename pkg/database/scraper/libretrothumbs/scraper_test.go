@@ -233,7 +233,7 @@ func TestScrapeSkipsCompletedAndUnsupported(t *testing.T) {
 	require.Equal(t, 1, last.TotalSteps, "Android has no playlist and is not a step")
 }
 
-func TestScrapeReportsUnreachableServerWithoutFailingTheRun(t *testing.T) {
+func TestScrapeFailsWhenTheServerIsUnreachable(t *testing.T) {
 	t.Parallel()
 	s := newScraper("http://127.0.0.1:1", testDir, nil)
 	db := &fakeDB{media: []database.MediaWithFullPath{{DBID: 1, Path: "/roms/A (USA).nes"}}}
@@ -247,9 +247,44 @@ func TestScrapeReportsUnreachableServerWithoutFailingTheRun(t *testing.T) {
 		last = update
 	}
 	require.True(t, sawErr)
-	require.NoError(t, last.FatalErr)
+	require.ErrorIs(t, last.FatalErr, scraper.ErrUnavailable)
 	require.Equal(t, 1, last.Skipped)
 	require.Empty(t, db.writes)
+}
+
+// The server has answered "not found" for every playlist for weeks, with an
+// empty front page. That is not the same as having no art for a game.
+func TestScrapeTellsAnEmptyServerFromAMissingPlaylist(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		front string
+		down  bool
+	}{
+		"empty front page": {front: `<a href="?C=N;O=D">Name</a><a href="../">Up</a>`, down: true},
+		"another playlist": {front: `<a href="../">Up</a><a href="Sega%20-%20Saturn/">x</a>`},
+		"no front page":    {down: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := &fakeDB{media: []database.MediaWithFullPath{{DBID: 1, Path: "/roms/A (USA).nes"}}}
+			server := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/" || tc.front == "" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tc.front))
+			})
+			last := runScrape(t, server, afero.NewMemMapFs(), db, scraper.ScrapeOptions{})
+			if tc.down {
+				require.ErrorIs(t, last.FatalErr, scraper.ErrUnavailable)
+			} else {
+				require.NoError(t, last.FatalErr)
+			}
+			require.True(t, last.Done)
+			require.Equal(t, 1, last.Skipped)
+			require.Empty(t, db.writes)
+		})
+	}
 }
 
 func TestIndexCacheExpires(t *testing.T) {

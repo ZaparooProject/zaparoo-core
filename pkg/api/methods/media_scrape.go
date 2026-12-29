@@ -511,6 +511,9 @@ func scrapingStatusFromUpdate(
 	}
 	if update.FatalErr != nil && !scrapeCancelled(scrapeCtx, update) {
 		status.Error = update.FatalErr.Error()
+		if errors.Is(update.FatalErr, scraper.ErrUnavailable) {
+			status.ErrorCategory = models.ErrorCategoryUnavailable
+		}
 	}
 	if update.SystemID != "" {
 		status.CurrentSystem = &models.ScrapeSystemProgressResponse{

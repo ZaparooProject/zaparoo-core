@@ -3575,6 +3575,7 @@ None.
 | paused    | boolean | Yes      | Whether the active scrape is paused because media is running or until resumed. |
 | state     | string  | No       | Explicit lifecycle state: `idle`, `running`, `paused`, `completed`, `cancelled`, or `failed`. |
 | error     | string  | No       | Fatal scrape error on failed terminal updates.             |
+| errorCategory | string | No   | `unavailable` when the run failed because its source could not be reached or had nothing to give, such as a server that is down. Nothing is marked as looked up, so a later run tries every game again. |
 | totalSteps | integer | No      | Total systems in the scrape run, when known.               |
 | currentStep | integer | No     | 1-based current system step, when known.                   |
 | currentStepDisplay | string | No | Display name for the current system step, falling back to system ID. |
