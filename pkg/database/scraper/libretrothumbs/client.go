@@ -450,9 +450,9 @@ func mergeNames(listed, local []string) []string {
 // download that brings nothing back leaves the image already on disk in use.
 func (c *client) image(ctx context.Context, playlist, kind, name string, force bool) (string, error) {
 	path := filepath.Join(c.dir, playlist, kind, name+".png")
-	existing, err := c.existingImage(playlist, kind, name)
-	if err != nil {
-		return "", err
+	existing, statErr := c.existingImage(playlist, kind, name)
+	if statErr != nil {
+		return "", statErr
 	}
 	if existing != "" && !force {
 		return existing, nil
