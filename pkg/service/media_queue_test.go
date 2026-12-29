@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +52,7 @@ const mediaQueueWait = 10 * time.Second
 type mediaQueueFixture struct {
 	t       *testing.T
 	release map[string]chan struct{}
+	watch   func()
 	events  []string
 	env     requests.RequestEnv
 	mu      syncutil.Mutex
@@ -86,6 +88,15 @@ func (f *mediaQueueFixture) call(
 }
 
 func newMediaQueueFixture(t *testing.T, scrapers ...string) *mediaQueueFixture {
+	t.Helper()
+	f := newStartingMediaQueueFixture(t, scrapers...)
+	f.watch()
+	return f
+}
+
+// newStartingMediaQueueFixture is a Core still starting: nothing runs until
+// watch.
+func newStartingMediaQueueFixture(t *testing.T, scrapers ...string) *mediaQueueFixture {
 	t.Helper()
 	methods.ClearIndexingStatus()
 	methods.ClearScrapingStatus()
@@ -147,16 +158,17 @@ func newMediaQueueFixture(t *testing.T, scrapers ...string) *mediaQueueFixture {
 		Context: ctx, Platform: pl, Config: &config.Instance{}, State: st, Database: db,
 		IndexPauser: syncutil.NewPauser(), ScrapePauser: syncutil.NewPauser(), ClientID: "127.0.0.1:1",
 	}
-	watching := make(chan struct{})
-	go func() {
-		defer close(watching)
-		watchMediaDBRecovery(ctx, b, pl, f.env.Config, db, st, f.env.IndexPauser, f.env.ScrapePauser,
-			20*time.Millisecond, time.Minute)
-	}()
+	var watching sync.WaitGroup
+	f.watch = func() {
+		watching.Go(func() {
+			watchMediaDBRecovery(ctx, b, pl, f.env.Config, db, st, f.env.IndexPauser, f.env.ScrapePauser,
+				20*time.Millisecond, time.Minute)
+		})
+	}
 	t.Cleanup(func() {
 		st.StopService()
 		cancel()
-		<-watching
+		watching.Wait()
 		b.Unsubscribe(subID)
 		require.Eventually(t, func() bool { return !methods.IsScrapingRunning() && !methods.IsIndexing() },
 			mediaQueueWait, 5*time.Millisecond)
@@ -365,7 +377,7 @@ func TestQueuedScrapeOutlivesACancelledIndex(t *testing.T) {
 // A start with both waiting: the index first, and the scrape does not begin
 // only to step aside.
 func TestRestoredIndexStartsBeforeAnInterruptedScrape(t *testing.T) {
-	f := newMediaQueueFixture(t, "covers")
+	f := newStartingMediaQueueFixture(t, "covers")
 	op := database.ScrapingOperation{
 		Version: 1, Status: mediadb.IndexingStatusRunning, ScraperID: "covers", Systems: []string{},
 	}
@@ -376,5 +388,7 @@ func TestRestoredIndexStartsBeforeAnInterruptedScrape(t *testing.T) {
 	close(f.release["covers"])
 	methods.RestoreQueuedMediaWork(f.env.Database)
 	checkAndResumeScraping(f.env.Platform, f.env.Config, f.env.Database, f.env.State, f.env.ScrapePauser)
+	require.False(t, methods.IsScrapingRunning())
+	f.watch()
 	f.waitFor("index", "start covers", "finish covers")
 }
