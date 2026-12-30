@@ -25,6 +25,7 @@
 package container
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/ZaparooProject/go-slugs"
@@ -58,11 +59,11 @@ func SelectLaunchMedia(rows []database.Media) *database.Media {
 // titled "Donkey Kong". A directory whose name is all bracketed text has no
 // title to compare, so it matches only a file with exactly its name.
 func NamedAfterMedia(dirPath, mediaPath, titleSlug string, mediaType slugs.MediaType) bool {
-	dirName := baseName(strings.TrimRight(dirPath, "/"))
+	dirName := decodedBaseName(strings.TrimRight(dirPath, "/"))
 	if dirName == "" {
 		return false
 	}
-	fileName := baseName(mediaPath)
+	fileName := decodedBaseName(mediaPath)
 	ext := MediaExt(fileName)
 	stem := fileName[:len(fileName)-len(ext)]
 	// ES-DE names a game's folder with its file's extension: "Game.cue/Game.cue".
@@ -209,6 +210,20 @@ func MediaExt(mediaPath string) string {
 // baseName returns the last element of a slash-separated path.
 func baseName(mediaPath string) string {
 	return mediaPath[strings.LastIndex(mediaPath, "/")+1:]
+}
+
+// decodedBaseName is baseName with the escaping of a source path's segments
+// undone. A filesystem name is returned as it is: a "%20" in one is literal.
+func decodedBaseName(mediaPath string) string {
+	name := baseName(mediaPath)
+	if !strings.HasPrefix(mediaPath, SourceVirtualScheme+"://") {
+		return name
+	}
+	decoded, err := url.PathUnescape(name)
+	if err != nil {
+		return name
+	}
+	return decoded
 }
 
 // MayHaveContainerTarget reports whether a media path could sit in a directory

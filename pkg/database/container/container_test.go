@@ -486,3 +486,28 @@ func TestNamedAfterMedia(t *testing.T) {
 
 	assert.False(t, container.NamedAfterMedia("", "", "", slugs.MediaTypeGame))
 }
+
+// A source path escapes each segment, so its names are compared decoded. In a
+// filesystem path the same characters are part of the name.
+func TestNamedAfterMediaDecodesSourcePaths(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dir  string
+		file string
+		want bool
+	}{
+		{name: "source, tags differ", dir: "source://sd/My%20Game/", file: "My%20Game%20%28USA%29.sfc", want: true},
+		{name: "source, bracketed genre", dir: "source://sd/%5BQuiz%5D/", file: "Quiz%20King.cue"},
+		{name: "source, broken escape", dir: "source://sd/100%/", file: "100%.sfc", want: true},
+		{name: "filesystem, literal escape", dir: "/games/SNES/Super%20Mario/", file: "Super Mario.sfc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := container.NamedAfterMedia(tt.dir, tt.dir+tt.file, "", slugs.MediaTypeGame)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
