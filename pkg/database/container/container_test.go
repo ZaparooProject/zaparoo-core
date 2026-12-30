@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/container"
 	"github.com/stretchr/testify/assert"
@@ -424,5 +425,89 @@ func TestLaunchSelectorDecidedIsFinal(t *testing.T) {
 				decided = true
 			}
 		}
+	}
+}
+
+func TestNamedAfterMedia(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		dir       string
+		file      string
+		titleSlug string
+		mediaType slugs.MediaType
+		want      bool
+	}{
+		{name: "same name", dir: "Game", file: "Game.cue", want: true},
+		{name: "case differs", dir: "GAME", file: "game.chd", want: true},
+		{name: "folder has tags", dir: "Game (USA) (Rev 1)", file: "Game.chd", want: true},
+		{name: "file has tags", dir: "Game", file: "Game (Japan) [!].chd", want: true},
+		{name: "regions differ", dir: "Game (USA)", file: "Game (Europe).chd", want: true},
+		{name: "disc number", dir: "Game (USA)", file: "Game (USA) (Disc 1).chd", want: true},
+		{name: "trailing article", dir: "Legend of Zelda, The", file: "The Legend of Zelda.nes", want: true},
+		{name: "punctuation differs", dir: "Samurai Spirits Zero", file: "Samurai Spirits - Zero.cue", want: true},
+		{name: "dot in the name", dir: "Game 1.20 (USA)", file: "Game 1.20.chd", want: true},
+		{name: "numbered folder", dir: "01 - Game", file: "Game.chd", want: true},
+		{name: "folder has the extension", dir: "Game (USA).cue", file: "Game.CUE", want: true},
+		{name: "number is the title", dir: "1942", file: "1942 (Japan).nes", want: true},
+		{name: "non-Latin", dir: "ドラゴンクエスト", file: "ドラゴンクエスト (Japan).nes", want: true},
+		{name: "whole name in brackets", dir: "[Game]", file: "[Game].nes", want: true},
+		{name: "catalog title, file names match", dir: "dkong", file: "dkong.zip", titleSlug: "donkeykong", want: true},
+		{
+			name: "catalog title, folder has the title", dir: "Beneath a Steel Sky", file: "sky.scummvm",
+			titleSlug: slugs.Slugify(slugs.MediaTypeGame, "Beneath a Steel Sky"), want: true,
+		},
+		{
+			name: "movie release", dir: "The Matrix (1999)", file: "The Matrix (1999).mkv",
+			mediaType: slugs.MediaTypeMovie, want: true,
+		},
+
+		{name: "bracketed genre", dir: "[Quiz]", file: "Quiz King of Fighters.cue"},
+		{name: "bracketed genre, empty title slug", dir: "[Quiz]", file: "[Other].cue"},
+		{name: "plain genre", dir: "RPG", file: "Shinsetsu Samurai Spirits.chd"},
+		{name: "genre starts the title", dir: "Quiz", file: "Quiz King of Fighters.chd"},
+		{name: "letter range", dir: "A-F", file: "Alpha Mission.chd"},
+		{name: "abbreviation", dir: "FF7", file: "Final Fantasy VII.chd"},
+		{name: "sequel", dir: "Game", file: "Game 2.chd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mediaType := tt.mediaType
+			if mediaType == "" {
+				mediaType = slugs.MediaTypeGame
+			}
+			dir := "/media/fat/games/NeoGeo-CD/" + tt.dir + "/"
+			got := container.NamedAfterMedia(dir, dir+tt.file, tt.titleSlug, mediaType)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	assert.False(t, container.NamedAfterMedia("", "", "", slugs.MediaTypeGame))
+}
+
+// A source path escapes each segment, so its names are compared decoded. In a
+// filesystem path the same characters are part of the name.
+func TestNamedAfterMediaDecodesSourcePaths(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dir  string
+		file string
+		want bool
+	}{
+		{name: "source, tags differ", dir: "source://sd/My%20Game/", file: "My%20Game%20%28USA%29.sfc", want: true},
+		{name: "source, bracketed genre", dir: "source://sd/%5BQuiz%5D/", file: "Quiz%20King.cue"},
+		{name: "source, broken escape", dir: "source://sd/100%/", file: "100%.sfc", want: true},
+		{name: "filesystem, literal escape", dir: "/games/SNES/Super%20Mario/", file: "Super Mario.sfc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := container.NamedAfterMedia(tt.dir, tt.dir+tt.file, "", slugs.MediaTypeGame)
+			assert.Equal(t, tt.want, got)
+		})
 	}
 }
