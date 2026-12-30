@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -1176,7 +1177,7 @@ func TestBuildBrowseResponse_SingletonAnnotation_UsesMediaDisplayNameFallbacks(t
 		},
 		{
 			name:      "title name",
-			dirName:   "No Path",
+			dirName:   "Title Fallback",
 			titleName: "Title Fallback",
 			wantName:  "Title Fallback",
 		},
@@ -1194,7 +1195,11 @@ func TestBuildBrowseResponse_SingletonAnnotation_UsesMediaDisplayNameFallbacks(t
 					ParentDir: dirPath + "/",
 					SortName:  tt.sortName,
 				},
-				Title:  database.MediaTitle{DBID: int64(30 + i), Name: tt.titleName},
+				Title: database.MediaTitle{
+					DBID: int64(30 + i),
+					Name: tt.titleName,
+					Slug: slugs.Slugify(slugs.MediaTypeGame, tt.titleName),
+				},
 				System: psxSystem,
 			}
 			alias := []database.SingletonContainerAlias{{
@@ -1592,7 +1597,7 @@ func TestBuildBrowseResponse_SingletonAnnotation_ManyTrackDiscFolderPromoted(t *
 	psxSystem := database.System{DBID: 2, SystemID: "PSX"}
 	systems := []systemdefs.System{{ID: "PSX"}}
 	path := filepath.ToSlash(filepath.Join("media", "fat", "games", "ZapDisc"))
-	dirPath := filepath.ToSlash(filepath.Join(path, "Y_ManyBins"))
+	dirPath := filepath.ToSlash(filepath.Join(path, "Yankee"))
 	cuePath := filepath.ToSlash(filepath.Join(dirPath, "Yankee.cue"))
 	row := database.MediaFullRow{
 		Media: database.Media{
@@ -1626,7 +1631,7 @@ func TestBuildBrowseResponse_SingletonAnnotation_ManyTrackDiscFolderPromoted(t *
 	}
 	result, err := buildBrowseResponse(env, path,
 		[]database.BrowseDirectoryResult{
-			{Name: "Y_ManyBins", FileCount: 71, SystemIDs: []string{"PSX"}},
+			{Name: "Yankee", FileCount: 71, SystemIDs: []string{"PSX"}},
 		},
 		nil, defaultMaxResults, 0, 0, nil, false, systems)
 	require.NoError(t, err)

@@ -27,6 +27,8 @@ package container
 import (
 	"strings"
 
+	"github.com/ZaparooProject/go-slugs"
+	"github.com/ZaparooProject/go-slugs/filetitle"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 )
 
@@ -44,6 +46,47 @@ func SelectLaunchMedia(rows []database.Media) *database.Media {
 		return &rows[idx]
 	}
 	return nil
+}
+
+// NamedAfterMedia reports whether a directory carries the name of the media
+// file in it, as "Game (USA)/Game.cue" does and "[Quiz]/Game.cue" does not. A
+// listing uses it to tell a game's own folder from one that sorts games and
+// happens to hold a single one.
+//
+// titleSlug is the media's indexed title slug. The file name is compared too,
+// because an indexed title can come from a catalog instead: "dkong.zip" is
+// titled "Donkey Kong". A directory whose name is all bracketed text has no
+// title to compare, so it matches only a file with exactly its name.
+func NamedAfterMedia(dirPath, mediaPath, titleSlug string, mediaType slugs.MediaType) bool {
+	dirName := baseName(strings.TrimRight(dirPath, "/"))
+	if dirName == "" {
+		return false
+	}
+	fileName := baseName(mediaPath)
+	ext := MediaExt(fileName)
+	stem := fileName[:len(fileName)-len(ext)]
+	// ES-DE names a game's folder with its file's extension: "Game.cue/Game.cue".
+	if ext != "" && MediaExt(dirName) == ext {
+		dirName = dirName[:len(dirName)-len(ext)]
+	}
+	if strings.EqualFold(dirName, stem) {
+		return true
+	}
+
+	// The title parser strips what looks like a file extension. Both names are
+	// bare here, so each gets one to lose, or "Game v1.20" would lose its end.
+	slug := func(name string, stripNumbers bool) string {
+		return slugs.Slugify(mediaType, filetitle.Parse(name+".rom", stripNumbers, mediaType))
+	}
+	fileSlug := slug(stem, false)
+	// List numbering is often on the directory alone: "01 - Game/Game.chd".
+	for _, stripNumbers := range []bool{false, true} {
+		dirSlug := slug(dirName, stripNumbers)
+		if dirSlug != "" && (dirSlug == titleSlug || dirSlug == fileSlug) {
+			return true
+		}
+	}
+	return false
 }
 
 // LaunchSelector applies SelectLaunchMedia's rule to rows added one at a time
@@ -156,14 +199,16 @@ func (s *LaunchSelector) choose() (row *database.Media, idx int, multiDisc bool)
 // MediaExt returns the lowercased extension of a slash-separated media path,
 // including the leading dot, or an empty string when there is none.
 func MediaExt(mediaPath string) string {
-	name := mediaPath
-	if idx := strings.LastIndex(name, "/"); idx >= 0 {
-		name = name[idx+1:]
-	}
+	name := baseName(mediaPath)
 	if idx := strings.LastIndex(name, "."); idx >= 0 {
 		return strings.ToLower(name[idx:])
 	}
 	return ""
+}
+
+// baseName returns the last element of a slash-separated path.
+func baseName(mediaPath string) string {
+	return mediaPath[strings.LastIndex(mediaPath, "/")+1:]
 }
 
 // MayHaveContainerTarget reports whether a media path could sit in a directory

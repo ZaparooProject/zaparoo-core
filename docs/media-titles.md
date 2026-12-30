@@ -287,9 +287,11 @@ apart. Selection alone therefore cannot reliably return the cue sheet, and the s
 search is capped at 50 rows, so in a large folder the cue may not be a candidate at all.
 
 After a match is selected, Zaparoo asks the database what the match's *directory*
-collapses to, using the same rule browse, `media.meta` and the scrapers use: a lone
+collapses to, using the same rule `media.meta` and the scrapers use: a lone
 file, one `.m3u` plus its discs, or one `.cue` plus its companion tracks. When that
-names a different file, it becomes the launch target and the cached resolution.
+names a different file, it becomes the launch target and the cached resolution. Browse
+uses the rule too, but lists a one-game folder that is not named after its game as a
+folder.
 
 Two things bound it. Only a path whose extension could accompany a cue or an m3u is
 checked, so an ordinary `.nes` or `.sfc` costs no extra query. And a tag the query

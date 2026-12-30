@@ -318,7 +318,7 @@ A directory's own `image` artwork is searched in `folders` and `folder` before t
 
 ### Directory Entries
 
-Both `<folder>` entries and `<game>` entries whose `<path>` resolves to a directory are matched to the single media row that directory collapses to, using the same rule browse uses to show a disc folder as one game. A directory qualifies when it has no nested media and its direct contents are one file, one `.m3u` plus its discs, one `.cue` plus its companion tracks, or at least two supported disc-image files that all share one positive `MediaTitleDBID`. Supported shared-title disc extensions are `.cue`, `.chd`, `.iso`, `.bin`, `.img`, and `.pbp`; mixed title IDs or other extensions remain ambiguous.
+Both `<folder>` entries and `<game>` entries whose `<path>` resolves to a directory are matched to the single media row that directory collapses to, using the rule browse starts from to show a disc folder as one game. Browse also leaves a one-game folder that is not named after its game as a folder; a gamelist entry for that folder still matches the game. A directory qualifies when it has no nested media and its direct contents are one file, one `.m3u` plus its discs, one `.cue` plus its companion tracks, or at least two supported disc-image files that all share one positive `MediaTitleDBID`. Supported shared-title disc extensions are `.cue`, `.chd`, `.iso`, `.bin`, `.img`, and `.pbp`; mixed title IDs or other extensions remain ambiguous.
 
 This covers the two common EmulationStation layouts for multi-disc games: a `<folder>` entry describing a per-game folder, and the ES-DE convention of naming that folder with a ROM extension so it reads as one game and gets an ordinary `<game>` entry.
 

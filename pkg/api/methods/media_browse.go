@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZaparooProject/go-slugs"
 	"github.com/ZaparooProject/go-slugs/filetitle"
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/internal/apidiag"
@@ -1875,9 +1876,9 @@ func groupSingletonAliasCandidates(
 // resolveDirSingletonAliases batch-resolves singleton container aliases for the
 // page's candidate directories. Every directory holding media for exactly one
 // system is offered to that system's resolver, which reads only each
-// candidate's direct rows, so the container rule alone decides what collapses
-// and browse agrees with media.meta and the scrapers on a disc folder of any
-// size.
+// candidate's direct rows, so browse agrees with media.meta and the scrapers on
+// what a disc folder of any size launches. A folder that only sorts games is
+// then left as a folder; see withoutSortingFolders.
 //
 // An unfiltered page spanning several systems resolves nothing, which is the
 // behaviour it has always had rather than a new restriction: the system this
@@ -1939,6 +1940,10 @@ func resolveDirSingletonAliases(
 		if len(aliases) == 0 {
 			continue
 		}
+		aliases = withoutSortingFolders(systemID, candidates, aliases)
+		if len(aliases) == 0 {
+			continue
+		}
 		aliases = preferLastPlayedDiscs(env, systemID, system.DBID, candidates, aliases)
 		if singletonAliases == nil {
 			singletonAliases = make(map[string]database.SingletonContainerAlias, len(aliases))
@@ -1955,6 +1960,35 @@ func resolveDirSingletonAliases(
 		Dur("duration", time.Since(started)).
 		Msg("browse singleton alias resolution timing")
 	return singletonAliases
+}
+
+// withoutSortingFolders drops the aliases of folders that hold one game but are
+// not named after it, such as a "[Quiz]" genre folder with a single quiz game,
+// so they are listed as the folders the user made. A zip, a set of discs and a
+// playlist with its discs are one game whatever the folder is called.
+//
+// Only the listing asks this. A path lookup of such a folder still resolves to
+// its game, as media.meta, gamelists and written tokens rely on.
+func withoutSortingFolders(
+	systemID string,
+	candidates []database.SingletonAliasCandidate,
+	aliases []database.SingletonContainerAlias,
+) []database.SingletonContainerAlias {
+	mediaType := slugs.MediaTypeGame
+	if system, err := systemdefs.GetSystem(systemID); err == nil {
+		mediaType = system.GetMediaType()
+	}
+	fileCounts := make(map[string]int, len(candidates))
+	for _, candidate := range candidates {
+		fileCounts[candidate.ChildDir] = candidate.FileCount
+	}
+	return slices.DeleteFunc(aliases, func(alias database.SingletonContainerAlias) bool {
+		playlist := container.MediaExt(alias.Row.Path) == ".m3u" && fileCounts[alias.ChildDir] > 1
+		if alias.MultiDisc || playlist || helpers.IsZip(strings.TrimSuffix(alias.ChildDir, "/")) {
+			return false
+		}
+		return !container.NamedAfterMedia(alias.ChildDir, alias.Row.Path, alias.Row.Title.Slug, mediaType)
+	})
 }
 
 // lastPlayedDiscHistoryLimit bounds how far back a multi-disc folder's last
