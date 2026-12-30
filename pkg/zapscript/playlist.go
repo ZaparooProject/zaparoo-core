@@ -1161,7 +1161,14 @@ func cmdPlaylistOpen(pl platforms.Platform, env platforms.CmdEnv) (platforms.Cmd
 		log.Warn().Msg("UI event service unavailable, skipping playlist picker")
 		return result, nil
 	}
-	handle, openErr := env.UI.Open(env.ServiceCtx, &uievents.Request{
+	// The picker outlives this command. A remote operation's context ends as
+	// soon as the command returns, which would close the picker at once. The
+	// timeout and the UI service's shutdown still end it.
+	pickerCtx := context.Background()
+	if env.ServiceCtx != nil {
+		pickerCtx = context.WithoutCancel(env.ServiceCtx)
+	}
+	handle, openErr := env.UI.Open(pickerCtx, &uievents.Request{
 		Kind:           apimodels.UIEventKindPicker,
 		Title:          pls.Name,
 		Choices:        choices,
