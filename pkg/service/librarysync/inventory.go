@@ -58,6 +58,10 @@ const (
 	// inventoryConfirmInterval is how often an unchanged index is checked
 	// against what the account holds.
 	inventoryConfirmInterval = time.Hour
+	// tooLargeRetryAfter is how long the account's refusal of an inventory
+	// as too large stands before the same one is offered again, so a raised
+	// limit reaches a device whose library never changes.
+	tooLargeRetryAfter = 24 * time.Hour
 )
 
 // seenFlushSize is how many met fingerprints the walk holds before it
@@ -99,7 +103,8 @@ type InventoryResult struct {
 
 // SyncInventory brings the account's copy of this device's inventory up to
 // date with the current index. An index generation already committed is only
-// checked against the account once an hour; force checks it now.
+// checked against the account once an hour; force checks it now. One the
+// account refused as too large is offered again once a day, forced or not.
 func (s *Service) SyncInventory(ctx context.Context, force bool) (InventoryResult, error) {
 	ctx, leave, err := s.enter(ctx)
 	if err != nil {
@@ -145,11 +150,12 @@ func (s *Service) SyncInventory(ctx context.Context, force bool) (InventoryResul
 		// no inventory for this device, so the record proves nothing.
 		state.Credential = client.CredentialTag()
 		state.ConfirmedAt = time.Time{}
+		state.TooLarge = false
 	}
 
 	result := InventoryResult{Generation: generation, ItemCount: state.ItemCount}
 	if state.Generation == generation {
-		if state.TooLarge {
+		if state.TooLarge && !state.ConfirmedAt.IsZero() && s.now().Sub(state.ConfirmedAt) < tooLargeRetryAfter {
 			result.Outcome = InventoryTooLarge
 			return result, nil
 		}
@@ -740,18 +746,21 @@ func putInventory(
 func (s *Service) recordTooLarge(
 	ctx context.Context, state *database.LibraryInventoryState, result *InventoryResult,
 ) (InventoryResult, error) {
+	// The daily retry of the same index has nothing new to tell the user.
+	alreadyTold := state.TooLarge && state.Generation == result.Generation
 	*state = database.LibraryInventoryState{
-		Endpoint:   state.Endpoint,
-		Credential: state.Credential,
-		Generation: result.Generation,
-		ItemCount:  result.ItemCount,
-		TooLarge:   true,
+		Endpoint:    state.Endpoint,
+		Credential:  state.Credential,
+		Generation:  result.Generation,
+		ItemCount:   result.ItemCount,
+		ConfirmedAt: s.now(),
+		TooLarge:    true,
 	}
 	if err := s.db.MediaDB.SetLibraryInventoryState(ctx, state); err != nil {
 		return InventoryResult{}, fmt.Errorf("store library inventory state: %w", err)
 	}
 	log.Warn().Int("items", result.ItemCount).Msg("library inventory is larger than the account accepts")
-	if s.inbox != nil {
+	if s.inbox != nil && !alreadyTold {
 		if err := s.inbox.Add(
 			"Library too large to sync",
 			inbox.WithBody(fmt.Sprintf(
