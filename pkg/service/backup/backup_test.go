@@ -1217,6 +1217,17 @@ func TestHeartbeatCapabilitiesReportLibrarySync(t *testing.T) {
 	assert.Equal(t, true, librarySync["enabled"])
 }
 
+func TestHeartbeatCapabilitiesReportPlayHistorySync(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Instance{}
+	cfg.SetPlaytimeSync(false)
+	assert.Equal(t, map[string]any{"version": 1, "enabled": false},
+		HeartbeatCapabilities(cfg)["play_history_sync"], "play history sync is reported while off")
+
+	cfg.SetPlaytimeSync(true)
+	assert.Equal(t, map[string]any{"version": 1, "enabled": true}, HeartbeatCapabilities(cfg)["play_history_sync"])
+}
+
 func TestManagerSendHeartbeatRefreshesAvailability(t *testing.T) {
 	env := newBackupTestEnv(t, platformids.Mister)
 	env.Manager.cfg.SetRemoteControl(true)

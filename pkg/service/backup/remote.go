@@ -2361,6 +2361,7 @@ func HeartbeatCapabilities(cfg *config.Instance) map[string]any {
 		"backup":              1,
 		"backup_object_parts": 1,
 		"library_sync":        LibrarySyncCapability(cfg),
+		"play_history_sync":   PlayHistorySyncCapability(cfg),
 	}
 	if cfg.RemoteControlEnabled() {
 		capabilities["remote_operations"] = map[string]any{"version": 1, "enabled": true}
@@ -2374,6 +2375,14 @@ func HeartbeatCapabilities(cfg *config.Instance) map[string]any {
 // sync off from one whose Core does not support it.
 func LibrarySyncCapability(cfg *config.Instance) map[string]any {
 	return map[string]any{"version": 1, "enabled": cfg.LibrarySyncEnabled()}
+}
+
+// PlayHistorySyncCapability is the play_history_sync entry of the heartbeat
+// capability document. It is always reported, like library_sync, so the
+// account can tell a device that turned Play history sync off from one that
+// has nothing new to send.
+func PlayHistorySyncCapability(cfg *config.Instance) map[string]any {
+	return map[string]any{"version": 1, "enabled": cfg.PlaytimeSyncEnabled()}
 }
 
 func (c *remoteClient) heartbeat(
