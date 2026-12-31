@@ -255,13 +255,13 @@ func (c *coreLoadStops) noteMainStarting(now time.Time) {
 // waitForMainStart holds a launch made while the system is still starting
 // until Main has created its command interface, then settled. It gives up
 // mainUpTimeout after Core started and leaves the launch to report the
-// missing interface.
-func (c *coreLoadStops) waitForMainStart() {
+// missing interface. A launch stopped by ctx leaves the wait to the next one.
+func (c *coreLoadStops) waitForMainStart(ctx context.Context) error {
 	c.mu.Lock()
 	deadline := c.mainStartsBy
 	c.mu.Unlock()
 	if deadline.IsZero() {
-		return
+		return nil
 	}
 
 	start := time.Now()
@@ -270,7 +270,9 @@ func (c *coreLoadStops) waitForMainStart() {
 		if err == nil {
 			// The clock can be set during startup, so the file's time
 			// never holds a launch for longer than the settle itself.
-			time.Sleep(min(time.Until(created.Add(mainSettle)), mainSettle))
+			if err := sleepUnlessDone(ctx, min(time.Until(created.Add(mainSettle)), mainSettle)); err != nil {
+				return err
+			}
 			log.Debug().Dur("waited", time.Since(start)).Msg("Main is taking commands, launching")
 			break
 		}
@@ -278,12 +280,27 @@ func (c *coreLoadStops) waitForMainStart() {
 			log.Warn().Err(err).Msg("Main did not start taking commands, launching anyway")
 			break
 		}
-		time.Sleep(mainPollInterval)
+		if err := sleepUnlessDone(ctx, mainPollInterval); err != nil {
+			return err
+		}
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.mainStartsBy = time.Time{}
+	return nil
+}
+
+// sleepUnlessDone waits for d, or returns an error when ctx ends first.
+func sleepUnlessDone(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for Main to start: %w", ctx.Err())
+	}
 }
 
 // commandInterfaceCreated reports when Main's command interface was created
@@ -301,7 +318,7 @@ func commandInterfaceCreated() (time.Time, error) {
 // then settled. It gives up mainUpTimeout after that request. A request sent while it waits, such as
 // a retried stop, is waited for too, until mainUpTimeout after the first.
 func (c *coreLoadStops) waitForMain() {
-	c.waitForMainStart()
+	_ = c.waitForMainStart(context.Background())
 	_ = c.waitSettled(context.Background())
 	var covered, coveredMenu, bound time.Time
 	for {

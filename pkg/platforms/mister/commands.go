@@ -73,8 +73,8 @@ func CmdLaunchCore(pl platforms.Platform, env *platforms.CmdEnv) (platforms.CmdR
 	corePath := env.Cmd.Args[0]
 	log.Info().Str("core_path", corePath).Msg("launching core via command")
 
-	if mp, ok := pl.(*Platform); ok {
-		mp.coreLoads.waitForMainStart()
+	if err := zapscript.WaitForLaunchReady(pl, env); err != nil {
+		return platforms.CmdResult{}, fmt.Errorf("failed to launch core: %w", err)
 	}
 	err := mgls.LaunchShortCore(corePath)
 	if err != nil {
@@ -172,6 +172,9 @@ func CmdMisterMgl(pl platforms.Platform, env *platforms.CmdEnv) (platforms.CmdRe
 		return platforms.CmdResult{}, errors.New("no mgl specified")
 	}
 
+	if err := zapscript.WaitForLaunchReady(pl, env); err != nil {
+		return platforms.CmdResult{}, fmt.Errorf("failed to launch mgl: %w", err)
+	}
 	if mp, ok := pl.(*Platform); ok {
 		mp.coreLoads.waitForMain()
 	}

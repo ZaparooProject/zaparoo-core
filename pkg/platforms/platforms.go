@@ -365,6 +365,15 @@ type LaunchSettler interface {
 	WaitForLaunchSettle(ctx context.Context) error
 }
 
+// LaunchReadyWaiter is a platform that can be asked for a launch before it is
+// able to start one, such as while the device is still starting up. A script
+// waits on it before each launch.
+type LaunchReadyWaiter interface {
+	// WaitForLaunchReady returns once a launch can be sent or the platform has
+	// given up waiting, or with an error when ctx ends first.
+	WaitForLaunchReady(ctx context.Context) error
+}
+
 // ResolvedLaunch identifies the target after script and launcher resolution.
 // A nil Launcher leaves launcher selection to the platform.
 type ResolvedLaunch struct {

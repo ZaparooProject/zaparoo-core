@@ -724,3 +724,22 @@ func TestWaitForMainStartIgnoresAFutureCreationTime(t *testing.T) {
 
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
+
+// A launch replaced while Main starts stops waiting at once and leaves the
+// wait to the launch that replaced it.
+func TestWaitForMainStartStopsWithItsLaunch(t *testing.T) {
+	f := &fakeMainInterface{}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	p := &Platform{}
+	p.coreLoads.noteMainStarting(time.Now())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	require.ErrorIs(t, p.WaitForLaunchReady(ctx), context.Canceled)
+	assert.Less(t, time.Since(start), time.Second)
+
+	f.upTo = f.looks + 3
+	require.NoError(t, p.WaitForLaunchReady(t.Context()))
+	assert.Equal(t, f.upTo, f.looks, "the next launch did not wait for Main")
+}

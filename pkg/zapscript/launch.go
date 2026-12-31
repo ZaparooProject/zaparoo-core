@@ -674,6 +674,10 @@ func cmdSystem(pl platforms.Platform, env platforms.CmdEnv) (platforms.CmdResult
 		}, nil
 	}
 
+	if err := WaitForLaunchReady(pl, &env); err != nil {
+		return platforms.CmdResult{}, err
+	}
+
 	if env.AdmitLaunch != nil {
 		if admitErr := env.AdmitLaunch(platforms.ResolvedLaunch{SystemID: systemID}, true); admitErr != nil {
 			return platforms.CmdResult{}, fmt.Errorf("%w: %w", ErrLaunchNotAdmitted, admitErr)
@@ -1511,6 +1515,9 @@ func getLaunchClosure(
 				opts = &platforms.LaunchOptions{}
 			}
 			opts.Context = stop
+		}
+		if err := WaitForLaunchReady(pl, env); err != nil {
+			return err
 		}
 		return pl.LaunchMedia(env.Cfg, target.path, launcher, env.Database, opts)
 	}

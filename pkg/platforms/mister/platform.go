@@ -1237,6 +1237,12 @@ func (p *Platform) LaunchMedia(
 	return nil
 }
 
+// WaitForLaunchReady implements platforms.LaunchReadyWaiter: a launch made
+// while MiSTer is still starting waits until Main takes commands.
+func (p *Platform) WaitForLaunchReady(ctx context.Context) error {
+	return p.coreLoads.waitForMainStart(ctx)
+}
+
 // WaitForLaunchSettle implements platforms.LaunchSettler: a command that
 // follows a launch in the same script waits, as the next launch does, for the
 // launched core to settle.

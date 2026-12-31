@@ -102,3 +102,69 @@ func TestRunTokenZapScript_SingleLaunchDoesNotWaitForSettle(t *testing.T) {
 
 	assert.Equal(t, []string{"launch"}, pl.recorded())
 }
+
+// startingPlatform is a platform still starting up, as MiSTer is when a card
+// is already on the reader at power-on. Launches wait until ready is closed.
+type startingPlatform struct {
+	platforms.Platform
+	waiting chan struct{}
+	ready   chan struct{}
+}
+
+func (p *startingPlatform) WaitForLaunchReady(ctx context.Context) error {
+	p.waiting <- struct{}{}
+	select {
+	case <-p.ready:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A card swapped while the first one's launch waits for the platform to start
+// wins: the first launch is dropped, and the second is not refused as busy.
+func TestHandleQueuedToken_SwappedCardWinsWhilePlatformStarts(t *testing.T) {
+	t.Parallel()
+
+	game := filepath.Join(t.TempDir(), "First.nes")
+	require.NoError(t, os.WriteFile(game, []byte("rom"), 0o600))
+	for name, first := range map[string]string{
+		"game":   "**launch:" + game + "?system=NES",
+		"system": "**launch.system:NES",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupDownloadEnv(t)
+			pl := &startingPlatform{
+				Platform: env.svc.Platform, waiting: make(chan struct{}, 2), ready: make(chan struct{}),
+			}
+			env.svc.Platform = pl
+			waits := func() {
+				select {
+				case <-pl.waiting:
+				case <-time.After(runFailedTimeout):
+					t.Fatal("the launch did not wait for the platform")
+				}
+			}
+
+			firstRun := env.queue(t, tokens.SourceReader, first)
+			waits()
+			other := filepath.Join(t.TempDir(), "Other.nes")
+			require.NoError(t, os.WriteFile(other, []byte("rom"), 0o600))
+			secondRun := env.queue(t, tokens.SourceReader, "**launch:"+other+"?system=NES")
+			require.NoError(t, waitRunCompletion(t, firstRun), "a replaced launch is not a failure")
+			waits()
+			close(pl.ready)
+
+			require.NoError(t, waitRunCompletion(t, secondRun))
+			select {
+			case got := <-env.launched:
+				assert.Equal(t, other, got)
+			default:
+				t.Fatal("the second card's game was not launched")
+			}
+			assert.Empty(t, env.launched, "the first card launched as well")
+			env.expectNoRunFailed(t)
+		})
+	}
+}
