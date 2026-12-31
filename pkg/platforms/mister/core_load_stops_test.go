@@ -30,10 +30,12 @@ import (
 	"testing"
 	"time"
 
+	gozapscript "github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -371,7 +373,7 @@ func (f *fakeCoreName) readCount() int {
 // Core sent. Tests using it must not run in parallel.
 func withFakeCoreName(t *testing.T, f *fakeCoreName, timeout time.Duration, loadAt ...time.Time) {
 	t.Helper()
-	state, show, settle, poll, loads := mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent
+	core, show, settle, poll, loads := mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent
 	mainCoreState = f.state
 	mainUpTimeout, mainSettle, mainPollInterval = timeout, 20*time.Millisecond, time.Millisecond
 	var load time.Time
@@ -380,7 +382,7 @@ func withFakeCoreName(t *testing.T, f *fakeCoreName, timeout time.Duration, load
 	}
 	lastLoadSent = func() time.Time { return load }
 	t.Cleanup(func() {
-		mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent = state, show, settle, poll, loads
+		mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent = core, show, settle, poll, loads
 	})
 }
 
@@ -742,4 +744,43 @@ func TestWaitForMainStartStopsWithItsLaunch(t *testing.T) {
 	f.upTo = f.looks + 3
 	require.NoError(t, p.WaitForLaunchReady(t.Context()))
 	assert.Equal(t, f.upTo, f.looks, "the next launch did not wait for Main")
+}
+
+// A card's own MiSTer commands stop waiting as its launches do.
+func TestMisterLaunchCommandsReplacedWhileMainStarts(t *testing.T) {
+	withFakeMainInterface(t, &fakeMainInterface{}, 5*time.Second)
+	commands := map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error){
+		"mister.core": CmdLaunchCore,
+		"mister.mgl":  CmdMisterMgl,
+	}
+	for name, run := range commands {
+		t.Run(name, func(t *testing.T) {
+			p := &Platform{}
+			p.coreLoads.noteMainStarting(time.Now())
+			scan, supersede := context.WithCancel(t.Context())
+			supersede()
+
+			result, err := run(p, &platforms.CmdEnv{
+				Cmd:     gozapscript.Command{Name: name, Args: []string{"_Console/SNES"}},
+				ScanCtx: scan,
+			})
+
+			require.ErrorIs(t, err, state.ErrLaunchSuperseded)
+			assert.False(t, result.MediaChanged)
+		})
+	}
+}
+
+// Main has just created its interface when the launch is replaced.
+func TestWaitForMainStartStopsWhileMainSettles(t *testing.T) {
+	f := &fakeMainInterface{upTo: 2}
+	withFakeMainInterface(t, f, 5*time.Second)
+	mainSettle = time.Minute
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, c.waitForMainStart(ctx), context.DeadlineExceeded)
 }
