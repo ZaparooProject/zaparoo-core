@@ -399,6 +399,19 @@ func (m *MockUserDBI) GetMediaUserDataForPaths(
 	return map[database.MediaUserRef]database.MediaUserData{}, nil
 }
 
+func (m *MockUserDBI) MediaUserFlagsInFolders(
+	folders []database.MediaUserRef,
+) (map[database.MediaUserRef]database.MediaUserFolderFlags, error) {
+	args := m.Called(folders)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock UserDBI media user flags in folders failed: %w", err)
+	}
+	if found, ok := args.Get(0).(map[database.MediaUserRef]database.MediaUserFolderFlags); ok && found != nil {
+		return found, nil
+	}
+	return map[database.MediaUserRef]database.MediaUserFolderFlags{}, nil
+}
+
 func (m *MockUserDBI) CreateDeck(deck *database.Deck) error {
 	if err := m.Called(deck).Error(0); err != nil {
 		return fmt.Errorf("mock UserDBI create deck failed: %w", err)
@@ -3889,6 +3902,8 @@ func NewMockUserDBI() *MockUserDBI {
 	m.On("ListMediaUserFields").Return([]database.MediaUserField{}, nil).Maybe()
 	m.On("GetMediaUserDataForPaths", mock.Anything).
 		Return(map[database.MediaUserRef]database.MediaUserData{}, nil).Maybe()
+	m.On("MediaUserFlagsInFolders", mock.Anything).
+		Return(map[database.MediaUserRef]database.MediaUserFolderFlags{}, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyMediaPreferencesRevision).Return("", false, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyKiosk).Return("", false, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyQueuedMediaWork).Return("", false, nil).Maybe()
@@ -4438,6 +4453,19 @@ func (m *MockMediaDBI) ResolveSingletonContainerAliases(
 	}
 	args := m.Called(ctx, systemDBID, candidates)
 	if result, ok := args.Get(0).([]database.SingletonContainerAlias); ok {
+		return result, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+	}
+	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
+}
+
+func (m *MockMediaDBI) FindSystemDiscSets(
+	ctx context.Context, systemID string, dirs []string,
+) (map[string][]database.Media, error) {
+	if !m.hasExpectedCall("FindSystemDiscSets") {
+		return nil, nil //nolint:nilnil // default mock behavior: no disc sets
+	}
+	args := m.Called(ctx, systemID, dirs)
+	if result, ok := args.Get(0).(map[string][]database.Media); ok {
 		return result, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design
 	}
 	return nil, args.Error(1) //nolint:wrapcheck // mock passes testify errors through unwrapped by design

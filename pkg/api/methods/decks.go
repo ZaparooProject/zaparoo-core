@@ -670,6 +670,25 @@ func anchorUserData(
 	return found
 }
 
+func anchorDiscRow(item *database.DeckItem) discRow {
+	return discRow{
+		systemID: item.Anchor.SystemID, path: pathutil.CanonicalMediaPath(item.Anchor.Path),
+	}
+}
+
+// anchorDiscSets resolves the flags a linked disc shares with its set.
+func anchorDiscSets(env *requests.RequestEnv, items []database.DeckItem) map[discRow]*discSetState {
+	rows := make([]discRow, 0, len(items))
+	for i := range items {
+		if items[i].HasAnchor() {
+			rows = append(rows, anchorDiscRow(&items[i]))
+		}
+	}
+	ctx, cancel := optionalDBEnrichmentContext(env.Context)
+	defer cancel()
+	return discSetStates(ctx, env, rows, true)
+}
+
 // isDeckLocked reports whether the linked account locked a deck, which keeps
 // it read-only here. A sync row that cannot be read is an error rather than
 // an unlocked deck, so a failure never opens a locked deck up to edits.
@@ -748,6 +767,7 @@ func deckSummary(env *requests.RequestEnv, deck *database.Deck) models.DeckRespo
 // deck has an empty list.
 func deckResponse(env *requests.RequestEnv, deck *database.Deck, available map[int64]bool) models.DeckResponse {
 	userData := anchorUserData(env, deck.Items)
+	discSets := anchorDiscSets(env, deck.Items)
 	resp := deckSummary(env, deck)
 	resp.ItemCount = len(deck.Items)
 	resp.Items = make([]models.DeckItemResponse, 0, len(deck.Items))
@@ -769,7 +789,7 @@ func deckResponse(env *requests.RequestEnv, deck *database.Deck, available map[i
 			stored := userData[database.MediaUserRef{
 				SystemID: item.Anchor.SystemID, Path: pathutil.CanonicalMediaPath(item.Anchor.Path),
 			}]
-			out.Media.UserTags = stored.UserTags()
+			out.Media.UserTags = discSets[anchorDiscRow(item)].mergeFlags(stored.UserTags())
 		}
 		resp.Items = append(resp.Items, out)
 	}

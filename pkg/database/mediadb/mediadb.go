@@ -247,6 +247,7 @@ type MediaDB struct {
 	batchInsertScanProducer *BatchInserter
 	dbPath                  string
 	browseListings          database.BrowseListingCache
+	discSets                discSetCache
 	slugCacheState          slugCacheLifecycle
 	backgroundOps           sync.WaitGroup
 	titleOrderBuilds        sync.WaitGroup
@@ -448,6 +449,7 @@ func (db *MediaDB) invalidateCaches(scope invalidationScope) {
 	clearPrefixPolicyCache()
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	clearHiddenDirCountCacheFor(db.sql.Load())
+	db.discSets.clear()
 	db.browseListings.Clear()
 	if scope.UtilityTagDBIDsChanged {
 		clearUtilityTagCache()
@@ -765,6 +767,7 @@ func (db *MediaDB) Open() error {
 	clearCoverAvailabilityCache()
 	clearImagePropertyTagCache()
 	clearPrefixPolicyCache()
+	db.discSets.clear()
 	db.browseListings.Clear()
 	db.systemMediaCountsCache.Store(nil)
 	db.systemMediaCountsGen.Add(1)
@@ -2614,6 +2617,7 @@ func (db *MediaDB) SetSQLForTesting(ctx context.Context, sqlDB *sql.DB, platform
 	clearCoverAvailabilityCache()
 	clearImagePropertyTagCache()
 	clearPrefixPolicyCache()
+	db.discSets.clear()
 	db.browseListings.Clear()
 	db.clearMediaSearchBounds()
 	db.ctx = ctx

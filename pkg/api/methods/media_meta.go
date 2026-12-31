@@ -96,6 +96,8 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 		return nil, fmt.Errorf("failed to get media zapscripts: %w", err)
 	}
 
+	discSets := metaDiscSets(&env, resolved)
+
 	if !params.Batch {
 		mediaTags := mediaTagsByID[resolved[0].Row.DBID]
 		mediaProps := mediaPropsByID[resolved[0].Row.DBID]
@@ -117,6 +119,7 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 			&env, resolved[0].Row, zapScripts[resolved[0].Row.DBID],
 			mediaTags, titleTags[resolved[0].Row.Title.DBID],
 			mediaProps, titleProps[resolved[0].Row.Title.DBID], directoryProps,
+			discSets[metaDiscRow(resolved[0].Row)],
 		), nil
 	}
 
@@ -146,10 +149,28 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 			&env, item.Row, zapScripts[item.Row.DBID],
 			mediaTags, titleTags[item.Row.Title.DBID],
 			mediaProps, titleProps[item.Row.Title.DBID], directoryProps,
+			discSets[metaDiscRow(item.Row)],
 		)
 		items[i].Media = &response.Media
 	}
 	return models.MediaMetaBatchResponse{Items: items}, nil
+}
+
+func metaDiscRow(row *database.MediaFullRow) discRow {
+	return discRow{systemID: row.System.SystemID, path: row.Path}
+}
+
+// metaDiscSets resolves which of the items are a disc of a multi-disc folder.
+func metaDiscSets(env *requests.RequestEnv, items []resolvedMediaItem) map[discRow]*discSetState {
+	rows := make([]discRow, 0, len(items))
+	for i := range items {
+		if items[i].Err == nil && items[i].Row != nil && !items[i].Row.IsMissing {
+			rows = append(rows, metaDiscRow(items[i].Row))
+		}
+	}
+	ctx, cancel := optionalDBEnrichmentContext(env.Context)
+	defer cancel()
+	return discSetStates(ctx, env, rows, false)
 }
 
 func buildMediaMetaBatchErrorResponse(resolved []resolvedMediaItem) models.MediaMetaBatchResponse {
@@ -270,6 +291,7 @@ func handleMediaMetaSinglePath(env *requests.RequestEnv, ref mediaRefParam) (any
 
 	return buildMediaMetaResponse(
 		env, row, zapScripts[row.DBID], mediaTags, titleTags, mediaProps, titleProps, directoryProps,
+		metaDiscSets(env, []resolvedMediaItem{{Row: row}})[metaDiscRow(row)],
 	), nil
 }
 
@@ -300,6 +322,7 @@ func buildMediaMetaResponse(
 	mediaProps []database.MediaProperty,
 	titleProps []database.MediaProperty,
 	directoryProps []database.MediaProperty,
+	discSet *discSetState,
 ) models.MediaMetaResponse {
 	var secondarySlug *string
 	if row.Title.SecondarySlug.Valid {
@@ -311,6 +334,7 @@ func buildMediaMetaResponse(
 	if mediaTags == nil {
 		mediaTags = []database.TagInfo{}
 	}
+	mediaTags = discSet.entryTags(mediaTags)
 	if titleTags == nil {
 		titleTags = []database.TagInfo{}
 	}
@@ -332,6 +356,7 @@ func buildMediaMetaResponse(
 		ZapScript:           zapScript,
 		ParentDir:           row.ParentDir,
 		IsMissing:           row.IsMissing,
+		MultiDisc:           discSet != nil,
 		Tags:                mediaTags,
 		Properties:          properties,
 		LauncherOverride:    launcherOverride,

@@ -85,13 +85,49 @@ func searchFlagged(
 	// and a set must then not launch a hidden disc.
 	excludeHidden := filters.ExcludeHidden ||
 		slices.Equal(tagfilters.ExcludeHidden(filters.Tags), filters.Tags)
+	hiddenSets, err := hiddenDiscSets(env, rows)
+	if err != nil {
+		return nil, err
+	}
 	for i := range rows {
 		rows[i].result = rows[i].row
 		if rows[i].set != nil {
 			rows[i].result = discSetResult(&rows[i].row, rows[i].set, excludeHidden)
+			if _, hidden := hiddenSets[rows[i].set]; hidden && !mediaTagsHidden(rows[i].result.Tags) {
+				rows[i].result.Tags = append(slices.Clip(rows[i].result.Tags), hiddenDirectoryTag())
+			}
 		}
 	}
 	return rows, nil
+}
+
+// hiddenDiscSets returns the sets of rows whose folder is hidden as a whole,
+// which no disc's own tags say.
+func hiddenDiscSets(env *requests.RequestEnv, rows []flaggedSearchRow) (map[*discSet]struct{}, error) {
+	byFolder := make(map[database.MediaUserRef]*discSet)
+	refs := make([]database.MediaUserRef, 0, len(rows))
+	for i := range rows {
+		if rows[i].set == nil {
+			continue
+		}
+		folder := discRow{systemID: rows[i].row.SystemID, path: rows[i].row.Path}.folder()
+		byFolder[folder] = rows[i].set
+		refs = append(refs, folder)
+	}
+	if len(refs) == 0 || env.Database.UserDB == nil {
+		return nil, nil //nolint:nilnil // no set to look up
+	}
+	stored, err := env.Database.UserDB.GetMediaUserDataForPaths(refs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read hidden disc set folders: %w", err)
+	}
+	hidden := make(map[*discSet]struct{})
+	for folder, set := range byFolder {
+		if stored[folder].IsHidden {
+			hidden[set] = struct{}{}
+		}
+	}
+	return hidden, nil
 }
 
 // searchFlaggedInOrder reads pages after the cursor until limit results are

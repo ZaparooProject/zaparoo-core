@@ -20,9 +20,11 @@
 package methods
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
@@ -189,4 +191,123 @@ func filterDiscSetsByTags(
 		}
 	}
 	return kept, nil
+}
+
+// discRow is a media row that may be one disc of a multi-disc folder, by its
+// canonical path.
+type discRow struct {
+	systemID string
+	path     string
+}
+
+func (r discRow) folder() database.MediaUserRef {
+	return database.MediaUserRef{
+		SystemID: r.systemID, Path: strings.TrimSuffix(container.ParentDir(r.path), "/"),
+	}
+}
+
+// discSetState is what a disc shares with the rest of its set.
+type discSetState struct {
+	// userTags are the user flags of each disc of the set.
+	userTags [][]database.TagInfo
+	// folderHidden reports that the set's folder is hidden as a whole.
+	folderHidden bool
+}
+
+// mergeFlags returns a disc's tags with the flags of its whole set.
+func (s *discSetState) mergeFlags(discTags []database.TagInfo) []database.TagInfo {
+	if s == nil {
+		return discTags
+	}
+	return database.MergeDiscSetUserTags(discTags, s.userTags...)
+}
+
+// entryTags is mergeFlags for an entry that stands for the whole set, which
+// is also hidden when the set's folder is.
+func (s *discSetState) entryTags(discTags []database.TagInfo) []database.TagInfo {
+	if s == nil {
+		return discTags
+	}
+	merged := s.mergeFlags(discTags)
+	if s.folderHidden && !mediaTagsHidden(merged) {
+		merged = append(merged, hiddenDirectoryTag())
+	}
+	return merged
+}
+
+// discSetStates returns the state of the set each of rows is a disc of; rows
+// that are not a disc of a set are absent. It reads no play history, since the
+// rows keep their own disc. With flaggedOnly it looks only at folders that
+// hold a flagged file. What it reads is kept in memory, so a page asked for
+// again costs no query. It is optional enrichment: a failure is logged and
+// leaves rows as they are.
+func discSetStates(
+	ctx context.Context, env *requests.RequestEnv, rows []discRow, flaggedOnly bool,
+) map[discRow]*discSetState {
+	if env == nil || env.Database == nil || env.Database.MediaDB == nil || env.Database.UserDB == nil {
+		return nil
+	}
+	folders := make([]database.MediaUserRef, 0, len(rows))
+	seen := make(map[database.MediaUserRef]struct{}, len(rows))
+	for _, row := range rows {
+		if !container.MayBeDisc(row.path) {
+			continue
+		}
+		folder := row.folder()
+		if _, dup := seen[folder]; dup || folder.Path == "" {
+			continue
+		}
+		seen[folder] = struct{}{}
+		folders = append(folders, folder)
+	}
+	if len(folders) == 0 {
+		return nil
+	}
+	started := time.Now()
+	states, err := readDiscSetStates(ctx, env, folders, flaggedOnly)
+	if err != nil {
+		log.Debug().Err(err).Msg("could not resolve disc sets")
+		return nil
+	}
+	log.Debug().Int("folders", len(folders)).Int("discs", len(states)).
+		Dur("duration", time.Since(started)).Msg("disc set enrichment timing")
+	return states
+}
+
+func readDiscSetStates(
+	ctx context.Context, env *requests.RequestEnv, folders []database.MediaUserRef, flaggedOnly bool,
+) (map[discRow]*discSetState, error) {
+	flags, err := env.Database.UserDB.MediaUserFlagsInFolders(folders)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read folder flags: %w", err)
+	}
+	bySystem := make(map[string][]string)
+	for _, folder := range folders {
+		if flaggedOnly && len(flags[folder].Files) == 0 {
+			continue
+		}
+		bySystem[folder.SystemID] = append(bySystem[folder.SystemID], folder.Path+"/")
+	}
+
+	states := make(map[discRow]*discSetState)
+	for systemID, dirs := range bySystem {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("disc set lookup interrupted: %w", ctxErr)
+		}
+		found, err := env.Database.MediaDB.FindSystemDiscSets(ctx, systemID, dirs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to find disc sets: %w", err)
+		}
+		for dir, discs := range found {
+			folder := flags[database.MediaUserRef{SystemID: systemID, Path: strings.TrimSuffix(dir, "/")}]
+			state := &discSetState{folderHidden: folder.Hidden}
+			for i := range discs {
+				if tags := folder.Files[discs[i].Path]; len(tags) > 0 {
+					state.userTags = append(state.userTags, tags)
+				}
+				states[discRow{systemID: systemID, path: discs[i].Path}] = state
+			}
+		}
+	}
+	return states, nil
 }

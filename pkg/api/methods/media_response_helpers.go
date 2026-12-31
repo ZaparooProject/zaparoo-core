@@ -525,6 +525,43 @@ func mediaTagsByRefs(
 	return tags, true
 }
 
+// historyDiscSets resolves which played entries are a disc of a multi-disc
+// folder. An entry matched to a file at another path is left out: its own
+// path does not lead to the set's folder.
+func historyDiscSets(
+	ctx context.Context, env *requests.RequestEnv, order []mediaPathRef,
+	rows map[mediaPathRef]database.MediaPathID,
+) map[mediaPathRef]*discSetState {
+	discs := make([]discRow, 0, len(order))
+	byRef := make(map[mediaPathRef]discRow, len(order))
+	for _, ref := range order {
+		row := rows[ref]
+		if row.DBID <= 0 || row.Path != pathutil.CanonicalMediaPath(ref.Path) {
+			continue
+		}
+		disc := discRow{systemID: row.SystemID, path: row.Path}
+		byRef[ref] = disc
+		discs = append(discs, disc)
+	}
+	states := discSetStates(ctx, env, discs, false)
+	out := make(map[mediaPathRef]*discSetState, len(states))
+	for ref, disc := range byRef {
+		if state := states[disc]; state != nil {
+			out[ref] = state
+		}
+	}
+	return out
+}
+
+// historyEntryTags is an entry's tags, with its disc set's state when it has
+// one. Unknown tags stay unknown.
+func historyEntryTags(tags []database.TagInfo, set *discSetState) []database.TagInfo {
+	if tags == nil {
+		return nil
+	}
+	return set.entryTags(tags)
+}
+
 // mediaTitleZapScripts batch-loads the ZapScript title command for resolved
 // media rows. It is optional enrichment: a failure returns no scripts, so
 // callers omit the field rather than fail the page.

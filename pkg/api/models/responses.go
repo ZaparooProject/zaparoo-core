@@ -658,6 +658,9 @@ type MediaHistoryResponseEntry struct {
 	PlayTime int                `json:"playTime"`
 	MediaID  int64              `json:"mediaId,omitempty"`
 	HasCover bool               `json:"hasCover"`
+	// MultiDisc marks the played file as one disc of a multi-disc folder,
+	// its direct parent. Tags then carry the user flags of the whole set.
+	MultiDisc bool `json:"multiDisc,omitempty"`
 }
 
 type MediaHistoryResponse struct {
@@ -694,6 +697,8 @@ type MediaHistoryTopEntry struct {
 	TotalPlayTime int                `json:"totalPlayTime"`
 	SessionCount  int                `json:"sessionCount"`
 	MediaID       int64              `json:"mediaId,omitempty"`
+	// MultiDisc follows the same rule as MediaHistoryResponseEntry.MultiDisc.
+	MultiDisc bool `json:"multiDisc,omitempty"`
 }
 
 type MediaHistoryTopResponse struct {
@@ -767,6 +772,9 @@ type MediaMetaMediaResponse struct {
 	UserEdited []string               `json:"userEdited,omitempty"`
 	Title      MediaMetaTitleResponse `json:"title"`
 	IsMissing  bool                   `json:"isMissing"`
+	// MultiDisc marks the file as one disc of a multi-disc folder, its
+	// ParentDir. Tags then carry the user flags of the whole set.
+	MultiDisc bool `json:"multiDisc,omitempty"`
 }
 
 // MediaMetaResponse is the response envelope for the media.meta method.

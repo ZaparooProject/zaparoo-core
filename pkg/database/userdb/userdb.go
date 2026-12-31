@@ -68,10 +68,12 @@ type UserDB struct {
 	ctx context.Context
 	// fs overrides the filesystem used to recover an interrupted restore; nil
 	// uses the OS filesystem. Set only by tests to inject failures.
-	fs       afero.Fs
-	sql      database.Conn
-	dbPath   string
-	mappings enabledMappingsCache
+	fs afero.Fs
+	// folderFlags is rebuilt when libraryState moves on.
+	folderFlags folderFlagsCache
+	sql         database.Conn
+	dbPath      string
+	mappings    enabledMappingsCache
 	// libraryState counts writes to the tables a Library sync state pass
 	// reads, and handle swaps; see LibraryStateGeneration.
 	libraryState atomic.Uint64
