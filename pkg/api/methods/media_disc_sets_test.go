@@ -37,6 +37,7 @@ import (
 	phelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/scantest"
@@ -111,6 +112,7 @@ func newDiscSetFixture(t *testing.T) *discSetFixture {
 	platform := mocks.NewMockPlatform()
 	platform.On("RootDirs", mock.Anything).Return([]string{root})
 	platform.On("SupportedReaders", mock.Anything).Return(nil)
+	platform.On("Settings").Return(platforms.Settings{})
 	launchers := []platforms.Launcher{{ID: "PSX", SystemID: "PSX", Folders: []string{"PSX"}}}
 	platform.On("Launchers", mock.Anything).Return(launchers)
 	cache := &phelpers.LauncherCache{}
@@ -168,6 +170,7 @@ func (f *discSetFixture) play(t *testing.T, label string, at time.Time) {
 	t.Helper()
 	_, err := f.userDB.AddMediaHistory(&database.MediaHistoryEntry{
 		SystemID: "PSX", SystemName: "PlayStation", MediaPath: f.path(label), MediaName: label, StartTime: at,
+		PlayTime: 600,
 	})
 	require.NoError(t, err)
 }
@@ -628,4 +631,208 @@ func TestMediaBrowseFilteredDiscSetMatchFailureLeavesFolders(t *testing.T) {
 	saga := browseEntryNamed(t, entries, f.folder("Saga"))
 	assert.False(t, saga.MultiDisc)
 	assert.Zero(t, saga.MediaID)
+}
+
+// discEntry is what a method says about one disc of a set.
+type discEntry struct {
+	tags      []string
+	multiDisc bool
+}
+
+func (f *discSetFixture) history(t *testing.T) map[string]discEntry {
+	t.Helper()
+	result, err := HandleMediaHistory(withParams(&f.env, `{"distinctMedia":true}`))
+	require.NoError(t, err)
+	history, ok := result.(models.MediaHistoryResponse)
+	require.True(t, ok)
+	out := make(map[string]discEntry)
+	for i := range history.Entries {
+		e := &history.Entries[i]
+		out[f.labels[e.MediaPath]] = discEntry{tags: userTagValues(e.Tags), multiDisc: e.MultiDisc}
+	}
+	return out
+}
+
+func (f *discSetFixture) top(t *testing.T) map[string]discEntry {
+	t.Helper()
+	result, err := HandleMediaHistoryTop(withParams(&f.env, `{}`))
+	require.NoError(t, err)
+	history, ok := result.(models.MediaHistoryTopResponse)
+	require.True(t, ok)
+	out := make(map[string]discEntry)
+	for i := range history.Entries {
+		e := &history.Entries[i]
+		out[f.labels[e.MediaPath]] = discEntry{tags: userTagValues(e.Tags), multiDisc: e.MultiDisc}
+	}
+	return out
+}
+
+func (f *discSetFixture) meta(t *testing.T, params string) discEntry {
+	t.Helper()
+	result, err := HandleMediaMeta(withParams(&f.env, params))
+	require.NoError(t, err)
+	meta, ok := result.(models.MediaMetaResponse)
+	require.True(t, ok)
+	return discEntry{tags: userTagValues(meta.Media.Tags), multiDisc: meta.Media.MultiDisc}
+}
+
+func TestEveryDiscReportsItsSetsFlags(t *testing.T) {
+	t.Parallel()
+	f := newDiscSetFixture(t)
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: true})
+	f.flag(t, "alpha", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: true})
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, label := range []string{"saga2", "quest1", "beta", "loose"} {
+		f.play(t, label, at.Add(time.Duration(i)*time.Hour))
+	}
+	want := map[string]discEntry{
+		"saga2":  {tags: []string{"favorite"}, multiDisc: true},
+		"quest1": {tags: []string{}, multiDisc: true},
+		// Another game of the same folder being a favorite is not shared.
+		"beta":  {tags: []string{}},
+		"loose": {tags: []string{}},
+	}
+
+	check := func(name string, got map[string]discEntry) {
+		require.Len(t, got, len(want), name)
+		for label, entry := range want {
+			assert.Equal(t, entry.multiDisc, got[label].multiDisc, "%s %s", name, label)
+			assert.ElementsMatch(t, entry.tags, got[label].tags, "%s %s", name, label)
+		}
+	}
+	check("history", f.history(t))
+	check("top", f.top(t))
+
+	byPath := make(map[string]discEntry)
+	byID := make(map[string]discEntry)
+	for label := range want {
+		byPath[label] = f.meta(t, fmt.Sprintf(`{"system":"PSX","path":%q}`, f.path(label)))
+		byID[label] = f.meta(t, fmt.Sprintf(`{"mediaId":%d}`, f.ids[label]))
+	}
+	check("meta by path", byPath)
+	check("meta by id", byID)
+
+	result, err := HandleMediaMeta(withParams(&f.env, fmt.Sprintf(
+		`{"items":[{"mediaId":%d},{"mediaId":%d}]}`, f.ids["saga2"], f.ids["beta"])))
+	require.NoError(t, err)
+	batch, ok := result.(models.MediaMetaBatchResponse)
+	require.True(t, ok)
+	require.Len(t, batch.Items, 2)
+	assert.True(t, batch.Items[0].Media.MultiDisc)
+	assert.Equal(t, []string{"favorite"}, userTagValues(batch.Items[0].Media.Tags))
+	assert.False(t, batch.Items[1].Media.MultiDisc)
+
+	// A plain search lists every disc, each with the set's flags.
+	entries, _ := f.search(t, map[string]any{"query": "saga"})
+	require.Len(t, entries, 3)
+	for _, e := range entries {
+		assert.Equal(t, []string{"favorite"}, e.tags, e.label)
+		assert.False(t, e.multiDisc, e.label)
+	}
+}
+
+func TestAHiddenDiscSetFolderShowsOnItsEntries(t *testing.T) {
+	t.Parallel()
+	f := newDiscSetFixture(t)
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: true})
+	f.play(t, "saga2", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	entry := func() map[string]discEntry {
+		flagged, _ := f.search(t, map[string]any{"tags": []string{"user:favorite"}})
+		require.Len(t, flagged, 1)
+		return map[string]discEntry{
+			"history": f.history(t)["saga2"],
+			"top":     f.top(t)["saga2"],
+			"meta":    f.meta(t, fmt.Sprintf(`{"mediaId":%d}`, f.ids["saga2"])),
+			"search":  {tags: flagged[0].tags, multiDisc: flagged[0].multiDisc},
+		}
+	}
+
+	f.update(t, fmt.Sprintf(`{"system":"PSX","path":%q,"add":["user:hidden"]}`, f.folder("Saga")))
+	for name, e := range entry() {
+		assert.True(t, e.multiDisc, name)
+		assert.ElementsMatch(t, []string{"favorite", "hidden"}, e.tags, name)
+	}
+
+	f.update(t, fmt.Sprintf(`{"system":"PSX","path":%q,"remove":["user:hidden"]}`, f.folder("Saga")))
+	for name, e := range entry() {
+		assert.Equal(t, []string{"favorite"}, e.tags, name)
+	}
+}
+
+func TestDiscSetStatesLooksNoFurtherThanItMust(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	newEnv := func() (*testhelpers.MockMediaDBI, *testhelpers.MockUserDBI, *requests.RequestEnv) {
+		mediaDB, userDB := testhelpers.NewMockMediaDBI(), &testhelpers.MockUserDBI{}
+		return mediaDB, userDB, &requests.RequestEnv{
+			Context: ctx, Database: &database.Database{MediaDB: mediaDB, UserDB: userDB},
+		}
+	}
+
+	t.Run("a cartridge file costs nothing", func(t *testing.T) {
+		t.Parallel()
+		_, _, env := newEnv()
+		// The user database mock fails on any call.
+		assert.Empty(t, discSetStates(ctx, env, []discRow{{"NES", "roms/NES/Game.nes"}}, true))
+		assert.Empty(t, discSetStates(ctx, env, []discRow{{"NES", "roms/NES/Game.nes"}}, false))
+	})
+
+	t.Run("a page without flags reads no media", func(t *testing.T) {
+		t.Parallel()
+		mediaDB, userDB, env := newEnv()
+		userDB.On("MediaUserFlagsInFolders", mock.Anything).
+			Return(map[database.MediaUserRef]database.MediaUserFolderFlags{}, nil).Once()
+		assert.Empty(t, discSetStates(ctx, env, []discRow{
+			{"PSX", "roms/PSX/Saga/Saga (Disc 1).chd"}, {"PSX", "roms/PSX/Saga/Saga (Disc 2).chd"},
+		}, true))
+		userDB.AssertExpectations(t)
+		mediaDB.AssertNotCalled(t, "FindSystemDiscSets", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("a failed lookup leaves rows as they are", func(t *testing.T) {
+		t.Parallel()
+		_, userDB, env := newEnv()
+		userDB.On("MediaUserFlagsInFolders", mock.Anything).
+			Return(nil, errors.New("busy")).Once()
+		row := discRow{"PSX", "roms/PSX/Saga/Saga (Disc 1).chd"}
+		states := discSetStates(ctx, env, []discRow{row}, true)
+		tags := []database.TagInfo{{Type: "user", Tag: "liked"}}
+		assert.Equal(t, tags, states[row].mergeFlags(tags))
+	})
+}
+
+func TestHandleDecksGet_ItemMediaSharesDiscSetFlags(t *testing.T) {
+	t.Parallel()
+	f := newDiscSetFixture(t)
+	pl := mocks.NewMockPlatform()
+	pl.SetupBasicMock()
+	st, _ := state.NewState(pl, "test")
+	t.Cleanup(st.StopService)
+	f.env.State = st
+	f.env.IsLocal = true
+
+	result, err := HandleDecksNew(withParams(&f.env, fmt.Sprintf(
+		`{"name":"Discs","items":[{"kind":"media","mediaId":%d},{"kind":"media","mediaId":%d}]}`,
+		f.ids["saga2"], f.ids["solo"])))
+	require.NoError(t, err)
+	deck, ok := result.(models.DeckResponse)
+	require.True(t, ok)
+
+	itemFlags := func() [][]database.TagInfo {
+		t.Helper()
+		got, getErr := HandleDecksGet(withParams(&f.env, fmt.Sprintf(`{"deckId":%q}`, deck.DeckID)))
+		require.NoError(t, getErr)
+		resp, isDeck := got.(models.DeckResponse)
+		require.True(t, isDeck)
+		flags := make([][]database.TagInfo, 0, len(resp.Items))
+		for i := range resp.Items {
+			require.NotNil(t, resp.Items[i].Media)
+			flags = append(flags, resp.Items[i].Media.UserTags)
+		}
+		return flags
+	}
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: true})
+	assert.Equal(t, [][]database.TagInfo{{{Type: "user", Tag: "favorite"}}, {}}, itemFlags())
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: false})
+	assert.Equal(t, [][]database.TagInfo{{}, {}}, itemFlags())
 }

@@ -44,6 +44,9 @@ type searchResultBuilder struct {
 	system            time.Duration
 	zapScript         time.Duration
 	relativePath      time.Duration
+	// discFlagsKnown says the rows already carry the flags their disc sets
+	// share, so build does not look them up.
+	discFlagsKnown bool
 }
 
 func newSearchResultBuilder(env *requests.RequestEnv) *searchResultBuilder {
@@ -91,6 +94,17 @@ func (b *searchResultBuilder) build(
 	}
 	b.cover += time.Since(coverStarted)
 
+	var discSets map[discRow]*discSetState
+	if !b.discFlagsKnown {
+		discs := make([]discRow, 0, len(rows))
+		for i := range rows {
+			discs = append(discs, discRow{systemID: rows[i].SystemID, path: rows[i].Path})
+		}
+		discCtx, cancelDiscLookup := optionalDBEnrichmentContext(ctx)
+		discSets = discSetStates(discCtx, b.env, discs, true)
+		cancelDiscLookup()
+	}
+
 	rowsStarted := time.Now()
 	results := make([]models.SearchResultMedia, 0, len(rows))
 	for i := range rows {
@@ -126,7 +140,7 @@ func (b *searchResultBuilder) build(
 			Name:               result.Name,
 			Path:               result.Path,
 			ZapScript:          zapScript,
-			Tags:               result.Tags,
+			Tags:               discSets[discRow{systemID: result.SystemID, path: result.Path}].mergeFlags(result.Tags),
 			DisambiguatingTags: result.ZapScriptTags,
 		})
 	}

@@ -1536,6 +1536,7 @@ func HandleMediaSearch(env requests.RequestEnv) (any, error) { //nolint:gocritic
 	}
 
 	builder := newSearchResultBuilder(&env)
+	builder.discFlagsKnown = flagged
 	results := builder.build(ctx, searchResults)
 	for i := range results {
 		if versionCounts != nil {

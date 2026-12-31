@@ -687,7 +687,7 @@ func TestBuildMediaMetaResponse_ImportedArtwork(t *testing.T) {
 	))
 
 	env := requests.RequestEnv{Context: t.Context(), Platform: platform, Database: &database.Database{MediaDB: db}}
-	resp := buildMediaMetaResponse(&env, row, "", nil, nil, nil, nil, nil)
+	resp := buildMediaMetaResponse(&env, row, "", nil, nil, nil, nil, nil, nil)
 	assert.Contains(t, resp.Media.Properties, "property:image-screenshot")
 	assert.Contains(t, resp.Media.Title.Properties, "property:image-screenshot")
 	assert.Contains(t, resp.Media.AvailableImageTypes, "screenshot")
@@ -695,7 +695,7 @@ func TestBuildMediaMetaResponse_ImportedArtwork(t *testing.T) {
 	// A failed group lookup still returns the exact-version artwork.
 	db.On("GetVersionGroupMembers", mock.Anything, []int64{row.Title.DBID}).
 		Return(nil, errors.New("database busy")).Once()
-	resp = buildMediaMetaResponse(&env, row, "", nil, nil, nil, nil, nil)
+	resp = buildMediaMetaResponse(&env, row, "", nil, nil, nil, nil, nil, nil)
 	assert.Contains(t, resp.Media.Properties, "property:image-screenshot")
 	assert.NotContains(t, resp.Media.Title.Properties, "property:image-screenshot")
 	db.AssertExpectations(t)

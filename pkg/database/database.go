@@ -550,6 +550,16 @@ var MediaUserFlags = []MediaUserFlag{
 // model forbids together: liked with disliked, or favorite with disliked.
 var ErrMediaUserFlagConflict = errors.New("media user flags conflict")
 
+// MediaUserFolderFlags is what the user's preferences say about one folder of
+// disc images.
+type MediaUserFolderFlags struct {
+	// Files maps each disc image directly in the folder that is a favorite,
+	// liked, disliked or play later to its user tags.
+	Files map[string][]TagInfo
+	// Hidden says the folder itself is hidden.
+	Hidden bool
+}
+
 // MediaUserData is the source-of-truth record for user-authored data about a
 // single media path: the favorite, hidden, liked, disliked and play later
 // flags and any per-game launcher override. It lives in UserDB (durable,
@@ -1753,6 +1763,11 @@ type UserDBI interface {
 	HasMediaUserData() (bool, error)
 	ListMediaUserFlagTimes(flag MediaUserFlag) ([]MediaUserFlagTime, error)
 	GetMediaUserDataForPaths(refs []MediaUserRef) (map[MediaUserRef]MediaUserData, error)
+	// MediaUserFlagsInFolders returns what the user's preferences say about
+	// each of folders; a folder they say nothing about is absent. It answers
+	// from memory, so it is cheap enough for every search page. The result is
+	// shared and must not be changed.
+	MediaUserFlagsInFolders(folders []MediaUserRef) (map[MediaUserRef]MediaUserFolderFlags, error)
 
 	// User-edited metadata fields. UserDB is their source of truth.
 	ListMediaUserFields() ([]MediaUserField, error)
@@ -2289,6 +2304,10 @@ type MediaDBI interface {
 	// keyed by the folder with a trailing slash and holds its discs in path
 	// order. Folders that are not disc sets are absent.
 	FindDiscSets(ctx context.Context, systemDBID int64, dirs []string) (map[string][]Media, error)
+	// FindSystemDiscSets is FindDiscSets for a system named by its ID. It
+	// remembers each folder's answer until the media database changes, for
+	// callers that ask about every page they list.
+	FindSystemDiscSets(ctx context.Context, systemID string, dirs []string) (map[string][]Media, error)
 	// MatchMediaTagFilters returns which of mediaDBIDs satisfy filters, read
 	// the way search and browse filter media.
 	MatchMediaTagFilters(

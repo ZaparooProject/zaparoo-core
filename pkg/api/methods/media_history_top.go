@@ -92,6 +92,7 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 	mediaIDs := make(map[mediaPathRef]int64)
 	var tagsByID map[int64][]database.TagInfo
 	var zapScripts map[int64]string
+	var discSets map[mediaPathRef]*discSetState
 	tagsKnown := false
 	enrichCtx, cancelEnrichment := optionalDBEnrichmentContext(env.Context)
 	defer cancelEnrichment()
@@ -109,6 +110,7 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 		mediaIDs, resolvedRefs = resolvedMediaRefs(mediaRefs, mediaRows)
 		tagsByID, tagsKnown = mediaTagsByRefs(batchCtx, env.Database.MediaDB, resolvedRefs)
 		zapScripts = mediaTitleZapScripts(batchCtx, env.Database.MediaDB, resolvedRefs)
+		discSets = historyDiscSets(batchCtx, &env, mediaRefs, mediaRows)
 	}
 
 	responseEntries := make([]models.MediaHistoryTopEntry, 0, len(entries))
@@ -126,7 +128,8 @@ func HandleMediaHistoryTop(env requests.RequestEnv) (any, error) {
 			LastPlayedAt:  entry.LastPlayedAt.Format(time.RFC3339),
 			TotalPlayTime: entry.TotalPlayTime,
 			SessionCount:  entry.SessionCount,
-			Tags:          mediaEntryTags(tagsKnown, mediaIDs[ref], tagsByID),
+			Tags:          historyEntryTags(mediaEntryTags(tagsKnown, mediaIDs[ref], tagsByID), discSets[ref]),
+			MultiDisc:     discSets[ref] != nil,
 		})
 	}
 

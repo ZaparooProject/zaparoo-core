@@ -374,3 +374,176 @@ func TestMatchMediaTagFiltersQueryError(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestFindDiscSetsReadsLargeFolders(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+
+	rows := make([]discSetSeed, 0, 80)
+	for i := range discSetProbeRows + 3 {
+		// A set with more files than the probe reads is still a set, and one
+		// whose stray game sits past the probe is still not one.
+		rows = append(rows,
+			discSetSeed{path: fmt.Sprintf("roms/PSX/Big/Game (Disc %02d).chd", i), title: "big"},
+			discSetSeed{path: fmt.Sprintf("roms/PSX/Late/Game (Disc %02d).chd", i), title: "late"},
+			discSetSeed{path: fmt.Sprintf("roms/PSX/Flat/Game %02d.chd", i), title: fmt.Sprintf("flat-%d", i)},
+			discSetSeed{path: fmt.Sprintf("roms/PSX/Tracks/Game (Track %02d).bin", i), title: "tracks"},
+		)
+	}
+	rows = append(rows,
+		discSetSeed{path: "roms/PSX/Late/Other.chd", title: "other"},
+		// One disc: the cue sheet stands for its tracks.
+		discSetSeed{path: "roms/PSX/Tracks/Game.cue", title: "tracks"},
+	)
+	seedDiscSetRows(t, mediaDB, rows...)
+
+	dirs := []string{"roms/PSX/Big/", "roms/PSX/Late/", "roms/PSX/Flat/", "roms/PSX/Tracks/"}
+	sets, err := mediaDB.FindDiscSets(context.Background(), 2, dirs)
+	require.NoError(t, err)
+	require.Len(t, sets, 1)
+	assert.Len(t, sets["roms/PSX/Big/"], discSetProbeRows+3)
+	for _, dir := range dirs {
+		alone, err := mediaDB.FindDiscSets(context.Background(), 2, []string{dir})
+		require.NoError(t, err)
+		assert.Equal(t, sets[dir], alone[dir], dir)
+	}
+}
+
+func TestFindSystemDiscSetsRemembersUntilMediaChanges(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	seedDiscSetRows(t, mediaDB,
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 1).chd", title: "game"},
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 2).chd", title: "game"},
+		discSetSeed{path: "roms/PSX/Single/Solo.chd", title: "solo"},
+	)
+	var soloTitle int64
+	require.NoError(t, mediaDB.sql.Load().QueryRowContext(ctx,
+		"SELECT MediaTitleDBID FROM Media WHERE Path = 'roms/PSX/Single/Solo.chd'").Scan(&soloTitle))
+
+	find := func() []string {
+		t.Helper()
+		sets, err := mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set", "roms/PSX/Single/", ""})
+		require.NoError(t, err)
+		return discSetPaths(sets)["roms/PSX/Set/"]
+	}
+	both := []string{"roms/PSX/Set/Game (Disc 1).chd", "roms/PSX/Set/Game (Disc 2).chd"}
+	assert.Equal(t, both, find())
+
+	// A caller that changes what it was given does not change the next answer.
+	sets, err := mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set"})
+	require.NoError(t, err)
+	sets["roms/PSX/Set/"][0].Path = "changed"
+
+	// A write behind the cache's back is not seen: the answer is remembered,
+	// for the folder that is no set too.
+	_, err = mediaDB.sql.Load().ExecContext(ctx, "UPDATE Media SET IsMissing = 1")
+	require.NoError(t, err)
+	assert.Equal(t, both, find())
+	unknown, _ := mediaDB.discSets.get("PSX", []string{"roms/PSX/Single/"}, map[string][]database.Media{})
+	assert.Empty(t, unknown)
+
+	// Every indexing run commits through here.
+	_, err = mediaDB.sql.Load().ExecContext(ctx, "UPDATE Media SET IsMissing = 0")
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.BeginTransaction(false))
+	_, err = mediaDB.InsertMedia(database.Media{
+		SystemDBID: 2, MediaTitleDBID: soloTitle,
+		Path: "roms/PSX/Set/Other.chd", ParentDir: "roms/PSX/Set/",
+	})
+	require.NoError(t, err)
+	require.NoError(t, mediaDB.CommitTransaction())
+	assert.Empty(t, find())
+}
+
+func TestFindSystemDiscSetsSeesRepairedParentDirs(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	seedDiscSetRows(t, mediaDB,
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 1).chd", title: "game"},
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 2).chd", title: "game"},
+	)
+	_, err := mediaDB.sql.Load().ExecContext(ctx, "UPDATE Media SET ParentDir = ''")
+	require.NoError(t, err)
+
+	sets, err := mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set/"})
+	require.NoError(t, err)
+	require.Empty(t, sets)
+
+	_, err = mediaDB.repairMediaParentDirs(ctx, nil)
+	require.NoError(t, err)
+	sets, err = mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set/"})
+	require.NoError(t, err)
+	assert.Len(t, sets["roms/PSX/Set/"], 2)
+}
+
+func TestDiscSetCacheStaysBoundedAndDropsRacedReads(t *testing.T) {
+	t.Parallel()
+	var c discSetCache
+	none := map[string][]database.Media{}
+	_, gen := c.get("PSX", []string{"a/"}, none)
+	c.clear()
+	c.put("PSX", []string{"a/"}, none, gen)
+	unknown, gen := c.get("PSX", []string{"a/"}, none)
+	assert.Equal(t, []string{"a/"}, unknown)
+
+	for i := range discSetCacheFolders + 10 {
+		c.put("PSX", []string{fmt.Sprintf("%d/", i)}, none, gen)
+	}
+	assert.LessOrEqual(t, len(c.folders), discSetCacheFolders)
+}
+
+// BenchmarkFindDiscSets resolves a page of 25 folders: disc sets, or one flat
+// folder of many games among them.
+func BenchmarkFindDiscSets(b *testing.B) {
+	for _, flat := range []int{0, 5_000} {
+		b.Run(fmt.Sprintf("flat=%d", flat), func(b *testing.B) {
+			mediaDB, cleanup := setupBrowseBenchMediaDB(b)
+			defer cleanup()
+			ctx := context.Background()
+			tx, err := mediaDB.sql.Load().BeginTx(ctx, nil)
+			require.NoError(b, err)
+			_, err = tx.ExecContext(ctx, `INSERT INTO Systems (DBID, SystemID, Name) VALUES (2, 'PSX', 'PSX')`)
+			require.NoError(b, err)
+			title := 0
+			add := func(dir string, newTitle bool, i int) {
+				if newTitle {
+					title++
+					_, err = tx.ExecContext(ctx, `INSERT INTO MediaTitles (DBID, SystemDBID, Slug, Name)
+						VALUES (?, 2, ?, ?)`, title, title, title)
+					require.NoError(b, err)
+				}
+				_, err = tx.ExecContext(ctx, `INSERT INTO Media (MediaTitleDBID, SystemDBID, Path, ParentDir)
+					VALUES (?, 2, ?, ?)`, title, fmt.Sprintf("%sf%05d.chd", dir, i), dir)
+				require.NoError(b, err)
+			}
+			dirs := make([]string, 0, 26)
+			for d := range 25 {
+				dir := fmt.Sprintf("roms/PSX/Set %02d/", d)
+				dirs = append(dirs, dir)
+				for i := range 3 {
+					add(dir, i == 0, i)
+				}
+			}
+			if flat > 0 {
+				dirs = append(dirs, "roms/PSX/Flat/")
+				for i := range flat {
+					add("roms/PSX/Flat/", true, i)
+				}
+			}
+			require.NoError(b, tx.Commit())
+			b.ReportAllocs()
+			for b.Loop() {
+				sets, err := mediaDB.FindDiscSets(ctx, 2, dirs)
+				if err != nil || len(sets) != 25 {
+					b.Fatalf("got %d sets: %v", len(sets), err)
+				}
+			}
+		})
+	}
+}

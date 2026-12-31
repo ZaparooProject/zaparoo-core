@@ -138,6 +138,14 @@ func (s *LaunchSelector) Decided() bool {
 		!s.discSet
 }
 
+// DiscSetRuledOut reports that no further row can make the directory a
+// multi-disc set. It settles far sooner than Decided: a folder of many games'
+// disc images stays undecided, since a playlist could still stand in for all
+// of them, but its second game already rules out a set.
+func (s *LaunchSelector) DiscSetRuledOut() bool {
+	return s.count > 0 && !s.discSet
+}
+
 // Count returns how many rows were added.
 func (s *LaunchSelector) Count() int {
 	return s.count
@@ -234,6 +242,12 @@ func decodedBaseName(mediaPath string) string {
 func MayHaveContainerTarget(mediaPath string) bool {
 	ext := MediaExt(mediaPath)
 	return isM3UCompanionExt(ext) || isDiscSetExt(ext)
+}
+
+// MayBeDisc reports whether a media path could be a disc of a multi-disc
+// folder, so a caller holding any other file can skip the lookup entirely.
+func MayBeDisc(mediaPath string) bool {
+	return isDiscSetExt(MediaExt(mediaPath))
 }
 
 // ContainerTargetExts returns every extension MayHaveContainerTarget accepts,

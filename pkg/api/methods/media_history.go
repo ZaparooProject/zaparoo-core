@@ -119,6 +119,7 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 	var tagsByID map[int64][]database.TagInfo
 	var coverColors map[int64]string
 	var zapScripts map[int64]string
+	var discSets map[mediaPathRef]*discSetState
 	tagsKnown := false
 	enrichCtx, cancelEnrichment := optionalDBEnrichmentContext(env.Context)
 	defer cancelEnrichment()
@@ -152,6 +153,7 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 			coverIDs = append(coverIDs, ref.MediaDBID)
 		}
 		coverColors = mediaCoverColors(batchCtx, env.Database.MediaDB, coverIDs)
+		discSets = historyDiscSets(batchCtx, &env, mediaRefs, mediaRows)
 	}
 	enrichElapsed := time.Since(enrichStarted)
 
@@ -191,7 +193,8 @@ func HandleMediaHistory(env requests.RequestEnv) (any, error) { //nolint:gocriti
 			PlayTime:          historyPlayTime(entry, live, &liveApplied),
 			SessionSource:     entry.SessionSource,
 			SessionConfidence: entry.SessionConfidence,
-			Tags:              mediaEntryTags(tagsKnown, mediaID, tagsByID),
+			Tags:              historyEntryTags(mediaEntryTags(tagsKnown, mediaID, tagsByID), discSets[ref]),
+			MultiDisc:         discSets[ref] != nil,
 		})
 	}
 
