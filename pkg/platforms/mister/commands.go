@@ -65,7 +65,7 @@ func CmdIni(_ platforms.Platform, env *platforms.CmdEnv) (platforms.CmdResult, e
 	}, nil
 }
 
-func CmdLaunchCore(_ platforms.Platform, env *platforms.CmdEnv) (platforms.CmdResult, error) {
+func CmdLaunchCore(pl platforms.Platform, env *platforms.CmdEnv) (platforms.CmdResult, error) {
 	if len(env.Cmd.Args) == 0 {
 		return platforms.CmdResult{}, errors.New("no core specified")
 	}
@@ -73,6 +73,9 @@ func CmdLaunchCore(_ platforms.Platform, env *platforms.CmdEnv) (platforms.CmdRe
 	corePath := env.Cmd.Args[0]
 	log.Info().Str("core_path", corePath).Msg("launching core via command")
 
+	if mp, ok := pl.(*Platform); ok {
+		mp.coreLoads.waitForMainStart()
+	}
 	err := mgls.LaunchShortCore(corePath)
 	if err != nil {
 		return platforms.CmdResult{}, fmt.Errorf("failed to launch core: %w", err)

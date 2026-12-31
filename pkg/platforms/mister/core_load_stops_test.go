@@ -24,6 +24,7 @@ package mister
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -635,4 +636,91 @@ func TestWaitSettledEndsWithItsContext(t *testing.T) {
 	start := time.Now()
 	require.ErrorIs(t, c.waitSettled(ctx), context.Canceled)
 	assert.Less(t, time.Since(start), launchSettle/2)
+}
+
+// fakeMainInterface stands in for Main's command interface, which is missing
+// until it has been looked for upTo times. Zero means it never appears.
+type fakeMainInterface struct {
+	created time.Time
+	looks   int
+	upTo    int
+}
+
+func (f *fakeMainInterface) stat() (time.Time, error) {
+	f.looks++
+	if f.upTo == 0 || f.looks < f.upTo {
+		return time.Time{}, fmt.Errorf("stat command interface: %w", os.ErrNotExist)
+	}
+	if f.created.IsZero() {
+		f.created = time.Now()
+	}
+	return f.created, nil
+}
+
+// withFakeMainInterface swaps in f for Main's command interface. Tests using
+// it must not run in parallel.
+func withFakeMainInterface(t *testing.T, f *fakeMainInterface, timeout time.Duration) {
+	t.Helper()
+	withFakeCoreName(t, &fakeCoreName{core: misterconfig.MenuCore}, timeout)
+	stat := mainInterface
+	mainInterface = f.stat
+	t.Cleanup(func() { mainInterface = stat })
+}
+
+// Hardware, 2026-12-31: a card left on the reader through a power-on was
+// scanned before Main had created its command interface, so its launch failed
+// and was never tried again.
+func TestWaitForMainHoldsALaunchUntilMainHasStarted(t *testing.T) {
+	f := &fakeMainInterface{upTo: 5}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	c.waitForMain()
+
+	assert.Equal(t, 5, f.looks, "launched before Main had started")
+	assert.GreaterOrEqual(t, time.Since(f.created), mainSettle, "launched the instant Main started")
+
+	c.waitForMain()
+	assert.Equal(t, 5, f.looks, "a later launch waited for Main to start again")
+}
+
+func TestWaitForMainStartGivesUp(t *testing.T) {
+	f := &fakeMainInterface{}
+	withFakeMainInterface(t, f, 30*time.Millisecond)
+
+	var c coreLoadStops
+	start := time.Now()
+	c.noteMainStarting(start)
+	c.waitForMain()
+	assert.GreaterOrEqual(t, time.Since(start), 30*time.Millisecond)
+
+	looks := f.looks
+	c.waitForMain()
+	assert.Equal(t, looks, f.looks, "a later launch waited for a Main that never started")
+}
+
+func TestWaitForMainStartDoesNotWaitWhenMainWasAlreadyUp(t *testing.T) {
+	f := &fakeMainInterface{upTo: 1}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	c.waitForMain()
+
+	assert.Equal(t, 1, f.looks, "only the check at startup looks for the interface")
+}
+
+// The clock is often set during startup, which can leave the interface dated
+// in the future.
+func TestWaitForMainStartIgnoresAFutureCreationTime(t *testing.T) {
+	f := &fakeMainInterface{upTo: 2, created: time.Now().Add(time.Hour)}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	start := time.Now()
+	c.noteMainStarting(start)
+	c.waitForMain()
+
+	assert.Less(t, time.Since(start), 2*time.Second)
 }

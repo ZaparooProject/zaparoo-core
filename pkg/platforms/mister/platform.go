@@ -288,6 +288,7 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
 	startPreStart := time.Now()
+	p.coreLoads.noteMainStarting(startPreStart)
 	// Loading the CA bundles takes about half a second of CPU here and
 	// creating the uinput devices is mostly a fixed wait. Both run while the
 	// service opens its databases, and FinishStartPre waits for them before
