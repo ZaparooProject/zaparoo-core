@@ -24,15 +24,18 @@ package mister
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	gozapscript "github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -370,7 +373,7 @@ func (f *fakeCoreName) readCount() int {
 // Core sent. Tests using it must not run in parallel.
 func withFakeCoreName(t *testing.T, f *fakeCoreName, timeout time.Duration, loadAt ...time.Time) {
 	t.Helper()
-	state, show, settle, poll, loads := mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent
+	core, show, settle, poll, loads := mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent
 	mainCoreState = f.state
 	mainUpTimeout, mainSettle, mainPollInterval = timeout, 20*time.Millisecond, time.Millisecond
 	var load time.Time
@@ -379,7 +382,7 @@ func withFakeCoreName(t *testing.T, f *fakeCoreName, timeout time.Duration, load
 	}
 	lastLoadSent = func() time.Time { return load }
 	t.Cleanup(func() {
-		mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent = state, show, settle, poll, loads
+		mainCoreState, mainUpTimeout, mainSettle, mainPollInterval, lastLoadSent = core, show, settle, poll, loads
 	})
 }
 
@@ -635,4 +638,149 @@ func TestWaitSettledEndsWithItsContext(t *testing.T) {
 	start := time.Now()
 	require.ErrorIs(t, c.waitSettled(ctx), context.Canceled)
 	assert.Less(t, time.Since(start), launchSettle/2)
+}
+
+// fakeMainInterface stands in for Main's command interface, which is missing
+// until it has been looked for upTo times. Zero means it never appears.
+type fakeMainInterface struct {
+	created time.Time
+	looks   int
+	upTo    int
+}
+
+func (f *fakeMainInterface) stat() (time.Time, error) {
+	f.looks++
+	if f.upTo == 0 || f.looks < f.upTo {
+		return time.Time{}, fmt.Errorf("stat command interface: %w", os.ErrNotExist)
+	}
+	if f.created.IsZero() {
+		f.created = time.Now()
+	}
+	return f.created, nil
+}
+
+// withFakeMainInterface swaps in f for Main's command interface. Tests using
+// it must not run in parallel.
+func withFakeMainInterface(t *testing.T, f *fakeMainInterface, timeout time.Duration) {
+	t.Helper()
+	withFakeCoreName(t, &fakeCoreName{core: misterconfig.MenuCore}, timeout)
+	stat := mainInterface
+	mainInterface = f.stat
+	t.Cleanup(func() { mainInterface = stat })
+}
+
+// Hardware, 2026-12-31: a card left on the reader through a power-on was
+// scanned before Main had created its command interface, so its launch failed
+// and was never tried again.
+func TestWaitForMainHoldsALaunchUntilMainHasStarted(t *testing.T) {
+	f := &fakeMainInterface{upTo: 5}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	c.waitForMain()
+
+	assert.Equal(t, 5, f.looks, "launched before Main had started")
+	assert.GreaterOrEqual(t, time.Since(f.created), mainSettle, "launched the instant Main started")
+
+	c.waitForMain()
+	assert.Equal(t, 5, f.looks, "a later launch waited for Main to start again")
+}
+
+func TestWaitForMainStartGivesUp(t *testing.T) {
+	f := &fakeMainInterface{}
+	withFakeMainInterface(t, f, 30*time.Millisecond)
+
+	var c coreLoadStops
+	start := time.Now()
+	c.noteMainStarting(start)
+	c.waitForMain()
+	assert.GreaterOrEqual(t, time.Since(start), 30*time.Millisecond)
+
+	looks := f.looks
+	c.waitForMain()
+	assert.Equal(t, looks, f.looks, "a later launch waited for a Main that never started")
+}
+
+func TestWaitForMainStartDoesNotWaitWhenMainWasAlreadyUp(t *testing.T) {
+	f := &fakeMainInterface{upTo: 1}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	c.waitForMain()
+
+	assert.Equal(t, 1, f.looks, "only the check at startup looks for the interface")
+}
+
+// The clock is often set during startup, which can leave the interface dated
+// in the future.
+func TestWaitForMainStartIgnoresAFutureCreationTime(t *testing.T) {
+	f := &fakeMainInterface{upTo: 2, created: time.Now().Add(time.Hour)}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	var c coreLoadStops
+	start := time.Now()
+	c.noteMainStarting(start)
+	c.waitForMain()
+
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// A launch replaced while Main starts stops waiting at once and leaves the
+// wait to the launch that replaced it.
+func TestWaitForMainStartStopsWithItsLaunch(t *testing.T) {
+	f := &fakeMainInterface{}
+	withFakeMainInterface(t, f, 5*time.Second)
+
+	p := &Platform{}
+	p.coreLoads.noteMainStarting(time.Now())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	require.ErrorIs(t, p.WaitForLaunchReady(ctx), context.Canceled)
+	assert.Less(t, time.Since(start), time.Second)
+
+	f.upTo = f.looks + 3
+	require.NoError(t, p.WaitForLaunchReady(t.Context()))
+	assert.Equal(t, f.upTo, f.looks, "the next launch did not wait for Main")
+}
+
+// A card's own MiSTer commands stop waiting as its launches do.
+func TestMisterLaunchCommandsReplacedWhileMainStarts(t *testing.T) {
+	withFakeMainInterface(t, &fakeMainInterface{}, 5*time.Second)
+	commands := map[string]func(platforms.Platform, *platforms.CmdEnv) (platforms.CmdResult, error){
+		"mister.core": CmdLaunchCore,
+		"mister.mgl":  CmdMisterMgl,
+	}
+	for name, run := range commands {
+		t.Run(name, func(t *testing.T) {
+			p := &Platform{}
+			p.coreLoads.noteMainStarting(time.Now())
+			scan, supersede := context.WithCancel(t.Context())
+			supersede()
+
+			result, err := run(p, &platforms.CmdEnv{
+				Cmd:     gozapscript.Command{Name: name, Args: []string{"_Console/SNES"}},
+				ScanCtx: scan,
+			})
+
+			require.ErrorIs(t, err, state.ErrLaunchSuperseded)
+			assert.False(t, result.MediaChanged)
+		})
+	}
+}
+
+// Main has just created its interface when the launch is replaced.
+func TestWaitForMainStartStopsWhileMainSettles(t *testing.T) {
+	f := &fakeMainInterface{upTo: 2}
+	withFakeMainInterface(t, f, 5*time.Second)
+	mainSettle = time.Minute
+
+	var c coreLoadStops
+	c.noteMainStarting(time.Now())
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, c.waitForMainStart(ctx), context.DeadlineExceeded)
 }

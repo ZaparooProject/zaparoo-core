@@ -37,6 +37,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mediaslot"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/playlists"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/rs/zerolog/log"
 )
@@ -133,6 +134,34 @@ func supersededContext(env *platforms.CmdEnv) context.Context {
 		return env.InstallCtx
 	}
 	return env.ScanCtx
+}
+
+// WaitForLaunchReady holds a launch until pl can start one. It gives up when
+// the command should stop, so a launch nobody wants any more neither goes out
+// late nor keeps the launch lock from the scan that replaced it.
+func WaitForLaunchReady(pl platforms.Platform, env *platforms.CmdEnv) error {
+	waiter, ok := pl.(platforms.LaunchReadyWaiter)
+	if !ok {
+		return nil
+	}
+	ctx := env.ServiceCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stop := supersededContext(env)
+	if stop != nil {
+		merged, cancel := mergeDone(ctx, stop)
+		defer cancel()
+		ctx = merged
+	}
+	err := waiter.WaitForLaunchReady(ctx)
+	if err == nil {
+		return nil
+	}
+	if env.ScanCtx != nil && env.ScanCtx.Err() != nil && (env.ServiceCtx == nil || env.ServiceCtx.Err() == nil) {
+		return state.ErrLaunchSuperseded
+	}
+	return fmt.Errorf("wait for launch ready: %w", err)
 }
 
 // installContext is the context a download of remote media runs under. It

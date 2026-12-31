@@ -23,6 +23,7 @@ package mister
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -51,6 +52,7 @@ type coreLoadStops struct {
 	coreChangedAt time.Time
 	stopUntil     time.Time
 	settleUntil   time.Time // the next launch waits for the last one's core to settle
+	mainStartsBy  time.Time // while set, a launch waits for Main's command interface
 	launches      uint64
 	stopped       uint64 // the launch coreChanged last found a stop for
 	mu            syncutil.Mutex
@@ -233,13 +235,91 @@ var (
 	mainPollInterval = 50 * time.Millisecond
 	mainCoreState    = coreNameWritten
 	lastLoadSent     = mgls.LastLoadSent
+	mainInterface    = commandInterfaceCreated
 )
 
-// waitForMain holds a launch until the last launched core has settled and
-// Main has come up after the last menu request or core load Core sent it,
+// noteMainStarting records at service start that Main is not taking commands
+// yet, so launches wait for it. Core comes up before Main has finished
+// starting on a power-on, and a card already on the reader is scanned in
+// between. Main leaves its command interface in place from then on, so a
+// Core started later has nothing to wait for.
+func (c *coreLoadStops) noteMainStarting(now time.Time) {
+	if _, err := mainInterface(); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mainStartsBy = now.Add(mainUpTimeout)
+}
+
+// waitForMainStart holds a launch made while the system is still starting
+// until Main has created its command interface, then settled. It gives up
+// mainUpTimeout after Core started and leaves the launch to report the
+// missing interface. A launch stopped by ctx leaves the wait to the next one.
+func (c *coreLoadStops) waitForMainStart(ctx context.Context) error {
+	c.mu.Lock()
+	deadline := c.mainStartsBy
+	c.mu.Unlock()
+	if deadline.IsZero() {
+		return nil
+	}
+
+	start := time.Now()
+	for {
+		created, err := mainInterface()
+		if err == nil {
+			// The clock can be set during startup, so the file's time
+			// never holds a launch for longer than the settle itself.
+			settle := min(time.Until(created.Add(mainSettle)), mainSettle)
+			if stopped := sleepUnlessDone(ctx, settle); stopped != nil {
+				return stopped
+			}
+			log.Debug().Dur("waited", time.Since(start)).Msg("Main is taking commands, launching")
+			break
+		}
+		if !time.Now().Before(deadline) {
+			log.Warn().Err(err).Msg("Main did not start taking commands, launching anyway")
+			break
+		}
+		if stopped := sleepUnlessDone(ctx, mainPollInterval); stopped != nil {
+			return stopped
+		}
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mainStartsBy = time.Time{}
+	return nil
+}
+
+// sleepUnlessDone waits for d, or returns an error when ctx ends first.
+func sleepUnlessDone(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for Main to start: %w", ctx.Err())
+	}
+}
+
+// commandInterfaceCreated reports when Main's command interface was created
+// or last written to.
+func commandInterfaceCreated() (time.Time, error) {
+	info, err := os.Stat(misterconfig.CmdInterface)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("stat command interface: %w", err)
+	}
+	return info.ModTime(), nil
+}
+
+// waitForMain holds a launch until Main has started, the last launched core
+// has settled and Main has come up after the last menu request or core load Core sent it,
 // then settled. It gives up mainUpTimeout after that request. A request sent while it waits, such as
 // a retried stop, is waited for too, until mainUpTimeout after the first.
 func (c *coreLoadStops) waitForMain() {
+	_ = c.waitForMainStart(context.Background())
 	_ = c.waitSettled(context.Background())
 	var covered, coveredMenu, bound time.Time
 	for {

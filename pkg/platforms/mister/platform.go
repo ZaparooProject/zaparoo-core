@@ -288,6 +288,7 @@ func (p *Platform) SupportedReaders(cfg *config.Instance) []readers.Reader {
 
 func (p *Platform) StartPre(cfg *config.Instance) error {
 	startPreStart := time.Now()
+	p.coreLoads.noteMainStarting(startPreStart)
 	// Loading the CA bundles takes about half a second of CPU here and
 	// creating the uinput devices is mostly a fixed wait. Both run while the
 	// service opens its databases, and FinishStartPre waits for them before
@@ -1234,6 +1235,12 @@ func (p *Platform) LaunchMedia(
 
 	p.setLastLauncher(launcher)
 	return nil
+}
+
+// WaitForLaunchReady implements platforms.LaunchReadyWaiter: a launch made
+// while MiSTer is still starting waits until Main takes commands.
+func (p *Platform) WaitForLaunchReady(ctx context.Context) error {
+	return p.coreLoads.waitForMainStart(ctx)
 }
 
 // WaitForLaunchSettle implements platforms.LaunchSettler: a command that
