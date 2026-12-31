@@ -37,6 +37,7 @@ import (
 	phelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/state"
 	testhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/scantest"
@@ -798,4 +799,40 @@ func TestDiscSetStatesLooksNoFurtherThanItMust(t *testing.T) {
 		tags := []database.TagInfo{{Type: "user", Tag: "liked"}}
 		assert.Equal(t, tags, states[row].mergeFlags(tags))
 	})
+}
+
+func TestHandleDecksGet_ItemMediaSharesDiscSetFlags(t *testing.T) {
+	t.Parallel()
+	f := newDiscSetFixture(t)
+	pl := mocks.NewMockPlatform()
+	pl.SetupBasicMock()
+	st, _ := state.NewState(pl, "test")
+	t.Cleanup(st.StopService)
+	f.env.State = st
+	f.env.IsLocal = true
+
+	result, err := HandleDecksNew(withParams(&f.env, fmt.Sprintf(
+		`{"name":"Discs","items":[{"kind":"media","mediaId":%d},{"kind":"media","mediaId":%d}]}`,
+		f.ids["saga2"], f.ids["solo"])))
+	require.NoError(t, err)
+	deck, ok := result.(models.DeckResponse)
+	require.True(t, ok)
+
+	itemFlags := func() [][]database.TagInfo {
+		t.Helper()
+		got, getErr := HandleDecksGet(withParams(&f.env, fmt.Sprintf(`{"deckId":%q}`, deck.DeckID)))
+		require.NoError(t, getErr)
+		resp, isDeck := got.(models.DeckResponse)
+		require.True(t, isDeck)
+		flags := make([][]database.TagInfo, 0, len(resp.Items))
+		for i := range resp.Items {
+			require.NotNil(t, resp.Items[i].Media)
+			flags = append(flags, resp.Items[i].Media.UserTags)
+		}
+		return flags
+	}
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: true})
+	assert.Equal(t, [][]database.TagInfo{{{Type: "user", Tag: "favorite"}}, {}}, itemFlags())
+	f.flag(t, "saga1", map[database.MediaUserFlag]bool{database.MediaUserFlagFavorite: false})
+	assert.Equal(t, [][]database.TagInfo{{}, {}}, itemFlags())
 }

@@ -180,6 +180,10 @@ func (db *MediaDB) repairMediaParentDirs(
 			return stats, err
 		}
 		stats.Updated += updated
+		if updated > 0 {
+			// These files had no folder until now, so it was no disc set.
+			db.discSets.clear()
+		}
 
 		log.Debug().
 			Int64("scanned", stats.Scanned).

@@ -388,12 +388,17 @@ func TestFindDiscSetsReadsLargeFolders(t *testing.T) {
 			discSetSeed{path: fmt.Sprintf("roms/PSX/Big/Game (Disc %02d).chd", i), title: "big"},
 			discSetSeed{path: fmt.Sprintf("roms/PSX/Late/Game (Disc %02d).chd", i), title: "late"},
 			discSetSeed{path: fmt.Sprintf("roms/PSX/Flat/Game %02d.chd", i), title: fmt.Sprintf("flat-%d", i)},
+			discSetSeed{path: fmt.Sprintf("roms/PSX/Tracks/Game (Track %02d).bin", i), title: "tracks"},
 		)
 	}
-	rows = append(rows, discSetSeed{path: "roms/PSX/Late/Other.chd", title: "other"})
+	rows = append(rows,
+		discSetSeed{path: "roms/PSX/Late/Other.chd", title: "other"},
+		// One disc: the cue sheet stands for its tracks.
+		discSetSeed{path: "roms/PSX/Tracks/Game.cue", title: "tracks"},
+	)
 	seedDiscSetRows(t, mediaDB, rows...)
 
-	dirs := []string{"roms/PSX/Big/", "roms/PSX/Late/", "roms/PSX/Flat/"}
+	dirs := []string{"roms/PSX/Big/", "roms/PSX/Late/", "roms/PSX/Flat/", "roms/PSX/Tracks/"}
 	sets, err := mediaDB.FindDiscSets(context.Background(), 2, dirs)
 	require.NoError(t, err)
 	require.Len(t, sets, 1)
@@ -452,6 +457,29 @@ func TestFindSystemDiscSetsRemembersUntilMediaChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mediaDB.CommitTransaction())
 	assert.Empty(t, find())
+}
+
+func TestFindSystemDiscSetsSeesRepairedParentDirs(t *testing.T) {
+	t.Parallel()
+	mediaDB, cleanup := setupAliasTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	seedDiscSetRows(t, mediaDB,
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 1).chd", title: "game"},
+		discSetSeed{path: "roms/PSX/Set/Game (Disc 2).chd", title: "game"},
+	)
+	_, err := mediaDB.sql.Load().ExecContext(ctx, "UPDATE Media SET ParentDir = ''")
+	require.NoError(t, err)
+
+	sets, err := mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set/"})
+	require.NoError(t, err)
+	require.Empty(t, sets)
+
+	_, err = mediaDB.repairMediaParentDirs(ctx, nil)
+	require.NoError(t, err)
+	sets, err = mediaDB.FindSystemDiscSets(ctx, "PSX", []string{"roms/PSX/Set/"})
+	require.NoError(t, err)
+	assert.Len(t, sets["roms/PSX/Set/"], 2)
 }
 
 func TestDiscSetCacheStaysBoundedAndDropsRacedReads(t *testing.T) {

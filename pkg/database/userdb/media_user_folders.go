@@ -21,7 +21,6 @@ package userdb
 
 import (
 	"fmt"
-	"path"
 	"strings"
 	"sync/atomic"
 
@@ -110,7 +109,10 @@ func (db *UserDB) folderFlagsIndex() (*folderFlagsIndex, error) {
 		if len(tags) == 0 || !container.MayBeDisc(data.Path) {
 			continue
 		}
-		key := database.MediaUserRef{SystemID: data.SystemID, Path: path.Dir(data.Path)}
+		// Not path.Dir, which would break the scheme of a source:// path.
+		key := database.MediaUserRef{
+			SystemID: data.SystemID, Path: strings.TrimSuffix(container.ParentDir(data.Path), "/"),
+		}
 		flags := index.folders[key]
 		if flags.Files == nil {
 			flags.Files = make(map[string][]database.TagInfo)

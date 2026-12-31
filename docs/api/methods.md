@@ -938,7 +938,7 @@ Titles Core knows to be the same game under different names (see [Versions and l
 | path      | string                   | Yes      | Canonical indexed media path. Use with `system.id` for `media.meta` and `media.image`. |
 | relativePath | string               | No       | Launcher-relative convenience path, when it can be derived. Not a stable media identity. |
 | hasCover  | boolean                  | Yes      | Whether media-level or title-level image properties are available. |
-| multiDisc | boolean                  | No       | `true` on a result that stands for a multi-disc folder, which a search requiring a user tag lists once. It launches one of the discs, its `path` is that disc, and the folder is the direct parent of `path`. Its `tags` carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise: any other search lists each disc, with the user tags of the whole set. |
+| multiDisc | boolean                  | No       | `true` on a result that stands for a multi-disc folder, which a search requiring `user:favorite`, `user:liked`, `user:disliked` or `user:playlater` lists once, unless it uses `groupBy` or `titleId`. It launches one of the discs, its `path` is that disc, and the folder is the direct parent of `path`. Its `tags` carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise. A search without those tags, `groupBy` or `titleId` lists each disc, with the user tags of the whole set. |
 | coverColor | string                  | No       | Average colour of the cover thumbnail as `#rrggbb`, for a placeholder while the image loads. Omitted until Core has built a thumbnail for the media through `media.image` with a `maxSize`. |
 | zapScript | string                   | Yes      | ZapScript command to launch this media item. Includes the disambiguating tags inline (e.g. `@Arcade/X-Men Vs. Street Fighter (region:eu) (builddate:1996-10-04)`) so the written command resolves back to this specific variant. |
 | tags      | [TagInfo](#taginfo-object)[] | Yes      | Array of tags associated with this media item.                                               |
@@ -2526,7 +2526,7 @@ Optionally, an object:
 | relativePath | string | No     | Launcher-relative convenience path, when it can be derived. Not a stable media identity. |
 | zapScript  | string | No       | ZapScript command to launch this media item, in the same form `media.search` reports. Omitted when the history path cannot be resolved in the current media database. |
 | hasCover   | boolean | Yes     | Whether media-level or title-level image properties are available. |
-| multiDisc  | boolean | No      | `true` when the played file is one disc of a multi-disc folder, its direct parent. `tags` then carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise. |
+| multiDisc  | boolean | No      | `true` when the played file is one disc of a multi-disc folder, its direct parent. `tags` then carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise, and when Core could not check the folder. |
 | coverColor | string  | No      | Average colour of the cover thumbnail as `#rrggbb`, for a placeholder while the image loads. Omitted until Core has built a thumbnail for the media through `media.image` with a `maxSize`. |
 | launcherId | string | Yes      | ID of the launcher used.                               |
 | startedAt  | string | Yes      | Timestamp when media started in RFC3339 format.        |
@@ -2625,7 +2625,7 @@ Optionally, an object:
 | zapScript     | string | No       | ZapScript command to launch this media item, in the same form `media.search` reports. Omitted when the history path cannot be resolved in the current media database. |
 | totalPlayTime | number | Yes      | Total play time across all sessions in seconds.        |
 | sessionCount  | number | Yes      | Number of play sessions.                               |
-| multiDisc     | boolean | No      | `true` when the played file is one disc of a multi-disc folder, as in `media.history`. Omitted otherwise. |
+| multiDisc     | boolean | No      | `true` when the played file is one disc of a multi-disc folder, as in `media.history`. Omitted otherwise, and when Core could not check the folder. |
 | lastPlayedAt  | string | Yes      | Timestamp of the most recent session in RFC3339 format. |
 | tags          | [TagInfo](#taginfo-object)[] | No | Tags for the resolved media, merged from file-level and title-level tags exactly as `media.search` returns them. An empty array means the media is indexed but has no tags. Omitted when `mediaId` is omitted or when media database enrichment fails or times out. |
 
@@ -2872,7 +2872,7 @@ Single requests return the existing single `media` response shape. Batch request
 | zapScript  | string                                  | No       | ZapScript command to launch this media item, in the same form `media.search` reports. Omitted for a missing media row. |
 | parentDir  | string                                  | Yes      | Parent directory stored for the media row.            |
 | isMissing  | boolean                                 | Yes      | Whether the indexed file is currently missing.        |
-| multiDisc  | boolean                                 | No       | `true` when the file is one disc of a multi-disc folder, its `parentDir`. `tags` then carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise. |
+| multiDisc  | boolean                                 | No       | `true` when the file is one disc of a multi-disc folder, its `parentDir`. `tags` then carry the user tags of every disc, and `user:hidden` when the folder is hidden. Omitted otherwise, and when Core could not check the folder. |
 | tags       | [TagInfo](#taginfo-object)[]            | Yes      | ROM-level tags for this media row.                    |
 | properties | object                                  | Yes      | ROM-level properties keyed by canonical type tag.     |
 | launcherOverride | string                            | No       | Launcher ID stored for this media row, mirrored from `property:launcher-override` in `properties`. When present, Core uses it for title, search, path, random, and history launches unless ZapScript includes an explicit `launcher` argument. |

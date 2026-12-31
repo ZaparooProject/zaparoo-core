@@ -265,7 +265,7 @@ func probeDiscSetDirs(
 }
 
 // scanDiscSetDir reads one folder's direct media rows until they rule out a
-// disc set, and returns nil then.
+// disc set. It returns nil when the folder is not one.
 func scanDiscSetDir(
 	ctx context.Context, db sqlQueryable, systemDBID int64, dir string,
 ) ([]database.Media, error) {
@@ -294,6 +294,11 @@ func scanDiscSetDir(
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
 		return nil, fmt.Errorf("failed to read disc set folder rows: %w", rowsErr)
+	}
+	// A cue sheet and its tracks share a title too, but the sheet stands for
+	// them all, which only the whole folder shows.
+	if !sel.MultiDisc() {
+		return nil, nil
 	}
 	return out, nil
 }

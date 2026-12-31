@@ -43,6 +43,8 @@ func TestMediaUserFlagsInFolders(t *testing.T) {
 	flag("PSX", "roms/PSX/Hidden disc/Disc 1.chd", database.MediaUserFlagHidden, true)
 	flag("PSX", "roms/PSX/Cartridge/Game.bin.nes", database.MediaUserFlagFavorite, true)
 	flag("Saturn", "roms/PSX/Saturn/Disc 1.chd", database.MediaUserFlagFavorite, true)
+	flag("PSX", "source://sd/PSX/Game/Disc 1.chd", database.MediaUserFlagFavorite, true)
+	source := database.MediaUserRef{SystemID: "PSX", Path: "source://sd/PSX/Game"}
 
 	ref := func(dir string) database.MediaUserRef {
 		return database.MediaUserRef{SystemID: "PSX", Path: "roms/PSX/" + dir}
@@ -50,6 +52,7 @@ func TestMediaUserFlagsInFolders(t *testing.T) {
 	user := func(tag string) []database.TagInfo { return []database.TagInfo{{Type: "user", Tag: tag}} }
 	folders := []database.MediaUserRef{
 		ref("Fav"), ref("Later"), ref("Hidden"), ref("Hidden disc"), ref("Cartridge"), ref("Saturn"), ref("None"),
+		source,
 	}
 	found, err := db.MediaUserFlagsInFolders(folders)
 	require.NoError(t, err)
@@ -57,6 +60,7 @@ func TestMediaUserFlagsInFolders(t *testing.T) {
 		ref("Fav"):    {Files: map[string][]database.TagInfo{"roms/PSX/Fav/Disc 1.chd": user("favorite")}},
 		ref("Later"):  {Files: map[string][]database.TagInfo{"roms/PSX/Later/Disc 2.chd": user("playlater")}},
 		ref("Hidden"): {Hidden: true},
+		source:        {Files: map[string][]database.TagInfo{"source://sd/PSX/Game/Disc 1.chd": user("favorite")}},
 	}, found)
 
 	none, err := db.MediaUserFlagsInFolders(nil)
@@ -67,6 +71,7 @@ func TestMediaUserFlagsInFolders(t *testing.T) {
 	flag("PSX", "roms/PSX/Fav/Disc 1.chd", database.MediaUserFlagFavorite, false)
 	flag("PSX", "roms/PSX/None/Disc 1.chd", database.MediaUserFlagDisliked, true)
 	require.NoError(t, db.DeleteMediaUserData("PSX", "roms/PSX/Later/Disc 2.chd"))
+	require.NoError(t, db.DeleteMediaUserData("PSX", "source://sd/PSX/Game/Disc 1.chd"))
 	flag("PSX", "roms/PSX/Hidden", database.MediaUserFlagHidden, false)
 	found, err = db.MediaUserFlagsInFolders(folders)
 	require.NoError(t, err)
