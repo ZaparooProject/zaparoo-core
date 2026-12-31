@@ -270,8 +270,9 @@ func (c *coreLoadStops) waitForMainStart(ctx context.Context) error {
 		if err == nil {
 			// The clock can be set during startup, so the file's time
 			// never holds a launch for longer than the settle itself.
-			if err := sleepUnlessDone(ctx, min(time.Until(created.Add(mainSettle)), mainSettle)); err != nil {
-				return err
+			settle := min(time.Until(created.Add(mainSettle)), mainSettle)
+			if stopped := sleepUnlessDone(ctx, settle); stopped != nil {
+				return stopped
 			}
 			log.Debug().Dur("waited", time.Since(start)).Msg("Main is taking commands, launching")
 			break
@@ -280,8 +281,8 @@ func (c *coreLoadStops) waitForMainStart(ctx context.Context) error {
 			log.Warn().Err(err).Msg("Main did not start taking commands, launching anyway")
 			break
 		}
-		if err := sleepUnlessDone(ctx, mainPollInterval); err != nil {
-			return err
+		if stopped := sleepUnlessDone(ctx, mainPollInterval); stopped != nil {
+			return stopped
 		}
 	}
 
