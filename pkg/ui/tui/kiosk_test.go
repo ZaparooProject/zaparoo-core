@@ -67,24 +67,6 @@ func TestKioskStateText(t *testing.T) {
 	assert.Equal(t, "Unlocked until 09:30", kioskStateText(unlocked))
 }
 
-func TestKioskWaysAroundTextSaysWhatIsStillPossible(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "Nothing outside Zaparoo can be opened on this device.",
-		kioskWaysAroundText(&models.KioskSeal{Sealed: true}))
-
-	text := kioskWaysAroundText(&models.KioskSeal{Unsealed: []string{
-		platforms.KioskUnsealedHostMenus, platforms.KioskUnsealedMainLock, platforms.KioskUnsealedMainControls,
-		platforms.KioskUnsealedFrontend, platforms.KioskUnsealedIdleReset, "somethingNew",
-	}})
-	assert.Contains(t, text, "While this device is locked, people can still:")
-	assert.Contains(t, text, "Open this device's own menus")
-	assert.Contains(t, text, "Open the MiSTer menu")
-	assert.Contains(t, text, "Leave a game with a keyboard or button shortcut")
-	assert.Contains(t, text, "See the settings in Zaparoo Frontend")
-	assert.Contains(t, text, "idle reset does not work here")
-	assert.Contains(t, text, "somethingNew", "a reason this build does not know is still shown")
-}
-
 func TestKioskModeCycleRoundTrips(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"", database.ContentModeAll, database.ContentModeAllowed} {
@@ -167,7 +149,6 @@ func TestBuildKioskSettingsMenu_UnlockedOffersLockAndOff_Integration(t *testing.
 
 	require.True(t, runner.WaitForText("Lock now", uiSettleTimeout))
 	assert.True(t, runner.ContainsText("Turn off"))
-	assert.True(t, runner.ContainsText("Ways around the lock: 1"), "a lock that leaves the host open says so")
 	assert.False(t, runner.ContainsText("Turn on: Family"))
 }
 

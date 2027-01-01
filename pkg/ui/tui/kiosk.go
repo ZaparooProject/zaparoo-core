@@ -27,7 +27,6 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
@@ -49,32 +48,6 @@ func kioskLocked(state *models.KioskResponse) bool {
 
 func kioskActive(state *models.KioskResponse) bool {
 	return state != nil && state.State != string(kiosk.StateOff)
-}
-
-// kioskWaysAroundText lists, in plain words, what someone at the device can
-// still do while it is locked.
-func kioskWaysAroundText(seal *models.KioskSeal) string {
-	if seal.Sealed {
-		return i18n.T("Nothing outside Zaparoo can be opened on this device.")
-	}
-	ways := make([]string, 0, len(seal.Unsealed))
-	for _, reason := range seal.Unsealed {
-		switch reason {
-		case platforms.KioskUnsealedHostMenus:
-			ways = append(ways, i18n.T("Open this device's own menus"))
-		case platforms.KioskUnsealedMainLock:
-			ways = append(ways, i18n.T("Open the MiSTer menu"))
-		case platforms.KioskUnsealedMainControls:
-			ways = append(ways, i18n.T("Leave a game with a keyboard or button shortcut"))
-		case platforms.KioskUnsealedFrontend:
-			ways = append(ways, i18n.T("See the settings in Zaparoo Frontend"))
-		case platforms.KioskUnsealedIdleReset:
-			ways = append(ways, i18n.T("Leave a game running (idle reset does not work here)"))
-		default:
-			ways = append(ways, reason)
-		}
-	}
-	return i18n.Tf("While this device is locked, people can still:\n\n%s", strings.Join(ways, "\n"))
 }
 
 func kioskStateText(state *models.KioskResponse) string {
@@ -240,18 +213,6 @@ func buildKioskSettingsMenu(
 					i18n.T("Lock this device for public use?\n\nIt can only be unlocked from an app paired as administrator. Apps that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
 			})
 	} else {
-		waysAround := func() string {
-			if state.Seal.Sealed {
-				return i18n.T("None")
-			}
-			return strconv.Itoa(len(state.Seal.Unsealed))
-		}
-		menu.AddValueAction(i18n.T("Ways around the lock"),
-			i18n.T("What people can still do on this device while it is locked"), waysAround, func() {
-				ShowInfoModal(pages, app, i18n.T("Ways around the lock"), kioskWaysAroundText(&state.Seal), func() {
-					app.SetFocus(menu.List)
-				})
-			})
 		menu.AddAction(i18n.T("Lock now"), i18n.T("End the temporary unlock and lock this device again"), func() {
 			lockCtx, lockCancel := tuiContext()
 			_, lockErr := svc.LockKiosk(lockCtx)

@@ -6619,7 +6619,7 @@ A static API key is an admin credential set in the device's own configuration, a
 
 **Access:** Localhost or any authenticated client.
 
-Return the lock's state, its settings, and what it does not cover.
+Return the lock's state, settings and seal status.
 
 #### Parameters
 
@@ -6633,7 +6633,7 @@ None.
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
 | lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
-| seal        | object | Yes      | [What the lock does not cover](#what-the-lock-does-not-cover).              |
+| seal        | object | Yes      | [Seal status](#seal-status).                                                |
 
 ##### Kiosk settings
 
@@ -6651,14 +6651,12 @@ None.
 
 The `family` preset sets `deviceUnlock`, `profileSwitching` and `extensionCard` on, `idleReset` off and `defaultContentMode` to `allowed`. The `public` preset sets those three off, `idleReset` on and `defaultContentMode` to `all`.
 
-##### What the lock does not cover
-
-The `seal` object says whether someone at the device can still get around the lock.
+##### Seal status
 
 | Key      | Type     | Description                                                                 |
 | :------- | :------- | :--------------------------------------------------------------------------- |
 | sealed   | boolean  | `true` when nothing outside Zaparoo can be reached from the device's own controls. Always `false` while kiosk mode is off. |
-| unsealed | string[] | The ways around the lock that remain. Empty when there are none.            |
+| unsealed | string[] | Why the device is not sealed. Empty when it is.                             |
 
 Values of `unsealed`:
 
