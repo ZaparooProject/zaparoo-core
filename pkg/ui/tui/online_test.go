@@ -82,8 +82,7 @@ func TestRemoteStatusValue(t *testing.T) {
 	assert.Equal(t, "Off", remoteStatusValue(onlineTestActivity(state.RemoteStateDisabled)))
 	assert.Equal(t, "Not linked", remoteStatusValue(onlineTestActivity(state.RemoteStateUnlinked)))
 	assert.Equal(t, "Waiting for commands", remoteStatusValue(onlineTestActivity(state.RemoteStateWaiting)))
-	assert.Equal(t, "Not the remote device",
-		remoteStatusValue(onlineTestActivity(state.RemoteStateNotRemoteDevice)))
+	assert.Equal(t, "Not available", remoteStatusValue(onlineTestActivity(state.RemoteStateUnavailable)))
 	assert.Equal(t, "Link rejected", remoteStatusValue(onlineTestActivity(state.RemoteStateCredentialRejected)))
 	assert.Equal(t, "Server unreachable", remoteStatusValue(onlineTestActivity(state.RemoteStateError)))
 }
@@ -92,8 +91,8 @@ func TestRemoteStatusDetail(t *testing.T) {
 	t.Parallel()
 
 	assert.Contains(t, remoteStatusDetail(nil), "could not be loaded")
-	assert.Contains(t, remoteStatusDetail(onlineTestActivity(state.RemoteStateNotRemoteDevice)),
-		"Choose this device for remote access on Zaparoo Online.")
+	assert.Contains(t, remoteStatusDetail(onlineTestActivity(state.RemoteStateUnavailable)),
+		"Zaparoo Online reports remote control as unavailable.")
 
 	activity := onlineTestActivity(state.RemoteStateError)
 	activity.Status.LastErrorCode = "unreachable"
@@ -311,11 +310,11 @@ func TestBuildOnlineSettingsMenu_FitsCRTWithoutScrolling_Integration(t *testing.
 	}
 }
 
-// TestBuildOnlineSettingsMenu_RemoteStatusExplainsSlot_Integration pins the
+// TestBuildOnlineSettingsMenu_RemoteStatusExplainsUnavailable_Integration pins the
 // case the status line exists for: remote control is switched on but the
-// server refuses this device because it isn't the account's remote slot.
-// The menu line says so, and selecting it tells the owner what to do.
-func TestBuildOnlineSettingsMenu_RemoteStatusExplainsSlot_Integration(t *testing.T) {
+// server reports the feature as off. The menu line says so, and selecting
+// it tells the owner what to do.
+func TestBuildOnlineSettingsMenu_RemoteStatusExplainsUnavailable_Integration(t *testing.T) {
 	t.Parallel()
 
 	runner := NewTestAppRunner(t, 80, 25)
@@ -324,11 +323,11 @@ func TestBuildOnlineSettingsMenu_RemoteStatusExplainsSlot_Integration(t *testing
 	mockSvc.SetupGetOnlineStatus(onlineTestStatus(true, ""))
 	mockSvc.SetupGetBackupStatus(backupTestStatus(true))
 	mockSvc.SetupGetSettings(onlineTestSettings(config.DefaultOnlineBaseURL))
-	activity := onlineTestActivity(state.RemoteStateNotRemoteDevice)
-	activity.Status.LastErrorCode = "remote_slot_required"
+	activity := onlineTestActivity(state.RemoteStateUnavailable)
+	activity.Status.LastErrorCode = "not_found"
 	mockSvc.SetupGetRemoteActivity(activity)
 	startOnlinePage(t, runner, mockSvc)
-	require.True(t, runner.WaitForText("Not the remote device", uiSettleTimeout))
+	require.True(t, runner.WaitForText("Not available", uiSettleTimeout))
 
 	// Right column: Remote control, three more feature toggles, then the
 	// remote Status.
@@ -337,8 +336,8 @@ func TestBuildOnlineSettingsMenu_RemoteStatusExplainsSlot_Integration(t *testing
 		runner.SimulateArrowDown()
 	}
 	runner.SimulateEnter()
-	require.True(t, runner.WaitForText("Choose this device for remote access on Zaparoo Online.", uiSettleTimeout))
-	assert.True(t, runner.ContainsText("Last error: remote_slot_required"))
+	require.True(t, runner.WaitForText("Zaparoo Online reports remote control as unavailable.", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("Last error: not_found"))
 }
 
 // TestBuildOnlineSettingsMenu_RemoteStatusLoadFailureIsNotFatal_Integration

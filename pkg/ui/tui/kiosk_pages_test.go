@@ -87,7 +87,7 @@ func TestBuildKioskSettingsMenu_LockNow_Integration(t *testing.T) {
 	rebuilt := make(chan struct{}, 1)
 
 	runner, _ := startKioskMenu(t, mockSvc, func() { rebuilt <- struct{}{} }, "Lock now")
-	down(runner, 2)
+	down(runner, 1)
 	runner.SimulateEnter()
 	waitCalled(t, locked, "kiosk lock")
 	waitCalled(t, rebuilt, "the main page rebuild")
@@ -100,7 +100,7 @@ func TestBuildKioskSettingsMenu_LockFailureIsShown_Integration(t *testing.T) {
 	mockSvc.On("LockKiosk", mock.Anything).Return((*models.KioskResponse)(nil), errors.New("boom"))
 
 	runner, _ := startKioskMenu(t, mockSvc, nil, "Lock now")
-	down(runner, 2)
+	down(runner, 1)
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForText("Failed to lock", uiSettleTimeout))
 }
@@ -115,7 +115,7 @@ func TestBuildKioskSettingsMenu_TurnOffConfirms_Integration(t *testing.T) {
 		Return(kioskState("off"), nil)
 
 	runner, _ := startKioskMenu(t, mockSvc, nil, "Turn off")
-	down(runner, 3)
+	down(runner, 2)
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForText("Turn kiosk mode off?", uiSettleTimeout))
 	runner.SimulateEnter()
@@ -131,23 +131,11 @@ func TestBuildKioskSettingsMenu_TurnOffFailureIsShown_Integration(t *testing.T) 
 	mockSvc.On("DisableKiosk", mock.Anything).Return((*models.KioskResponse)(nil), errors.New("boom"))
 
 	runner, _ := startKioskMenu(t, mockSvc, nil, "Turn off")
-	down(runner, 3)
+	down(runner, 2)
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForText("Turn kiosk mode off?", uiSettleTimeout))
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForText("Failed to turn kiosk mode off", uiSettleTimeout))
-}
-
-func TestBuildKioskSettingsMenu_SealExplainsWhatIsOpen_Integration(t *testing.T) {
-	t.Parallel()
-	mockSvc := NewMockSettingsService()
-	mockSvc.On("GetKiosk", mock.Anything).Return(kioskState("unlocked"), nil)
-
-	runner, _ := startKioskMenu(t, mockSvc, nil, "Not sealed")
-	down(runner, 1)
-	runner.SimulateEnter()
-	require.True(t, runner.WaitForText("Zaparoo is locked, but", uiSettleTimeout))
-	assert.True(t, runner.ContainsText("own menus are not locked"))
 }
 
 func TestBuildKioskSettingsMenu_PublicNeedsAnAdminClient_Integration(t *testing.T) {

@@ -210,9 +210,14 @@ linters:
       exclude-godoc-examples: true
       analyze-types: true
     goheader:
+      # Any year passes: a file keeps the year it was written in, and
+      # {{ YEAR }} would fail every file each January.
+      values:
+        regexp:
+          COPYRIGHT-YEAR: 20\d\d
       template: |-
         Zaparoo Core
-        Copyright (c) {{ YEAR }} The Zaparoo Project Contributors.
+        Copyright (c) {{ COPYRIGHT-YEAR }} The Zaparoo Project Contributors.
         SPDX-License-Identifier: GPL-3.0-or-later
 
         This file is part of Zaparoo Core.

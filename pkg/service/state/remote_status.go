@@ -36,9 +36,6 @@ const (
 	RemoteStateConnecting = "connecting"
 	// RemoteStateWaiting means the device is polling for commands normally.
 	RemoteStateWaiting = "waiting"
-	// RemoteStateNotRemoteDevice means the server refused the poll because
-	// this device is not the account's designated remote device.
-	RemoteStateNotRemoteDevice = "not_remote_device"
 	// RemoteStateUnavailable means the server reports the feature as off.
 	RemoteStateUnavailable = "unavailable"
 	// RemoteStateCredentialRejected means the server rejected the device

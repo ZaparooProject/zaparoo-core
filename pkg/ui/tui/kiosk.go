@@ -27,7 +27,6 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
@@ -49,32 +48,6 @@ func kioskLocked(state *models.KioskResponse) bool {
 
 func kioskActive(state *models.KioskResponse) bool {
 	return state != nil && state.State != string(kiosk.StateOff)
-}
-
-// kioskSealText says, in plain words, how far the device's own interface is
-// closed. A lock that leaves the host reachable is said to do so.
-func kioskSealText(seal *models.KioskSeal) string {
-	if seal.Sealed {
-		return i18n.T("Sealed: nothing outside Zaparoo can be reached on this device")
-	}
-	reasons := make([]string, 0, len(seal.Unsealed))
-	for _, reason := range seal.Unsealed {
-		switch reason {
-		case platforms.KioskUnsealedHostMenus:
-			reasons = append(reasons, i18n.T("this device's own menus are not locked"))
-		case platforms.KioskUnsealedMainLock:
-			reasons = append(reasons, i18n.T("this MiSTer's menu cannot be locked"))
-		case platforms.KioskUnsealedMainControls:
-			reasons = append(reasons, i18n.T("keyboard and button shortcuts can still leave a game"))
-		case platforms.KioskUnsealedFrontend:
-			reasons = append(reasons, i18n.T("the frontend still shows its settings"))
-		case platforms.KioskUnsealedIdleReset:
-			reasons = append(reasons, i18n.T("idle reset is not supported here"))
-		default:
-			reasons = append(reasons, reason)
-		}
-	}
-	return i18n.Tf("Zaparoo is locked, but %s", strings.Join(reasons, "; "))
 }
 
 func kioskStateText(state *models.KioskResponse) string {
@@ -231,25 +204,15 @@ func buildKioskSettingsMenu(
 			i18n.T("Kids play only what you allow, with an administrator PIN to unlock on this device"),
 			func() {
 				enable(kiosk.PresetFamily,
-					i18n.T("Lock this device for family use?\n\nSettings, card writing and profile management will need an administrator PIN. Each profile launches only what you have allowed for it. Clients that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
+					i18n.T("Lock this device for family use?\n\nSettings, card writing and profile management will need an administrator PIN. Each profile launches only what you have allowed for it. Apps that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
 			})
 		menu.AddAction(i18n.T("Turn on: Public"),
 			i18n.T("For an unattended device: no unlock on the device, only from a paired administrator app"),
 			func() {
 				enable(kiosk.PresetPublic,
-					i18n.T("Lock this device for public use?\n\nIt can only be unlocked from an app paired as administrator. Clients that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
+					i18n.T("Lock this device for public use?\n\nIt can only be unlocked from an app paired as administrator. Apps that are not paired will be disconnected.")) //nolint:revive // a msgid must be a single literal
 			})
 	} else {
-		menu.AddValueAction(i18n.T("Seal"), i18n.T("Whether this device's own menus are closed too"), func() string {
-			if state.Seal.Sealed {
-				return i18n.T("Sealed")
-			}
-			return i18n.T("Not sealed")
-		}, func() {
-			ShowInfoModal(pages, app, i18n.T("Seal"), kioskSealText(&state.Seal), func() {
-				app.SetFocus(menu.List)
-			})
-		})
 		menu.AddAction(i18n.T("Lock now"), i18n.T("End the temporary unlock and lock this device again"), func() {
 			lockCtx, lockCancel := tuiContext()
 			_, lockErr := svc.LockKiosk(lockCtx)
