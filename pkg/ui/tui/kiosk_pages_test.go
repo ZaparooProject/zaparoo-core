@@ -29,6 +29,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/rivo/tview"
@@ -151,6 +152,22 @@ func TestBuildKioskSettingsMenu_PublicNeedsAnAdminClient_Integration(t *testing.
 	require.True(t, runner.WaitForText("Lock this device for public use?", uiSettleTimeout))
 	runner.SimulateEnter()
 	require.True(t, runner.WaitForText("Pair an app as administrator first", uiSettleTimeout))
+}
+
+func TestBuildKioskSettingsMenu_OldMainSaysToUpdate_Integration(t *testing.T) {
+	t.Parallel()
+	mockSvc := NewMockSettingsService()
+	mockSvc.On("GetKiosk", mock.Anything).Return(kioskState("off"), nil)
+	enableErr := fmt.Errorf("failed to call kiosk.enable: %w", platforms.ErrKioskHostTooOld)
+	mockSvc.On("EnableKiosk", mock.Anything, kiosk.PresetFamily, false).
+		Return((*models.KioskResponse)(nil), enableErr)
+
+	runner, _ := startKioskMenu(t, mockSvc, nil, "Turn on: Family")
+	down(runner, 1)
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("Lock this device for family use?", uiSettleTimeout))
+	runner.SimulateEnter()
+	require.True(t, runner.WaitForText("latest Zaparoo version of MiSTer Main", uiSettleTimeout))
 }
 
 func TestBuildKioskSettingsMenu_NothingAllowedAsksAgain_Integration(t *testing.T) {
@@ -456,7 +473,7 @@ func kioskAPI(t *testing.T, method, response string) (svc *DefaultSettingsServic
 	return NewSettingsService(apiClient), sent
 }
 
-const lockedKioskJSON = `{"state":"locked","seal":{"sealed":false,"unsealed":["hostMenus"]}}`
+const lockedKioskJSON = `{"state":"locked"}`
 
 func TestSettingsServiceKioskCalls(t *testing.T) {
 	t.Parallel()
@@ -468,7 +485,6 @@ func TestSettingsServiceKioskCalls(t *testing.T) {
 		state, err := svc.GetKiosk(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "locked", state.State)
-		assert.Equal(t, []string{"hostMenus"}, state.Seal.Unsealed)
 		assert.Empty(t, *sent)
 	})
 
@@ -504,7 +520,7 @@ func TestSettingsServiceKioskCalls(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "locked", state.State)
 
-		svc, _ = kioskAPI(t, models.MethodKioskDisable, `{"state":"off","seal":{"sealed":false,"unsealed":[]}}`)
+		svc, _ = kioskAPI(t, models.MethodKioskDisable, `{"state":"off"}`)
 		state, err = svc.DisableKiosk(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "off", state.State)

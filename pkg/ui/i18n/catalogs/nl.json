@@ -312,6 +312,7 @@
   "Keyboard": "Toetsenbord",
   "Kids play only what you allow, with an administrator PIN to unlock on this device": "Kinderen spelen alleen wat jij toestaat, met een beheerderspincode om op dit apparaat te ontgrendelen",
   "Kiosk mode": "Kioskmodus",
+  "Kiosk mode needs the latest Zaparoo version of MiSTer Main. Update it, then try again.": "Kioskmodus heeft de nieuwste Zaparoo-versie van MiSTer Main nodig. Werk die bij en probeer het opnieuw.",
   "Language": "Taal",
   "Language of the TUI": "Taal van de TUI",
   "Last attempt: %s": "Laatste poging: %s",

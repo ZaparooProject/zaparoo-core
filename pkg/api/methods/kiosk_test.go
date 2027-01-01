@@ -207,6 +207,32 @@ func TestKioskEnableReportsNothingAllowed(t *testing.T) {
 	assert.False(t, f.lock.Active())
 }
 
+// oldHostPlatform is a platform whose host software cannot take the lock.
+type oldHostPlatform struct {
+	*mocks.MockPlatform
+}
+
+func (oldHostPlatform) CheckKioskLock() error { return platforms.ErrKioskHostTooOld }
+
+func (oldHostPlatform) SetKioskLocked(bool) error { return nil }
+
+func TestKioskEnableRefusesAHostThatCannotLock(t *testing.T) {
+	t.Parallel()
+	f := newKioskFixture(t)
+	env := f.local()
+	env.Platform = oldHostPlatform{mocks.NewMockPlatform()}
+	params := models.KioskEnableParams{Preset: kiosk.PresetFamily, ConfirmEmpty: true}
+
+	_, err := HandleKioskEnable(withKioskParams(t, env, params))
+	require.ErrorIs(t, err, platforms.ErrKioskHostTooOld)
+	assert.False(t, f.lock.Active(), "kiosk mode stays off on a device that would not be locked")
+
+	env.Platform = mocks.NewMockPlatform()
+	_, err = HandleKioskEnable(withKioskParams(t, env, params))
+	require.NoError(t, err)
+	assert.True(t, f.lock.Locked())
+}
+
 func TestKioskAdminMethodsRefuseALockedDevicesOwnCallers(t *testing.T) {
 	t.Parallel()
 	f := newKioskFixture(t)
@@ -387,7 +413,7 @@ func TestKioskLockIsOpenToAnyAuthenticatedCaller(t *testing.T) {
 	assert.True(t, f.lock.Locked())
 }
 
-func TestKioskStatusReportsSeal(t *testing.T) {
+func TestKioskStatusReportsTheState(t *testing.T) {
 	t.Parallel()
 	f := newKioskFixture(t)
 
@@ -397,7 +423,6 @@ func TestKioskStatusReportsSeal(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "off", off.State)
 	assert.Nil(t, off.Settings)
-	assert.False(t, off.Seal.Sealed)
 
 	f.lockOpen(t)
 	result, err = HandleKiosk(f.local())
@@ -406,9 +431,6 @@ func TestKioskStatusReportsSeal(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "locked", locked.State)
 	assert.Nil(t, locked.UnlockUntil)
-	// No platform is attached here, so there is no host to be unsealed.
-	assert.True(t, locked.Seal.Sealed)
-	assert.Empty(t, locked.Seal.Unsealed)
 }
 
 func TestProfilesContentUpdateRoundTrip(t *testing.T) {
@@ -781,36 +803,30 @@ func TestProfilesContentUnknownProfile(t *testing.T) {
 	require.ErrorIs(t, err, errProfilesUnavailable)
 }
 
-func TestKioskStatusResponseListsWhatThePlatformLeavesOpen(t *testing.T) {
+func TestKioskStatusResponseReportsTimesOnlyWhileActive(t *testing.T) {
 	t.Parallel()
-	pl := mocks.NewMockPlatform()
 	settings, _ := kiosk.PresetSettings(kiosk.PresetPublic)
 
 	off := kiosk.Status{State: kiosk.StateOff}
-	resp := KioskStatusResponse(pl, &off)
-	assert.False(t, resp.Seal.Sealed)
-	assert.Empty(t, resp.Seal.Unsealed, "nothing is unsealed while nothing is locked")
+	resp := KioskStatusResponse(&off)
+	assert.Nil(t, resp.Settings)
 
-	// The mock platform has no lock of its own and cannot see input, and
-	// the public preset turns idle reset on.
 	until := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 	unlocked := kiosk.Status{State: kiosk.StateUnlocked, Settings: settings, UnlockUntil: until}
-	resp = KioskStatusResponse(pl, &unlocked)
+	resp = KioskStatusResponse(&unlocked)
 	assert.Nil(t, resp.LastIdleReset, "no idle reset has happened")
-	assert.False(t, resp.Seal.Sealed)
-	assert.Equal(t, []string{platforms.KioskUnsealedHostMenus, platforms.KioskUnsealedIdleReset}, resp.Seal.Unsealed)
 	require.NotNil(t, resp.UnlockUntil)
 	assert.Equal(t, "2026-11-17T09:30:00Z", *resp.UnlockUntil)
 	require.NotNil(t, resp.Settings)
 	assert.Equal(t, kiosk.PresetPublic, resp.Settings.Preset)
 
 	unlocked.LastIdleReset = time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
-	resp = KioskStatusResponse(pl, &unlocked)
+	resp = KioskStatusResponse(&unlocked)
 	require.NotNil(t, resp.LastIdleReset)
 	assert.Equal(t, "2026-11-17T09:00:00Z", *resp.LastIdleReset)
 
 	off.LastIdleReset = unlocked.LastIdleReset
-	resp = KioskStatusResponse(pl, &off)
+	resp = KioskStatusResponse(&off)
 	assert.Nil(t, resp.LastIdleReset, "kiosk mode is off")
 }
 

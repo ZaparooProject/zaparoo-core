@@ -44,11 +44,11 @@ var (
 	_ platforms.ExclusiveAudioHost = (*Platform)(nil)
 )
 
-// KioskUnsealed implements platforms.KioskHost. The appliance boots straight
+// CheckKioskLock implements platforms.KioskHost. The appliance boots straight
 // into the frontend from a read-only image, with no shell, desktop or host
-// menu behind it, so a locked device has nothing else to reach.
-func (*Platform) KioskUnsealed() []string {
-	return []string{}
+// menu behind it, so there is nothing else to lock.
+func (*Platform) CheckKioskLock() error {
+	return nil
 }
 
 // SetKioskLocked implements platforms.KioskHost. The appliance has no lock

@@ -6619,7 +6619,7 @@ A static API key is an admin credential set in the device's own configuration, a
 
 **Access:** Localhost or any authenticated client.
 
-Return the lock's state, settings and seal status.
+Return the lock's state and settings.
 
 #### Parameters
 
@@ -6633,7 +6633,6 @@ None.
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
 | lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
-| seal        | object | Yes      | [Seal status](#seal-status).                                                |
 
 ##### Kiosk settings
 
@@ -6650,25 +6649,6 @@ None.
 | unlockDuration     | number  | Seconds a temporary unlock lasts. 30 to 3600.                                               |
 
 The `family` preset sets `deviceUnlock`, `profileSwitching` and `extensionCard` on, `idleReset` off and `defaultContentMode` to `allowed`. The `public` preset sets those three off, `idleReset` on and `defaultContentMode` to `all`.
-
-##### Seal status
-
-| Key      | Type     | Description                                                                 |
-| :------- | :------- | :--------------------------------------------------------------------------- |
-| sealed   | boolean  | `true` when nothing outside Zaparoo can be reached from the device's own controls. Always `false` while kiosk mode is off. |
-| unsealed | string[] | Why the device is not sealed. Empty when it is.                             |
-
-Values of `unsealed`:
-
-| Value          | Meaning                                                                          |
-| :------------- | :------------------------------------------------------------------------------- |
-| `hostMenus`    | The host's own interface (a frontend's menus, a desktop, an overlay) is not locked. |
-| `mainLock`     | The MiSTer Main binary running now cannot lock its menu.                        |
-| `mainControls` | MiSTer Main locks its menu but still answers controls that leave the running core. |
-| `frontend`     | The Zaparoo frontend on this device does not yet hide what a locked device should not offer. |
-| `idleReset`    | Idle reset is on but this device cannot tell when it is being used.             |
-
-Clients should show unknown values as given.
 
 #### Example
 
@@ -6690,10 +6670,6 @@ Clients should show unknown values as given.
       "idleReset": false,
       "idleTimeout": 600,
       "unlockDuration": 300
-    },
-    "seal": {
-      "sealed": false,
-      "unsealed": ["hostMenus"]
     }
   }
 }
@@ -6705,7 +6681,7 @@ Clients should show unknown values as given.
 
 Turn kiosk mode on, locked, from a preset. Returns the same result as [`kiosk`](#kiosk-1).
 
-Refused when no admin profile exists, and when `deviceUnlock` is off and no client is paired as admin, since nothing could then unlock the device. Refused with `a profile is limited to allowed content but nothing is allowed` when the shared profile or a non-admin profile would be able to launch nothing; send `confirmEmpty` to lock anyway.
+Refused when no admin profile exists, and when `deviceUnlock` is off and no client is paired as admin, since nothing could then unlock the device. Refused with `a profile is limited to allowed content but nothing is allowed` when the shared profile or a non-admin profile would be able to launch nothing; send `confirmEmpty` to lock anyway. On MiSTer, refused with `kiosk mode needs a newer version of MiSTer Main` when the running Main cannot lock its menu and controls.
 
 #### Parameters
 

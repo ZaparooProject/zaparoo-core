@@ -52,7 +52,7 @@ type kioskHostPlatform struct {
 	mu    syncutil.Mutex
 }
 
-func (*kioskHostPlatform) KioskUnsealed() []string { return []string{} }
+func (*kioskHostPlatform) CheckKioskLock() error { return nil }
 
 func (p *kioskHostPlatform) SetKioskLocked(locked bool) error {
 	p.mu.Lock()
@@ -529,7 +529,6 @@ func TestSetupKioskAnnouncesEveryChange(t *testing.T) {
 	case notif := <-f.notifications:
 		assert.Equal(t, models.NotificationKioskState, notif.Method)
 		assert.Contains(t, string(notif.Params), `"state":"locked"`)
-		assert.Contains(t, string(notif.Params), platforms.KioskUnsealedHostMenus)
 	case <-time.After(2 * time.Second):
 		t.Fatal("no kiosk.state notification after locking")
 	}

@@ -76,7 +76,7 @@ func setupKiosk(
 		if status.Locked() {
 			dropAdminProfile()
 		}
-		methods.NotifyKioskState(st.Notifications, pl, &status)
+		methods.NotifyKioskState(st.Notifications, &status)
 	})
 	return lock
 }

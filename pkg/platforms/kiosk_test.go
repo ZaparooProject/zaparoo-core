@@ -32,12 +32,11 @@ import (
 // hostPlatform is a platform with a lock of its own.
 type hostPlatform struct {
 	*mocks.MockPlatform
-	err      error
-	unsealed []string
-	locked   []bool
+	err    error
+	locked []bool
 }
 
-func (p *hostPlatform) KioskUnsealed() []string { return p.unsealed }
+func (p *hostPlatform) CheckKioskLock() error { return p.err }
 
 func (p *hostPlatform) SetKioskLocked(locked bool) error {
 	if p.err != nil {
@@ -47,23 +46,14 @@ func (p *hostPlatform) SetKioskLocked(locked bool) error {
 	return nil
 }
 
-func TestKioskUnsealed(t *testing.T) {
+func TestCheckKioskLock(t *testing.T) {
 	t.Parallel()
 
-	// A platform that takes no part in the lock is one whose own menus
-	// Zaparoo cannot close.
-	assert.Equal(t, []string{platforms.KioskUnsealedHostMenus}, platforms.KioskUnsealed(mocks.NewMockPlatform()))
+	require.NoError(t, platforms.CheckKioskLock(mocks.NewMockPlatform()), "no host lock to check")
+	require.NoError(t, platforms.CheckKioskLock(&hostPlatform{MockPlatform: mocks.NewMockPlatform()}))
 
-	sealed := &hostPlatform{MockPlatform: mocks.NewMockPlatform()}
-	reasons := platforms.KioskUnsealed(sealed)
-	assert.NotNil(t, reasons, "a sealed host reports an empty list, not a missing one")
-	assert.Empty(t, reasons)
-
-	open := &hostPlatform{
-		MockPlatform: mocks.NewMockPlatform(),
-		unsealed:     []string{platforms.KioskUnsealedMainControls},
-	}
-	assert.Equal(t, []string{platforms.KioskUnsealedMainControls}, platforms.KioskUnsealed(open))
+	old := &hostPlatform{MockPlatform: mocks.NewMockPlatform(), err: platforms.ErrKioskHostTooOld}
+	require.ErrorIs(t, platforms.CheckKioskLock(old), platforms.ErrKioskHostTooOld)
 }
 
 func TestSetKioskLocked(t *testing.T) {

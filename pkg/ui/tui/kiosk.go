@@ -27,6 +27,7 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/ui/i18n"
 	"github.com/gdamore/tcell/v2"
@@ -253,6 +254,8 @@ func kioskEnableError(err error) string {
 		return i18n.T("Create an administrator profile first. Its PIN is what unlocks this device.")
 	case strings.Contains(msg, kiosk.ErrNoAdminClient.Error()):
 		return i18n.T("Pair an app as administrator first. Without one, nothing could unlock this device.")
+	case strings.Contains(msg, platforms.ErrKioskHostTooOld.Error()):
+		return i18n.T("Kiosk mode needs the latest Zaparoo version of MiSTer Main. Update it, then try again.")
 	default:
 		return i18n.T("Failed to turn kiosk mode on")
 	}

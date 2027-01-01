@@ -60,14 +60,6 @@ type KioskSettingsPatch struct {
 	IdleReset          *bool   `json:"idleReset"`
 }
 
-// KioskSeal says whether the device's own interface is closed. Sealed is
-// true only when Unsealed is empty; each entry of Unsealed names one way the
-// host can still be reached around the lock.
-type KioskSeal struct {
-	Unsealed []string `json:"unsealed"`
-	Sealed   bool     `json:"sealed"`
-}
-
 // KioskResponse is the kiosk lock as clients see it. It is also the payload
 // of the kiosk.state notification.
 type KioskResponse struct {
@@ -80,8 +72,7 @@ type KioskResponse struct {
 	// Settings is present whenever kiosk mode is on.
 	Settings *KioskSettings `json:"settings,omitempty"`
 	// State is "off", "locked" or "unlocked".
-	State string    `json:"state"`
-	Seal  KioskSeal `json:"seal"`
+	State string `json:"state"`
 }
 
 // KioskEnableParams turns kiosk mode on from a preset, with any settings

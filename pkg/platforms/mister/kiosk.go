@@ -22,9 +22,6 @@
 package mister
 
 import (
-	"encoding/json"
-	"io"
-
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/spf13/afero"
 )
@@ -41,10 +38,9 @@ const (
 
 var _ platforms.KioskHost = (*Platform)(nil)
 
-// KioskUnsealed implements platforms.KioskHost.
-func (*Platform) KioskUnsealed() []string {
-	fs := afero.NewOsFs()
-	return kioskUnsealed(fs, newMainCommands(fs))
+// CheckKioskLock implements platforms.KioskHost.
+func (*Platform) CheckKioskLock() error {
+	return checkMainKiosk(newMainCommands(afero.NewOsFs()))
 }
 
 // SetKioskLocked implements platforms.KioskHost. It fails when the running
@@ -61,36 +57,9 @@ func setMainKiosk(main *mainCommands, locked bool) error {
 	return main.send(mainCommandKiosk, arg)
 }
 
-func kioskUnsealed(fs afero.Fs, main *mainCommands) []string {
-	if !main.supports(mainCommandKiosk) {
-		return []string{platforms.KioskUnsealedMainLock}
+func checkMainKiosk(main *mainCommands) error {
+	if !main.supports(mainCommandKiosk) || !main.supports(mainCapabilityKioskSealed) {
+		return platforms.ErrKioskHostTooOld
 	}
-	reasons := []string{}
-	if !main.supports(mainCapabilityKioskSealed) {
-		reasons = append(reasons, platforms.KioskUnsealedMainControls)
-	}
-	if frontendActive(fs) && !frontendHonorsKiosk(fs) {
-		reasons = append(reasons, platforms.KioskUnsealedFrontend)
-	}
-	return reasons
-}
-
-// frontendHonorsKiosk reports whether the running frontend says it hides
-// what a locked device should not offer. A frontend that predates the lock
-// leaves the flag out, which reads as no.
-func frontendHonorsKiosk(fs afero.Fs) bool {
-	file, err := fs.Open(frontendStatusPath)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, frontendStatusMaxBytes+1))
-	if err != nil || len(data) > frontendStatusMaxBytes {
-		return false
-	}
-	var status frontendStatus
-	if err := json.Unmarshal(data, &status); err != nil {
-		return false
-	}
-	return status.Kiosk
+	return nil
 }

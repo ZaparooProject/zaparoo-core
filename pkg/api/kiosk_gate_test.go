@@ -335,7 +335,7 @@ func TestSSEEndsForUnpairedClientsWhenKioskTurnsOn(t *testing.T) {
 	// Both streams are subscribed once their headers have arrived.
 	lockDevice(t, lock)
 	status := lock.Status()
-	payload, err := json.Marshal(methods.KioskStatusResponse(nil, &status))
+	payload, err := json.Marshal(methods.KioskStatusResponse(&status))
 	require.NoError(t, err)
 	notifications <- models.Notification{Method: models.NotificationKioskState, Params: payload}
 

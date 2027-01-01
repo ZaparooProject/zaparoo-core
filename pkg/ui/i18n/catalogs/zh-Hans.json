@@ -303,6 +303,7 @@
   "Keyboard": "键盘",
   "Kids play only what you allow, with an administrator PIN to unlock on this device": "孩子只能玩你允许的内容，在本设备上用管理员 PIN 解锁",
   "Kiosk mode": "展台模式",
+  "Kiosk mode needs the latest Zaparoo version of MiSTer Main. Update it, then try again.": "展台模式需要最新的 Zaparoo 版 MiSTer Main。请更新后重试。",
   "Language": "语言",
   "Language of the TUI": "TUI 的语言",
   "Last attempt: %s": "上次尝试: %s",
