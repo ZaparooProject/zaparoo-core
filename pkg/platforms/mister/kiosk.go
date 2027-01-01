@@ -58,7 +58,7 @@ func setMainKiosk(main *mainCommands, locked bool) error {
 }
 
 func checkMainKiosk(main *mainCommands) error {
-	if !main.supports(mainCommandKiosk) || !main.supports(mainCapabilityKioskSealed) {
+	if !main.supports(mainCapabilityKioskSealed) {
 		return platforms.ErrKioskHostTooOld
 	}
 	return nil

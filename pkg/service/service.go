@@ -1267,7 +1267,7 @@ func startServiceWithOptions(
 	activePublishers, cancelPublisherFanOut, publisherFanOutDone := startPublishers(st, cfg, publisherNotifications)
 	cfg.OnChange(config.ChangePublishers, activePublishers.rebuild)
 
-	kioskHost := newKioskHostSync(kioskLock, pl, clockwork.NewRealClock(), db)
+	kioskHost := newKioskHostSync(kioskLock, pl, clockwork.NewRealClock())
 	kioskMediaStarted, _ := notifBroker.Subscribe(8, models.NotificationStarted)
 	backgroundWG.Add(1)
 	go func() {

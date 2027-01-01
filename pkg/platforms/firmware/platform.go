@@ -39,23 +39,7 @@ func NewPlatform() *Platform {
 	return &Platform{Base: linuxbase.NewBase(platformids.Firmware)}
 }
 
-var (
-	_ platforms.KioskHost          = (*Platform)(nil)
-	_ platforms.ExclusiveAudioHost = (*Platform)(nil)
-)
-
-// CheckKioskLock implements platforms.KioskHost. The appliance boots straight
-// into the frontend from a read-only image, with no shell, desktop or host
-// menu behind it, so there is nothing else to lock.
-func (*Platform) CheckKioskLock() error {
-	return nil
-}
-
-// SetKioskLocked implements platforms.KioskHost. The appliance has no lock
-// of its own to keep in step.
-func (*Platform) SetKioskLocked(bool) error {
-	return nil
-}
+var _ platforms.ExclusiveAudioHost = (*Platform)(nil)
 
 // Settings returns appliance-specific persistent paths.
 func (*Platform) Settings() platforms.Settings {

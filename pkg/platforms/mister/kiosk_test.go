@@ -84,7 +84,7 @@ func TestCheckMainKiosk(t *testing.T) {
 		},
 		{
 			name:         "a fork Main that locks both",
-			capabilities: fmt.Sprintf("1 %d cheat save mount osd kiosk kiosk_sealed frontend\n", testMainPID),
+			capabilities: fmt.Sprintf("1 %d cheat save mount kiosk kiosk_sealed frontend\n", testMainPID),
 		},
 	}
 	for _, tt := range tests {

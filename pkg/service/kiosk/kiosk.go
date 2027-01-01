@@ -300,11 +300,6 @@ func (s *Service) persistLocked() error {
 	return nil
 }
 
-// DB returns the database the lock is stored in.
-func (s *Service) DB() *database.Database {
-	return s.db
-}
-
 // Status returns the current lock snapshot.
 func (s *Service) Status() Status {
 	if s == nil {

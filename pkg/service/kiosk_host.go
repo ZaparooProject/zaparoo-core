@@ -82,21 +82,14 @@ func setupKiosk(
 }
 
 // kioskHostSync keeps a platform's own lock, where it has one, in step with
-// Core's. The host can lose the lock without saying so (MiSTer's Main is
-// replaced on every core load, and a command sent mid-load is dropped), so
-// the lock is offered again whenever media starts and until the host takes
-// it.
-//
-// Core only ever releases a host lock it set. That ownership is stored, so
-// a release that fails, or that Core is restarted in the middle of, is
-// still made: without it a host could be left locked by a kiosk mode that
-// is off, with nothing on the device able to open it. A host lock that was
-// on before Core's kiosk mode was ever used is never touched.
+// Core's: locked while Core is locked, open otherwise. The host can miss a
+// command without saying so (MiSTer's Main is replaced on every core load, and
+// a command sent mid-load is dropped), so its lock is set again whenever media
+// starts and until the host takes it.
 type kioskHostSync struct {
 	lock  *kiosk.Service
 	pl    platforms.Platform
 	clock clockwork.Clock
-	db    *database.Database
 	// changed only says that something changed. The worker reads the
 	// lock's current state each time it wakes, so a wake-up that is dropped
 	// because one is already waiting loses nothing.
@@ -104,9 +97,9 @@ type kioskHostSync struct {
 }
 
 func newKioskHostSync(
-	lock *kiosk.Service, pl platforms.Platform, clock clockwork.Clock, db *database.Database,
+	lock *kiosk.Service, pl platforms.Platform, clock clockwork.Clock,
 ) *kioskHostSync {
-	h := &kioskHostSync{lock: lock, pl: pl, clock: clock, db: db, changed: make(chan struct{}, 1)}
+	h := &kioskHostSync{lock: lock, pl: pl, clock: clock, changed: make(chan struct{}, 1)}
 	lock.OnChange(func(kiosk.Status) {
 		select {
 		case h.changed <- struct{}{}:
@@ -116,54 +109,14 @@ func newKioskHostSync(
 	return h
 }
 
-// owned reports whether Core has set the host's lock and not yet released
-// it. A marker that cannot be read counts as owned: releasing a lock Core
-// may have set is safer than leaving a host locked for good.
-func (h *kioskHostSync) owned() bool {
-	_, found, err := h.db.UserDB.GetDeviceState(database.DeviceStateKeyKioskHostLock)
-	if err != nil {
-		log.Warn().Err(err).Msg("kiosk: failed to read host lock ownership")
-		return true
-	}
-	return found
-}
-
-func (h *kioskHostSync) setOwned(owned bool) {
-	var err error
-	if owned {
-		err = h.db.UserDB.SetDeviceState(database.DeviceStateKeyKioskHostLock, "1")
-	} else {
-		err = h.db.UserDB.DeleteDeviceState(database.DeviceStateKeyKioskHostLock)
-	}
-	if err != nil {
-		log.Warn().Err(err).Msg("kiosk: failed to store host lock ownership")
-	}
-}
-
 // reconcile brings the host's lock in line with Core's current state and
 // reports whether it has to be tried again.
 func (h *kioskHostSync) reconcile() (retry bool) {
 	status := h.lock.Status()
-	if status.Active() {
-		// Ownership is recorded before the host is told, so a restart
-		// between the two still knows there may be a lock to release.
-		if !h.owned() {
-			h.setOwned(true)
-		}
-		if err := platforms.SetKioskLocked(h.pl, status.Locked()); err != nil {
-			log.Debug().Err(err).Msg("kiosk: host did not take the lock, will offer it again")
-			return true
-		}
-		return false
-	}
-	if !h.owned() {
-		return false
-	}
-	if err := platforms.SetKioskLocked(h.pl, false); err != nil {
-		log.Debug().Err(err).Msg("kiosk: host did not release the lock, will ask again")
+	if err := platforms.SetKioskLocked(h.pl, status.Locked()); err != nil {
+		log.Trace().Err(err).Msg("kiosk: host did not take the lock state, will try again")
 		return true
 	}
-	h.setOwned(false)
 	return false
 }
 
