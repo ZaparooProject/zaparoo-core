@@ -2959,6 +2959,7 @@ Property keys are canonical type tags such as `property:description`, `property:
       "launcherOverride": "RetroArch",
       "launcher": {
         "id": "RetroArch",
+        "name": "RetroArch (SNES9x)",
         "runs": {
           "name": "snes9x",
           "file": "snes9x_libretro.so"
