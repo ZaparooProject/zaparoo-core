@@ -83,6 +83,7 @@ func NewTeknoParrotLauncher(fs afero.Fs, install WindowsInstall, prepare func(*e
 	return platforms.Launcher{
 		ID:        TeknoParrotName,
 		SystemID:  systemdefs.SystemArcade,
+		Runs:      platforms.StaticRuns(TeknoParrotName),
 		Groups:    []string{platformshared.LauncherGroupNative},
 		Schemes:   []string{platformshared.SchemeTeknoParrot},
 		Test:      platformshared.SchemeIDTest(platformshared.SchemeTeknoParrot),

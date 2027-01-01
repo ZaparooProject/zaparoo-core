@@ -153,6 +153,7 @@ func createEmuDeckLauncher(
 	}
 
 	launcher.ID = "EmuDeck" + systemInfo.GetLauncherID()
+	launcher.Name = esde.LauncherName("EmuDeck", systemInfo)
 	launcher.SystemID = systemInfo.SystemID
 	launcher.Groups = append(launcher.Groups, platformshared.LauncherGroupEmuDeck)
 	launcher.SkipFilesystemScan = true
@@ -178,6 +179,8 @@ func standaloneEmuDeckLauncher(
 ) platforms.Launcher {
 	launcher := platforms.Launcher{
 		ID:        "EmuDeck" + systemInfo.GetLauncherID(),
+		Name:      esde.LauncherName("EmuDeck", systemInfo),
+		Runs:      platforms.StaticRuns(linuxemu.StandaloneName(emulator.FlatpakID)),
 		SystemID:  systemInfo.SystemID,
 		Lifecycle: platforms.LifecycleTracked,
 		Availability: func(*config.Instance) error {

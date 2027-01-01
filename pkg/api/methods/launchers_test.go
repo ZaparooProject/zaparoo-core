@@ -541,6 +541,60 @@ func TestHandleLaunchers_DefaultFlag(t *testing.T) {
 	assert.False(t, byID["other-video"].Default, "non-matching launcher should not be default")
 }
 
+func TestHandleLaunchers_NamePreferredAndWhyUnavailable(t *testing.T) {
+	t.Parallel()
+
+	missing := platforms.NewLaunchRepairErrorWithReason(
+		platforms.LaunchRepairLauncherComponentMissing, nil, "the MiSTer core SNES_DB9 is not installed")
+	pl := mocks.NewMockPlatform()
+	pl.On("Launchers", mock.Anything).Return([]platforms.Launcher{
+		{ID: "Atari2600", SystemID: "Atari2600"},
+		{ID: "SNES", SystemID: "SNES", Runs: platforms.StaticRuns("SNES")},
+		{ID: "RASNES", Name: "RetroAchievements", SystemID: "SNES", Groups: []string{"RetroAchievements"}},
+		{
+			ID: "DB9SNES", Name: "DB9", SystemID: "SNES", Groups: []string{"DB9"},
+			Runs: platforms.StaticRuns("SNES"),
+			Availability: func(*config.Instance) error {
+				return missing //nolint:wrapcheck // the repair error itself is under test
+			},
+		},
+		{ID: "NES", SystemID: "NES"},
+		{ID: "Z486", SystemID: "DOS"},
+	})
+	pl.On("RootDirs", mock.Anything).Return([]string{}).Maybe()
+	pl.On("Settings").Return(platforms.Settings{}).Maybe()
+	pl.On("ID").Return("test").Maybe()
+	cache := &corehelpers.LauncherCache{}
+	env := newLaunchersTestEnv(t, cache)
+	env.Platform = pl
+	env.Config.SetLauncherPreference([]string{"DB9", "RetroAchievements"})
+	cache.Initialize(pl, env.Config)
+
+	result, err := HandleLaunchers(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.LaunchersResponse)
+	require.True(t, ok)
+	byID := make(map[string]models.Launcher, len(resp.Launchers))
+	for _, l := range resp.Launchers {
+		byID[l.ID] = l
+	}
+
+	assert.Equal(t, "RetroAchievements", byID["RASNES"].Name)
+	assert.Equal(t, "Atari 2600", byID["Atari2600"].Name, "a system's own launcher goes by the system's name")
+	assert.Equal(t, "Z486", byID["Z486"].Name, "an unnamed launcher goes by its ID")
+
+	assert.True(t, byID["RASNES"].Preferred, "the first preference that is available")
+	assert.False(t, byID["DB9SNES"].Preferred, "a preferred launcher that is not installed is passed over")
+	assert.False(t, byID["SNES"].Preferred)
+	assert.False(t, byID["NES"].Preferred, "no preference names a launcher of this system")
+
+	assert.Equal(t, "launcher_component_missing", byID["DB9SNES"].AvailabilityCode)
+	assert.Empty(t, byID["SNES"].AvailabilityCode)
+
+	assert.NotNil(t, byID["SNES"].Runs)
+	assert.Nil(t, byID["DB9SNES"].Runs, "a core that is not installed must not read as its system's own")
+}
+
 type runtimeMockPlatform struct {
 	*mocks.MockPlatform
 	runtime models.LauncherRuntime

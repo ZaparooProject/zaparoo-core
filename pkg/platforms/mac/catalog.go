@@ -207,7 +207,9 @@ func openEmuLaunchers(env *catalogEnv, install standalone.MacInstall) []platform
 		}
 		result = append(result, platforms.Launcher{
 			ID:         id,
+			Name:       openEmuName,
 			SystemID:   system,
+			Runs:       platforms.StaticRuns(openEmuName),
 			Folders:    append([]string(nil), core.Folders...),
 			Extensions: append([]string(nil), core.Extensions...),
 			Lifecycle:  platforms.LifecycleFireAndForget,

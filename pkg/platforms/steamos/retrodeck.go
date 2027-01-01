@@ -116,6 +116,7 @@ func createRetroDECKLauncher(
 ) platforms.Launcher {
 	launcher := platforms.Launcher{
 		ID:                 "RetroDECK" + systemInfo.GetLauncherID(),
+		Name:               esde.LauncherName("RetroDECK", systemInfo),
 		SystemID:           systemInfo.SystemID,
 		Groups:             []string{platformshared.LauncherGroupRetroDECK},
 		Lifecycle:          platforms.LifecycleTracked,

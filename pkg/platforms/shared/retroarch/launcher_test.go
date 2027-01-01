@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	testinghelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
@@ -363,4 +364,21 @@ load_path = "snes9x"
 
 	_, err = resolveCore(cfg, &coreLaunch, unixCoreSuffix, "_Other/N64")
 	require.Error(t, err)
+}
+
+func TestLauncherRunsNamesTheCoreALaunchLoads(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := testinghelpers.NewTestConfig(testinghelpers.NewMemoryFS(), t.TempDir())
+	require.NoError(t, err)
+	launcher := NewLauncher(Options{}, CoreLaunch{ID: "RetroArchBSNES", SystemID: "SNES", Core: "bsnes_libretro.so"})
+
+	assert.Equal(t, &models.LauncherRuns{Name: "bsnes", File: "bsnes_libretro.so"},
+		platforms.DescribeLauncher(nil, cfg, &launcher, "").Runs)
+
+	// A custom launcher based on this one copies it and sets its own core.
+	derived := launcher
+	derived.LoadPath = "snes9x"
+	assert.Equal(t, &models.LauncherRuns{Name: "snes9x", File: "snes9x_libretro.so"},
+		platforms.DescribeLauncher(nil, cfg, &derived, "").Runs)
 }

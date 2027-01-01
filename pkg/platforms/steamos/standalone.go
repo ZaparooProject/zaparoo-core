@@ -7,6 +7,7 @@
 package steamos
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,11 +22,13 @@ import (
 	platformshared "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/esde"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/launchers"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/linuxemu"
 )
 
 type standaloneDef struct {
 	args       func(string) ([]string, error)
 	id         string
+	name       string
 	systemID   string
 	flatpakID  string
 	executable string
@@ -36,7 +39,7 @@ type standaloneDef struct {
 //nolint:gochecknoglobals // Static launcher data.
 var nativeStandaloneDefs = []standaloneDef{
 	{
-		id: "XeniaCanary", systemID: systemdefs.SystemXbox360, executable: "XeniaCanary",
+		id: "XeniaCanary", name: "Xenia Canary", systemID: systemdefs.SystemXbox360, executable: "XeniaCanary",
 		folder: "xbox360", scan: true, args: batchArgs(),
 	},
 	{
@@ -228,8 +231,12 @@ func buildStandaloneLaunchCommand(def *standaloneDef, path string) (*platforms.L
 }
 
 func newNativeStandaloneLauncher(def *standaloneDef) platforms.Launcher {
+	// The ID may carry the system, as DolphinGameCube does.
+	name := cmp.Or(def.name, linuxemu.StandaloneName(def.flatpakID), def.id)
 	launcher := platforms.Launcher{
 		ID:                 def.id,
+		Name:               name,
+		Runs:               platforms.StaticRuns(name),
 		SystemID:           def.systemID,
 		Groups:             []string{platformshared.LauncherGroupNative},
 		Lifecycle:          platforms.LifecycleTracked,

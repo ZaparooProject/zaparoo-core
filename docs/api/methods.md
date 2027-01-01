@@ -2849,6 +2849,7 @@ An object:
 | mediaId | number | No      | Opaque media database row ID from search, browse, or lookup. With `system` and `path`, the media a directory entry launches; see below. |
 | system | string | No       | System ID for the media row. Required when `mediaId` is omitted. |
 | path   | string | No       | Canonical indexed media path, or a directory path. Required when `mediaId` is omitted. |
+| includeLauncher | boolean | No | Also return `launcher`, the launcher a launch of this media would use now, and `defaultLauncher`, the one it would use without its override. Ignored in a batch. Ask only when it is shown: Core checks its launchers against the path and may read the media file. |
 | items  | object[] | No     | Batch request items. Each item uses `mediaId`, `system`/`path`, or all three. Maximum 100 items. Cannot be mixed with top-level media ref fields. |
 
 A collapsed `directory` entry from `media.browse` is requested with its `mediaId`, `system`, and `path` together. The result describes that `mediaId`, which must be the path itself or a file directly inside it; otherwise the request fails with `media not in path`. Given a directory path alone, Core resolves it to the media it collapses to, which for a multi-disc folder is the first disc.
@@ -2876,9 +2877,19 @@ Single requests return the existing single `media` response shape. Batch request
 | tags       | [TagInfo](#taginfo-object)[]            | Yes      | ROM-level tags for this media row.                    |
 | properties | object                                  | Yes      | ROM-level properties keyed by canonical type tag.     |
 | launcherOverride | string                            | No       | Launcher ID stored for this media row, mirrored from `property:launcher-override` in `properties`. When present, Core uses it for title, search, path, random, and history launches unless ZapScript includes an explicit `launcher` argument. |
+| launcher   | [MediaMetaLauncher](#media-meta-launcher-object) | No | The launcher a launch of this media would use now, after the [selection order](#mediametaupdate) is applied. Only in a single request with `includeLauncher`. Omitted when no launcher takes the media, and for a RomM game, whose launcher is chosen once it is downloaded. |
+| defaultLauncher | [MediaMetaLauncher](#media-meta-launcher-object) | No | The launcher it would use without `launcherOverride`, which is what clearing the override goes back to. The same as `launcher` when there is no override. Present and omitted under the same conditions. |
 | availableImageTypes | string[]                       | No       | Image types `media.image` can return from this media row, plus the requested directory's own artwork types. Omitted when there are none. |
 | userEdited | string[]                          | No       | Images of this media row the user set by hand with [`media.meta.update`](#mediametaupdate), as `images.<kind>`. Omitted when there are none. |
 | title      | [MediaMetaTitle](#media-meta-title-object) | Yes   | Shared title metadata for this media row.             |
+
+##### Media meta launcher object
+
+| Key  | Type   | Required | Description |
+| :--- | :----- | :------- | :---------- |
+| id   | string | Yes      | Launcher ID. |
+| name | string | Yes      | What to show the launcher by, as in the [launcher object](#launcher-object). |
+| runs | [LauncherRuns](#launcherruns-object) | No | The core or emulator the launcher would run for this media. For a MiSTer arcade game it is the core its MRA names. Omitted when Core does not know. |
 
 ##### Media meta title object
 
@@ -2946,6 +2957,13 @@ Property keys are canonical type tags such as `property:description`, `property:
         }
       },
       "launcherOverride": "RetroArch",
+      "launcher": {
+        "id": "RetroArch",
+        "runs": {
+          "name": "snes9x",
+          "file": "snes9x_libretro.so"
+        }
+      },
       "title": {
         "slug": "super mario world",
         "name": "Super Mario World",
@@ -7363,17 +7381,30 @@ The unfiltered response can be large on platforms with many launchers (250+ on M
 | Key                 | Type     | Required | Description                                                                                            |
 | :------------------ | :------- | :------- | :----------------------------------------------------------------------------------------------------- |
 | id                  | string   | Yes      | Unique launcher identifier.                                                                            |
+| name                | string   | Yes      | What to show the launcher by in a list for its system, e.g. `"RetroAchievements"`, `"DB9 + Dual RAM"` or `"RetroArch (SNES9x)"`. A system's own launcher goes by the system's name, a custom launcher by its configured name, and one without a name by its ID. In English. Not an identifier: store and send `id`. |
 | systemId            | string   | No       | The system this launcher targets. Omitted for generic launchers without a fixed system.                |
 | systemName          | string   | No       | Human-readable system name resolved from system metadata. Omitted when no metadata is available.       |
 | groups              | string[] | No       | Group names this launcher belongs to. Group names are valid values for `systemDefaults.launcher`.      |
 | available           | boolean  | Yes      | Whether this launcher's runtime dependencies are currently satisfied.                                  |
 | availabilityReason  | string   | No       | Why the launcher is unavailable. Omitted when `available` is `true`.                                   |
+| availabilityCode    | string   | No       | Why the launcher is unavailable, as one of the launch failure reasons, such as `launcher_not_installed` or, for a missing MiSTer core, `launcher_component_missing`. Omitted when `available` is `true` or the check gave no reason of that kind. |
 | downloadUrl         | string   | No       | The official HTTPS page to get the launcher's app from, for an app the user installs themselves. Omitted when there is none. A client may offer it when the launcher is not installed. |
 | detected            | boolean  | No       | Whether the platform looked for this launcher and found it installed. Omitted when the platform does not check its launchers, which is every platform that reports nothing here; an omitted value means unknown, not missing. Distinct from `available`, which is about the launcher's runtime dependencies. |
 | custom              | boolean  | No       | True for a custom launcher defined in the config file or the launchers folder. Omitted otherwise. See [launchers.custom](#launcherscustom). |
 | default             | boolean  | No       | Whether this launcher is the configured default for its system (`systemDefaults.launcher`, matched by launcher ID or by any of `groups`). Omitted (implicitly `false`) otherwise.                                    |
+| preferred           | boolean  | No       | Whether this launcher is the one the global launcher preference (`launcherPreference`) picks for its system, and so what its media starts with when the system has no default of its own. Omitted otherwise. When no launcher of a system has it, the launcher is found from each media's path. |
 | backend             | string   | No       | What kind of thing this launcher runs. Currently only `mister_core` is emitted. Omitted when the platform has nothing to say about this launcher. Clients must ignore backend values they don't recognize. |
 | misterCore          | [MisterCoreInfo](#mistercoreinfo-object) | No | Present when `backend` is `mister_core` and the core is installed. Absent when the core isn't installed; `available` and `availabilityReason` say why. |
+| runs                | [LauncherRuns](#launcherruns-object) | No | The core or emulator this launcher runs, in the same form on every platform. Omitted when Core does not know, such as when EmulationStation picks the emulator, when it depends on the game, such as a MiSTer arcade launcher, and when `available` is `false`. |
+
+##### LauncherRuns object
+
+For showing to a person only. It never holds a path, a command or an argument, and a client should not make decisions from it.
+
+| Key  | Type   | Required | Description |
+| :--- | :----- | :------- | :---------- |
+| name | string | Yes      | Core or emulator name, e.g. `"SNES"`, `"snes9x"` or `"PCSX2"`. |
+| file | string | No       | Core filename, e.g. `"SNES_20250605.rbf"` or `"snes9x_libretro.so"`. Omitted when what runs is not a core file. |
 
 ##### MisterCoreInfo object
 
@@ -7408,6 +7439,7 @@ The unfiltered response can be large on platforms with many launchers (250+ on M
     "launchers": [
       {
         "id": "3DO",
+        "name": "3DO",
         "systemId": "3DO",
         "systemName": "3DO",
         "available": true,
@@ -7417,14 +7449,20 @@ The unfiltered response can be large on platforms with many launchers (250+ on M
           "name": "3DO",
           "file": "3DO_20250101.rbf",
           "mglPath": "_Console/3DO"
+        },
+        "runs": {
+          "name": "3DO",
+          "file": "3DO_20250101.rbf"
         }
       },
       {
         "id": "DualRAM3DO",
+        "name": "Dual RAM",
         "systemId": "3DO",
         "systemName": "3DO",
         "available": false,
-        "availabilityReason": "core not installed: _Console (Dual SDRAM)/3DO",
+        "availabilityReason": "the MiSTer core 3DO is not installed",
+        "availabilityCode": "launcher_component_missing",
         "backend": "mister_core"
       }
     ]

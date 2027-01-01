@@ -167,6 +167,7 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 	if v.Base != "" {
 		return platforms.Launcher{
 			ID:       v.ID,
+			Name:     v.Name,
 			BaseID:   v.Base,
 			LoadPath: v.LoadPath,
 			Groups:   v.Groups,
@@ -185,6 +186,7 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 
 	launcher := platforms.Launcher{
 		ID:            launcherID,
+		Name:          v.Name,
 		SystemID:      systemID,
 		Folders:       resolvedDirs,
 		Extensions:    exts,
@@ -200,6 +202,9 @@ func ParseCustomLauncher(pl platforms.Platform, v *config.LaunchersCustom) (plat
 	}
 
 	if executeCmd != "" {
+		// The user's command can run anything, whatever its system usually
+		// runs on this platform.
+		launcher.Runs = platforms.StaticRuns("")
 		build := customLauncherCommand(pl, launcherID, launcherGroups, systemID, executeCmd)
 		// BuildLaunchCommand lets a platform start the command somewhere other
 		// than as a child of Core, such as SteamOS Game Mode handing it to the
@@ -452,6 +457,7 @@ func deriveLauncher(ref *platforms.Launcher, builtIn []platforms.Launcher) (plat
 
 	launcher := base
 	launcher.ID = ref.ID
+	launcher.Name = ref.Name
 	launcher.BaseID = base.ID
 	launcher.LoadPath = ref.LoadPath
 	launcher.Groups = append(slices.Clone(base.Groups), ref.Groups...)
@@ -461,6 +467,7 @@ func deriveLauncher(ref *platforms.Launcher, builtIn []platforms.Launcher) (plat
 	// Availability is the replacement file's, not the base's.
 	launcher.Available = false
 	launcher.AvailabilityReason = ""
+	launcher.AvailabilityCode = ""
 	launcher.Detected = nil
 
 	loadPath := ref.LoadPath

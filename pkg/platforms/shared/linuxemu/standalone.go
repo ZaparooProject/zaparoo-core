@@ -7,6 +7,7 @@
 package linuxemu
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,7 +36,9 @@ type standaloneDef struct {
 	cards func(options *Options, installation standaloneInstallation, systemID string) func(
 		*config.Instance, string,
 	) (platforms.ArcadeCardTarget, bool, error)
-	id               string
+	id string
+	// name is the emulator's name, when the launcher ID is not it.
+	name             string
 	systemID         string
 	flatpakID        string
 	flatpakCommand   string
@@ -51,7 +54,7 @@ type standaloneDef struct {
 //nolint:gochecknoglobals // Static launcher data.
 var nativeStandaloneDefs = []standaloneDef{
 	{
-		id: "XeniaCanary", systemID: systemdefs.SystemXbox360,
+		id: "XeniaCanary", name: "Xenia Canary", systemID: systemdefs.SystemXbox360,
 		executables:      []string{"xenia_canary", "xenia-canary", "XeniaCanary"},
 		appImagePrefixes: []string{"xenia_canary", "xenia-canary", "XeniaCanary"},
 		folder:           "xbox360", scan: true, args: standalone.Batch(),
@@ -104,17 +107,20 @@ var nativeStandaloneDefs = []standaloneDef{
 		folder:           "psp", scan: true, args: standalone.Batch("--fullscreen"),
 	},
 	{
-		id: "DolphinGameCube", systemID: systemdefs.SystemGameCube, flatpakID: "org.DolphinEmu.dolphin-emu",
+		id: "DolphinGameCube", name: "Dolphin", systemID: systemdefs.SystemGameCube,
+		flatpakID:   "org.DolphinEmu.dolphin-emu",
 		executables: []string{"dolphin-emu", "dolphin-emu-qt"},
 		folder:      "gamecube", scan: true, args: standalone.Batch("-b", "-f", "-e"),
 	},
 	{
-		id: "DolphinWii", systemID: systemdefs.SystemWii, flatpakID: "org.DolphinEmu.dolphin-emu",
+		id: "DolphinWii", name: "Dolphin", systemID: systemdefs.SystemWii,
+		flatpakID:   "org.DolphinEmu.dolphin-emu",
 		executables: []string{"dolphin-emu", "dolphin-emu-qt"},
 		folder:      "wii", scan: true, args: standalone.Batch("-b", "-f", "-e"),
 	},
 	{
-		id: "DolphinTriforce", systemID: systemdefs.SystemTriforce, flatpakID: standalone.DolphinFlatpakID,
+		id: "DolphinTriforce", name: "Dolphin", systemID: systemdefs.SystemTriforce,
+		flatpakID:   standalone.DolphinFlatpakID,
 		executables: []string{"dolphin-emu", "dolphin-emu-qt"},
 		folder:      "triforce", scan: true, args: standalone.Batch("-b", "-f", "-e"),
 		cards: dolphinTriforceCards,
@@ -125,7 +131,8 @@ var nativeStandaloneDefs = []standaloneDef{
 		folder: "nds", scan: true, args: standalone.Batch("--fullscreen"),
 	},
 	{
-		id: "ScummVMStandalone", systemID: systemdefs.SystemScummVM, flatpakID: "org.scummvm.ScummVM",
+		id: "ScummVMStandalone", name: "ScummVM", systemID: systemdefs.SystemScummVM,
+		flatpakID:   "org.scummvm.ScummVM",
 		executables: []string{"scummvm"}, folder: "scummvm", args: standalone.ScummVMArgs,
 	},
 	{
@@ -149,18 +156,21 @@ var nativeStandaloneDefs = []standaloneDef{
 		scan: true, mameConfig: true, args: standalone.MAMEArgs, cards: mameCards,
 	},
 	{
-		id: "FlycastDreamcast", systemID: systemdefs.SystemDreamcast, flatpakID: "org.flycast.Flycast",
+		id: "FlycastDreamcast", name: "Flycast", systemID: systemdefs.SystemDreamcast,
+		flatpakID:   "org.flycast.Flycast",
 		executables: []string{"flycast"}, appImagePrefixes: []string{"flycast"},
 		folder: "dreamcast", scan: true, args: standalone.Batch("-config", "window:fullscreen=yes"),
 	},
 	{
-		id: "FlycastNaomi", systemID: systemdefs.SystemNAOMI, flatpakID: "org.flycast.Flycast",
+		id: "FlycastNaomi", name: "Flycast", systemID: systemdefs.SystemNAOMI,
+		flatpakID:   "org.flycast.Flycast",
 		executables: []string{"flycast"}, appImagePrefixes: []string{"flycast"},
 		folder: "naomi", scan: true, args: standalone.Batch("-config", "window:fullscreen=yes"),
 		cards: flycastCards,
 	},
 	{
-		id: "FlycastAtomiswave", systemID: systemdefs.SystemAtomiswave, flatpakID: "org.flycast.Flycast",
+		id: "FlycastAtomiswave", name: "Flycast", systemID: systemdefs.SystemAtomiswave,
+		flatpakID:   "org.flycast.Flycast",
 		executables: []string{"flycast"}, appImagePrefixes: []string{"flycast"},
 		folder: "atomiswave", scan: true, args: standalone.Batch("-config", "window:fullscreen=yes"),
 	},
@@ -170,15 +180,18 @@ var nativeStandaloneDefs = []standaloneDef{
 		folder: "n64", scan: true, args: standalone.Batch("--fullscreen", "--quit-after-emulation"),
 	},
 	{
-		id: "mGBAGBA", systemID: systemdefs.SystemGBA, flatpakID: "io.mgba.mGBA",
+		id: "mGBAGBA", name: "mGBA", systemID: systemdefs.SystemGBA,
+		flatpakID:   "io.mgba.mGBA",
 		executables: []string{"mgba-qt", "mgba"}, folder: "gba", scan: true, args: standalone.Batch("-f"),
 	},
 	{
-		id: "mGBAGB", systemID: systemdefs.SystemGameboy, flatpakID: "io.mgba.mGBA",
+		id: "mGBAGB", name: "mGBA", systemID: systemdefs.SystemGameboy,
+		flatpakID:   "io.mgba.mGBA",
 		executables: []string{"mgba-qt", "mgba"}, folder: "gb", scan: true, args: standalone.Batch("-f"),
 	},
 	{
-		id: "mGBAGBC", systemID: systemdefs.SystemGameboyColor, flatpakID: "io.mgba.mGBA",
+		id: "mGBAGBC", name: "mGBA", systemID: systemdefs.SystemGameboyColor,
+		flatpakID:   "io.mgba.mGBA",
 		executables: []string{"mgba-qt", "mgba"}, folder: "gbc", scan: true, args: standalone.Batch("-f"),
 	},
 	{
@@ -187,13 +200,32 @@ var nativeStandaloneDefs = []standaloneDef{
 		folder: "flash", scan: true, args: standalone.Batch("--fullscreen"),
 	},
 	{
-		id: "PrimeHackGameCube", systemID: systemdefs.SystemGameCube, flatpakID: "io.github.shiiion.primehack",
+		id: "PrimeHackGameCube", name: "PrimeHack", systemID: systemdefs.SystemGameCube,
+		flatpakID:   "io.github.shiiion.primehack",
 		executables: []string{"primehack"}, folder: "gamecube", args: standalone.Batch("-b", "-f", "-e"),
 	},
 	{
-		id: "PrimeHackWii", systemID: systemdefs.SystemWii, flatpakID: "io.github.shiiion.primehack",
+		id: "PrimeHackWii", name: "PrimeHack", systemID: systemdefs.SystemWii,
+		flatpakID:   "io.github.shiiion.primehack",
 		executables: []string{"primehack"}, folder: "wii", args: standalone.Batch("-b", "-f", "-e"),
 	},
+}
+
+// emulatorName is the name of the emulator itself, without the system a
+// launcher ID may carry.
+func (d *standaloneDef) emulatorName() string {
+	return cmp.Or(d.name, d.id)
+}
+
+// StandaloneName names the emulator a Flatpak ID belongs to, or returns
+// nothing for one the table does not have.
+func StandaloneName(flatpakID string) string {
+	for i := range nativeStandaloneDefs {
+		if nativeStandaloneDefs[i].flatpakID == flatpakID {
+			return nativeStandaloneDefs[i].emulatorName()
+		}
+	}
+	return ""
 }
 
 func flatpakRunArgs(flatpakID, mediaPath string, emulatorArgs []string) ([]string, error) {
@@ -388,8 +420,10 @@ func newNativeStandaloneLauncher(
 	installation standaloneInstallation,
 ) platforms.Launcher {
 	launcher := platforms.Launcher{
-		ID: def.id, SystemID: def.systemID, Groups: []string{platformshared.LauncherGroupNative},
+		ID: def.id, Name: def.emulatorName(), SystemID: def.systemID,
+		Groups:    []string{platformshared.LauncherGroupNative},
 		Lifecycle: platforms.LifecycleBlocking, SkipFilesystemScan: !def.scan,
+		Runs: platforms.StaticRuns(def.emulatorName()),
 		Availability: func(*config.Instance) error {
 			if !standaloneInstallationAvailable(options, installation) {
 				return platforms.NewEmulatorNotInstalledError(def.id)

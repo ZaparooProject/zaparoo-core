@@ -150,6 +150,7 @@ func createEmuDeckLauncher(
 		launcher = standaloneEmuDeckLauncher(options, paths, emulator)
 	}
 	launcher.ID = "EmuDeck" + info.GetLauncherID()
+	launcher.Name = esde.LauncherName("EmuDeck", info)
 	launcher.SystemID = info.SystemID
 	launcher.Groups = append(launcher.Groups, platformshared.LauncherGroupEmuDeck)
 	launcher.Test = providerPathTest(paths.RomsPath, folder)
@@ -217,6 +218,7 @@ func standaloneEmuDeckLauncher(
 		return emuDeckStandaloneCommand(options, paths, emulator, path)
 	}
 	return platforms.Launcher{
+		Runs:      platforms.StaticRuns(StandaloneName(emulator.flatpakID)),
 		Lifecycle: platforms.LifecycleBlocking,
 		Availability: func(*config.Instance) error {
 			if !emuDeckEmulatorAvailable(options, paths, emulator) {

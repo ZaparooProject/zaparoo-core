@@ -29,6 +29,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	sharedretroarch "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/retroarch"
 )
 
@@ -116,6 +119,36 @@ type catalogEntry struct {
 	// folders are the folder names the system's media may sit in.
 	folders    []string
 	definition LaunchDefinition
+}
+
+// name is what a list shows the entry's launcher by: the app profile's own
+// name, or the application and, in RetroArch, the core.
+func (e *catalogEntry) name() string {
+	switch {
+	case e.definition.Name != "":
+		return e.definition.Name
+	case e.coreName != "":
+		return sharedretroarch.LauncherName(e.coreName)
+	case e.group == installedAppsGroup:
+		return ""
+	default:
+		return e.group
+	}
+}
+
+// runs describes the core the entry loads or, without one, its application. An
+// app Core has no name of its own for is left undescribed.
+func (e *catalogEntry) runs() func(*config.Instance, *platforms.Launcher, string) (models.LauncherRuns, bool) {
+	if e.coreFile != "" {
+		runs := sharedretroarch.CoreRuns(e.coreFile)
+		return func(*config.Instance, *platforms.Launcher, string) (models.LauncherRuns, bool) {
+			return runs, true
+		}
+	}
+	if e.group == installedAppsGroup {
+		return nil
+	}
+	return platforms.StaticRuns(e.group)
 }
 
 // loadCatalog returns every registered launcher in precedence order. Within a

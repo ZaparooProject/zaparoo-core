@@ -55,6 +55,7 @@ func createRetroDECKLauncher(
 ) platforms.Launcher {
 	launcher := platforms.Launcher{
 		ID: "RetroDECK" + info.GetLauncherID(), SystemID: info.SystemID,
+		Name:   esde.LauncherName("RetroDECK", info),
 		Groups: []string{platformshared.LauncherGroupRetroDECK}, Lifecycle: platforms.LifecycleBlocking,
 		SkipFilesystemScan: true, Test: providerPathTest(paths.RomsPath, folder),
 		Availability: func(*config.Instance) error {
