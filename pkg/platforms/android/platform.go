@@ -90,6 +90,7 @@ type Platform struct {
 	settings         platforms.Settings
 	usb              *usbhost.Bus
 	usbDetach        func()
+	sleepChanged     func(asleep bool)
 	entries          []catalogEntry
 	mu               syncutil.RWMutex
 	deviceMu         syncutil.RWMutex
@@ -105,6 +106,7 @@ var (
 	_ platforms.SourceFileCopier     = (*Platform)(nil)
 	_ platforms.MediaHistoryRecorder = (*Platform)(nil)
 	_ platforms.MenuReporter         = (*Platform)(nil)
+	_ platforms.SleepReporter        = (*Platform)(nil)
 )
 
 // New builds the platform over the directories the host owns. A nil host
@@ -340,6 +342,25 @@ func (p *Platform) Interactive() bool {
 		return true
 	}
 	return p.host.Interactive()
+}
+
+// SetOnSleepChanged registers the hook SetAsleep runs.
+func (p *Platform) SetOnSleepChanged(hook func(asleep bool)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sleepChanged = hook
+}
+
+// SetAsleep records that the device went to sleep or woke. The host calls it
+// as the display goes off, and once it is on again and unlocked. Nothing else
+// would stop Core there: music it plays keeps the device running.
+func (p *Platform) SetAsleep(asleep bool) {
+	p.mu.RLock()
+	hook := p.sleepChanged
+	p.mu.RUnlock()
+	if hook != nil {
+		hook(asleep)
+	}
 }
 
 func (*Platform) ScanHook(*tokens.Token) error { return nil }

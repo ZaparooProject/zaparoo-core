@@ -35,3 +35,12 @@ type InteractivityReader interface {
 	// Interactive reports whether the display is interactive right now.
 	Interactive() bool
 }
+
+// SleepReporter is implemented by a platform that is told when the device goes
+// to sleep and wakes while Core keeps running, as Android leaves it to. The
+// service sets the hook before StartPost.
+type SleepReporter interface {
+	// SetOnSleepChanged registers a hook run with whether the device is now
+	// asleep. Pass nil to clear it.
+	SetOnSleepChanged(hook func(asleep bool))
+}

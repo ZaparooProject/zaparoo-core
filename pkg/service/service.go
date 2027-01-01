@@ -1449,6 +1449,10 @@ func startServiceWithOptions(
 		notifier.SetOnReturnToMenu(func() { resumeBackgroundAtMenu(svc) })
 	}
 
+	if reporter, ok := pl.(platforms.SleepReporter); ok {
+		reporter.SetOnSleepChanged(newSleepPause(svc).changed)
+	}
+
 	log.Info().Msg("running platform post start")
 	err = pl.StartPost(st.GetContext(), cfg, st.LauncherManager(), st.ActiveMedia, st.SetActiveMedia, db, idleSched)
 	if err != nil {

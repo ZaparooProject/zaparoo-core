@@ -129,3 +129,15 @@ func TestOnlyRetroArchQuitsForNewMedia(t *testing.T) {
 		assert.Equal(t, definition.Package == retroArchPackage, definition.QuitsForNewMedia, definition.ID)
 	}
 }
+
+func TestSetAsleepRunsTheHook(t *testing.T) {
+	t.Parallel()
+	platform, err := New(platforms.Settings{}, &fakeHost{})
+	require.NoError(t, err)
+	platform.SetAsleep(true)
+	var seen []bool
+	platform.SetOnSleepChanged(func(asleep bool) { seen = append(seen, asleep) })
+	platform.SetAsleep(true)
+	platform.SetAsleep(false)
+	assert.Equal(t, []bool{true, false}, seen)
+}
