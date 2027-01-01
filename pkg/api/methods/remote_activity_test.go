@@ -133,7 +133,7 @@ func TestHandleRemoteActivity_ReportsPollerStatus(t *testing.T) {
 		}
 	})
 	st.SetRemoteStatus(state.RemoteStateWaiting, "")
-	st.SetRemoteStatus(state.RemoteStateNotRemoteDevice, "remote_slot_required")
+	st.SetRemoteStatus(state.RemoteStateUnavailable, "not_found")
 
 	mockUserDB := &helpers.MockUserDBI{}
 	mockUserDB.On("ListRecentRemoteCommands", defaultRemoteActivityLimit).Return([]database.RemoteCommand{}, nil)
@@ -143,8 +143,8 @@ func TestHandleRemoteActivity_ReportsPollerStatus(t *testing.T) {
 	require.NoError(t, err)
 	resp, ok := result.(models.RemoteActivityResponse)
 	require.True(t, ok)
-	assert.Equal(t, state.RemoteStateNotRemoteDevice, resp.Status.State)
-	assert.Equal(t, "remote_slot_required", resp.Status.LastErrorCode)
+	assert.Equal(t, state.RemoteStateUnavailable, resp.Status.State)
+	assert.Equal(t, "not_found", resp.Status.LastErrorCode)
 	assert.NotEmpty(t, resp.Status.LastContactAt, "the earlier waiting state is remembered as last contact")
 	_, parseErr := time.Parse(time.RFC3339, resp.Status.LastContactAt)
 	require.NoError(t, parseErr)

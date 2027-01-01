@@ -598,8 +598,6 @@ func remoteStatusValue(activity *models.RemoteActivityResponse) string {
 		return i18n.T("Connecting")
 	case state.RemoteStateWaiting:
 		return i18n.T("Waiting for commands")
-	case state.RemoteStateNotRemoteDevice:
-		return i18n.T("Not the remote device")
 	case state.RemoteStateUnavailable:
 		return i18n.T("Not available")
 	case state.RemoteStateCredentialRejected:
@@ -627,8 +625,6 @@ func remoteStatusDetail(activity *models.RemoteActivityResponse) string {
 		detail = i18n.T("Connecting to Zaparoo Online.")
 	case state.RemoteStateWaiting:
 		detail = i18n.T("Zaparoo Online can send commands to this device.")
-	case state.RemoteStateNotRemoteDevice:
-		detail = i18n.T("Only one device per account can use remote control\nwithout Zaparoo Warp.\n\nChoose this device for remote access on Zaparoo Online.\nIt can take a few minutes to connect afterwards.") //nolint:revive // a msgid must be a single literal
 	case state.RemoteStateUnavailable:
 		detail = i18n.T("Zaparoo Online reports remote control as unavailable.\nTry again later.")
 	case state.RemoteStateCredentialRejected:

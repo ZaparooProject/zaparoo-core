@@ -6619,7 +6619,7 @@ A static API key is an admin credential set in the device's own configuration, a
 
 **Access:** Localhost or any authenticated client.
 
-Return the lock's state, settings and seal status.
+Return the lock's state, its settings, and what it does not cover.
 
 #### Parameters
 
@@ -6633,7 +6633,7 @@ None.
 | settings    | object | No       | [Kiosk settings](#kiosk-settings). Present whenever kiosk mode is on.       |
 | unlockUntil | string | No       | RFC 3339 time a temporary unlock ends. Present only when `state` is `unlocked`. |
 | lastIdleReset | string | No     | RFC 3339 time the idle reset last stopped media since Core started. Absent if it has not, or kiosk mode is off. A client that was not running when the media stopped can use it to start from its home screen. |
-| seal        | object | Yes      | [Seal status](#seal-status).                                                |
+| seal        | object | Yes      | [What the lock does not cover](#what-the-lock-does-not-cover).              |
 
 ##### Kiosk settings
 
@@ -6651,12 +6651,14 @@ None.
 
 The `family` preset sets `deviceUnlock`, `profileSwitching` and `extensionCard` on, `idleReset` off and `defaultContentMode` to `allowed`. The `public` preset sets those three off, `idleReset` on and `defaultContentMode` to `all`.
 
-##### Seal status
+##### What the lock does not cover
+
+The `seal` object says whether someone at the device can still get around the lock.
 
 | Key      | Type     | Description                                                                 |
 | :------- | :------- | :--------------------------------------------------------------------------- |
 | sealed   | boolean  | `true` when nothing outside Zaparoo can be reached from the device's own controls. Always `false` while kiosk mode is off. |
-| unsealed | string[] | Why the device is not sealed. Empty when it is.                             |
+| unsealed | string[] | The ways around the lock that remain. Empty when there are none.            |
 
 Values of `unsealed`:
 
@@ -8055,9 +8057,9 @@ Return the current remote control status and the most recent entries from the re
 
 | Key           | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | :------------ | :----- | :------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| state         | string | Yes      | `unknown` (nothing reported yet), `disabled` (remote control is off), `unlinked` (no linked account), `connecting`, `waiting` (polling for commands normally), `not_remote_device` (the server refused the poll because this device is not the account's designated remote device; choose it on Zaparoo Online), `unavailable` (the server reports the feature as off), `credential_rejected` (the server rejected the device credential; link the account again), or `error` (the last capability heartbeat or poll failed for another reason). |
+| state         | string | Yes      | `unknown` (nothing reported yet), `disabled` (remote control is off), `unlinked` (no linked account), `connecting`, `waiting` (polling for commands normally), `unavailable` (the server reports the feature as off), `credential_rejected` (the server rejected the device credential; link the account again), or `error` (the last capability heartbeat or poll failed for another reason). |
 | lastContactAt | string | No       | RFC 3339 time the remote service last answered normally, whether that was a capability heartbeat or a poll. Omitted until the first successful contact.                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| lastErrorCode | string | No       | The server's error code for the last failure (for example `remote_slot_required`), or a short local code such as `unreachable`. Omitted while the state carries no error.                                                                                                                                                                                                                                                                                                                                              |
+| lastErrorCode | string | No       | The server's error code for the last failure (for example `unauthorized`), or a short local code such as `unreachable`. Omitted while the state carries no error.                                                                                                                                                                                                                                                                                                                                              |
 
 ##### Remote activity entry object
 

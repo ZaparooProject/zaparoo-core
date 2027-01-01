@@ -447,7 +447,7 @@ Methods execute actions and return data from Core. See [API Methods](./methods) 
 | profiles.verify.cancel          | Cancel a profiles.verify card scan.                                                   | All clients |
 | profiles.content                | Return a profile's kiosk content rule.                                                | Admin |
 | profiles.content.update         | Replace a profile's kiosk content rule.                                               | Admin |
-| kiosk                           | Return kiosk lock state, settings and seal status.                                    | Authenticated |
+| kiosk                           | Return kiosk lock state, settings, and what it does not cover.                        | Authenticated |
 | kiosk.enable                    | Turn kiosk mode on from a preset.                                                     | Localhost or admin |
 | kiosk.update                    | Change kiosk settings.                                                                | Admin |
 | kiosk.disable                   | Turn kiosk mode off.                                                                  | Admin |

@@ -280,11 +280,11 @@ func TestDispatchOperationRunsRealWorkInGoroutine(t *testing.T) {
 	userDB.AssertExpectations(t)
 }
 
-func TestWaitClassifiesSlot404(t *testing.T) {
+func TestWaitClassifies404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":{"code":"remote_slot_required","message":"not entitled"}}`))
+		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"no such endpoint"}}`))
 	}))
 	defer server.Close()
 	m := newHTTPTestManager(t, server.URL)
@@ -293,7 +293,7 @@ func TestWaitClassifiesSlot404(t *testing.T) {
 	var httpErr *httpError
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusNotFound, httpErr.status)
-	assert.Equal(t, "remote_slot_required", httpErr.code)
+	assert.Equal(t, "not_found", httpErr.code)
 }
 
 func TestIsUnauthorized(t *testing.T) {
@@ -389,16 +389,15 @@ func TestSupersededRejection(t *testing.T) {
 func TestErrorCodeOf(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "remote_slot_required", errorCodeOf(&httpError{status: 404, code: "remote_slot_required"}))
+	assert.Equal(t, "not_found", errorCodeOf(&httpError{status: 404, code: "not_found"}))
 	assert.Equal(t, "http_503", errorCodeOf(&httpError{status: 503}))
 	assert.Equal(t, "unauthorized", errorCodeOf(errUnauthorized))
 	assert.Equal(t, "unreachable", errorCodeOf(errors.New("dial tcp: connection refused")))
 }
 
 // TestRunRecordsRemoteStatus pins the owner-facing status the poll loop
-// records on the shared state: a slot-required 404 is reported as "not this
-// account's remote device" with the server's code, distinct from the
-// feature-dark 404, and the loop still stops cleanly on cancel while backed
+// records on the shared state: a 404 is reported as "unavailable" with the
+// server's code, and the loop still stops cleanly on cancel while backed
 // off on the long retry.
 func TestRunRecordsRemoteStatus(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +407,7 @@ func TestRunRecordsRemoteStatus(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/device/remote-sessions/wait":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":{"code":"remote_slot_required","message":"not entitled"}}`))
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"no such endpoint"}}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -436,10 +435,10 @@ func TestRunRecordsRemoteStatus(t *testing.T) {
 	}()
 
 	require.Eventually(t, func() bool {
-		return st.RemoteStatus().State == state.RemoteStateNotRemoteDevice
-	}, 2*time.Second, 10*time.Millisecond, "slot-required 404 was never reported as status")
+		return st.RemoteStatus().State == state.RemoteStateUnavailable
+	}, 2*time.Second, 10*time.Millisecond, "a 404 was never reported as status")
 	status := st.RemoteStatus()
-	assert.Equal(t, "remote_slot_required", status.LastErrorCode)
+	assert.Equal(t, "not_found", status.LastErrorCode)
 	assert.False(t, status.LastContactAt.IsZero(), "the successful heartbeat counts as contact")
 
 	cancel()

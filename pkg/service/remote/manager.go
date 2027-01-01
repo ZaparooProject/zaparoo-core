@@ -309,16 +309,9 @@ func (m *manager) run(ctx context.Context) {
 				m.sleepWhileEligible(ctx, time.Minute, true)
 			case errors.As(err, &httpErr) && httpErr.status == http.StatusNotFound:
 				// A server without the wait has no pipe: hint consumers fall
-				// back to their timers. An older server may also answer 404
-				// when this device isn't the account's remote slot; the retry
-				// is the same long back-off either way, but the owner needs
-				// to be told which one it is.
+				// back to their timers.
 				setPipe(false)
-				if httpErr.code == errorCodeRemoteSlotRequired {
-					m.reportStatus(enabled, state.RemoteStateNotRemoteDevice, httpErr.code)
-				} else {
-					m.reportStatus(enabled, state.RemoteStateUnavailable, httpErr.code)
-				}
+				m.reportStatus(enabled, state.RemoteStateUnavailable, httpErr.code)
 				m.sleepWhileEligible(ctx, longRetry, true)
 			case errors.As(err, &httpErr) && (httpErr.status == http.StatusTooManyRequests ||
 				httpErr.status == http.StatusServiceUnavailable):
@@ -434,10 +427,6 @@ func (m *manager) markUnlinkedIfCurrent(rejected string) {
 	backup.NewManager(m.deps.Config, m.deps.Platform, m.deps.DB).
 		WithCoordinator(m.deps.State.BackupCoordinator()).MarkRemoteUnlinked()
 }
-
-// errorCodeRemoteSlotRequired is the Online API's error code for a poll
-// from a device that is not the account's designated remote device.
-const errorCodeRemoteSlotRequired = "remote_slot_required"
 
 // setStatus records the poller's observation on the shared service state
 // for the owner-facing remote status; a nil State (tests) is a no-op.

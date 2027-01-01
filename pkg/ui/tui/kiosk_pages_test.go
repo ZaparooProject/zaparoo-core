@@ -138,16 +138,16 @@ func TestBuildKioskSettingsMenu_TurnOffFailureIsShown_Integration(t *testing.T) 
 	require.True(t, runner.WaitForText("Failed to turn kiosk mode off", uiSettleTimeout))
 }
 
-func TestBuildKioskSettingsMenu_SealExplainsWhatIsOpen_Integration(t *testing.T) {
+func TestBuildKioskSettingsMenu_WaysAroundTheLock_Integration(t *testing.T) {
 	t.Parallel()
 	mockSvc := NewMockSettingsService()
 	mockSvc.On("GetKiosk", mock.Anything).Return(kioskState("unlocked"), nil)
 
-	runner, _ := startKioskMenu(t, mockSvc, nil, "Not sealed")
+	runner, _ := startKioskMenu(t, mockSvc, nil, "Ways around the lock: 1")
 	down(runner, 1)
 	runner.SimulateEnter()
-	require.True(t, runner.WaitForText("Zaparoo is locked, but", uiSettleTimeout))
-	assert.True(t, runner.ContainsText("own menus are not locked"))
+	require.True(t, runner.WaitForText("people can still:", uiSettleTimeout))
+	assert.True(t, runner.ContainsText("Open this device's own menus"))
 }
 
 func TestBuildKioskSettingsMenu_PublicNeedsAnAdminClient_Integration(t *testing.T) {

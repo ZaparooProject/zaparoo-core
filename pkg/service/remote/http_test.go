@@ -32,9 +32,9 @@ import (
 func TestHTTPError_Error(t *testing.T) {
 	t.Parallel()
 
-	withCode := &httpError{status: 404, code: "remote_slot_required"}
+	withCode := &httpError{status: 404, code: "not_found"}
 	assert.Contains(t, withCode.Error(), "404")
-	assert.Contains(t, withCode.Error(), "remote_slot_required")
+	assert.Contains(t, withCode.Error(), "not_found")
 
 	withoutCode := &httpError{status: 500}
 	assert.Contains(t, withoutCode.Error(), "500")
