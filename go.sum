@@ -312,8 +312,8 @@ github.com/sasha-s/go-deadlock v0.3.9 h1:fiaT9rB7g5sr5ddNZvlwheclN9IP86eFW9WgqlE
 github.com/sasha-s/go-deadlock v0.3.9/go.mod h1:KuZj51ZFmx42q/mPaYbRk0P1xcwe697zsJKE03vD4/Y=
 github.com/schollz/pake/v3 v3.2.2 h1:GmOo3TF0QWncg0a1pEEy055SDLVuDMzCjQcwJy+1kvc=
 github.com/schollz/pake/v3 v3.2.2/go.mod h1:prwHym0HhVlVdF5lpClcEhettdT7NDh6QopJtIm4xO4=
-github.com/shirou/gopsutil/v4 v4.26.11 h1:o1ZqIGUDTc3L0t245IEnQI3Yso8EVFunN/Kb2DpqTsc=
-github.com/shirou/gopsutil/v4 v4.26.11/go.mod h1:hBBe7kP+fLoN6mB78ZXDHZ2sYFI25yHyrErDVCvNb2M=
+github.com/shirou/gopsutil/v4 v4.26.12 h1:8pDqPIxqs1OeZ0jsI/33ObxjRwCH6K6wJiss1EWPaME=
+github.com/shirou/gopsutil/v4 v4.26.12/go.mod h1:X1R3SdS0geA1b2JZH4zSMx7tF2Z3vW7gkxs0BMxuMJI=
 github.com/spf13/afero v1.15.0 h1:b/YBCLWAJdFWJTN9cLhiXXcD7mzKn9Dm86dNnfyQw1I=
 github.com/spf13/afero v1.15.0/go.mod h1:NC2ByUVxtQs4b3sIUphxK0NioZnmxgyCrfzeuq8lxMg=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
