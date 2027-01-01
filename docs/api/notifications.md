@@ -910,10 +910,6 @@ The same object [`kiosk`](./methods.md#kiosk-1) returns.
       "idleReset": false,
       "idleTimeout": 600,
       "unlockDuration": 300
-    },
-    "seal": {
-      "sealed": false,
-      "unsealed": ["hostMenus"]
     }
   }
 }

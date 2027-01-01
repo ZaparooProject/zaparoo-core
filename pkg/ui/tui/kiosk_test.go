@@ -26,7 +26,6 @@ import (
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
-	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/kiosk"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
@@ -35,10 +34,9 @@ import (
 )
 
 func kioskState(state string) *models.KioskResponse {
-	resp := &models.KioskResponse{State: state, Seal: models.KioskSeal{Unsealed: []string{}}}
+	resp := &models.KioskResponse{State: state}
 	if state != "off" {
 		resp.Settings = &models.KioskSettings{Preset: kiosk.PresetFamily, DeviceUnlock: true}
-		resp.Seal.Unsealed = []string{platforms.KioskUnsealedHostMenus}
 	}
 	return resp
 }

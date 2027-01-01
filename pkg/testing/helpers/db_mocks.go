@@ -3909,7 +3909,6 @@ func NewMockUserDBI() *MockUserDBI {
 	m.On("GetDeviceState", database.DeviceStateKeyQueuedMediaWork).Return("", false, nil).Maybe()
 	m.On("SetDeviceState", database.DeviceStateKeyQueuedMediaWork, mock.Anything).Return(nil).Maybe()
 	m.On("DeleteDeviceState", database.DeviceStateKeyQueuedMediaWork).Return(nil).Maybe()
-	m.On("GetDeviceState", database.DeviceStateKeyKioskHostLock).Return("", false, nil).Maybe()
 	m.On("GetDeviceState", database.DeviceStateKeyPINAttempts).Return("", false, nil).Maybe()
 	m.On("SetDeviceState", database.DeviceStateKeyPINAttempts, mock.Anything).Return(nil).Maybe()
 	m.On("DeleteDeviceState", database.DeviceStateKeyPINAttempts).Return(nil).Maybe()

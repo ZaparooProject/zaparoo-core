@@ -64,6 +64,8 @@ func kioskError(err error) error {
 		errors.Is(err, kiosk.ErrNothingAllowed),
 		errors.Is(err, kiosk.ErrInvalidSettings):
 		return models.ClientErrf(models.ErrorCategoryInvalidParams, "%w", err)
+	case errors.Is(err, platforms.ErrKioskHostTooOld):
+		return models.ClientErrf(models.ErrorCategoryUnavailable, "%w", platforms.ErrKioskHostTooOld)
 	default:
 		return err
 	}
@@ -114,15 +116,10 @@ func applyKioskPatch(s *kiosk.Settings, patch *models.KioskSettingsPatch) {
 }
 
 // KioskStatusResponse builds the lock as clients see it: the service's
-// snapshot plus how far this platform's own interface is closed.
-func KioskStatusResponse(pl platforms.Platform, status *kiosk.Status) models.KioskResponse {
-	resp := models.KioskResponse{
-		State: string(status.State),
-		Seal:  models.KioskSeal{Unsealed: []string{}},
-	}
+// snapshot, with its settings while kiosk mode is on.
+func KioskStatusResponse(status *kiosk.Status) models.KioskResponse {
+	resp := models.KioskResponse{State: string(status.State)}
 	if !status.Active() {
-		// Nothing is locked, so nothing is unsealed either.
-		resp.Seal.Sealed = false
 		return resp
 	}
 	resp.Settings = kioskSettingsModel(&status.Settings)
@@ -134,30 +131,21 @@ func KioskStatusResponse(pl platforms.Platform, status *kiosk.Status) models.Kio
 		at := status.LastIdleReset.UTC().Format(time.RFC3339)
 		resp.LastIdleReset = &at
 	}
-	unsealed := []string{}
-	if pl != nil {
-		unsealed = append(unsealed, platforms.KioskUnsealed(pl)...)
-		if status.Settings.IdleReset && !kiosk.IdleResetSupported(pl) {
-			unsealed = append(unsealed, platforms.KioskUnsealedIdleReset)
-		}
-	}
-	resp.Seal.Unsealed = unsealed
-	resp.Seal.Sealed = len(unsealed) == 0
 	return resp
 }
 
 // NotifyKioskState publishes the lock's current state.
-func NotifyKioskState(ns chan<- models.Notification, pl platforms.Platform, status *kiosk.Status) {
-	payload := KioskStatusResponse(pl, status)
+func NotifyKioskState(ns chan<- models.Notification, status *kiosk.Status) {
+	payload := KioskStatusResponse(status)
 	notifications.KioskState(ns, &payload)
 }
 
 func kioskResponse(env *requests.RequestEnv) models.KioskResponse {
 	status := env.Kiosk.Status()
-	return KioskStatusResponse(env.Platform, &status)
+	return KioskStatusResponse(&status)
 }
 
-// HandleKiosk returns the kiosk lock's state, settings and seal status.
+// HandleKiosk returns the kiosk lock's state and settings.
 //
 //nolint:gocritic // single-use parameter in API handler
 func HandleKiosk(env requests.RequestEnv) (any, error) {
@@ -183,6 +171,11 @@ func HandleKioskEnable(env requests.RequestEnv) (any, error) {
 		return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "unknown preset: %q", params.Preset)
 	}
 	applyKioskPatch(&settings, params.Settings)
+	if env.Platform != nil {
+		if err := platforms.CheckKioskLock(env.Platform); err != nil {
+			return nil, kioskError(err)
+		}
+	}
 
 	log.Info().Str("preset", params.Preset).Msg("received kiosk enable request")
 	if err := env.Kiosk.Enable(&settings, kiosk.EnableOptions{ConfirmEmpty: params.ConfirmEmpty}); err != nil {

@@ -26,15 +26,9 @@ import (
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func writeFrontendStatus(t *testing.T, fs afero.Fs, body string) {
-	t.Helper()
-	require.NoError(t, afero.WriteFile(fs, frontendStatusPath, []byte(body), 0o600))
-}
 
 func TestSetMainKiosk_SendsTheForkCommand(t *testing.T) {
 	t.Parallel()
@@ -70,77 +64,34 @@ func TestSetMainKiosk_MainWithoutTheLock(t *testing.T) {
 	assert.Empty(t, sentMainCommand(t, main, fs))
 }
 
-func TestKioskUnsealed(t *testing.T) {
+func TestCheckMainKiosk(t *testing.T) {
 	t.Parallel()
-	sealedCapabilities := fmt.Sprintf("1 %d cheat save mount osd kiosk kiosk_sealed frontend\n", testMainPID)
-	liveFrontend := fmt.Sprintf(`{"active":true,"pid":%d}`, testMainPID)
-	lockedFrontend := fmt.Sprintf(`{"active":true,"kiosk":true,"pid":%d}`, testMainPID)
-
 	tests := []struct {
+		want         error
 		name         string
 		capabilities string
-		frontend     string
-		want         []string
 	}{
+		{name: "stock Main has no lock", want: platforms.ErrKioskHostTooOld},
 		{
-			name: "stock Main cannot lock its menu",
-			want: []string{platforms.KioskUnsealedMainLock},
+			name:         "a fork Main without the lock",
+			capabilities: fmt.Sprintf("1 %d cheat save\n", testMainPID),
+			want:         platforms.ErrKioskHostTooOld,
 		},
 		{
-			name:         "fork Main locks the menu but not the controls",
-			capabilities: forkCapabilities(testMainPID),
-			want:         []string{platforms.KioskUnsealedMainControls},
+			name:         "a fork Main that locks its menu but not its controls",
+			capabilities: fmt.Sprintf("1 %d cheat save mount osd kiosk frontend\n", testMainPID),
+			want:         platforms.ErrKioskHostTooOld,
 		},
 		{
-			name:         "a frontend that does not follow the lock",
-			capabilities: forkCapabilities(testMainPID),
-			frontend:     liveFrontend,
-			want:         []string{platforms.KioskUnsealedMainControls, platforms.KioskUnsealedFrontend},
-		},
-		{
-			name:         "sealed Main under an older frontend",
-			capabilities: sealedCapabilities,
-			frontend:     liveFrontend,
-			want:         []string{platforms.KioskUnsealedFrontend},
-		},
-		{
-			name:         "sealed Main with no frontend",
-			capabilities: sealedCapabilities,
-			want:         []string{},
-		},
-		{
-			name:         "sealed Main and a frontend that follows the lock",
-			capabilities: sealedCapabilities,
-			frontend:     lockedFrontend,
-			want:         []string{},
-		},
-		{
-			name:         "an unreadable frontend status is not a locked frontend",
-			capabilities: sealedCapabilities,
-			frontend:     `{"active":true,"kiosk":`,
-			want:         []string{},
+			name:         "a fork Main that locks both",
+			capabilities: fmt.Sprintf("1 %d cheat save mount kiosk kiosk_sealed frontend\n", testMainPID),
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			main, fs := newTestMainCommands(t, tt.capabilities)
-			if tt.frontend != "" {
-				writeFrontendStatus(t, fs, tt.frontend)
-			}
-			assert.Equal(t, tt.want, kioskUnsealed(fs, main))
+			main, _ := newTestMainCommands(t, tt.capabilities)
+			require.ErrorIs(t, checkMainKiosk(main), tt.want)
 		})
 	}
-}
-
-func TestFrontendHonorsKiosk(t *testing.T) {
-	t.Parallel()
-	fs := afero.NewMemMapFs()
-	assert.False(t, frontendHonorsKiosk(fs), "no status file")
-
-	writeFrontendStatus(t, fs, `{"active":true,"pid":1}`)
-	assert.False(t, frontendHonorsKiosk(fs), "a frontend from before the lock leaves the flag out")
-
-	writeFrontendStatus(t, fs, `{"active":true,"kiosk":true,"pid":1}`)
-	assert.True(t, frontendHonorsKiosk(fs))
 }

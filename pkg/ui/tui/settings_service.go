@@ -149,7 +149,7 @@ type SettingsService interface {
 	// VerifyProfileManagement verifies one admin credential as a UI gate.
 	VerifyProfileManagement(ctx context.Context, profileID, pin string) error
 
-	// GetKiosk returns the kiosk lock's state, settings and seal status.
+	// GetKiosk returns the kiosk lock's state and settings.
 	GetKiosk(ctx context.Context) (*models.KioskResponse, error)
 	// EnableKiosk turns kiosk mode on from a preset.
 	EnableKiosk(ctx context.Context, preset string, confirmEmpty bool) (*models.KioskResponse, error)

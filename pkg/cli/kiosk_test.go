@@ -41,7 +41,7 @@ func kioskCalls(state string, unlockErr error, unlocked *models.KioskUnlockParam
 	return func(_ context.Context, _ *config.Instance, method, params string) (string, error) {
 		switch method {
 		case models.MethodKiosk:
-			return `{"state":"` + state + `","seal":{"sealed":false,"unsealed":[]}}`, nil
+			return `{"state":"` + state + `"}`, nil
 		case models.MethodKioskUnlock:
 			if unlockErr != nil {
 				return "", unlockErr
@@ -49,7 +49,7 @@ func kioskCalls(state string, unlockErr error, unlocked *models.KioskUnlockParam
 			if err := json.Unmarshal([]byte(params), unlocked); err != nil {
 				return "", fmt.Errorf("decode unlock params: %w", err)
 			}
-			return `{"state":"unlocked","seal":{"sealed":false,"unsealed":[]}}`, nil
+			return `{"state":"unlocked"}`, nil
 		default:
 			return "", errors.New("unexpected method " + method)
 		}

@@ -303,6 +303,7 @@
   "Keyboard": "키보드",
   "Kids play only what you allow, with an administrator PIN to unlock on this device": "아이들은 허용한 것만 플레이할 수 있으며, 이 기기에서 관리자 PIN으로 잠금 해제합니다",
   "Kiosk mode": "키오스크 모드",
+  "Kiosk mode needs the latest Zaparoo version of MiSTer Main. Update it, then try again.": "키오스크 모드를 사용하려면 최신 Zaparoo 버전의 MiSTer Main이 필요합니다. 업데이트한 후 다시 시도하세요.",
   "Language": "언어",
   "Language of the TUI": "TUI 언어",
   "Last attempt: %s": "마지막 시도: %s",

@@ -312,6 +312,7 @@
   "Keyboard": "Teclado",
   "Kids play only what you allow, with an administrator PIN to unlock on this device": "Los niños solo juegan a lo que permitas; se desbloquea en este dispositivo con PIN de administrador",
   "Kiosk mode": "Modo quiosco",
+  "Kiosk mode needs the latest Zaparoo version of MiSTer Main. Update it, then try again.": "El modo quiosco necesita la última versión de Zaparoo de MiSTer Main. Actualízala y vuelve a intentarlo.",
   "Language": "Idioma",
   "Language of the TUI": "Idioma de la TUI",
   "Last attempt: %s": "Último intento: %s",

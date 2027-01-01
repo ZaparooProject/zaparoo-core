@@ -19,53 +19,39 @@
 
 package platforms
 
-import "fmt"
-
-// Reasons a platform's kiosk lock is not sealed, as sent to clients. A
-// sealed device is one where nothing outside Zaparoo can be reached from its
-// own controls; each reason names one way this device falls short of that.
-const (
-	// KioskUnsealedHostMenus means the host's own interface (a frontend's
-	// menus, a desktop, a system overlay) is not locked by Zaparoo.
-	KioskUnsealedHostMenus = "hostMenus"
-	// KioskUnsealedMainLock means the MiSTer Main binary running now cannot
-	// lock its menu at all.
-	KioskUnsealedMainLock = "mainLock"
-	// KioskUnsealedMainControls means MiSTer Main locks its menu but still
-	// answers controls that leave the running core.
-	KioskUnsealedMainControls = "mainControls"
-	// KioskUnsealedFrontend means the Zaparoo frontend on this device does
-	// not yet hide what a locked device should not offer.
-	KioskUnsealedFrontend = "frontend"
-	// KioskUnsealedIdleReset means idle reset is turned on but this device
-	// cannot tell when it is being used.
-	KioskUnsealedIdleReset = "idleReset"
+import (
+	"errors"
+	"fmt"
 )
 
-// KioskHost is implemented by a platform that takes part in the kiosk lock:
-// it can say how far its own interface is closed, and may have a lock of its
-// own to keep in step with Core's.
+// ErrKioskHostTooOld refuses kiosk mode on a device whose host software has
+// a menu Zaparoo can lock, but is running a version that cannot do it.
+var ErrKioskHostTooOld = errors.New("kiosk mode needs a newer version of MiSTer Main")
+
+// KioskHost is implemented by a platform that has a lock of its own to keep
+// in step with Core's.
 type KioskHost interface {
-	// KioskUnsealed lists the reasons this device is not sealed right now.
-	// An empty list means it is.
-	KioskUnsealed() []string
+	// CheckKioskLock returns an error when the host software running now
+	// cannot lock the device.
+	CheckKioskLock() error
 	// SetKioskLocked brings the host's own lock in line with Core's. It is
 	// called on every change and again whenever the host may have lost it,
 	// so it must be safe to repeat.
 	SetKioskLocked(locked bool) error
 }
 
-// KioskUnsealed returns the reasons pl is not sealed. A platform that does
-// not take part in the lock is one whose own menus Zaparoo cannot close.
-func KioskUnsealed(pl Platform) []string {
-	if host, ok := pl.(KioskHost); ok {
-		reasons := host.KioskUnsealed()
-		if reasons == nil {
-			reasons = []string{}
-		}
-		return reasons
+// CheckKioskLock reports whether kiosk mode can be turned on for pl. A
+// platform with no lock of its own always passes: Core's lock is the whole
+// of it there.
+func CheckKioskLock(pl Platform) error {
+	host, ok := pl.(KioskHost)
+	if !ok {
+		return nil
 	}
-	return []string{KioskUnsealedHostMenus}
+	if err := host.CheckKioskLock(); err != nil {
+		return fmt.Errorf("check host kiosk lock: %w", err)
+	}
+	return nil
 }
 
 // SetKioskLocked passes Core's lock position to a platform that has a lock
