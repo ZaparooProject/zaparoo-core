@@ -135,6 +135,8 @@ clock.Advance(time.Minute)
 
 More in [`pkg/testing/TIME_TESTING.md`](pkg/testing/TIME_TESTING.md). Fuzz and property tests: [`FUZZ_TESTING.md`](pkg/testing/FUZZ_TESTING.md), [`PROPERTY_TESTING.md`](pkg/testing/PROPERTY_TESTING.md).
 
+Put a `testing/synctest` test in its own file with `//go:build !deadlock`. The deadlock build reuses its lock timers across the whole process, so a lock taken in a bubble, even by logging, crashes a later test.
+
 ### API
 
 Tests must never listen on 7497. Listen on loopback and pass port 0 for an OS-assigned port:
