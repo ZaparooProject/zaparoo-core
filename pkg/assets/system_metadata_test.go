@@ -31,9 +31,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Hardware systems that have no release date: entries covering many products
-// with no single release, systems that were never sold, and ones whose date
-// no source agrees on.
+// Console, handheld, computer and arcade systems that have no release date:
+// entries covering many products with no single release, systems that were
+// never sold, and ones whose date sources disagree on or do not confirm.
 var systemsWithoutReleaseDate = map[string]bool{
 	// Many products.
 	"Arcade": true, "DAPHNE": true, "DICE": true, "Gaelco": true, "Pinball": true, "Singe": true,
@@ -42,13 +42,13 @@ var systemsWithoutReleaseDate = map[string]bool{
 	// Never sold.
 	"IntellivisionAmico": true, "PanasonicJungle": true, "PanasonicM2": true,
 	// Hobbyist projects and enhancements with no release as such.
-	"GenesisPlus": true, "MultiComp": true, "SBC7": true, "SGBMSU1": true,
-	// Sources disagree.
-	"1292APVS": true, "ND120": true,
+	"GenesisMSU": true, "GenesisPlus": true, "MultiComp": true, "SBC7": true, "SGBMSU1": true,
+	// Sources disagree, or none confirms one.
+	"1292APVS": true, "GameTank": true, "ND120": true,
 }
 
-// Hardware systems that have no manufacturer: many makers, a hobbyist design,
-// or none known.
+// Console, handheld, computer and arcade systems that have no manufacturer:
+// many makers, a hobbyist design, or none known.
 var systemsWithoutManufacturer = map[string]bool{
 	"Arcade": true, "DAPHNE": true, "DICE": true, "Pinball": true, "Singe": true,
 	"HandheldElectronicLCD": true, "LegacyComputer": true, "LegacyMobileDevice": true,
@@ -57,8 +57,9 @@ var systemsWithoutManufacturer = map[string]bool{
 	"Linux": true, "Specialist": true, "Vector06C": true,
 }
 
-// Clients sort systems by these values, so a new system needs both, or a
-// place on a list above that says why it has none.
+// Clients sort systems by these values, so a new console, handheld,
+// computer or arcade system needs both, or a place on a list above that says
+// why it has none. Other categories may leave them empty.
 func TestSystemReleaseDatesAndManufacturers(t *testing.T) {
 	t.Parallel()
 
