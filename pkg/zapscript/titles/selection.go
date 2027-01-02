@@ -169,6 +169,10 @@ func pickBestResult(
 	// Earlier position in launcher's Extensions array = higher priority
 	if len(launchers) > 0 {
 		preferredFiles := FilterByFileTypePriority(results, launchers)
+		logger.Debug().
+			Int("input_count", len(results)).
+			Int("output_count", len(preferredFiles)).
+			Msg("filtered by file type priority")
 		if len(preferredFiles) == 1 {
 			tagConfidence := CalculateTagMatchConfidence(&preferredFiles[0], tagFilters)
 			confidence = finalConfidence(matchQuality, tagConfidence, ambiguousTitles)
@@ -616,13 +620,18 @@ func checkNumericSuffix(filename string) int {
 	// Remove extension for checking
 	nameWithoutExt := strings.TrimSuffix(filename, filepath.Ext(filename))
 
+	// Listing a page of games checks thousands of names, so the expressions
+	// only run on the few that end the way a match must.
+
 	// Check for OS duplicate markers: " (1)", " (2)", etc.
-	if numericSuffixRegex.MatchString(nameWithoutExt) {
+	if number, ok := strings.CutSuffix(nameWithoutExt, ")"); ok && number != "" &&
+		number[len(number)-1] >= '0' && number[len(number)-1] <= '9' &&
+		numericSuffixRegex.MatchString(nameWithoutExt) {
 		return 1 // Penalty
 	}
 
 	// Check for copy indicators: " - Copy", " Copy", " - copy", " copy"
-	if copyIndicatorRegex.MatchString(nameWithoutExt) {
+	if strings.HasSuffix(nameWithoutExt, "opy") && copyIndicatorRegex.MatchString(nameWithoutExt) {
 		return 1 // Penalty
 	}
 
@@ -825,12 +834,6 @@ func FilterByFileTypePriority(
 			best = append(best, scored[i].result)
 		}
 	}
-
-	log.Debug().
-		Int("input_count", len(results)).
-		Int("output_count", len(best)).
-		Int("best_score", minScore).
-		Msg("filtered by file type priority")
 
 	return best
 }

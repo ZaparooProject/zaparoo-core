@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
 	"github.com/rs/zerolog/log"
 )
@@ -447,6 +448,114 @@ func browseFolder(ctx context.Context, c *client, f folder) {
 	_, _ = c.call(ctx, "browse/folder-open-1000", "media.browse", p, nil)
 }
 
+// tagFilters are the filters filteredBrowse opens: one that matches much of a
+// library, a narrow one, a combination, and an exclusion that leaves nearly
+// everything and so makes the longest list.
+var tagFilters = [][]string{
+	{"region:us"},
+	{"genre:shmup"},
+	{"~genre:action", "~genre:action:platformer", "players:2"},
+	{"-unlicensed:hack"},
+}
+
+// filteredBrowse opens each system as a flat tag-filtered list and moves
+// through it as browseFolder does a folder. A list is read whole on its first
+// open, so that open has its own label, as has the one after a tag edit, which
+// drops every filtered list Core holds. It toggles a favourite to make the
+// edits and leaves it as it found it.
+func filteredBrowse(ctx context.Context, c *client, e *env) error {
+	target, err := nonFavorite(ctx, c, e, "filtered/check")
+	if err != nil {
+		return err
+	}
+	favorite := false
+	toggle := func(ctx context.Context) error {
+		params := models.MediaTagsUpdateParams{MediaID: ptr(target.id)}
+		if favorite {
+			params.Remove = []string{favoriteTag}
+		} else {
+			params.Add = []string{favoriteTag}
+		}
+		if _, callErr := c.call(ctx, "filtered/tag-edit", "media.tags.update", params, nil); callErr != nil {
+			return fmt.Errorf("filtered-browse: media %d may be left a favourite: %w", target.id, callErr)
+		}
+		favorite = !favorite
+		return nil
+	}
+
+	for _, sys := range e.systems {
+		for _, tags := range tagFilters {
+			filteredList(ctx, c, sys, tags)
+			if err := toggle(ctx); err != nil {
+				return err
+			}
+			p := filteredParams(sys, tags)
+			p.MaxResults = ptr(100)
+			_, _ = c.call(ctx, "filtered/open-after-edit", "media.browse", p, nil)
+		}
+	}
+	if favorite {
+		return toggle(context.WithoutCancel(ctx))
+	}
+	return nil
+}
+
+func filteredParams(system string, tags []string) models.BrowseParams {
+	return models.BrowseParams{
+		Systems: &[]string{system}, Tags: &tags, RootView: ptr("contents"), Recursive: true,
+	}
+}
+
+func filteredList(ctx context.Context, c *client, system string, tags []string) {
+	base := func(size int) models.BrowseParams {
+		p := filteredParams(system, tags)
+		p.MaxResults = ptr(size)
+		return p
+	}
+	var first models.BrowseResults
+	if _, err := c.call(ctx, "filtered/open-first", "media.browse", base(100), &first); err != nil {
+		return
+	}
+	var index models.BrowseIndexResults
+	_, _ = c.call(ctx, "filtered/index", "media.browse.index", filteredParams(system, tags), &index)
+	_, _ = c.call(ctx, "filtered/open-again", "media.browse", base(100), nil)
+
+	cursor := first.Pagination
+	for range 5 {
+		if cursor == nil || !cursor.HasNextPage || cursor.NextCursor == nil {
+			break
+		}
+		next := base(50)
+		next.Cursor = cursor.NextCursor
+		var page models.BrowseResults
+		if _, err := c.call(ctx, "filtered/page-cursor", "media.browse", next, &page); err != nil {
+			break
+		}
+		cursor = page.Pagination
+	}
+
+	total := first.TotalFiles + first.TotalDirs
+	p := base(50)
+	p.Offset = ptr(max(total-50, 0))
+	var last models.BrowseResults
+	_, _ = c.call(ctx, "filtered/offset-last", "media.browse", p, &last)
+
+	for i, g := range index.Groups {
+		if i%max(len(index.Groups)/3, 1) != 0 || g.Cursor == "" {
+			continue
+		}
+		jump := base(50)
+		jump.Cursor = ptr(g.Cursor)
+		_, _ = c.call(ctx, "filtered/letter-jump", "media.browse", jump, nil)
+	}
+
+	if n := len(last.Entries); n > 0 {
+		restore := base(50)
+		restore.AnchorPath = ptr(last.Entries[n/2].Path)
+		_, _ = c.call(ctx, "filtered/anchor-restore", "media.browse", restore, nil)
+	}
+}
+
 // search types each query a key at a time. With the frontend's 250 ms
 // debounce a typist slower than that sends every prefix; requests are not
 // awaited before the next key, so slow replies overlap as they do on device.
@@ -626,30 +735,31 @@ func randomOp(ctx context.Context, c *client, e *env, label string) {
 	}
 }
 
+// nonFavorite picks an item that is not a favourite, for a scenario that
+// toggles one.
+func nonFavorite(ctx context.Context, c *client, e *env, label string) (*mediaRef, error) {
+	for _, m := range e.pickMedia(20, false) {
+		var meta models.MediaMetaResponse
+		params := models.MediaMetaParams{MediaID: ptr(m.id)}
+		if _, err := c.call(ctx, label, "media.meta", params, &meta); err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(meta.Media.Tags, func(t database.TagInfo) bool {
+			return t.Type+":"+t.Tag == favoriteTag
+		}) {
+			return &m, nil
+		}
+	}
+	return nil, errors.New("no non-favourite item to toggle")
+}
+
 // writes toggles a favourite on and off while two clients browse and
 // search, to see what a tag write does to readers. It only uses an item
 // that is not already a favourite and leaves it as it found it.
 func writes(ctx context.Context, c *client, e *env, d time.Duration) error {
-	var target *mediaRef
-	for _, m := range e.pickMedia(20, false) {
-		var meta models.MediaMetaResponse
-		params := models.MediaMetaParams{MediaID: ptr(m.id)}
-		if _, err := c.call(ctx, "writes/check", "media.meta", params, &meta); err != nil {
-			continue
-		}
-		fav := false
-		for _, t := range meta.Media.Tags {
-			if t.Type+":"+t.Tag == favoriteTag {
-				fav = true
-			}
-		}
-		if !fav {
-			target = &m
-			break
-		}
-	}
-	if target == nil {
-		return errors.New("writes: no non-favourite item to toggle")
+	target, err := nonFavorite(ctx, c, e, "writes/check")
+	if err != nil {
+		return err
 	}
 
 	sctx, cancel := context.WithCancel(ctx)
@@ -672,7 +782,7 @@ func writes(ctx context.Context, c *client, e *env, d time.Duration) error {
 	// failed: remove once more whatever the last call was.
 	_, cleanupErr := c.call(context.WithoutCancel(ctx), "writes/cleanup", "media.tags.update",
 		models.MediaTagsUpdateParams{MediaID: ptr(target.id), Remove: []string{favoriteTag}}, nil)
-	err := <-errc
+	err = <-errc
 	cancel()
 	if cleanupErr != nil {
 		return fmt.Errorf("writes: media %d may still be a favourite: %w", target.id, cleanupErr)

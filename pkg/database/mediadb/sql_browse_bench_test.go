@@ -26,7 +26,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/require"
@@ -636,6 +638,59 @@ func seedBenchBrowseDB(b *testing.B, mediaDB *MediaDB, rows int, withTags bool) 
 
 	require.NoError(b, tx.Commit())
 	return parentDir
+}
+
+// BenchmarkBrowseTitles reads a whole recursive listing, which is what the
+// first page of a flat tag-filtered list costs, and then one page of its rows.
+func BenchmarkBrowseTitles(b *testing.B) {
+	ctx := context.Background()
+	mediaDB, cleanup := setupBrowseBenchMediaDB(b)
+	defer cleanup()
+	parentDir := seedBenchBrowseDB(b, mediaDB, 30_000, true)
+	system := []systemdefs.System{{ID: "Bench"}}
+	tag := func(tagType, value string, operator zapscript.TagOperator) []zapscript.TagFilter {
+		return []zapscript.TagFilter{{Type: tagType, Value: value, Operator: operator}}
+	}
+	for _, bench := range []struct {
+		name string
+		opts database.BrowseTitlesOptions
+	}{
+		{"system/file-tag", database.BrowseTitlesOptions{
+			Systems: system, Tags: tag("user", "favorite", zapscript.TagOperatorAND),
+		}},
+		{"system/title-tag", database.BrowseTitlesOptions{
+			Systems: system, Tags: tag("year", "1990", zapscript.TagOperatorAND),
+		}},
+		{"system/excluded", database.BrowseTitlesOptions{
+			Systems: system, Tags: tag("user", "favorite", zapscript.TagOperatorNOT),
+		}},
+		{"folder/file-tag", database.BrowseTitlesOptions{
+			Systems: system, PathPrefix: parentDir, Tags: tag("user", "favorite", zapscript.TagOperatorAND),
+		}},
+	} {
+		b.Run(bench.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				listing, err := mediaDB.BrowseTitles(ctx, &bench.opts)
+				if err != nil || len(listing.TitleDBIDs) == 0 {
+					b.Fatalf("listing: %v", err)
+				}
+			}
+		})
+	}
+	b.Run("page", func(b *testing.B) {
+		opts := &database.BrowseTitlesOptions{Systems: system, Tags: tag("year", "1990", zapscript.TagOperatorAND)}
+		listing, err := mediaDB.BrowseTitles(ctx, opts)
+		require.NoError(b, err)
+		middle := len(listing.TitleDBIDs) / 2
+		b.ReportAllocs()
+		for b.Loop() {
+			groups, pageErr := mediaDB.BrowseTitleGroups(ctx, listing, middle, middle+100)
+			if pageErr != nil || len(groups) != 100 {
+				b.Fatalf("page: %v", pageErr)
+			}
+		}
+	})
 }
 
 // BenchmarkBrowseCacheRefresh_GrowingTable reproduces the mid-scan refresh

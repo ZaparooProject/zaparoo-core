@@ -29,6 +29,10 @@ import (
 // BrowseListingCacheLimit is the number of listings BrowseListingCache keeps.
 const BrowseListingCacheLimit = 32
 
+// BrowseListingTitleLimit bounds the bytes of IDs held over every recursive
+// listing together.
+const BrowseListingTitleLimit = 2 * 1024 * 1024
+
 // BrowseListingKey names one listing: what is listed, how it is scoped and
 // ordered, and the visibility revision it was read under. Every field is a
 // string so the key stays comparable; callers flatten slices into them.
@@ -41,6 +45,8 @@ type BrowseListingKey struct {
 	Tags          string
 	Revision      string
 	IncludeHidden bool
+	// Recursive marks a listing of every title below Path.
+	Recursive bool
 }
 
 // BrowseListingTotals are a whole listing's directory and file counts.
@@ -51,13 +57,16 @@ type BrowseListingTotals struct {
 
 type browseListingEntry struct {
 	index  *BrowseIndexResult
+	titles *BrowseTitleListing
 	totals *BrowseListingTotals
 	key    BrowseListingKey
 }
 
 // BrowseListingCache keeps what is expensive to work out about a listing and
-// does not change between its pages: the letter index and the totals. It holds
-// at most BrowseListingCacheLimit listings and evicts the least recently used.
+// does not change between its pages: the letter index and the totals, and for a
+// recursive listing its titles. It holds at most BrowseListingCacheLimit
+// listings and BrowseListingTitleLimit bytes of IDs, and evicts the least recently
+// used.
 // It is held in memory only, and the zero value is ready to use.
 //
 // A value computed while the rows changed must not outlive the change, so a
@@ -69,6 +78,7 @@ type BrowseListingCache struct {
 	order      list.List
 	revision   string
 	generation uint64
+	titleBytes int
 	mu         syncutil.Mutex
 }
 
@@ -96,8 +106,7 @@ func (c *BrowseListingCache) ClearTagFiltered() {
 	defer c.mu.Unlock()
 	for key, element := range c.entries {
 		if key.Tags != "" {
-			c.order.Remove(element)
-			delete(c.entries, key)
+			c.removeLocked(element)
 		}
 	}
 	c.generation++
@@ -151,6 +160,48 @@ func (c *BrowseListingCache) StoreIndex(key *BrowseListingKey, ticket uint64, in
 	}
 }
 
+// size is the bytes the listing's IDs take.
+func (l *BrowseTitleListing) size() int {
+	return 8*len(l.TitleDBIDs) + 8*len(l.MediaDBIDs) + 4*len(l.MediaEnds)
+}
+
+// Titles returns a recursive listing. The caller must not change it.
+func (c *BrowseListingCache) Titles(key *BrowseListingKey) (*BrowseTitleListing, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry := c.touchLocked(key)
+	if entry == nil || entry.titles == nil {
+		return nil, false
+	}
+	return entry.titles, true
+}
+
+// StoreTitles records a recursive listing unless ticket has gone out of date or
+// the listing alone is over the limit. Older listings make room for it.
+func (c *BrowseListingCache) StoreTitles(key *BrowseListingKey, ticket uint64, titles *BrowseTitleListing) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if titles.size() > BrowseListingTitleLimit {
+		return
+	}
+	entry := c.entryForStoreLocked(key, ticket)
+	if entry == nil {
+		return
+	}
+	if entry.titles != nil {
+		c.titleBytes -= entry.titles.size()
+	}
+	entry.titles = titles
+	c.titleBytes += titles.size()
+	for element := c.order.Back(); element != nil && c.titleBytes > BrowseListingTitleLimit; {
+		previous := element.Prev()
+		if oldest, ok := element.Value.(*browseListingEntry); ok && oldest != entry && oldest.titles != nil {
+			c.removeLocked(element)
+		}
+		element = previous
+	}
+}
+
 func cloneBrowseIndexResult(index *BrowseIndexResult) BrowseIndexResult {
 	cloned := *index
 	cloned.Buckets = slices.Clone(index.Buckets)
@@ -167,7 +218,19 @@ func (c *BrowseListingCache) moveToRevisionLocked(revision string) {
 func (c *BrowseListingCache) clearLocked() {
 	c.entries = nil
 	c.order.Init()
+	c.titleBytes = 0
 	c.generation++
+}
+
+func (c *BrowseListingCache) removeLocked(element *list.Element) {
+	entry, ok := c.order.Remove(element).(*browseListingEntry)
+	if !ok {
+		return
+	}
+	if entry.titles != nil {
+		c.titleBytes -= entry.titles.size()
+	}
+	delete(c.entries, entry.key)
 }
 
 func (c *BrowseListingCache) touchLocked(key *BrowseListingKey) *browseListingEntry {
@@ -195,9 +258,7 @@ func (c *BrowseListingCache) entryForStoreLocked(key *BrowseListingKey, ticket u
 	}
 	if len(c.entries) >= BrowseListingCacheLimit {
 		if oldest := c.order.Back(); oldest != nil {
-			if evicted, ok := c.order.Remove(oldest).(*browseListingEntry); ok {
-				delete(c.entries, evicted.key)
-			}
+			c.removeLocked(oldest)
 		}
 	}
 	entry := &browseListingEntry{key: *key}

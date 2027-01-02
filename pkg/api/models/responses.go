@@ -244,6 +244,8 @@ type BrowseEntry struct {
 	// MultiDisc marks a directory entry that stands for several disc images
 	// of one game. Its launch fields point at the disc last played from it, or
 	// the first disc; the others are listed by browsing the entry's path.
+	// On a media entry of a recursive browse it marks the file as one disc of
+	// a multi-disc folder, its direct parent.
 	MultiDisc bool `json:"multiDisc,omitempty"`
 }
 

@@ -985,6 +985,10 @@ type BrowseCursor struct {
 	LastID     int64
 	TotalFiles int
 	TotalDirs  int
+	// Offset is the position after LastID's title in a recursive listing.
+	Offset int
+	// Recursive marks a cursor of a recursive listing, whose LastID is a title.
+	Recursive bool
 }
 
 // BrowseSource is one ordered physical directory contributing to a pathless
@@ -1110,6 +1114,40 @@ type BrowseIndexResult struct {
 	TotalFiles  int
 	TotalDirs   int
 	Directories bool
+}
+
+// BrowseTitlesOptions scopes a recursive browse: every title with a present
+// media row at or below PathPrefix (the whole library when it is empty) that
+// matches Tags, in Systems.
+type BrowseTitlesOptions struct {
+	PathPrefix string
+	// Sort is "name-asc" (the default) or "name-desc".
+	Sort          string
+	Systems       []systemdefs.System
+	Tags          []zapscript.TagFilter
+	ExcludeHidden bool
+}
+
+// BrowseTitleListing is a whole recursive listing: its titles in browse order
+// and the letter buckets over them. Listings are cached and shared between
+// requests, so no slice may be changed.
+type BrowseTitleListing struct {
+	TitleDBIDs []int64
+	// MediaDBIDs holds the matching files of every title, title by title.
+	MediaDBIDs []int64
+	// MediaEnds holds where each title's files end in MediaDBIDs.
+	MediaEnds []int32
+	// Index holds the letter buckets. A bucket's LastID is the title listed
+	// just before it.
+	Index BrowseIndexResult
+}
+
+// MediaStart is where the files of the title at position i begin in MediaDBIDs.
+func (l *BrowseTitleListing) MediaStart(i int) int32 {
+	if i == 0 {
+		return 0
+	}
+	return l.MediaEnds[i-1]
 }
 
 // BrowseVirtualScheme represents a virtual URI scheme with indexed content.
@@ -2065,6 +2103,16 @@ type MediaDBI interface {
 	BrowseIndex(ctx context.Context, opts BrowseIndexOptions) (BrowseIndexResult, error)
 	// BrowseAnchorPosition locates one path in a browse listing.
 	BrowseAnchorPosition(ctx context.Context, opts *BrowseAnchorOptions) (BrowseAnchorResult, error)
+	// BrowseTitles reads a whole recursive listing.
+	BrowseTitles(ctx context.Context, opts *BrowseTitlesOptions) (*BrowseTitleListing, error)
+	// BrowseTitleGroups returns the matching media rows of the titles of a
+	// listing from position from up to, but not including, to: the first
+	// SlugSearchLimit of each title, without their tags, which AttachSearchTags
+	// reads. A title whose files are all gone since is left out.
+	BrowseTitleGroups(ctx context.Context, listing *BrowseTitleListing, from, to int) ([]SearchTitleGroup, error)
+	// BrowseTitlesAtPath returns the titles of the media indexed at exactly
+	// path, in the given systems.
+	BrowseTitlesAtPath(ctx context.Context, systems []systemdefs.System, path string) ([]int64, error)
 	// BrowseListingCache returns the per-listing cache of letter indexes and
 	// totals. It lives as long as this database handle's rows stay unchanged.
 	BrowseListingCache() *BrowseListingCache

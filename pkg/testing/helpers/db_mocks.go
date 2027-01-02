@@ -4260,6 +4260,45 @@ func (m *MockMediaDBI) BrowseAnchorPosition(
 	return result, nil
 }
 
+func (m *MockMediaDBI) BrowseTitles(
+	ctx context.Context, opts *database.BrowseTitlesOptions,
+) (*database.BrowseTitleListing, error) {
+	args := m.Called(ctx, opts)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if listing, ok := args.Get(0).(*database.BrowseTitleListing); ok {
+		return listing, nil
+	}
+	return &database.BrowseTitleListing{}, nil
+}
+
+func (m *MockMediaDBI) BrowseTitleGroups(
+	ctx context.Context, listing *database.BrowseTitleListing, from, to int,
+) ([]database.SearchTitleGroup, error) {
+	args := m.Called(ctx, listing, from, to)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if groups, ok := args.Get(0).([]database.SearchTitleGroup); ok {
+		return groups, nil
+	}
+	return nil, nil
+}
+
+func (m *MockMediaDBI) BrowseTitlesAtPath(
+	ctx context.Context, systems []systemdefs.System, path string,
+) ([]int64, error) {
+	args := m.Called(ctx, systems, path)
+	if err := args.Error(1); err != nil {
+		return nil, fmt.Errorf("mock operation failed: %w", err)
+	}
+	if ids, ok := args.Get(0).([]int64); ok {
+		return ids, nil
+	}
+	return nil, nil
+}
+
 //nolint:gocritic // Value options preserve the established MediaDBI method contract.
 func (m *MockMediaDBI) BrowseIndex(
 	ctx context.Context, opts database.BrowseIndexOptions,

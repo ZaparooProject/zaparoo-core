@@ -22,8 +22,10 @@ package mediadb
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -299,6 +301,19 @@ func TestFetchAndAttachTags_MultipleResults(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// expectLinkedTags expects the two statements that read one batch's tags: the
+// links of the media and titles whose ID lists start as given, and the tags.
+// Links are a group_concat value, so nil stands for none.
+func expectLinkedTags(
+	mock sqlmock.Sqlmock, mediaIDs, titleIDs string, mediaLinks, titleLinks driver.Value, tags ...[]driver.Value,
+) {
+	mock.ExpectQuery(`FROM MediaTags\s+WHERE MediaDBID IN \(` + mediaIDs +
+		`.*FROM MediaTitleTags\s+WHERE MediaTitleDBID IN \(` + titleIDs).
+		WillReturnRows(sqlmock.NewRows([]string{"MediaLinks", "TitleLinks"}).AddRow(mediaLinks, titleLinks))
+	mock.ExpectQuery(`SELECT Tags\.DBID, Tags\.Tag, Tags\.DisplayName, TagTypes\.Type.*WHERE Tags\.DBID IN`).
+		WillReturnRows(sqlmock.NewRows([]string{"DBID", "Tag", "DisplayName", "Type"}).AddRows(tags...))
+}
+
 func TestFetchAndAttachTags_ResultTitleIDsAvoidMediaJoin(t *testing.T) {
 	t.Parallel()
 	db, mock, err := testsqlmock.NewSQLMock()
@@ -311,18 +326,13 @@ func TestFetchAndAttachTags_ResultTitleIDsAvoidMediaJoin(t *testing.T) {
 		{MediaID: 3, MediaTitleID: 30, SystemID: "snes", Name: "Other", Path: filepath.Join("games", "c.sfc")},
 	}
 
-	tagRows := sqlmock.NewRows([]string{"SourceKind", "SourceDBID", "Tag", "Type", "DisplayName"}).
-		AddRow(0, int64(1), "Rev A", "rev", "Revision A").
-		AddRow(1, int64(10), "Action", "genre", "Action").
-		AddRow(1, int64(30), "1990", "year", "1990")
-
 	mock.ExpectQuery(`SELECT EXISTS.*MediaTags.*MediaTitleTags`).
 		WithArgs(int64(1), int64(2), int64(3), int64(10), int64(30)).
 		WillReturnRows(sqlmock.NewRows([]string{"hasTags"}).AddRow(true))
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*FROM MediaTags.*FROM MediaTitleTags`).
-		ExpectQuery().
-		WithArgs(int64(1), int64(2), int64(3), int64(10), int64(30)).
-		WillReturnRows(tagRows)
+	expectLinkedTags(mock, "1,2,3", "10,30", "1:100", "10:101,30:102",
+		[]driver.Value{100, "Rev A", "Revision A", "rev"},
+		[]driver.Value{101, "Action", "Action", "genre"},
+		[]driver.Value{102, "1990", "1990", "year"})
 
 	err = fetchAndAttachTags(context.Background(), db, results)
 	require.NoError(t, err)
@@ -340,11 +350,10 @@ func TestAppendTagInfo_DedupesByTypeTagAndKeepsLabel(t *testing.T) {
 	t.Parallel()
 
 	tagsMap := make(map[int64][]database.TagInfo)
-	seen := make(map[int64]map[tagKey]int)
 
-	appendTagInfo(tagsMap, seen, 1, "nintendo", "publisher", "")
-	appendTagInfo(tagsMap, seen, 1, "nintendo", "publisher", "Nintendo")
-	appendTagInfo(tagsMap, seen, 1, "nintendo", "publisher", "Nintendo Co.")
+	appendTagInfo(tagsMap, 1, "nintendo", "publisher", "")
+	appendTagInfo(tagsMap, 1, "nintendo", "publisher", "Nintendo")
+	appendTagInfo(tagsMap, 1, "nintendo", "publisher", "Nintendo Co.")
 
 	require.Len(t, tagsMap[1], 1)
 	assert.Equal(t, database.TagInfo{Tag: "nintendo", Type: "publisher", Label: "Nintendo"}, tagsMap[1][0])
@@ -550,16 +559,11 @@ func TestAttachTagsAndDisambiguation_ReusesFetchedMediaTags(t *testing.T) {
 	mock.ExpectQuery("SELECT EXISTS").
 		WithArgs(int64(1), int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"hasTags"}).AddRow(true))
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*Tags\.Tag.*TagTypes\.Type`).
-		ExpectQuery().
-		WithArgs(int64(1), int64(10)).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"SourceKind", "SourceDBID", "Tag", "DisplayName", "Type",
-		}).
-			AddRow(0, int64(1), "USA", "USA", "release").
-			AddRow(0, int64(1), "us", "United States", "region").
-			AddRow(1, int64(10), "Global", "Global", "release").
-			AddRow(1, int64(10), "Action", "Action", "genre"))
+	expectLinkedTags(mock, "1", "10", "1:100,1:101", "10:102,10:103",
+		[]driver.Value{100, "USA", "USA", "release"},
+		[]driver.Value{101, "us", "United States", "region"},
+		[]driver.Value{102, "Global", "Global", "release"},
+		[]driver.Value{103, "Action", "Action", "genre"})
 
 	require.NoError(t, attachTagsAndDisambiguation(context.Background(), db, results))
 	require.Len(t, results[0].Tags, 4)
@@ -597,13 +601,9 @@ func TestSqlSearchMediaWithFilters_IntegrationWithTags(t *testing.T) {
 	mock.ExpectQuery("SELECT EXISTS").
 		WithArgs(int64(1), int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"hasTags"}).AddRow(true))
-	tagRows := sqlmock.NewRows([]string{"SourceKind", "SourceDBID", "Tag", "DisplayName", "Type"}).
-		AddRow(0, int64(1), "Action", "Action", "genre").
-		AddRow(1, int64(10), "1985", "1985", "year")
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*Tags\.Tag.*TagTypes\.Type`).
-		ExpectQuery().
-		WithArgs(int64(1), int64(10)).
-		WillReturnRows(tagRows)
+	expectLinkedTags(mock, "1", "10", "1:100", "10:101",
+		[]driver.Value{100, "Action", "Action", "genre"},
+		[]driver.Value{101, "1985", "1985", "year"})
 
 	results, err := sqlSearchMediaWithFilters(
 		context.Background(), db, systems, variantGroups, rawWords, tags, nil, nil, limit, includeName,
@@ -1066,13 +1066,11 @@ func TestFetchTagsByRefs_OneQueryPerChunk(t *testing.T) {
 	for i := range 2 * tagRefsPerQuery {
 		refs = append(refs, database.MediaRef{MediaDBID: int64(i + 1), MediaTitleDBID: int64(5000 + i)})
 	}
-	tagColumns := []string{"SourceKind", "SourceDBID", "Tag", "Type", "DisplayName"}
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*FROM MediaTags.*FROM MediaTitleTags`).
-		ExpectQuery().
-		WillReturnRows(sqlmock.NewRows(tagColumns).AddRow(0, int64(1), "Rev A", "rev", "Revision A"))
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*FROM MediaTags.*FROM MediaTitleTags`).
-		ExpectQuery().
-		WillReturnRows(sqlmock.NewRows(tagColumns).AddRow(1, int64(5000+tagRefsPerQuery), "1990", "year", "1990"))
+	expectLinkedTags(mock, "1,", "5000,", "1:100", nil,
+		[]driver.Value{100, "Rev A", "Revision A", "rev"})
+	expectLinkedTags(mock, strconv.Itoa(tagRefsPerQuery+1)+",", strconv.Itoa(5000+tagRefsPerQuery)+",",
+		nil, strconv.Itoa(5000+tagRefsPerQuery)+":101",
+		[]driver.Value{101, "1990", "1990", "year"})
 
 	tags, err := fetchTagsByRefs(context.Background(), db, refs)
 	require.NoError(t, err)
@@ -1114,13 +1112,10 @@ func TestFetchTagsByRefs_DedupesRefsBeforeQuery(t *testing.T) {
 	mock.ExpectQuery(`SELECT EXISTS.*MediaTags.*MediaTitleTags`).
 		WithArgs(int64(1), int64(2), int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"hasTags"}).AddRow(true))
-	mock.ExpectPrepare(`SELECT.*SourceKind.*SourceDBID.*FROM MediaTags.*FROM MediaTitleTags`).
-		ExpectQuery().
-		WithArgs(int64(1), int64(2), int64(10)).
-		WillReturnRows(sqlmock.NewRows([]string{"SourceKind", "SourceDBID", "Tag", "Type", "DisplayName"}).
-			AddRow(0, int64(1), "Rev A", "rev", "Revision A").
-			AddRow(1, int64(10), "Action", "genre", "Action").
-			AddRow(1, int64(10), "Rev A", "rev", ""))
+	expectLinkedTags(mock, "1,2", "10", "1:100", "10:101,10:102",
+		[]driver.Value{100, "Rev A", "Revision A", "rev"},
+		[]driver.Value{101, "Action", "Action", "genre"},
+		[]driver.Value{102, "Rev A", "", "rev"})
 
 	tags, err := fetchTagsByRefs(context.Background(), db, []database.MediaRef{
 		{MediaDBID: 1, MediaTitleDBID: 10},

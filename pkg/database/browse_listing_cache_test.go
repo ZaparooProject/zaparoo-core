@@ -198,3 +198,65 @@ func TestBrowseListingCacheConcurrentUse(t *testing.T) {
 	wg.Wait()
 	assert.LessOrEqual(t, cache.Len(), BrowseListingCacheLimit)
 }
+
+func TestBrowseListingCacheHoldsTitles(t *testing.T) {
+	t.Parallel()
+	var cache BrowseListingCache
+	ticket := cache.Begin("r1")
+	key := browseListingTestKey("/a/", "r1")
+	recursive := *key
+	recursive.Recursive = true
+
+	_, ok := cache.Titles(&recursive)
+	require.False(t, ok)
+	cache.StoreTitles(&recursive, ticket, &BrowseTitleListing{TitleDBIDs: []int64{3, 1, 2}})
+	got, ok := cache.Titles(&recursive)
+	require.True(t, ok)
+	assert.Equal(t, []int64{3, 1, 2}, got.TitleDBIDs)
+	_, ok = cache.Titles(key)
+	assert.False(t, ok, "the folder's own listing is another entry")
+
+	cache.Clear()
+	cache.StoreTitles(&recursive, ticket, &BrowseTitleListing{TitleDBIDs: []int64{9}})
+	_, ok = cache.Titles(&recursive)
+	assert.False(t, ok, "titles read before the change are not kept")
+}
+
+func TestBrowseListingCacheBoundsTitles(t *testing.T) {
+	t.Parallel()
+	var cache BrowseListingCache
+	ticket := cache.Begin("r1")
+	keyAt := func(path string) *BrowseListingKey {
+		key := browseListingTestKey(path, "r1")
+		key.Recursive = true
+		return key
+	}
+	store := func(path string, bytes int) {
+		cache.StoreTitles(keyAt(path), ticket, &BrowseTitleListing{MediaDBIDs: make([]int64, bytes/8)})
+	}
+	held := func(path string) bool {
+		_, ok := cache.Titles(keyAt(path))
+		return ok
+	}
+
+	cache.StoreTotals(browseListingTestKey("/plain/", "r1"), ticket, BrowseListingTotals{Files: 1})
+	store("/a/", BrowseListingTitleLimit/2)
+	store("/b/", BrowseListingTitleLimit/2)
+	require.True(t, held("/a/"), "both fit exactly, and this read makes /b/ the older")
+	store("/c/", 8)
+	assert.False(t, held("/b/"), "the least recently used titles make room")
+	assert.True(t, held("/a/"))
+	assert.True(t, held("/c/"))
+	_, ok := cache.Totals(browseListingTestKey("/plain/", "r1"))
+	assert.True(t, ok, "a listing without titles frees nothing, so it stays")
+
+	// Storing a listing again replaces its share rather than adding to it.
+	for range 4 {
+		store("/a/", BrowseListingTitleLimit/2)
+	}
+	assert.True(t, held("/c/"))
+
+	store("/huge/", BrowseListingTitleLimit+8)
+	assert.False(t, held("/huge/"))
+	assert.True(t, held("/a/"), "a listing too large to keep evicts nothing")
+}

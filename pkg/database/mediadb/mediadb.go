@@ -248,6 +248,7 @@ type MediaDB struct {
 	dbPath                  string
 	browseListings          database.BrowseListingCache
 	discSets                discSetCache
+	browseTitleRows         browseTitleRowsCache
 	slugCacheState          slugCacheLifecycle
 	backgroundOps           sync.WaitGroup
 	titleOrderBuilds        sync.WaitGroup
@@ -450,6 +451,7 @@ func (db *MediaDB) invalidateCaches(scope invalidationScope) {
 	clearCoverAvailabilityCacheFor(db.sql.Load())
 	clearHiddenDirCountCacheFor(db.sql.Load())
 	db.discSets.clear()
+	db.browseTitleRows.clear()
 	db.browseListings.Clear()
 	if scope.UtilityTagDBIDsChanged {
 		clearUtilityTagCache()
@@ -768,6 +770,7 @@ func (db *MediaDB) Open() error {
 	clearImagePropertyTagCache()
 	clearPrefixPolicyCache()
 	db.discSets.clear()
+	db.browseTitleRows.clear()
 	db.browseListings.Clear()
 	db.systemMediaCountsCache.Store(nil)
 	db.systemMediaCountsGen.Add(1)
@@ -2564,6 +2567,7 @@ func (db *MediaDB) Close() error {
 	unregisterCoverAvailabilityCacheOwner(sqlDB)
 	forgetHiddenDirCountCacheFor(sqlDB)
 	clearPrefixPolicyCacheFor(sqlDB)
+	db.browseTitleRows.clear()
 	db.browseListings.Clear()
 
 	closeErr := sqlDB.Close()
@@ -2618,6 +2622,7 @@ func (db *MediaDB) SetSQLForTesting(ctx context.Context, sqlDB *sql.DB, platform
 	clearImagePropertyTagCache()
 	clearPrefixPolicyCache()
 	db.discSets.clear()
+	db.browseTitleRows.clear()
 	db.browseListings.Clear()
 	db.clearMediaSearchBounds()
 	db.ctx = ctx
