@@ -347,6 +347,60 @@ func TestHandleMediaBrowseOpensASystemBackedBySourceRootWhenBrowseCacheIsFullyBu
 	assert.True(t, sawGame, "the game must still appear once the browse cache is fully built, not just via fallback")
 }
 
+// The folder a system's games are in is matched whatever its case when it is
+// indexed, and indexed under its own name. Opening the system must find it
+// there, with and without the browse cache, and list each game once.
+func TestHandleMediaBrowseOpensASourceFolderSpelledUnlikeItsLauncher(t *testing.T) {
+	t.Parallel()
+
+	const root = "source://abc123"
+	for _, tt := range []struct {
+		name, launcherFolder, mediaFolder string
+		cached                            bool
+	}{
+		{name: "cached", launcherFolder: "NES", mediaFolder: "nes", cached: true},
+		{name: "uncached", launcherFolder: "NES", mediaFolder: "nes"},
+		{name: "nested", launcherFolder: "Roms/NES", mediaFolder: "roms/Nes", cached: true},
+		{name: "same spelling", launcherFolder: "NES", mediaFolder: "NES", cached: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db, cleanup := helpers.NewTestDatabase(t)
+			t.Cleanup(cleanup)
+			scantest.IndexScanResults(t, db.MediaDB, systemdefs.SystemNES, database.ScanReconcileOpts{},
+				platforms.ScanResult{Path: root + "/" + tt.mediaFolder + "/Game.nes", Name: "Game"})
+			if tt.cached {
+				require.NoError(t, db.MediaDB.PopulateBrowseCache(t.Context()))
+			}
+
+			platform := &sourceBrowseTestPlatform{MockPlatform: mocks.NewMockPlatform(), roots: []string{root}}
+			platform.On("RootDirs", mock.Anything).Return([]string{})
+			platform.On("Launchers", mock.Anything).Return([]platforms.Launcher{})
+			cache := &phelpers.LauncherCache{}
+			cache.InitializeFromSlice([]platforms.Launcher{{
+				ID: "TestNES", SystemID: systemdefs.SystemNES,
+				Folders: []string{tt.launcherFolder}, Extensions: []string{".nes"},
+			}})
+
+			rootView := "contents"
+			systems := []string{systemdefs.SystemNES}
+			paramsJSON, err := json.Marshal(models.BrowseParams{Systems: &systems, RootView: &rootView})
+			require.NoError(t, err)
+			result, err := HandleMediaBrowse(requests.RequestEnv{
+				Context: t.Context(), Params: paramsJSON, Database: db, Platform: platform,
+				Config: &config.Instance{}, LauncherCache: cache,
+			})
+			require.NoError(t, err)
+			results, ok := result.(models.BrowseResults)
+			require.True(t, ok)
+			require.Len(t, results.Entries, 1)
+			assert.Equal(t, "Game", results.Entries[0].Name)
+			assert.Equal(t, root+"/"+tt.mediaFolder+"/Game.nes", results.Entries[0].Path)
+		})
+	}
+}
+
 // A merged-root cursor carries no routes when the system has none, so a later
 // page re-enters the no-sources return. Entries must still be an array (#1854).
 func TestHandleMediaBrowseRootContentsCursorWithoutSourcesReturnsEmptyArray(t *testing.T) {

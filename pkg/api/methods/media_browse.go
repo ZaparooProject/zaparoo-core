@@ -1147,6 +1147,7 @@ func buildSystemBrowseRouteCandidates(env *requests.RequestEnv, systems []system
 		addRoute(strings.TrimSuffix(root, "/") + "/" + folder + "/")
 	}
 
+	sourceFolders := sourceFolderSpellings{env: env, systems: systems, children: make(map[string][]string)}
 	if env.LauncherCache != nil {
 		for i := range systems {
 			launchers := env.LauncherCache.GetLaunchersBySystem(systems[i].ID)
@@ -1168,7 +1169,13 @@ func buildSystemBrowseRouteCandidates(env *requests.RequestEnv, systems []system
 						addFilesystemRoute(filepath.Join(root, folder))
 					}
 					for _, root := range sourceRoots {
-						addSourceRoute(root, folder)
+						spellings, err := sourceFolders.indexed(root, folder)
+						if err != nil {
+							return nil, err
+						}
+						for _, spelling := range spellings {
+							addSourceRoute(root, spelling)
+						}
 					}
 				}
 			}
@@ -1182,6 +1189,90 @@ func buildSystemBrowseRouteCandidates(env *requests.RequestEnv, systems []system
 	}
 
 	return routes, nil
+}
+
+// sourceFolderSpellings finds launcher folders in the index whatever their
+// case. A scan matches a launcher folder to a source directory
+// case-insensitively and indexes the directory's own name, so "gb" on disk is
+// indexed as "gb" for a launcher that names "GB", and the route has to use the
+// index's spelling.
+type sourceFolderSpellings struct {
+	env      *requests.RequestEnv
+	children map[string][]string
+	systems  []systemdefs.System
+}
+
+// indexed returns folder as the index spells it below root. A segment the
+// index does not hold is kept as the launcher spells it. The index's spelling
+// replaces the launcher's rather than joining it, since a prefix lookup that
+// ignores case would otherwise list the same media twice.
+func (s *sourceFolderSpellings) indexed(root, folder string) ([]string, error) {
+	base := strings.TrimSuffix(root, "/") + "/"
+	found := []string{""}
+	for _, segment := range strings.Split(strings.Trim(filepath.ToSlash(folder), "/"), "/") {
+		next := make([]string, 0, len(found))
+		for _, parent := range found {
+			children, err := s.childNames(base + parent)
+			if err != nil {
+				return nil, err
+			}
+			matched := false
+			for _, name := range children {
+				if strings.EqualFold(name, segment) {
+					next = append(next, parent+name+"/")
+					matched = true
+				}
+			}
+			if !matched {
+				next = append(next, parent+segment+"/")
+			}
+		}
+		found = next
+	}
+	for i := range found {
+		found[i] = strings.TrimSuffix(found[i], "/")
+	}
+	return found, nil
+}
+
+// childNames lists the directories holding the systems' media directly below
+// prefix, which ends in a slash as the browse cache stores source directories.
+func (s *sourceFolderSpellings) childNames(prefix string) ([]string, error) {
+	if s.env.Database == nil || s.env.Database.MediaDB == nil {
+		return nil, nil
+	}
+	if names, ok := s.children[prefix]; ok {
+		return names, nil
+	}
+	started := time.Now()
+	candidates, ready, err := s.env.Database.MediaDB.BrowseSystemRootCandidates(
+		s.env.Context,
+		database.BrowseSystemRootCandidatesOptions{
+			Roots: []string{prefix}, Systems: s.systems, ExcludeHidden: s.env.ExcludeHidden,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("error getting source folder names: %w", err)
+	}
+	names := candidates.Children[prefix]
+	if !ready {
+		// Cache not ready yet (first boot, mid-rebuild): read the media itself.
+		dirs, dirsErr := s.env.Database.MediaDB.BrowseDirectories(s.env.Context, database.BrowseDirectoriesOptions{
+			ExcludeHidden: s.env.ExcludeHidden,
+			PathPrefix:    prefix,
+			Systems:       s.systems,
+		})
+		if dirsErr != nil {
+			return nil, fmt.Errorf("error getting source folder names: %w", dirsErr)
+		}
+		names = make([]string, 0, len(dirs))
+		for _, dir := range dirs {
+			names = append(names, dir.Name)
+		}
+	}
+	logBrowseTiming("system_source_folders", prefix, started, len(names))
+	s.children[prefix] = names
+	return names, nil
 }
 
 func addBrowseDBSystemRoots(
