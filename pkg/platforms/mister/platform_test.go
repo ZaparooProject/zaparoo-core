@@ -1706,3 +1706,47 @@ func TestFinishStartPre_ReportsKeyboardFailure(t *testing.T) {
 	require.ErrorContains(t, err, "no uinput")
 	require.NoError(t, p.Stop())
 }
+
+func TestLauncherRuntime_RunsNamesTheInstalledCore(t *testing.T) {
+	withRBFCache(t, []cores.RBFInfo{
+		{
+			Path: "/media/fat/_Console/SNES_20260311.rbf", Filename: "SNES_20260311.rbf",
+			ShortName: "SNES", MglName: "_Console/SNES",
+		},
+	})
+	p := &Platform{}
+
+	runtime := p.LauncherRuntime(nil, &platforms.Launcher{ID: "SNES", SystemID: "SNES"})
+	assert.Equal(t, &models.LauncherRuns{Name: "SNES", File: "SNES_20260311.rbf"}, runtime.Runs)
+
+	missing := p.LauncherRuntime(nil, &platforms.Launcher{ID: "NES", SystemID: "NES"})
+	assert.Nil(t, missing.Runs)
+}
+
+// Z486 and ao486 both play DOS, so the system alone cannot name the core.
+func TestLauncherRuntime_LauncherWithItsOwnCoreInASharedSystem(t *testing.T) {
+	ao486 := cores.RBFInfo{
+		Path: "/media/fat/_Computer/ao486_20260101.rbf", Filename: "ao486_20260101.rbf",
+		ShortName: "ao486", MglName: "_Computer/ao486",
+	}
+	z486Core, err := cores.GetCore("Z486")
+	require.NoError(t, err)
+	z486 := cores.RBFInfo{
+		Path: "/media/fat/" + z486Core.RBF + "_20260202.rbf", Filename: filepath.Base(z486Core.RBF) + "_20260202.rbf",
+		ShortName: filepath.Base(z486Core.RBF), MglName: z486Core.RBF,
+	}
+	launcher := &platforms.Launcher{ID: "Z486", SystemID: "DOS"}
+	p := &Platform{}
+
+	withRBFCache(t, []cores.RBFInfo{ao486, z486})
+	runtime := p.LauncherRuntime(nil, launcher)
+	require.NotNil(t, runtime.Runs)
+	assert.Equal(t, z486.Filename, runtime.Runs.File)
+	require.NotNil(t, runtime.MisterCore)
+	assert.Equal(t, z486.Filename, runtime.MisterCore.File)
+
+	withRBFCache(t, []cores.RBFInfo{ao486})
+	assert.Nil(t, p.LauncherRuntime(nil, launcher).Runs, "ao486 must not stand in for Z486")
+	dos := p.LauncherRuntime(nil, &platforms.Launcher{ID: "DOS", SystemID: "DOS"})
+	assert.Equal(t, &models.LauncherRuns{Name: "ao486", File: "ao486_20260101.rbf"}, dos.Runs)
+}

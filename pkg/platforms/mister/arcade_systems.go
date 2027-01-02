@@ -532,6 +532,7 @@ func addArcadeSystemLaunchers(platform *Platform, launchers []platforms.Launcher
 			SkipFilesystemScan: true,
 			Scanner:            cache.scanner(spec.systemID),
 			Launch:             launchArcade(platform, systemdefs.SystemArcade),
+			Runs:               arcadeRuns(platform),
 		})
 	}
 	return launchers

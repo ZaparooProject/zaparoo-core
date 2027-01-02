@@ -558,7 +558,17 @@ func selectedCoreCounts(profile Profile) map[string]int {
 	return counts
 }
 
-func coreLauncherID(core, systemID, folder string, occurrences int) string {
+// LauncherName is the name of a launcher that runs a RetroArch core.
+func LauncherName(core string) string {
+	if core == "" {
+		return "RetroArch"
+	}
+	return "RetroArch (" + core + ")"
+}
+
+// coreDisplayName is a core's name from its filename, spelled the way its
+// project does where that is known.
+func coreDisplayName(core string) string {
 	name := strings.TrimSuffix(core, "_libretro.so")
 	name = strings.TrimSuffix(name, "_libretro")
 	name = strings.ReplaceAll(name, "_", "")
@@ -578,6 +588,11 @@ func coreLauncherID(core, systemID, folder string, occurrences int) string {
 	case "Mgba":
 		name = "mGBA"
 	}
+	return name
+}
+
+func coreLauncherID(core, systemID, folder string, occurrences int) string {
+	name := coreDisplayName(core)
 	if occurrences > 1 {
 		name += systemID + folder
 	}

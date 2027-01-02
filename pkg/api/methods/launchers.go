@@ -38,6 +38,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/launchables"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
 )
 
@@ -88,6 +89,45 @@ func isDefaultLauncher(cfg *config.Instance, l *platforms.Launcher) bool {
 	})
 }
 
+// launcherName is what a client shows l by: its own name, or its system's
+// when it is that system's own launcher, or its ID.
+func launcherName(l *platforms.Launcher) string {
+	if l.Name != "" {
+		return l.Name
+	}
+	if l.SystemID != "" && strings.EqualFold(l.ID, l.SystemID) {
+		if system, err := assets.GetSystemMetadata(l.SystemID); err == nil && system.Name != "" {
+			return system.Name
+		}
+	}
+	return l.ID
+}
+
+// preferredLaunchers returns the IDs of the launchers the global launcher
+// preference picks, one for each system it has one for.
+func preferredLaunchers(cfg *config.Instance, launchers []platforms.Launcher) map[string]struct{} {
+	if cfg == nil || len(cfg.LauncherPreference()) == 0 {
+		return nil
+	}
+	bySystem := make(map[string][]platforms.Launcher)
+	// A custom launcher without a system can be preferred for any of them.
+	var anySystem []platforms.Launcher
+	for i := range launchers {
+		if systemID := launchers[i].SystemID; systemID != "" {
+			bySystem[systemID] = append(bySystem[systemID], launchers[i])
+		} else {
+			anySystem = append(anySystem, launchers[i])
+		}
+	}
+	preferred := make(map[string]struct{}, len(bySystem))
+	for systemID, candidates := range bySystem {
+		if id, ok := zapscript.PreferredLauncher(cfg, append(candidates, anySystem...), systemID); ok {
+			preferred[id] = struct{}{}
+		}
+	}
+	return preferred
+}
+
 func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic // single-use
 	log.Debug().Msg("received launchers request")
 
@@ -108,8 +148,6 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 		systemFilter = normalizedSystemFilter(*params.Systems, fuzzy)
 	}
 
-	runtimeProvider, hasRuntimeProvider := env.Platform.(platforms.LauncherRuntimeProvider)
-
 	customIDs := make(map[string]struct{})
 	if env.Config != nil {
 		custom := env.Config.CustomLaunchers()
@@ -123,6 +161,7 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 	endCache()
 	endDetails := apidiag.Begin(env.Context, apidiag.LauncherDetails)
 	defer endDetails()
+	preferred := preferredLaunchers(env.Config, all)
 	resp := make([]models.Launcher, 0, len(all))
 	for i := range all {
 		l := all[i]
@@ -136,14 +175,17 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 		}
 		entry := models.Launcher{
 			ID:                 l.ID,
+			Name:               launcherName(&l),
 			SystemID:           l.SystemID,
 			Groups:             groups,
 			Available:          l.Available,
 			AvailabilityReason: l.AvailabilityReason,
+			AvailabilityCode:   string(l.AvailabilityCode),
 			DownloadURL:        l.DownloadURL,
 			Detected:           l.Detected,
 			Default:            isDefaultLauncher(env.Config, &l),
 		}
+		_, entry.Preferred = preferred[l.ID]
 		if _, ok := customIDs[strings.ToLower(l.ID)]; ok {
 			entry.Custom = true
 		}
@@ -152,8 +194,11 @@ func HandleLaunchers(env requests.RequestEnv) (any, error) { //nolint:gocritic /
 				entry.SystemName = sm.Name
 			}
 		}
-		if hasRuntimeProvider {
-			entry.LauncherRuntime = runtimeProvider.LauncherRuntime(env.Config, &l)
+		entry.LauncherRuntime = platforms.DescribeLauncher(env.Platform, env.Config, &l, "")
+		if !l.Available {
+			// An alternate core that is not installed resolves to its system's
+			// own, which is not what choosing this launcher asks for.
+			entry.Runs = nil
 		}
 		resp = append(resp, entry)
 	}

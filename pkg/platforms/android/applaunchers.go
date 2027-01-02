@@ -69,6 +69,7 @@ func (p *Platform) appLauncher(entry *catalogEntry, snapshot *hostSnapshot) plat
 	offered := availability == nil
 	launcher := platforms.Launcher{
 		ID:                 definition.ID,
+		Name:               definition.Name,
 		SystemID:           definition.System,
 		Groups:             []string{entry.group},
 		Schemes:            []string{shared.SchemeAndroid},
@@ -122,6 +123,7 @@ func (p *Platform) installedAppsLauncherFor(snapshot *hostSnapshot, isGame bool)
 	}
 	return platforms.Launcher{
 		ID:                 id,
+		Name:               installedAppsGroup,
 		SystemID:           systemID,
 		Groups:             []string{installedAppsGroup},
 		Schemes:            []string{shared.SchemeAndroid},

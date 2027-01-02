@@ -270,3 +270,12 @@ func TestDoomFoldersMapToDoom(t *testing.T) {
 	}
 	assert.False(t, HasExtension("dos", ".wad"))
 }
+
+func TestLauncherNameTellsOneSystemsFoldersApart(t *testing.T) {
+	t.Parallel()
+
+	own := SystemInfo{SystemID: systemdefs.SystemSNES}
+	assert.Equal(t, "EmuDeck", LauncherName("EmuDeck", own))
+	second := SystemInfo{SystemID: systemdefs.SystemSNES, LauncherID: "SNESHacks"}
+	assert.Equal(t, "EmuDeck (SNESHacks)", LauncherName("EmuDeck", second))
+}

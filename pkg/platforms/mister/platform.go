@@ -1921,7 +1921,8 @@ func (*Platform) LauncherRuntime(cfg *config.Instance, l *platforms.Launcher) mo
 	if l.BaseID != "" {
 		id = l.BaseID
 	}
-	if l.LoadPath == "" && !misterCoreBacked(id, l.SystemID) {
+	systemID := launcherCoreSystem(id, l.SystemID)
+	if l.LoadPath == "" && !misterCoreBacked(id, systemID) {
 		return models.LauncherRuntime{}
 	}
 	runtime := models.LauncherRuntime{Backend: models.LauncherBackendMisterCore}
@@ -1929,7 +1930,7 @@ func (*Platform) LauncherRuntime(cfg *config.Instance, l *platforms.Launcher) mo
 	if l.LoadPath == "" {
 		resolved.ID = id
 	}
-	if info, ok := resolveLauncherCore(cfg, &resolved, l.SystemID); ok {
+	if info, ok := resolveLauncherCore(cfg, &resolved, systemID); ok {
 		coreName := info.ShortName
 		if setName, found := retroAchievementsSetName(id); found {
 			coreName = setName
@@ -1941,8 +1942,23 @@ func (*Platform) LauncherRuntime(cfg *config.Instance, l *platforms.Launcher) mo
 			File:    info.Filename,
 			MGLPath: info.MglName,
 		}
+		runtime.Runs = &models.LauncherRuns{Name: coreName, File: info.Filename}
 	}
 	return runtime
+}
+
+// launcherCoreSystem returns the key of the core table entry a launcher loads.
+// Some launchers of a system load a core of their own, listed under their own
+// ID: Z486 and PC110 are both DOS launchers, and neither loads ao486. Others
+// load one listed under another name, as the DOS launcher does ao486.
+func launcherCoreSystem(launcherID, systemID string) string {
+	if core, ok := cores.Systems()[launcherID]; ok && core.RBF != "" {
+		return launcherID
+	}
+	if alias, ok := coreAliases[launcherID]; ok {
+		return alias
+	}
+	return systemID
 }
 
 // setCoreAvailability wires an Availability check onto every core-backed
@@ -2254,6 +2270,7 @@ func (p *Platform) buildBuiltInLaunchers() (launchers []platforms.Launcher, neoG
 	ls = append(ls, plex.Launchers()...)
 	ls = applyNoArchiveExtensions(ls)
 	setCoreAvailability(ls)
+	nameLaunchers(ls)
 	return ls, neoGeoBase
 }
 

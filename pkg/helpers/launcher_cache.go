@@ -148,12 +148,17 @@ func (lc *LauncherCache) rebuild(pl platforms.Platform, cfg *config.Instance, ex
 	for i := range all {
 		all[i].Available = true
 		all[i].AvailabilityReason = ""
+		all[i].AvailabilityCode = ""
 		if all[i].Availability == nil {
 			continue
 		}
 		if err := all[i].Availability(cfg); err != nil {
 			all[i].Available = false
 			all[i].AvailabilityReason = err.Error()
+			var repair *platforms.LaunchRepairError
+			if errors.As(err, &repair) {
+				all[i].AvailabilityCode = repair.Reason()
+			}
 		}
 	}
 	lc.rebuildFromSlice(all)
@@ -338,6 +343,7 @@ func (lc *LauncherCache) rebuildFromSlice(launchers []platforms.Launcher) {
 		if launcher.Availability == nil {
 			launcher.Available = true
 			launcher.AvailabilityReason = ""
+			launcher.AvailabilityCode = ""
 		}
 		lc.allLaunchers[i] = launcher
 		if launcher.SystemID == "" {

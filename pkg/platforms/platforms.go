@@ -555,6 +555,9 @@ type CmdEnv struct {
 	TotalCommands int
 	CurrentIndex  int
 	Unsafe        bool
+	// Preview is set when a launcher is only being chosen to be named, not
+	// started, so the choice is not logged as a launch.
+	Preview bool
 }
 
 // PlaylistMemory readies a playlist that was just loaded: it belongs to the
@@ -815,7 +818,16 @@ type Launcher struct {
 	// the launcher honors LaunchOptions.LoadPath, which is what lets a custom
 	// launcher name it as its base.
 	LoadPathAvailability func(cfg *config.Instance, loadPath string) error
-	ID                   string
+	// Runs names the core or emulator this launcher runs, and reports false
+	// when it cannot tell. l is the launcher itself, which for a custom
+	// launcher carries its own ID and LoadPath. path is the media it would
+	// start, or empty when asked about the launcher in general; only with a
+	// path may it read a file. Read it through DescribeLauncher.
+	Runs func(cfg *config.Instance, l *Launcher, path string) (models.LauncherRuns, bool)
+	ID   string
+	// Name is what a list shows the launcher by, when its ID does not read
+	// as a name. Empty uses the ID.
+	Name string
 	// BaseID and LoadPath are set on a custom launcher derived from another:
 	// the launcher it copies, and the implementation file it loads instead.
 	BaseID              string
@@ -823,6 +835,9 @@ type Launcher struct {
 	SystemID            string
 	UsesRunningInstance string
 	AvailabilityReason  string
+	// AvailabilityCode is the machine-readable form of AvailabilityReason,
+	// when the failed check reported one.
+	AvailabilityCode LaunchRepairReason
 	// DownloadURL is the official page to get the launcher's app from, when
 	// the user installs it themselves. Empty when there is none to offer.
 	DownloadURL           string
@@ -1073,6 +1088,32 @@ type LauncherRefreshProvider interface {
 // say about that launcher.
 type LauncherRuntimeProvider interface {
 	LauncherRuntime(cfg *config.Instance, l *Launcher) models.LauncherRuntime
+}
+
+// DescribeLauncher reports what l runs, from the platform and from the
+// launcher itself. path is the media it would start, or empty for the
+// launcher in general.
+func DescribeLauncher(pl Platform, cfg *config.Instance, l *Launcher, path string) models.LauncherRuntime {
+	var runtime models.LauncherRuntime
+	if provider, ok := pl.(LauncherRuntimeProvider); ok {
+		runtime = provider.LauncherRuntime(cfg, l)
+	}
+	// The launcher's own answer is final, even when it is that it cannot tell.
+	if l.Runs != nil {
+		runtime.Runs = nil
+		if runs, ok := l.Runs(cfg, l, path); ok {
+			runtime.Runs = &runs
+		}
+	}
+	return runtime
+}
+
+// StaticRuns is a Launcher.Runs for a launcher that always runs the emulator
+// called name.
+func StaticRuns(name string) func(*config.Instance, *Launcher, string) (models.LauncherRuns, bool) {
+	return func(*config.Instance, *Launcher, string) (models.LauncherRuns, bool) {
+		return models.LauncherRuns{Name: name}, name != ""
+	}
 }
 
 // SystemLauncherSelector is optionally implemented by platforms where a

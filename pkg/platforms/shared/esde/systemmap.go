@@ -43,6 +43,15 @@ func (s SystemInfo) GetLauncherID() string {
 	return s.SystemID
 }
 
+// LauncherName names the launcher that starts a system through frontend. A
+// system with more than one of them says which folder's games it is for.
+func LauncherName(frontend string, info SystemInfo) string {
+	if info.GetLauncherID() == info.SystemID {
+		return frontend
+	}
+	return frontend + " (" + info.GetLauncherID() + ")"
+}
+
 // SystemMap contains the consolidated system mappings for all EmulationStation-based
 // platforms. This map uses the ES folder name as the key and maps to system info.
 //

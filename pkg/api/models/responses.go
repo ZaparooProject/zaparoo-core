@@ -753,10 +753,27 @@ type MediaMetaTitleResponse struct {
 	SlugWordCount int      `json:"slugWordCount"`
 }
 
+// MediaMetaLauncher is the launcher Core would start a media row with.
+type MediaMetaLauncher struct {
+	// Runs names the core or emulator it would run for this media. Nil when
+	// Core does not know.
+	Runs *LauncherRuns `json:"runs,omitempty"`
+	ID   string        `json:"id"`
+	// Name is what to show the launcher by. Never empty.
+	Name string `json:"name"`
+}
+
 // MediaMetaMediaResponse is the top-level Media object in a media.meta response.
 type MediaMetaMediaResponse struct {
 	Properties       map[string]MediaMetaPropertyItem `json:"properties"`
 	LauncherOverride *string                          `json:"launcherOverride,omitempty"`
+	// Launcher is the launcher a launch of this media would use now. Only
+	// set on a single request with includeLauncher, and omitted when no
+	// launcher takes the media.
+	Launcher *MediaMetaLauncher `json:"launcher,omitempty"`
+	// DefaultLauncher is the launcher it would use without launcherOverride,
+	// which is the same one when there is none. Set and omitted as Launcher.
+	DefaultLauncher *MediaMetaLauncher `json:"defaultLauncher,omitempty"`
 	// RelPath is the launcher-relative convenience path, when one can be
 	// derived.
 	RelPath *string `json:"relativePath,omitempty"`
@@ -1211,7 +1228,20 @@ const (
 // Backend) means the platform has nothing to say for this launcher.
 type LauncherRuntime struct {
 	MisterCore *MisterCoreInfo `json:"misterCore,omitempty"`
-	Backend    string          `json:"backend,omitempty"`
+	// Runs names what the launcher runs, in the same form on every
+	// platform. Nil when Core does not know.
+	Runs    *LauncherRuns `json:"runs,omitempty"`
+	Backend string        `json:"backend,omitempty"`
+}
+
+// LauncherRuns names the core or emulator a launcher runs. It is for showing
+// to a person only, so it never holds a path, a command or an argument.
+type LauncherRuns struct {
+	// Name is the core or emulator, e.g. "SNES", "snes9x" or "PCSX2".
+	Name string `json:"name"`
+	// File is the core's filename, e.g. "SNES_20250605.rbf" or
+	// "snes9x_libretro.so". Empty when what runs is not a core file.
+	File string `json:"file,omitempty"`
 }
 
 // MisterCoreInfo describes the FPGA core a MiSTer launcher loads. Absent
@@ -1230,15 +1260,21 @@ type MisterCoreInfo struct {
 
 type Launcher struct {
 	LauncherRuntime
-	Detected           *bool    `json:"detected,omitempty"`
-	ID                 string   `json:"id"`
+	Detected *bool  `json:"detected,omitempty"`
+	ID       string `json:"id"`
+	// Name is what to show the launcher by. Never empty.
+	Name               string   `json:"name"`
 	SystemID           string   `json:"systemId,omitempty"`
 	SystemName         string   `json:"systemName,omitempty"`
 	AvailabilityReason string   `json:"availabilityReason,omitempty"`
+	AvailabilityCode   string   `json:"availabilityCode,omitempty"`
 	DownloadURL        string   `json:"downloadUrl,omitempty"`
 	Groups             []string `json:"groups,omitempty"`
 	Available          bool     `json:"available"`
 	Default            bool     `json:"default,omitempty"`
+	// Preferred marks the launcher the global launcher preference picks for
+	// its system, which its media starts with when the system has no default.
+	Preferred bool `json:"preferred,omitempty"`
 	// Custom marks a launcher defined in a custom launcher file or
 	// config.toml, rather than built into Core.
 	Custom bool `json:"custom,omitempty"`

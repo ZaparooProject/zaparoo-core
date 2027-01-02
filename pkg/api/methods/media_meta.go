@@ -29,6 +29,8 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript"
 	"github.com/rs/zerolog/log"
 )
 
@@ -58,7 +60,7 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 	batch = params.Batch
 	itemCount = len(params.Items)
 	if !params.Batch && params.Items[0].MediaID == nil {
-		return handleMediaMetaSinglePath(&env, params.Items[0])
+		return handleMediaMetaSinglePath(&env, params.Items[0], params.IncludeLauncher)
 	}
 
 	resolved, err := resolveMediaRefs(&env, params.Items)
@@ -115,12 +117,16 @@ func HandleMediaMeta(env requests.RequestEnv) (result any, resultErr error) {
 		if metaErr != nil {
 			return nil, metaErr
 		}
-		return buildMediaMetaResponse(
+		response := buildMediaMetaResponse(
 			&env, resolved[0].Row, zapScripts[resolved[0].Row.DBID],
 			mediaTags, titleTags[resolved[0].Row.Title.DBID],
 			mediaProps, titleProps[resolved[0].Row.Title.DBID], directoryProps,
 			discSets[metaDiscRow(resolved[0].Row)],
-		), nil
+		)
+		if params.IncludeLauncher {
+			setMediaMetaLaunchers(&env, resolved[0].Row, &response.Media)
+		}
+		return response, nil
 	}
 
 	items := make([]models.MediaMetaBatchItemResponse, len(resolved))
@@ -230,7 +236,7 @@ func mergedMediaMeta(
 		mergeMediaProperties(mediaPropsByID[row.DBID], aliasProps...), nil
 }
 
-func handleMediaMetaSinglePath(env *requests.RequestEnv, ref mediaRefParam) (any, error) {
+func handleMediaMetaSinglePath(env *requests.RequestEnv, ref mediaRefParam, includeLauncher bool) (any, error) {
 	db := env.Database.MediaDB
 	row, err := resolveMediaBySystemAndPath(env, ref.System, ref.Path)
 	if err != nil {
@@ -289,10 +295,46 @@ func handleMediaMetaSinglePath(env *requests.RequestEnv, ref mediaRefParam) (any
 		return nil, err
 	}
 
-	return buildMediaMetaResponse(
+	response := buildMediaMetaResponse(
 		env, row, zapScripts[row.DBID], mediaTags, titleTags, mediaProps, titleProps, directoryProps,
 		metaDiscSets(env, []resolvedMediaItem{{Row: row}})[metaDiscRow(row)],
-	), nil
+	)
+	if includeLauncher {
+		setMediaMetaLaunchers(env, row, &response.Media)
+	}
+	return response, nil
+}
+
+// setMediaMetaLaunchers adds the launcher a launch of row would use now and
+// the one it would use without the row's own override. Choosing one asks every
+// launcher about the path and may read the media file, so only a single
+// request that wants them gets them.
+func setMediaMetaLaunchers(env *requests.RequestEnv, row *database.MediaFullRow, media *models.MediaMetaMediaResponse) {
+	if env.Platform == nil || env.Config == nil {
+		return
+	}
+	media.Launcher = mediaMetaLauncher(env, row, row.DBID)
+	media.DefaultLauncher = media.Launcher
+	if media.LauncherOverride != nil {
+		// Without the row's ID the choice never sees its override.
+		media.DefaultLauncher = mediaMetaLauncher(env, row, 0)
+	}
+}
+
+func mediaMetaLauncher(
+	env *requests.RequestEnv, row *database.MediaFullRow, mediaDBID int64,
+) *models.MediaMetaLauncher {
+	launcher, ok := zapscript.PreviewLauncher(
+		env.Context, env.Platform, env.Config, env.Database, row.System.SystemID, row.Path, mediaDBID,
+	)
+	if !ok {
+		return nil
+	}
+	return &models.MediaMetaLauncher{
+		ID:   launcher.ID,
+		Name: launcherName(&launcher),
+		Runs: platforms.DescribeLauncher(env.Platform, env.Config, &launcher, row.Path).Runs,
+	}
 }
 
 // mediaMetaDirectoryProps returns the directory's own properties when ref

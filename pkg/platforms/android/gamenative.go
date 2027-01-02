@@ -132,6 +132,8 @@ func (p *Platform) gameNativeLauncher(entry *gameNativeEntry, snapshot *hostSnap
 		Extensions: extensions,
 	}
 	launcher := media
+	launcher.Name = entry.name()
+	launcher.Runs = entry.runs()
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
 	launcher.Lifecycle = platforms.LifecycleExternal

@@ -26,9 +26,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -159,4 +162,55 @@ func TestLaunchArcade_MissingCoreFailsLaunch(t *testing.T) {
 	assert.Equal(t, platforms.LaunchRepairLauncherComponentMissing, repair.Reason())
 	assert.Equal(t, "zaparoo_missing_core", repair.Params()[platforms.LaunchRepairParamPlugin])
 	assert.Equal(t, "the MiSTer core zaparoo_missing_core is not installed", repair.Error())
+}
+
+func TestArcadeRunsReadsTheCoreFromTheMRA(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mra := filepath.Join(root, "_Arcade", "Street Fighter Alpha 3.mra")
+	touch(t, filepath.Join(root, "_Arcade", "cores", "jtcps2_20260301.rbf"))
+	require.NoError(t, os.WriteFile(mra,
+		[]byte("<misterromdescription><rbf>jtcps2</rbf></misterromdescription>"), 0o600))
+	orphan := filepath.Join(root, "_Arcade", "Orphan.mra")
+	require.NoError(t, os.WriteFile(orphan,
+		[]byte("<misterromdescription><rbf>missing</rbf></misterromdescription>"), 0o600))
+
+	pl := mocks.NewMockPlatform()
+	pl.On("RootDirs", mock.Anything).Return([]string{root})
+	runs := arcadeRuns(pl)
+	launcher := &platforms.Launcher{ID: "Arcade", SystemID: "Arcade"}
+
+	got, ok := runs(nil, launcher, mra)
+	require.True(t, ok)
+	assert.Equal(t, models.LauncherRuns{Name: "jtcps2", File: "jtcps2_20260301.rbf"}, got)
+
+	for name, path := range map[string]string{
+		"no game": "", "core not installed": orphan, "not an MRA": filepath.Join(root, "game.mgl"),
+		"missing file": filepath.Join(root, "_Arcade", "gone.mra"),
+	} {
+		_, ok := runs(nil, launcher, path)
+		assert.False(t, ok, name)
+	}
+}
+
+// TestArcadeRunsReadsTheCopyMainLoads covers an MRA whose own root lacks its
+// core: the copy on another root is loaded, and it can name another core.
+func TestArcadeRunsReadsTheCopyMainLoads(t *testing.T) {
+	t.Parallel()
+
+	usb, sd := t.TempDir(), t.TempDir()
+	for root, rbf := range map[string]string{usb: "old", sd: "new"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "_Arcade"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "_Arcade", "game.mra"),
+			[]byte("<misterromdescription><rbf>"+rbf+"</rbf></misterromdescription>"), 0o600))
+	}
+	touch(t, filepath.Join(sd, "_Arcade", "cores", "old_20260101.rbf"))
+	touch(t, filepath.Join(sd, "_Arcade", "cores", "new_20260301.rbf"))
+
+	pl := mocks.NewMockPlatform()
+	pl.On("RootDirs", mock.Anything).Return([]string{usb, sd})
+	got, ok := arcadeRuns(pl)(nil, &platforms.Launcher{ID: "Arcade"}, filepath.Join(usb, "_Arcade", "game.mra"))
+	require.True(t, ok)
+	assert.Equal(t, models.LauncherRuns{Name: "new", File: "new_20260301.rbf"}, got)
 }

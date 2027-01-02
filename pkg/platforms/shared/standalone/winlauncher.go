@@ -109,7 +109,9 @@ func NewWindowsLauncher(
 	}
 	launcher := platforms.Launcher{
 		ID:                 system.ID,
+		Name:               emu.Name,
 		SystemID:           system.SystemID,
+		Runs:               platforms.StaticRuns(emu.Name),
 		Groups:             []string{platformshared.LauncherGroupNative},
 		Lifecycle:          platforms.LifecycleBlocking,
 		SkipFilesystemScan: system.NoScan,

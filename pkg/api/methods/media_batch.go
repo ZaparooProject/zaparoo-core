@@ -56,6 +56,8 @@ type parsedMediaRequest struct {
 	Items      []mediaRefParam
 	ImageTypes []string
 	Batch      bool
+	// IncludeLauncher asks a single media.meta request for the launcher.
+	IncludeLauncher bool
 }
 
 type resolvedMediaItem struct {
@@ -110,17 +112,23 @@ func parseMediaRequest(raw json.RawMessage, maxItems int) (parsedMediaRequest, e
 		return parsedMediaRequest{Items: params.Items, ImageTypes: params.ImageTypes, Batch: true}, nil
 	}
 
-	var item mediaRefParam
-	if err := json.Unmarshal(raw, &item); err != nil {
+	var single struct {
+		mediaRefParam
+		IncludeLauncher bool `json:"includeLauncher,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &single); err != nil {
 		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
+	item := single.mediaRefParam
 	if err := validateDirectoryMediaRef(item); err != nil {
 		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
 	if err := validateImageTypes(item.ImageTypes); err != nil {
 		return parsedMediaRequest{}, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 	}
-	return parsedMediaRequest{Items: []mediaRefParam{item}, ImageTypes: item.ImageTypes}, nil
+	return parsedMediaRequest{
+		Items: []mediaRefParam{item}, ImageTypes: item.ImageTypes, IncludeLauncher: single.IncludeLauncher,
+	}, nil
 }
 
 func hasJSONField(fields map[string]json.RawMessage, name string) bool {

@@ -265,6 +265,7 @@ func newLauncher(kind *mediaKind, collection bool) platforms.Launcher {
 		Controls:            playstateControls(newClient, exit),
 		WaitForReady:        waitForPlaying(newClient, kind, clockwork.NewRealClock(), record),
 		ID:                  kind.launcherID,
+		Name:                "Jellyfin",
 		Groups:              groups,
 		SystemID:            kind.systemID,
 		Schemes:             []string{kind.scheme},

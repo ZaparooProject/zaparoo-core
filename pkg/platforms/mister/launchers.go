@@ -3038,6 +3038,7 @@ func CreateLaunchers(pl platforms.Platform) []platforms.Launcher {
 			ScanDirectoryExcludes:    arcadeOrganizerScanDirectoryExcludes,
 			ScanSkipInternalSymlinks: true,
 			Launch:                   launchArcade(pl, systemdefs.SystemArcade),
+			Runs:                     arcadeRuns(pl),
 		},
 		{
 			ID:         systemdefs.SystemArduboy,

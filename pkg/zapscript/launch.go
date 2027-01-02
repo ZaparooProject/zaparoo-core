@@ -49,6 +49,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/shared/romm"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/service/tokens"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/zapscript/titles"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/afero"
 )
@@ -120,7 +121,7 @@ func mediaLauncherOverride(
 				Msg("media launcher override not found")
 			return "", false
 		}
-		log.Info().
+		selectionLog(env).
 			Str("system", systemID).
 			Str("launcher", launcherID).
 			Int64("mediaDBID", mediaDBID).
@@ -322,7 +323,7 @@ func applySystemDefaultLauncher(pl platforms.Platform, env *platforms.CmdEnv, sy
 	if ok && defaults.Launcher != "" {
 		launcherID, found := resolveLauncherRefForSystem(pl, env, defaults.Launcher, systemID)
 		if found {
-			log.Info().
+			selectionLog(env).
 				Str("system", systemID).
 				Str("launcher", launcherID).
 				Str("ref", defaults.Launcher).
@@ -359,7 +360,7 @@ func dropLauncherForOtherFileType(pl platforms.Platform, env *platforms.CmdEnv, 
 		if len(l.Extensions) == 0 || launcherPlaysFileType(env.Cfg, l, path) {
 			return
 		}
-		log.Info().Str("launcher", chosen).Str("path", path).
+		selectionLog(env).Str("launcher", chosen).Str("path", path).
 			Msg("preferred launcher cannot play this file type, using the file's own launcher")
 		env.Cmd.AdvArgs = env.Cmd.AdvArgs.With(zapscript.KeyLauncher, "")
 		return
@@ -406,27 +407,42 @@ func dropLauncherForOtherScheme(pl platforms.Platform, env *platforms.CmdEnv, pa
 	if !owned {
 		return
 	}
-	log.Info().Str("launcher", chosen).Str("path", path).
+	selectionLog(env).Str("launcher", chosen).Str("path", path).
 		Msg("preferred launcher cannot start this link, using the link's own launcher")
 	env.Cmd.AdvArgs = env.Cmd.AdvArgs.With(zapscript.KeyLauncher, "")
 }
 
-func applyGlobalLauncherPreference(pl platforms.Platform, env *platforms.CmdEnv, systemID string) string {
-	launchers := env.Launchers.Get(pl, env.Cfg)
-	for _, ref := range env.Cfg.LauncherPreference() {
-		launcherID, found := resolveLauncherRefInList(env, launchers, ref, systemID, true)
-		if !found {
-			continue
+// PreferredLauncher returns the launcher the global launcher preference picks
+// for a system from launchers, and false when it has none for it.
+func PreferredLauncher(cfg *config.Instance, launchers []platforms.Launcher, systemID string) (string, bool) {
+	launcherID, _, found := findPreferredLauncher(&platforms.CmdEnv{Cfg: cfg}, launchers, systemID)
+	return launcherID, found
+}
+
+// findPreferredLauncher also returns the preference entry that picked it.
+func findPreferredLauncher(
+	env *platforms.CmdEnv, launchers []platforms.Launcher, systemID string,
+) (launcherID, ref string, found bool) {
+	for _, ref = range env.Cfg.LauncherPreference() {
+		if launcherID, found = resolveLauncherRefInList(env, launchers, ref, systemID, true); found {
+			return launcherID, ref, true
 		}
-		log.Info().
-			Str("system", systemID).
-			Str("launcher", launcherID).
-			Str("ref", ref).
-			Msg("using global launcher preference")
-		env.Cmd.AdvArgs = env.Cmd.AdvArgs.With(zapscript.KeyLauncher, launcherID)
-		return launcherID
 	}
-	return ""
+	return "", "", false
+}
+
+func applyGlobalLauncherPreference(pl platforms.Platform, env *platforms.CmdEnv, systemID string) string {
+	launcherID, ref, found := findPreferredLauncher(env, env.Launchers.Get(pl, env.Cfg), systemID)
+	if !found {
+		return ""
+	}
+	selectionLog(env).
+		Str("system", systemID).
+		Str("launcher", launcherID).
+		Str("ref", ref).
+		Msg("using global launcher preference")
+	env.Cmd.AdvArgs = env.Cmd.AdvArgs.With(zapscript.KeyLauncher, launcherID)
+	return launcherID
 }
 
 func resolveLauncherRefForSystem(
@@ -555,7 +571,7 @@ func guessUnclaimedFileSystem(pl platforms.Platform, env *platforms.CmdEnv, path
 	}
 	systemID, ok := helpers.GuessSystemForPath(path, env.Launchers.Get(pl, env.Cfg))
 	if ok {
-		log.Info().Str("path", path).Str("system", systemID).
+		selectionLog(env).Str("path", path).Str("system", systemID).
 			Msg("guessed system for a file outside every launcher folder")
 	}
 	return systemID, ok
@@ -1219,6 +1235,103 @@ type launchTarget struct {
 	unclaimed bool
 }
 
+// chooseMediaLauncher names the launcher for target in env's launcher
+// argument, in the order a launch applies: the media's own override, the
+// system default, then the global preference. The argument is left empty when
+// none of them applies and the path decides. It may fill in target's system.
+func chooseMediaLauncher(pl platforms.Platform, env *platforms.CmdEnv, target *launchTarget, rommMediaID int64) {
+	overridden := false
+	if target.mediaID != 0 && target.systemID != "" {
+		_, overridden = mediaLauncherOverride(pl, env, target.mediaID, target.systemID, true)
+	} else if target.resolveMediaByPath {
+		_, overridden = mediaLauncherOverrideForPath(pl, env, target.path, true, target.indexed)
+	}
+	if !overridden && rommMediaID != 0 && target.systemID != "" {
+		_, overridden = mediaLauncherOverride(pl, env, rommMediaID, target.systemID, true)
+	}
+	if target.systemID != "" {
+		applySystemDefaultLauncher(pl, env, target.systemID)
+	} else if !applySystemDefaultLauncherForPath(pl, env, target.path) {
+		if systemID, guessed := guessUnclaimedFileSystem(pl, env, target.path); guessed {
+			target.systemID = systemID
+			target.guideLauncherBySystem = true
+			target.unclaimed = true
+			applySystemDefaultLauncher(pl, env, systemID)
+		}
+	}
+	if !overridden {
+		dropLauncherForOtherScheme(pl, env, target.path)
+		dropLauncherForOtherFileType(pl, env, target.path)
+	}
+}
+
+// namedLauncher returns the launcher launcherID names, able to start path.
+func namedLauncher(
+	pl platforms.Platform,
+	env *platforms.CmdEnv,
+	launcherID string,
+	path string,
+) (platforms.Launcher, error) {
+	launcher := findLauncher(pl, env, launcherID)
+	if launcher == nil {
+		return platforms.Launcher{}, fmt.Errorf("launcher not found: %s", launcherID)
+	}
+	// Naming a scan-only launcher is asking for the media it
+	// contributes, so honour it with the launcher that can start it
+	// rather than refusing a launcher the user configured themselves.
+	resolved, err := helpers.ResolveLaunchableLauncher(launcher, path)
+	if err != nil {
+		return platforms.Launcher{}, fmt.Errorf("resolving launcher %s: %w", launcherID, err)
+	}
+	return resolved, nil
+}
+
+// PreviewLauncher returns the launcher a launch of an indexed media row would
+// use now, without starting anything. It reports false when the launch would
+// find none, or when that is only known once the media is downloaded.
+func PreviewLauncher(
+	ctx context.Context,
+	pl platforms.Platform,
+	cfg *config.Instance,
+	db *database.Database,
+	systemID, path string,
+	mediaDBID int64,
+) (platforms.Launcher, bool) {
+	if romm.IsRomPath(path) {
+		return platforms.Launcher{}, false
+	}
+	env := platforms.CmdEnv{
+		Cfg:        cfg,
+		Database:   db,
+		ServiceCtx: ctx,
+		Launchers:  &platforms.LauncherSnapshot{},
+		Preview:    true,
+	}
+	if !launchables.IsURI(path) {
+		target := launchTarget{path: path, systemID: systemID, mediaID: mediaDBID}
+		chooseMediaLauncher(pl, &env, &target, 0)
+	}
+	// As in a launch, the choice is made for the indexed path and the launcher
+	// is then found for the file it starts, such as the game inside a ZIP.
+	if normalizer, ok := pl.(platforms.LaunchPathNormalizer); ok {
+		path = normalizer.NormalizeLaunchPath(path)
+	}
+	if launcherID := env.Cmd.AdvArgs.Get(zapscript.KeyLauncher); launcherID != "" {
+		launcher, err := namedLauncher(pl, &env, launcherID, path)
+		return launcher, err == nil
+	}
+	launcher, err := helpers.FindLauncher(cfg, pl, path)
+	return launcher, err == nil
+}
+
+// selectionLog is the event a launcher choice is logged with.
+func selectionLog(env *platforms.CmdEnv) *zerolog.Event {
+	if env.Preview {
+		return log.Debug()
+	}
+	return log.Info()
+}
+
 func getLaunchClosure(
 	pl platforms.Platform,
 	env *platforms.CmdEnv,
@@ -1292,29 +1405,7 @@ func getLaunchClosure(
 			// the path) would only fail it.
 			env.Cmd.AdvArgs = env.Cmd.AdvArgs.With(zapscript.KeyLauncher, "")
 		default:
-			overridden := false
-			if target.mediaID != 0 && target.systemID != "" {
-				_, overridden = mediaLauncherOverride(pl, env, target.mediaID, target.systemID, true)
-			} else if target.resolveMediaByPath {
-				_, overridden = mediaLauncherOverrideForPath(pl, env, target.path, true, target.indexed)
-			}
-			if !overridden && rommMediaID != 0 && target.systemID != "" {
-				_, overridden = mediaLauncherOverride(pl, env, rommMediaID, target.systemID, true)
-			}
-			if target.systemID != "" {
-				applySystemDefaultLauncher(pl, env, target.systemID)
-			} else if !applySystemDefaultLauncherForPath(pl, env, target.path) {
-				if systemID, guessed := guessUnclaimedFileSystem(pl, env, target.path); guessed {
-					target.systemID = systemID
-					target.guideLauncherBySystem = true
-					target.unclaimed = true
-					applySystemDefaultLauncher(pl, env, systemID)
-				}
-			}
-			if !overridden {
-				dropLauncherForOtherScheme(pl, env, target.path)
-				dropLauncherForOtherFileType(pl, env, target.path)
-			}
+			chooseMediaLauncher(pl, env, &target, rommMediaID)
 		}
 
 		// Per-media overrides belong to the requested/indexed path. Normalize
@@ -1352,18 +1443,11 @@ func getLaunchClosure(
 
 		var launcher *platforms.Launcher
 		if launcherID != "" {
-			launcher = findLauncher(pl, env, launcherID)
-			if launcher == nil {
-				return fmt.Errorf("launcher not found: %s", launcherID)
+			named, namedErr := namedLauncher(pl, env, launcherID, target.path)
+			if namedErr != nil {
+				return namedErr
 			}
-			// Naming a scan-only launcher is asking for the media it
-			// contributes, so honour it with the launcher that can start it
-			// rather than refusing a launcher the user configured themselves.
-			resolved, resolveErr := helpers.ResolveLaunchableLauncher(launcher, target.path)
-			if resolveErr != nil {
-				return fmt.Errorf("resolving launcher %s: %w", launcherID, resolveErr)
-			}
-			launcher = &resolved
+			launcher = &named
 			log.Info().Msgf("launching with launcher: %s", launcher.ID)
 		} else if target.guideLauncherBySystem {
 			inferred, found := inferLauncherForSystemPath(pl, env, target.path, target.systemID)

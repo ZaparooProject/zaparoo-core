@@ -924,3 +924,68 @@ func TestHandleMediaMeta_DirectoryPropertiesDBError(t *testing.T) {
 		require.ErrorIs(t, err, assert.AnError)
 	})
 }
+
+func TestHandleMediaMeta_LauncherAndWhatItRuns(t *testing.T) {
+	t.Parallel()
+
+	launcher := platforms.Launcher{
+		ID: "RetroArchNES", Name: "RetroArch (Nestopia)", SystemID: "NES",
+		Runs: func(_ *config.Instance, _ *platforms.Launcher, path string) (models.LauncherRuns, bool) {
+			return models.LauncherRuns{Name: "nestopia", File: "nestopia_libretro.so"}, path != ""
+		},
+	}
+	standard := platforms.Launcher{ID: "Mesen", SystemID: "NES"}
+	newEnv := func(t *testing.T, params string) requests.RequestEnv {
+		t.Helper()
+		row := makeMediaFullRow(3, 30)
+		row.System = database.System{DBID: 100, SystemID: "NES", Name: "NES"}
+		mockDB := testhelpers.NewMockMediaDBI()
+		mockDB.On("GetMediaWithTitleAndSystemByIDs", mock.Anything, mock.Anything).
+			Return(map[int64]database.MediaFullRow{row.DBID: *row}, nil)
+		mockDB.On("GetMediaTagsByMediaDBIDs", mock.Anything, mock.Anything).
+			Return(map[int64][]database.TagInfo{}, nil)
+		mockDB.On("GetMediaTitleTagsByMediaTitleDBIDs", mock.Anything, mock.Anything).
+			Return(map[int64][]database.TagInfo{}, nil)
+		override := []database.MediaProperty{{TypeTag: launcherOverridePropertyTypeTag(), Text: launcher.ID}}
+		mockDB.On("GetMediaPropertiesByMediaDBIDs", mock.Anything, mock.Anything).
+			Return(map[int64][]database.MediaProperty{row.DBID: override}, nil)
+		mockDB.On("GetMediaTitlePropertiesByMediaTitleDBIDs", mock.Anything, mock.Anything).
+			Return(map[int64][]database.MediaProperty{}, nil)
+		mockDB.On("GetMediaPropertyMetadata", mock.Anything, row.DBID).Return(override, nil).Maybe()
+
+		env := makeMediaMetaEnv(t, mockDB, params)
+		env.Config = &config.Instance{}
+		pl := mocks.NewMockPlatform()
+		pl.On("Settings").Return(platforms.Settings{}).Maybe()
+		pl.On("RootDirs", mock.Anything).Return([]string{}).Maybe()
+		pl.On("Launchers", mock.Anything).Return([]platforms.Launcher{standard, launcher}).Maybe()
+		env.Config.SetSystemDefaults([]config.SystemsDefault{{System: "NES", Launcher: standard.ID}})
+		env.Platform = pl
+		return env
+	}
+
+	result, err := HandleMediaMeta(newEnv(t, `{"mediaId":3,"includeLauncher":true}`))
+	require.NoError(t, err)
+	single, ok := result.(models.MediaMetaResponse)
+	require.True(t, ok)
+	require.NotNil(t, single.Media.Launcher)
+	assert.Equal(t, "RetroArchNES", single.Media.Launcher.ID)
+	assert.Equal(t, "RetroArch (Nestopia)", single.Media.Launcher.Name)
+	require.NotNil(t, single.Media.DefaultLauncher)
+	assert.Equal(t, "Mesen", single.Media.DefaultLauncher.ID, "what clearing the override goes back to")
+	assert.Equal(t, "Mesen", single.Media.DefaultLauncher.Name)
+	assert.Equal(t, &models.LauncherRuns{Name: "nestopia", File: "nestopia_libretro.so"}, single.Media.Launcher.Runs)
+
+	result, err = HandleMediaMeta(newEnv(t, `{"mediaId":3}`))
+	require.NoError(t, err)
+	plain, ok := result.(models.MediaMetaResponse)
+	require.True(t, ok)
+	assert.Nil(t, plain.Media.Launcher, "a request that does not ask must not pay for the launcher")
+
+	result, err = HandleMediaMeta(newEnv(t, `{"items":[{"mediaId":3,"includeLauncher":true}]}`))
+	require.NoError(t, err)
+	batch, ok := result.(models.MediaMetaBatchResponse)
+	require.True(t, ok)
+	require.NotNil(t, batch.Items[0].Media)
+	assert.Nil(t, batch.Items[0].Media.Launcher, "a batch must not resolve a launcher per item")
+}

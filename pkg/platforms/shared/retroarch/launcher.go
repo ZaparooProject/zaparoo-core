@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
@@ -78,6 +79,7 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 	})
 	launcher := platforms.Launcher{
 		ID:        c.ID,
+		Name:      LauncherName(coreDisplayName(c.Core)),
 		SystemID:  c.SystemID,
 		Lifecycle: platforms.LifecycleBlocking,
 		Controls:  GuardedControls(opts.NetworkCmdAddr, guard),
@@ -88,6 +90,13 @@ func NewLauncher(opts Options, c CoreLaunch) platforms.Launcher { //nolint:gocri
 		launcher.ScanExcludes = esde.ScanExcludes(c.SystemID)
 	}
 
+	launcher.Runs = func(cfg *config.Instance, l *platforms.Launcher, _ string) (models.LauncherRuns, bool) {
+		core, err := resolveCore(cfg, &c, opts.coreSuffix(), l.LoadPath)
+		if err != nil {
+			return models.LauncherRuns{}, false
+		}
+		return CoreRuns(core), true
+	}
 	launcher.Availability = func(cfg *config.Instance) error {
 		core, err := resolveCore(cfg, &c, opts.coreSuffix(), "")
 		if err != nil {
@@ -199,6 +208,13 @@ func resolveCore(cfg *config.Instance, c *CoreLaunch, suffix, loadPath string) (
 		return "", fmt.Errorf("invalid RetroArch core override for %s: %w", c.ID, err)
 	}
 	return strings.TrimSuffix(resolved, unixCoreSuffix) + suffix, nil
+}
+
+// CoreRuns describes a libretro core by its filename, such as
+// "snes9x_libretro.so".
+func CoreRuns(file string) models.LauncherRuns {
+	name, _, _ := strings.Cut(file, "_libretro")
+	return models.LauncherRuns{Name: name, File: file}
 }
 
 const (

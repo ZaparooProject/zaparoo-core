@@ -89,6 +89,7 @@ func NativeAudioLauncher(
 	controlNames := ControlNames(&Launcher{Controls: controls})
 	return Launcher{
 		ID:       NativeAudioLauncherID,
+		Name:     "Zaparoo audio player",
 		SystemID: "Audio",
 		Folders:  []string{"Audio", "Music"},
 		// Playlist files are listed with audio so they can be browsed and

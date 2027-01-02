@@ -27,7 +27,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	misterconfig "github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/config"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/cores"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms/mister/mgls"
 )
 
 // mainArcadeRoot mirrors MiSTer Main's set_arcade_root: the MRA path is cut
@@ -104,4 +109,46 @@ func resolveArcadeMRAPath(mraPath, rbf string, roots []string) (string, error) {
 	}
 
 	return "", fmt.Errorf("arcade core %q not found in %s", rbf, coresDir)
+}
+
+// arcadeRuns is a Launcher.Runs for the arcade launchers. Every MRA names its
+// own core, so it has an answer only for a game, and only when that game's
+// core is installed where a launch would look for it.
+func arcadeRuns(
+	pl platforms.Platform,
+) func(*config.Instance, *platforms.Launcher, string) (models.LauncherRuns, bool) {
+	return func(cfg *config.Instance, _ *platforms.Launcher, path string) (models.LauncherRuns, bool) {
+		if !strings.EqualFold(filepath.Ext(path), ".mra") {
+			return models.LauncherRuns{}, false
+		}
+		mra, err := mgls.ReadMRA(path)
+		if err != nil {
+			return models.LauncherRuns{}, false
+		}
+		rbf := strings.TrimSpace(mra.Rbf)
+		if rbf == "" {
+			return models.LauncherRuns{}, false
+		}
+		resolved, err := resolveArcadeMRAPath(path, rbf, pl.RootDirs(cfg))
+		if err != nil {
+			return models.LauncherRuns{}, false
+		}
+		if resolved != path {
+			// The copy is what Main loads, and it can name another core.
+			mra, err = mgls.ReadMRA(resolved)
+			if err != nil {
+				return models.LauncherRuns{}, false
+			}
+			rbf = strings.TrimSpace(mra.Rbf)
+			if rbf == "" {
+				return models.LauncherRuns{}, false
+			}
+		}
+		corePath, ok := mainFindArcadeRBF(filepath.Join(mainArcadeRoot(resolved), "cores"), rbf)
+		if !ok {
+			return models.LauncherRuns{}, false
+		}
+		info := cores.ParseRBFPath(corePath)
+		return models.LauncherRuns{Name: info.ShortName, File: info.Filename}, true
+	}
 }

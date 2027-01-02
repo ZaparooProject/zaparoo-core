@@ -224,6 +224,7 @@ func (d *deps) newLauncher(id, systemID string, kind *mediaKind) platforms.Launc
 		Controls:            d.controls(id, groups, kind, exit),
 		WaitForReady:        d.waitForReady(),
 		ID:                  id,
+		Name:                "Plex",
 		Groups:              groups,
 		SystemID:            systemID,
 		Schemes:             []string{kind.scheme},

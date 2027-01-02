@@ -93,6 +93,8 @@ func (p *Platform) scummVMLauncher(snapshot *hostSnapshot) platforms.Launcher {
 		Extensions: []string{scummVMExtension},
 	}
 	launcher := media
+	launcher.Name = "ScummVM"
+	launcher.Runs = platforms.StaticRuns("ScummVM")
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
 	launcher.Lifecycle = platforms.LifecycleExternal

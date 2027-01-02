@@ -191,6 +191,8 @@ func (p *Platform) launcher(entry *catalogEntry, snapshot *hostSnapshot) platfor
 		Extensions: definition.Extensions,
 	}
 	launcher := media
+	launcher.Name = entry.name()
+	launcher.Runs = entry.runs()
 	launcher.Groups = []string{entry.group}
 	launcher.DownloadURL = downloadPages[entry.definition.Package]
 	launcher.Lifecycle = platforms.LifecycleExternal

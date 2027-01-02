@@ -1380,3 +1380,30 @@ func TestDoLaunch_NamesStreams(t *testing.T) {
 		})
 	}
 }
+
+// runtimePlatform describes every launcher the same way.
+type runtimePlatform struct {
+	*mocks.MockPlatform
+}
+
+func (*runtimePlatform) LauncherRuntime(*config.Instance, *platforms.Launcher) models.LauncherRuntime {
+	return models.LauncherRuntime{Backend: "core", Runs: &models.LauncherRuns{Name: "SNES"}}
+}
+
+func TestDescribeLauncherPrefersTheLaunchersOwnAnswer(t *testing.T) {
+	t.Parallel()
+
+	pl := &runtimePlatform{MockPlatform: mocks.NewMockPlatform()}
+	describe := func(l *platforms.Launcher) models.LauncherRuntime {
+		return platforms.DescribeLauncher(pl, nil, l, "")
+	}
+
+	assert.Equal(t, &models.LauncherRuns{Name: "SNES"}, describe(&platforms.Launcher{}).Runs)
+
+	own := describe(&platforms.Launcher{Runs: platforms.StaticRuns("PCSX2")})
+	assert.Equal(t, &models.LauncherRuns{Name: "PCSX2"}, own.Runs)
+	assert.Equal(t, "core", own.Backend)
+
+	unknown := describe(&platforms.Launcher{Runs: platforms.StaticRuns("")})
+	assert.Nil(t, unknown.Runs, "a launcher that cannot tell is not described by its platform's guess")
+}
