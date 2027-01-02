@@ -24,6 +24,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ import (
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database/systemdefs"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/pathutil"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers/syncutil"
+	"github.com/rs/zerolog/log"
 )
 
 // A recursive listing is worked out in Go over sets of IDs, and every set
@@ -92,10 +94,21 @@ func (r *browseTitleRows) size() int {
 	return 8*len(r.media) + (8+4+1)*len(r.titles)
 }
 
-func (c *browseTitleRowsCache) get(systemDBID int64) (rows *browseTitleRows, gen uint64) {
+// generation is taken before a listing starts to read. Passed to get and put,
+// it keeps rows from before and after a change out of the same listing.
+func (c *browseTitleRowsCache) generation() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.systems[systemDBID], c.gen
+	return c.gen
+}
+
+func (c *browseTitleRowsCache) get(systemDBID int64, gen uint64) *browseTitleRows {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != gen {
+		return nil
+	}
+	return c.systems[systemDBID]
 }
 
 func (c *browseTitleRowsCache) put(systemDBID int64, rows *browseTitleRows, gen uint64) {
@@ -138,12 +151,43 @@ func (db *MediaDB) BrowseTitles(
 	}
 	defer call.finish(db)
 
-	listing, err := db.readBrowseTitles(ctx, call.conn, opts, descending)
+	// Remembered per database, so it is not read from a snapshot that may be
+	// older than the last time it was forgotten.
+	tags, err := discoveryTags(ctx, call.conn, opts.Tags, opts.ExcludeHidden, recursiveScope(opts.PathPrefix))
+	if err != nil {
+		db.NoteCorruption(err)
+		return nil, err
+	}
+	gen := db.browseTitleRows.generation()
+	var listing *database.BrowseTitleListing
+	err = inReadSnapshot(ctx, call.conn.Conn, func() error {
+		var readErr error
+		listing, readErr = db.readBrowseTitles(ctx, call.conn, opts, tags, descending, gen)
+		return readErr
+	})
 	if err != nil {
 		db.NoteCorruption(err)
 		return nil, err
 	}
 	return listing, nil
+}
+
+// inReadSnapshot runs read with every statement on conn seeing the database as
+// it is at the first one, so an edit made in between cannot show up in part.
+func inReadSnapshot(ctx context.Context, conn *sql.Conn, read func() error) error {
+	// The pool begins every transaction IMMEDIATE, which would make this read
+	// wait for writers.
+	if _, err := conn.ExecContext(ctx, "BEGIN DEFERRED"); err != nil {
+		return fmt.Errorf("failed to begin read snapshot: %w", err)
+	}
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
+			log.Warn().Err(err).Msg("failed to end read snapshot")
+			// A connection still inside a transaction must not go back to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	return read()
 }
 
 func browseTitlesDescending(sortOrder string) (bool, error) {
@@ -158,12 +202,9 @@ func browseTitlesDescending(sortOrder string) (bool, error) {
 }
 
 func (db *MediaDB) readBrowseTitles(
-	ctx context.Context, conn sqlQueryable, opts *database.BrowseTitlesOptions, descending bool,
+	ctx context.Context, conn sqlQueryable, opts *database.BrowseTitlesOptions,
+	tags []zapscript.TagFilter, descending bool, gen uint64,
 ) (*database.BrowseTitleListing, error) {
-	tags, err := discoveryTags(ctx, conn, opts.Tags, opts.ExcludeHidden, recursiveScope(opts.PathPrefix))
-	if err != nil {
-		return nil, err
-	}
 	conditions, possible, err := browseTitleConditions(ctx, conn, tags)
 	if err != nil {
 		return nil, err
@@ -189,7 +230,7 @@ func (db *MediaDB) readBrowseTitles(
 		if addErr := add(rows, rows.all()); addErr != nil {
 			return nil, addErr
 		}
-		return list.listing(descending), nil
+		return namedListing(ctx, conn, &list, descending)
 	}
 	seen := make(map[string]struct{}, len(opts.Systems))
 	for i := range opts.Systems {
@@ -197,7 +238,8 @@ func (db *MediaDB) readBrowseTitles(
 			continue
 		}
 		seen[opts.Systems[i].ID] = struct{}{}
-		rows, keep, rowsErr := db.browseSystemTitleRows(ctx, conn, opts.Systems[i].ID, opts.PathPrefix, conditions)
+		rows, keep, rowsErr := db.browseSystemTitleRows(
+			ctx, conn, opts.Systems[i].ID, opts.PathPrefix, conditions, gen)
 		if rowsErr != nil {
 			return nil, rowsErr
 		}
@@ -205,7 +247,35 @@ func (db *MediaDB) readBrowseTitles(
 			return nil, addErr
 		}
 	}
-	return list.listing(descending), nil
+	return namedListing(ctx, conn, &list, descending)
+}
+
+// namedListing is the listing of list with the title before each letter named,
+// for the cursor of that letter.
+func namedListing(
+	ctx context.Context, db sqlQueryable, list *browseTitleList, descending bool,
+) (*database.BrowseTitleListing, error) {
+	listing := list.listing(descending)
+	buckets := listing.Index.Buckets
+	if len(buckets) < 2 {
+		return listing, nil
+	}
+	ids := make([]int64, 0, len(buckets)-1)
+	for i := range buckets[1:] {
+		ids = append(ids, buckets[1+i].LastID)
+	}
+	names, err := queryIDTexts(ctx, db, "MediaTitles", "Name", "DBID IN ("+joinIDs(ids)+")")
+	if err != nil {
+		return nil, fmt.Errorf("browse titles letter names: %w", err)
+	}
+	for names.next() {
+		// A copy, so a cached listing does not hold on to the whole answer.
+		buckets[1+slices.Index(ids, names.id)].SortValue = strings.Clone(names.text)
+	}
+	if names.err != nil {
+		return nil, fmt.Errorf("browse titles letter names: %w", names.err)
+	}
+	return listing, nil
 }
 
 func (r *browseTitleRows) all() []bool {
@@ -219,7 +289,8 @@ func (r *browseTitleRows) all() []bool {
 // browseSystemTitleRows returns a system's pairs, or at least those that can
 // pass conditions, and which of them are at or below pathPrefix.
 func (db *MediaDB) browseSystemTitleRows(
-	ctx context.Context, conn sqlQueryable, systemID, pathPrefix string, conditions []browseTitleCondition,
+	ctx context.Context, conn sqlQueryable, systemID, pathPrefix string,
+	conditions []browseTitleCondition, gen uint64,
 ) (rows *browseTitleRows, keep []bool, err error) {
 	var systemDBID int64
 	err = conn.QueryRowContext(ctx, `SELECT DBID FROM Systems WHERE SystemID = ?`, systemID).Scan(&systemDBID)
@@ -230,7 +301,7 @@ func (db *MediaDB) browseSystemTitleRows(
 		return nil, nil, fmt.Errorf("browse titles system: %w", err)
 	}
 
-	rows, gen := db.browseTitleRows.get(systemDBID)
+	rows = db.browseTitleRows.get(systemDBID, gen)
 	if rows == nil {
 		rows, err = sqlBrowseFewTitleRows(ctx, conn, systemDBID, conditions)
 		if err != nil {
@@ -310,12 +381,16 @@ func sqlBrowseTaggedTitleRows(
 		return nil, nil //nolint:nilnil // Too many, as documented.
 	}
 	// A title and its file can both carry the tag, so the pairs may repeat.
+	// Another system's titles can lie between first and last; the plus keeps
+	// SQLite looking the few titles up instead of reading the system's.
 	return queryBrowseTitleRows(ctx, db, `SELECT group_concat(Pair) FROM (
 		SELECT MediaTitleDBID || ':' || DBID AS Pair FROM Media
-			WHERE MediaTitleDBID IN (`+joinIDs(titles)+`) AND IsMissing = 0
+			WHERE MediaTitleDBID IN (
+				SELECT DBID FROM MediaTitles WHERE DBID IN (`+joinIDs(titles)+`) AND +SystemDBID = ?
+			) AND IsMissing = 0
 		UNION ALL
 		SELECT MediaTitleDBID || ':' || DBID FROM Media
-			WHERE DBID IN (`+joinIDs(media)+`) AND SystemDBID = ? AND IsMissing = 0)`, systemDBID)
+			WHERE DBID IN (`+joinIDs(media)+`) AND SystemDBID = ? AND IsMissing = 0)`, systemDBID, systemDBID)
 }
 
 // sqlBrowseSystemTitleRows reads a system's pairs from media_title_present_idx.
@@ -826,6 +901,44 @@ func sqlBrowseTitleHeads(
 		return nil, fmt.Errorf("browse title heads rows: %w", err)
 	}
 	return heads, nil
+}
+
+// BrowseTitlePosition implements MediaDBI.
+func (db *MediaDB) BrowseTitlePosition(
+	ctx context.Context, listing *database.BrowseTitleListing, name string, titleDBID int64,
+) (position int, found bool, err error) {
+	call, err := db.beginBrowse(ctx, "browse title position", 0)
+	if err != nil {
+		return 0, false, err
+	}
+	defer call.finish(db)
+
+	key := appendBrowseTitleOrderKey(nil, name)
+	descending := listing.Index.SortMode == "name-desc"
+	first, end := 0, len(listing.TitleDBIDs)
+	for first < end {
+		middle := first + (end-first)/2
+		id := listing.TitleDBIDs[middle]
+		var other string
+		err = call.conn.QueryRowContext(ctx, `SELECT Name FROM MediaTitles WHERE DBID = ?`, id).Scan(&other)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		if err != nil {
+			db.NoteCorruption(err)
+			return 0, false, fmt.Errorf("browse title position: %w", err)
+		}
+		order := cmp.Or(bytes.Compare(appendBrowseTitleOrderKey(nil, other), key), cmp.Compare(id, titleDBID))
+		if descending {
+			order = -order
+		}
+		if order <= 0 {
+			first = middle + 1
+		} else {
+			end = middle
+		}
+	}
+	return first, true, nil
 }
 
 // BrowseTitlesAtPath implements MediaDBI.

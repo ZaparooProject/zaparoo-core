@@ -23,37 +23,59 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/api/models/requests"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/scantest"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+// recursiveFiles are the files of newRecursiveFixture, by root.
+var recursiveFiles = [][]string{
+	{
+		"USA/Action/Halo (USA).chd",
+		"USA/Action/Duke 10 (USA).chd",
+		"USA/Action/Duke 2 (USA).chd",
+		"USA/Racing/007 Racing (USA).chd",
+		"Europe/Halo (Europe).chd",
+		"Europe/Wario (Europe).chd",
+		"Sets/Saga/Saga (USA) (Disc 1).chd",
+		"Sets/Saga/Saga (USA) (Disc 2).chd",
+		"Zed (USA).chd",
+	},
+	{"Import/Alundra (Japan).chd", "beta (USA).chd"},
+}
 
 // newRecursiveFixture indexes a PSX library sorted into nested folders over
 // two roots: regional versions of one game in different folders, a folder of
 // two discs, and loose files at the top.
 func newRecursiveFixture(t *testing.T) *dirIndexFixture {
 	t.Helper()
-	return newDirIndexFixture(t,
-		[][]string{nil, nil},
-		[][]string{
-			{
-				"USA/Action/Halo (USA).chd",
-				"USA/Action/Duke 10 (USA).chd",
-				"USA/Action/Duke 2 (USA).chd",
-				"USA/Racing/007 Racing (USA).chd",
-				"Europe/Halo (Europe).chd",
-				"Europe/Wario (Europe).chd",
-				"Sets/Saga/Saga (USA) (Disc 1).chd",
-				"Sets/Saga/Saga (USA) (Disc 2).chd",
-				"Zed (USA).chd",
-			},
-			{"Import/Alundra (Japan).chd", "beta (USA).chd"},
-		},
-	)
+	return newDirIndexFixture(t, [][]string{nil, nil}, recursiveFiles)
+}
+
+// rescanWithout indexes the library again as if the files of the games named
+// were deleted.
+func rescanWithout(t *testing.T, f *dirIndexFixture, gone ...string) {
+	t.Helper()
+	var paths []string
+	for i, files := range recursiveFiles {
+		for _, file := range files {
+			name, _, _ := strings.Cut(filepath.Base(file), " (")
+			if !slices.Contains(gone, name) {
+				paths = append(paths, filepath.Join(f.roots[i], "PSX", file))
+			}
+		}
+	}
+	scantest.IndexMediaPaths(t, f.env.Database.MediaDB, "PSX", paths...)
+	require.NoError(t, f.env.Database.MediaDB.PopulateBrowseCache(context.Background()))
 }
 
 func recursiveRoot(extra map[string]any) map[string]any {
@@ -259,19 +281,89 @@ func TestBrowseRecursive_ListingIsReadOnceUntilTheLibraryChanges(t *testing.T) {
 
 func TestRecursiveCursorStart(t *testing.T) {
 	t.Parallel()
-	ids := []int64{5, 3, 9, 7}
+	listing := &database.BrowseTitleListing{TitleDBIDs: []int64{1, 5, 3, 9, 7, 2}}
 	for name, tc := range map[string]struct {
-		cursor database.BrowseCursor
-		want   int
+		cursor   database.BrowseCursor
+		position int
+		found    bool
+		want     int
 	}{
-		"unchanged listing":     {database.BrowseCursor{Offset: 2, LastID: 3}, 2},
-		"title moved":           {database.BrowseCursor{Offset: 1, LastID: 9}, 3},
-		"title gone":            {database.BrowseCursor{Offset: 2, LastID: 99}, 2},
-		"past the end":          {database.BrowseCursor{Offset: 50, LastID: 99}, 4},
-		"invented negative one": {database.BrowseCursor{Offset: -4, LastID: 99}, 0},
+		"unchanged listing":     {cursor: database.BrowseCursor{Offset: 2, LastID: 3}, want: 2},
+		"title moved":           {cursor: database.BrowseCursor{Offset: 1, LastID: 9}, want: 3},
+		"no title":              {cursor: database.BrowseCursor{Offset: 3}, want: 3},
+		"title and name gone":   {cursor: database.BrowseCursor{Offset: 2, LastID: 99}, want: 2},
+		"past the end":          {cursor: database.BrowseCursor{Offset: 50, LastID: 99}, want: 4},
+		"invented negative one": {cursor: database.BrowseCursor{Offset: -4, LastID: 99}, want: 0},
+		"title gone": {
+			cursor: database.BrowseCursor{Offset: 2, LastID: 99, SortValue: "Gone"}, position: 2, found: true, want: 1,
+		},
+		"its place is before the letter": {
+			cursor: database.BrowseCursor{Offset: 2, LastID: 99, SortValue: "Gone"}, position: 0, found: true, want: 0,
+		},
+		"its place is after the letter": {
+			cursor: database.BrowseCursor{Offset: 2, LastID: 99, SortValue: "Gone"}, position: 6, found: true, want: 4,
+		},
+		"its place is unknown": {
+			cursor: database.BrowseCursor{Offset: 2, LastID: 99, SortValue: "Gone"}, position: 5, want: 2,
+		},
 	} {
-		assert.Equal(t, tc.want, recursiveCursorStart(ids, &tc.cursor), name)
+		mediaDB := helpers.NewMockMediaDBI()
+		mediaDB.On("BrowseTitlePosition", mock.Anything, listing, "Gone", int64(99)).
+			Return(tc.position, tc.found, nil).Maybe()
+		env := requests.RequestEnv{Context: context.Background(), Database: &database.Database{MediaDB: mediaDB}}
+		got, err := recursiveCursorStart(&env, listing, 1, 5, &tc.cursor)
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, got, name)
 	}
+}
+
+// When a scan removes the last game of a page, the next page must not skip the
+// one that moved into its place.
+func TestBrowseRecursive_CursorContinuesAfterARemovedGame(t *testing.T) {
+	t.Parallel()
+	for _, sort := range []string{"name-asc", "name-desc"} {
+		f := newRecursiveFixture(t)
+		scope := recursiveRoot(map[string]any{"sort": sort})
+		want := entryNames(f.browse(t, scope, nil).Entries)
+		first := f.browse(t, scope, map[string]any{"maxResults": 4})
+		groups := f.index(t, scope).Groups
+		letter := groups[len(groups)-2]
+
+		// The same holds for a letter, when the game before it is gone.
+		rescanWithout(t, f, want[3], want[letter.Offset-1])
+		next := f.browse(t, scope, map[string]any{"maxResults": 1, "cursor": *first.Pagination.NextCursor})
+		assert.Equal(t, want[4:5], entryNames(next.Entries), sort)
+		jump := f.browse(t, scope, map[string]any{"maxResults": 1, "cursor": letter.Cursor})
+		assert.Equal(t, want[letter.Offset:letter.Offset+1], entryNames(jump.Entries), sort)
+	}
+}
+
+// goneTitlesDB answers as if every title of a page was removed after the
+// listing was read.
+type goneTitlesDB struct{ database.MediaDBI }
+
+func (goneTitlesDB) BrowseTitleGroups(
+	context.Context, *database.BrowseTitleListing, int, int,
+) ([]database.SearchTitleGroup, error) {
+	return []database.SearchTitleGroup{}, nil
+}
+
+func TestBrowseRecursive_EmptyPageKeepsItsNextCursor(t *testing.T) {
+	t.Parallel()
+	f := newRecursiveFixture(t)
+	scope := recursiveRoot(nil)
+	first := f.browse(t, scope, map[string]any{"maxResults": 2})
+	library := f.env.Database
+	f.env.Database = &database.Database{MediaDB: goneTitlesDB{library.MediaDB}, UserDB: library.UserDB}
+	empty := f.browse(t, scope, map[string]any{"maxResults": 2, "cursor": *first.Pagination.NextCursor})
+	require.Empty(t, empty.Entries)
+	require.NotNil(t, empty.Pagination)
+	require.NotNil(t, empty.Pagination.NextCursor)
+	assert.True(t, empty.Pagination.HasNextPage)
+
+	f.env.Database = library
+	third := f.browse(t, scope, map[string]any{"maxResults": 2, "cursor": *empty.Pagination.NextCursor})
+	assert.Equal(t, []string{"Duke 10", "Halo"}, entryNames(third.Entries))
 }
 
 func TestBrowseRecursive_RejectedCombinations(t *testing.T) {

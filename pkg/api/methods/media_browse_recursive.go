@@ -156,26 +156,43 @@ func (r *recursiveBrowse) anchor(
 	return index, index >= 0, nil
 }
 
-// recursiveCursorStart is where the page after cursor begins in ids. The
-// listing may have been read again since the cursor was made, so its title
-// decides over its offset.
-func recursiveCursorStart(ids []int64, cursor *database.BrowseCursor) int {
+// recursiveCursorStart is where the page after cursor begins among the titles
+// of listing from first up to end, counted from first. The listing may have
+// been read again since the cursor was made, so its title decides over its
+// offset, and the place the title would have when it is no longer listed.
+func recursiveCursorStart(
+	env *requests.RequestEnv, listing *database.BrowseTitleListing, first, end int, cursor *database.BrowseCursor,
+) (int, error) {
+	ids := listing.TitleDBIDs[first:end]
 	offset := min(max(cursor.Offset, 0), len(ids))
 	if cursor.LastID == 0 {
-		return offset
+		return offset, nil
 	}
-	if seen := ids[:offset]; len(seen) > 0 && seen[len(seen)-1] == cursor.LastID {
-		return offset
+	if offset > 0 && ids[offset-1] == cursor.LastID {
+		return offset, nil
 	}
 	if index := slices.Index(ids, cursor.LastID); index >= 0 {
-		return index + 1
+		return index + 1, nil
 	}
-	return offset
+	if cursor.SortValue == "" {
+		return offset, nil
+	}
+	position, found, err := env.Database.MediaDB.BrowseTitlePosition(
+		env.Context, listing, cursor.SortValue, cursor.LastID)
+	if err != nil {
+		return 0, fmt.Errorf("error locating browse cursor: %w", err)
+	}
+	if !found {
+		return offset, nil
+	}
+	return min(max(position, first), end) - first, nil
 }
 
-func encodeRecursiveCursor(ids []int64, offset int) (string, error) {
+// encodeRecursiveCursor makes the cursor of the page that begins at offset in
+// ids. lastName is the name of the title before it.
+func encodeRecursiveCursor(ids []int64, offset int, lastName string) (string, error) {
 	return encodeCursorData(&browseCursorData{
-		Recursive: true, Offset: offset, LastID: ids[offset-1], TotalFiles: len(ids),
+		Recursive: true, Offset: offset, LastID: ids[offset-1], SortValue: lastName, TotalFiles: len(ids),
 	})
 }
 
@@ -217,7 +234,10 @@ func browseRecursive(
 	var anchorIndex *int
 	switch {
 	case cursor != nil:
-		start = recursiveCursorStart(ids, cursor)
+		start, err = recursiveCursorStart(env, listing, first, end, cursor)
+		if err != nil {
+			return nil, err
+		}
 	case params.Offset != nil:
 		start = *params.Offset
 	case params.AnchorPath != nil:
@@ -239,7 +259,11 @@ func browseRecursive(
 	}
 	var next *string
 	if to < len(ids) {
-		encoded, encErr := encodeRecursiveCursor(ids, to)
+		lastName := ""
+		if last := len(files) - 1; last >= 0 && files[last].MediaTitleID == ids[to-1] {
+			lastName = files[last].Name
+		}
+		encoded, encErr := encodeRecursiveCursor(ids, to, lastName)
 		if encErr != nil {
 			return nil, fmt.Errorf("failed to encode cursor: %w", encErr)
 		}
@@ -255,12 +279,15 @@ func browseRecursive(
 		return nil, fmt.Errorf("unexpected recursive browse response type %T", result)
 	}
 	markRecursiveDiscSets(env, response.Entries, files)
-	if cursor == nil && params.Letter == nil {
-		if response.Pagination == nil {
-			response.Pagination = &models.PaginationInfo{
-				PageSize: maxResults, NextCursor: next, HasNextPage: next != nil,
-			}
+	positioned := cursor == nil && params.Letter == nil
+	// A page can be empty with more after it, when its titles were removed
+	// since the listing was read.
+	if response.Pagination == nil && (positioned || next != nil) {
+		response.Pagination = &models.PaginationInfo{
+			PageSize: maxResults, NextCursor: next, HasNextPage: next != nil,
 		}
+	}
+	if positioned {
 		response.Pagination.Offset = &start
 		response.Pagination.AnchorIndex = anchorIndex
 	}
@@ -379,7 +406,7 @@ func browseRecursiveIndex(
 		bucket := &listing.Index.Buckets[i]
 		cursor := ""
 		if !bucket.AtStart {
-			cursor, err = encodeRecursiveCursor(listing.TitleDBIDs, bucket.Offset)
+			cursor, err = encodeRecursiveCursor(listing.TitleDBIDs, bucket.Offset, bucket.SortValue)
 			if err != nil {
 				return nil, fmt.Errorf("failed to encode browse index cursor: %w", err)
 			}

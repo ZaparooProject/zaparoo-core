@@ -23,6 +23,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -114,8 +116,8 @@ func TestBrowseTitles_OrdersAndBucketsEveryTitleBelowTheScope(t *testing.T) {
 	assert.Equal(t, 5, listing.Index.TotalFiles)
 	assert.Equal(t, []database.BrowseIndexBucket{
 		{Key: "0-9", Count: 1, AtStart: true},
-		{Key: "M", Count: 3, Offset: 1, LastID: ids["NES/1942"]},
-		{Key: "Z", Count: 1, Offset: 4, LastID: ids["NES/Mario 10"]},
+		{Key: "M", Count: 3, Offset: 1, LastID: ids["NES/1942"], SortValue: "1942"},
+		{Key: "Z", Count: 1, Offset: 4, LastID: ids["NES/Mario 10"], SortValue: "Mario 10"},
 	}, listing.Index.Buckets)
 
 	descending, err := mediaDB.BrowseTitles(ctx, &database.BrowseTitlesOptions{Systems: nes, Sort: "name-desc"})
@@ -159,7 +161,7 @@ func TestBrowseTitles_RankedListingsMatchNamedOnes(t *testing.T) {
 	}
 	system, err := mediaDB.FindSystemBySystemID("NES")
 	require.NoError(t, err)
-	rows, _ := mediaDB.browseTitleRows.get(system.DBID)
+	rows := mediaDB.browseTitleRows.get(system.DBID, mediaDB.browseTitleRows.generation())
 	require.Nil(t, rows.ranks.Load())
 	for i := range opts {
 		ranked, rankedErr := mediaDB.BrowseTitles(ctx, opts[i])
@@ -395,24 +397,135 @@ func TestBrowseTitleRowsCache(t *testing.T) {
 	t.Parallel()
 	var cache browseTitleRowsCache
 	rows := func(size int) *browseTitleRows { return &browseTitleRows{media: make([]int64, size/8)} }
-	_, gen := cache.get(1)
+	gen := cache.generation()
 	cache.put(1, rows(browseTitleRowsLimit/2), gen)
 	cache.put(2, rows(browseTitleRowsLimit/2), gen)
-	first, _ := cache.get(1)
-	second, _ := cache.get(2)
-	require.NotNil(t, first)
-	require.NotNil(t, second)
+	require.NotNil(t, cache.get(1, gen))
+	require.NotNil(t, cache.get(2, gen))
 	cache.put(3, rows(browseTitleRowsLimit+8), gen)
-	over, _ := cache.get(3)
-	assert.Nil(t, over, "a system over the limit is not kept")
+	assert.Nil(t, cache.get(3, gen), "a system over the limit is not kept")
 	cache.put(4, rows(8), gen)
-	first, _ = cache.get(1)
-	assert.Nil(t, first, "the older systems make room")
+	assert.Nil(t, cache.get(1, gen), "the older systems make room")
 
 	cache.clear()
 	cache.put(5, rows(8), gen)
-	stale, _ := cache.get(5)
-	assert.Nil(t, stale, "rows read before the change are not kept")
+	changed := cache.generation()
+	assert.Nil(t, cache.get(5, changed), "rows read before the change are not kept")
+	cache.put(5, rows(8), changed)
+	assert.NotNil(t, cache.get(5, changed))
+	assert.Nil(t, cache.get(5, gen), "a listing that began before the change does not get newer rows")
+}
+
+// A title added after another system was indexed puts that system's titles
+// between the first and last of its own.
+func TestBrowseTitles_FewTaggedTitlesStayInTheirSystem(t *testing.T) {
+	t.Parallel()
+	mediaDB, ids := recursiveFixture(t)
+	ctx := context.Background()
+	nes, err := mediaDB.FindSystemBySystemID("NES")
+	require.NoError(t, err)
+	added := insertGroupedTitle(t, mediaDB, nes, "Contra", groupedTestFile{path: "/roms/NES/Contra (USA).nes"})
+	genre := database.TagInfo{Type: "genre", Tag: "action:platformer"}
+	require.NoError(t, mediaDB.UpsertMediaTitleTags(ctx, added, []database.TagInfo{genre}))
+
+	listing, err := mediaDB.BrowseTitles(ctx, &database.BrowseTitlesOptions{
+		Systems: recursiveSystems(t, "NES"),
+		Tags:    []zapscript.TagFilter{{Type: genre.Type, Value: genre.Tag, Operator: zapscript.TagOperatorAND}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{added, ids["NES/Mario 2"], ids["NES/Mario 10"]}, listing.TitleDBIDs)
+}
+
+func TestBrowseTitles_FollowsARename(t *testing.T) {
+	t.Parallel()
+	mediaDB, ids := recursiveFixture(t)
+	ctx := context.Background()
+	opts := &database.BrowseTitlesOptions{Systems: recursiveSystems(t, "NES")}
+	_, err := mediaDB.BrowseTitles(ctx, opts)
+	require.NoError(t, err)
+
+	name := "Zzz Rename"
+	result, err := mediaDB.SyncMediaUserFields(ctx, &database.MediaUserTitleFields{
+		TitleDBID: ids["NES/Mario 2"], Name: &name,
+	})
+	require.NoError(t, err)
+	require.True(t, result.NameChanged)
+	listing, err := mediaDB.BrowseTitles(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{
+		ids["NES/1942"], ids["NES/mario"], ids["NES/Mario 10"], ids["NES/Zelda"], ids["NES/Mario 2"],
+	}, listing.TitleDBIDs)
+	last := listing.Index.Buckets[len(listing.Index.Buckets)-1]
+	assert.Equal(t, "Z", last.Key)
+	assert.Equal(t, 2, last.Count)
+}
+
+func TestInReadSnapshot_SeesOneStateAndFreesItsConnection(t *testing.T) {
+	t.Parallel()
+	mediaDB, _ := recursiveFixture(t)
+	pool := mediaDB.sql.Load()
+	count := func(ctx context.Context, conn *sql.Conn) int {
+		var titles int
+		require.NoError(t, conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM MediaTitles`).Scan(&titles))
+		return titles
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn, err := pool.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	failure := errors.New("read failed")
+	err = inReadSnapshot(ctx, conn, func() error {
+		before := count(ctx, conn)
+		_, execErr := pool.ExecContext(ctx, `DELETE FROM MediaTitles WHERE Name = 'Zelda'`)
+		require.NoError(t, execErr)
+		assert.Equal(t, before, count(ctx, conn), "a change made meanwhile is not seen")
+		cancel()
+		return failure
+	})
+	require.ErrorIs(t, err, failure)
+	// The transaction ended although its request was canceled.
+	assert.Equal(t, 5, count(context.Background(), conn))
+}
+
+func TestBrowseTitlePosition(t *testing.T) {
+	t.Parallel()
+	mediaDB, ids := recursiveFixture(t)
+	ctx := context.Background()
+	opts := &database.BrowseTitlesOptions{Systems: recursiveSystems(t, "NES")}
+	ascending, err := mediaDB.BrowseTitles(ctx, opts)
+	require.NoError(t, err)
+	opts.Sort = "name-desc"
+	descending, err := mediaDB.BrowseTitles(ctx, opts)
+	require.NoError(t, err)
+
+	// 1942, mario, Mario 2, Mario 10, Zelda
+	for _, tc := range []struct {
+		name      string
+		id        int64
+		up, downs int
+	}{
+		{"000", 999, 0, 5},
+		{"Mario 3", 999, 3, 2},
+		{"Mario 2", ids["NES/Mario 2"], 3, 3},
+		{"Mario 2", 0, 2, 3},
+		{"Zzz", 999, 5, 0},
+	} {
+		got, found, posErr := mediaDB.BrowseTitlePosition(ctx, ascending, tc.name, tc.id)
+		require.NoError(t, posErr)
+		assert.True(t, found)
+		assert.Equal(t, tc.up, got, tc.name)
+		got, found, posErr = mediaDB.BrowseTitlePosition(ctx, descending, tc.name, tc.id)
+		require.NoError(t, posErr)
+		assert.True(t, found)
+		assert.Equal(t, tc.downs, got, "%s descending", tc.name)
+	}
+
+	_, found, err := mediaDB.BrowseTitlePosition(
+		ctx, &database.BrowseTitleListing{TitleDBIDs: []int64{999}}, "Mario", 1)
+	require.NoError(t, err)
+	assert.False(t, found, "a listed title that is gone leaves the place unknown")
 }
 
 func TestBrowseTitlesAtPath(t *testing.T) {

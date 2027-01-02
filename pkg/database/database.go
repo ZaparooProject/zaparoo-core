@@ -1137,8 +1137,8 @@ type BrowseTitleListing struct {
 	MediaDBIDs []int64
 	// MediaEnds holds where each title's files end in MediaDBIDs.
 	MediaEnds []int32
-	// Index holds the letter buckets. A bucket's LastID is the title listed
-	// just before it.
+	// Index holds the letter buckets. A bucket's LastID and SortValue are the
+	// ID and name of the title listed just before it.
 	Index BrowseIndexResult
 }
 
@@ -2110,6 +2110,12 @@ type MediaDBI interface {
 	// SlugSearchLimit of each title, without their tags, which AttachSearchTags
 	// reads. A title whose files are all gone since is left out.
 	BrowseTitleGroups(ctx context.Context, listing *BrowseTitleListing, from, to int) ([]SearchTitleGroup, error)
+	// BrowseTitlePosition returns how many titles of a listing come before or
+	// at a title of this name and ID, which need not be listed or exist. found
+	// is false when the listing is out of date, so that cannot be told.
+	BrowseTitlePosition(
+		ctx context.Context, listing *BrowseTitleListing, name string, titleDBID int64,
+	) (position int, found bool, err error)
 	// BrowseTitlesAtPath returns the titles of the media indexed at exactly
 	// path, in the given systems.
 	BrowseTitlesAtPath(ctx context.Context, systems []systemdefs.System, path string) ([]int64, error)

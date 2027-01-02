@@ -4286,6 +4286,16 @@ func (m *MockMediaDBI) BrowseTitleGroups(
 	return nil, nil
 }
 
+func (m *MockMediaDBI) BrowseTitlePosition(
+	ctx context.Context, listing *database.BrowseTitleListing, name string, titleDBID int64,
+) (position int, found bool, err error) {
+	args := m.Called(ctx, listing, name, titleDBID)
+	if err := args.Error(2); err != nil {
+		return 0, false, fmt.Errorf("mock operation failed: %w", err)
+	}
+	return args.Int(0), args.Bool(1), nil
+}
+
 func (m *MockMediaDBI) BrowseTitlesAtPath(
 	ctx context.Context, systems []systemdefs.System, path string,
 ) ([]int64, error) {

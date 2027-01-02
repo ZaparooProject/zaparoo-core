@@ -38,7 +38,10 @@ import (
 // The cover types the MiSTer frontend asks for, in its order of preference.
 var coverTypes = []string{"boxart", "image", "thumbnail", "boxart3d", "screenshot"}
 
-const favoriteTag = "user:favorite"
+const (
+	favoriteTag = "user:favorite"
+	dislikedTag = "user:disliked"
+)
 
 type mediaRef struct {
 	system   string
@@ -463,13 +466,23 @@ var tagFilters = [][]string{
 // open, so that open has its own label, as has the one after a tag edit, which
 // drops every filtered list Core holds. It toggles a favourite to make the
 // edits and leaves it as it found it.
-func filteredBrowse(ctx context.Context, c *client, e *env) error {
-	target, err := nonFavorite(ctx, c, e, "filtered/check")
+func filteredBrowse(ctx context.Context, c *client, e *env) (err error) {
+	target, err := unratedMedia(ctx, c, e, "filtered/check")
 	if err != nil {
 		return err
 	}
+	// Whatever the last call was: an edit that reports a failure may still
+	// have been made.
+	defer func() {
+		_, cleanupErr := c.call(context.WithoutCancel(ctx), "filtered/cleanup", "media.tags.update",
+			models.MediaTagsUpdateParams{MediaID: ptr(target.id), Remove: []string{favoriteTag}}, nil)
+		if cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf(
+				"filtered-browse: media %d may still be a favourite: %w", target.id, cleanupErr))
+		}
+	}()
 	favorite := false
-	toggle := func(ctx context.Context) error {
+	toggle := func() error {
 		params := models.MediaTagsUpdateParams{MediaID: ptr(target.id)}
 		if favorite {
 			params.Remove = []string{favoriteTag}
@@ -477,7 +490,7 @@ func filteredBrowse(ctx context.Context, c *client, e *env) error {
 			params.Add = []string{favoriteTag}
 		}
 		if _, callErr := c.call(ctx, "filtered/tag-edit", "media.tags.update", params, nil); callErr != nil {
-			return fmt.Errorf("filtered-browse: media %d may be left a favourite: %w", target.id, callErr)
+			return fmt.Errorf("filtered-browse: edit media %d: %w", target.id, callErr)
 		}
 		favorite = !favorite
 		return nil
@@ -486,16 +499,13 @@ func filteredBrowse(ctx context.Context, c *client, e *env) error {
 	for _, sys := range e.systems {
 		for _, tags := range tagFilters {
 			filteredList(ctx, c, sys, tags)
-			if err := toggle(ctx); err != nil {
+			if err := toggle(); err != nil {
 				return err
 			}
 			p := filteredParams(sys, tags)
 			p.MaxResults = ptr(100)
 			_, _ = c.call(ctx, "filtered/open-after-edit", "media.browse", p, nil)
 		}
-	}
-	if favorite {
-		return toggle(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -735,9 +745,9 @@ func randomOp(ctx context.Context, c *client, e *env, label string) {
 	}
 }
 
-// nonFavorite picks an item that is not a favourite, for a scenario that
-// toggles one.
-func nonFavorite(ctx context.Context, c *client, e *env, label string) (*mediaRef, error) {
+// unratedMedia picks an item for a scenario that toggles a favourite: one that
+// is not a favourite, nor disliked, which adding the favourite would clear.
+func unratedMedia(ctx context.Context, c *client, e *env, label string) (*mediaRef, error) {
 	for _, m := range e.pickMedia(20, false) {
 		var meta models.MediaMetaResponse
 		params := models.MediaMetaParams{MediaID: ptr(m.id)}
@@ -745,19 +755,20 @@ func nonFavorite(ctx context.Context, c *client, e *env, label string) (*mediaRe
 			continue
 		}
 		if !slices.ContainsFunc(meta.Media.Tags, func(t database.TagInfo) bool {
-			return t.Type+":"+t.Tag == favoriteTag
+			tag := t.Type + ":" + t.Tag
+			return tag == favoriteTag || tag == dislikedTag
 		}) {
 			return &m, nil
 		}
 	}
-	return nil, errors.New("no non-favourite item to toggle")
+	return nil, errors.New("no item without a favourite or dislike to toggle")
 }
 
 // writes toggles a favourite on and off while two clients browse and
 // search, to see what a tag write does to readers. It only uses an item
 // that is not already a favourite and leaves it as it found it.
 func writes(ctx context.Context, c *client, e *env, d time.Duration) error {
-	target, err := nonFavorite(ctx, c, e, "writes/check")
+	target, err := unratedMedia(ctx, c, e, "writes/check")
 	if err != nil {
 		return err
 	}
