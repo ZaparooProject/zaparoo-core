@@ -361,6 +361,14 @@ func TestHandleMediaBrowseOpensASourceFolderSpelledUnlikeItsLauncher(t *testing.
 		{name: "cached", launcherFolder: "NES", mediaFolder: "nes", cached: true},
 		{name: "uncached", launcherFolder: "NES", mediaFolder: "nes"},
 		{name: "nested", launcherFolder: "Roms/NES", mediaFolder: "roms/Nes", cached: true},
+		{
+			name: "spaces", launcherFolder: "Nintendo Entertainment System",
+			mediaFolder: "nintendo%20entertainment%20system", cached: true,
+		},
+		{
+			name: "spaces uncached", launcherFolder: "Nintendo Entertainment System",
+			mediaFolder: "Nintendo%20Entertainment%20System",
+		},
 		{name: "same spelling", launcherFolder: "NES", mediaFolder: "NES", cached: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1203,7 +1203,8 @@ type sourceFolderSpellings struct {
 }
 
 // indexed returns folder as the index spells it below root. A segment the
-// index does not hold is kept as the launcher spells it. The index's spelling
+// index does not hold is kept as the launcher spells it, encoded as a source
+// path is. The index's spelling
 // replaces the launcher's rather than joining it, since a prefix lookup that
 // ignores case would otherwise list the same media twice.
 func (s *sourceFolderSpellings) indexed(root, folder string) ([]string, error) {
@@ -1218,13 +1219,18 @@ func (s *sourceFolderSpellings) indexed(root, folder string) ([]string, error) {
 			}
 			matched := false
 			for _, name := range children {
-				if strings.EqualFold(name, segment) {
+				// Source paths hold each name percent-encoded.
+				decoded, decodeErr := url.PathUnescape(name)
+				if decodeErr != nil {
+					decoded = name
+				}
+				if strings.EqualFold(decoded, segment) {
 					next = append(next, parent+name+"/")
 					matched = true
 				}
 			}
 			if !matched {
-				next = append(next, parent+segment+"/")
+				next = append(next, parent+url.PathEscape(segment)+"/")
 			}
 		}
 		found = next
