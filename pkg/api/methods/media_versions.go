@@ -51,17 +51,26 @@ func foldLinkedAliases(
 		return rows, nil
 	}
 	ids := make([]int64, len(rows))
-	present := make(map[int64]struct{}, len(rows))
 	for i := range rows {
 		ids[i] = rows[i].MediaID
-		present[rows[i].MediaID] = struct{}{}
 	}
 	targets, err := mediaDB.GetMediaLinkTargets(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("look up linked media: %w", err)
 	}
-	if len(targets) == 0 {
-		return rows, nil
+	return foldAliasesOf(rows, targets), nil
+}
+
+// foldAliasesOf is foldLinkedAliases with the link targets of rows read already.
+func foldAliasesOf(
+	rows []database.SearchResultWithCursor, targets map[int64]int64,
+) []database.SearchResultWithCursor {
+	if len(rows) < 2 || len(targets) == 0 {
+		return rows
+	}
+	present := make(map[int64]struct{}, len(rows))
+	for i := range rows {
+		present[rows[i].MediaID] = struct{}{}
 	}
 	folded := make([]database.SearchResultWithCursor, 0, len(rows))
 	for i := range rows {
@@ -72,7 +81,7 @@ func foldLinkedAliases(
 		}
 		folded = append(folded, rows[i])
 	}
-	return folded, nil
+	return folded
 }
 
 // foldVersions reduces media rows to versions: the members of a container

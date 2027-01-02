@@ -134,13 +134,12 @@ func fetchAndAttachTags(
 	// Build per-mediaID tag lists. The same (Tag, Type) tuple can appear in
 	// both UNION ALL legs (file-level and title-level), so dedupe with a set.
 	tagsMap := make(map[int64][]database.TagInfo)
-	seen := make(map[int64]map[tagKey]int)
 	for tagsRows.Next() {
 		tagRow, scanErr := scanMediaTagRow(tagsRows)
 		if scanErr != nil {
 			return fmt.Errorf("failed to scan tags result: %w", scanErr)
 		}
-		appendTagInfo(tagsMap, seen, tagRow.mediaID, tagRow.tag, tagRow.tagType, tagRow.label)
+		appendTagInfo(tagsMap, tagRow.mediaID, tagRow.tag, tagRow.tagType, tagRow.label)
 	}
 	if err = tagsRows.Err(); err != nil {
 		return fmt.Errorf("tags rows iteration error: %w", err)
@@ -195,7 +194,7 @@ func fetchAndAttachTagsByResultIDs(
 	}
 
 	finishAttachTags(results, fetched.tagsMap)
-	attachZapScriptTagsFromFetchedTags(results, fetched.mediaTagKeys)
+	attachZapScriptTagsFromFetchedTags(results, fetched.mediaTags)
 	log.Debug().
 		Int("rows", len(results)).
 		Int("tagPairs", len(fetched.tagsMap)).
@@ -209,120 +208,139 @@ func fetchAndAttachTagsByResultIDs(
 
 // sourceTags is the result of one tag batch: tagsMap holds the merged
 // file-level and title-level tags per media DBID (unsorted, deduplicated by
-// type and tag), and mediaTagKeys records which of those pairs came from the
-// file-level MediaTags table.
+// type and tag), and mediaTags only those from the file-level MediaTags table.
 type sourceTags struct {
-	tagsMap      map[int64][]database.TagInfo
-	mediaTagKeys map[int64]map[tagKey]struct{}
+	tagsMap   map[int64][]database.TagInfo
+	mediaTags map[int64][]database.TagInfo
 }
 
-// fetchTagsBySourceIDs runs the media-ID plus title-ID tag query for one
-// batch and fans title-level tags out to every media row sharing the title.
+// fetchTagsBySourceIDs reads the media-level and title-level tags for one batch
+// and fans title-level tags out to every media row sharing the title.
 func fetchTagsBySourceIDs(ctx context.Context, db sqlQueryable, tagIDs resultTagIDs) (sourceTags, error) {
 	return fetchTagsBySourceIDsOfTypes(ctx, db, tagIDs, nil)
 }
 
 // fetchTagsBySourceIDsOfTypes is fetchTagsBySourceIDs reading only the given
 // tag types, or every type when types is empty.
+//
+// A page of files carries the same few hundred tags over and over, so the
+// links are read as IDs and each tag's text once. Joining the text onto every
+// link instead handed thousands of rows to Go, most of a second on a MiSTer.
 func fetchTagsBySourceIDsOfTypes(
 	ctx context.Context, db sqlQueryable, tagIDs resultTagIDs, types []string,
 ) (sourceTags, error) {
-	mediaPlaceholders := prepareVariadic("?", ",", len(tagIDs.mediaIDs))
-	titlePlaceholders := prepareVariadic("?", ",", len(tagIDs.titleIDs))
+	var mediaList, titleList sql.NullString
+	//nolint:gosec // Safe: joinIDs only writes integers
+	if err := db.QueryRowContext(ctx, `
+		SELECT
+			(SELECT group_concat(MediaDBID || ':' || TagDBID) FROM MediaTags
+				WHERE MediaDBID IN (`+joinIDs(tagIDs.mediaIDs)+`)) AS MediaLinks,
+			(SELECT group_concat(MediaTitleDBID || ':' || TagDBID) FROM MediaTitleTags
+				WHERE MediaTitleDBID IN (`+joinIDs(tagIDs.titleIDs)+`)) AS TitleLinks`,
+	).Scan(&mediaList, &titleList); err != nil {
+		return sourceTags{}, fmt.Errorf("failed to query tag links: %w", err)
+	}
+	mediaLinks, err := parseIDPairs(mediaList.String)
+	if err != nil {
+		return sourceTags{}, fmt.Errorf("failed to read media tag links: %w", err)
+	}
+	titleLinks, err := parseIDPairs(titleList.String)
+	if err != nil {
+		return sourceTags{}, fmt.Errorf("failed to read title tag links: %w", err)
+	}
+
+	fetched := sourceTags{tagsMap: make(map[int64][]database.TagInfo, len(tagIDs.mediaIDs))}
+	if len(mediaLinks) == 0 && len(titleLinks) == 0 {
+		return fetched, nil
+	}
+	tags, err := fetchLinkedTags(ctx, db, types, mediaLinks, titleLinks)
+	if err != nil {
+		return sourceTags{}, err
+	}
+	fetched.mediaTags = tagsBySource(mediaLinks, tags)
+	for mediaID, own := range fetched.mediaTags {
+		fetched.tagsMap[mediaID] = slices.Clone(own)
+	}
+	for titleID, shared := range tagsBySource(titleLinks, tags) {
+		for _, mediaID := range tagIDs.titleToMediaIDs[titleID] {
+			merged := slices.Grow(fetched.tagsMap[mediaID], len(shared))
+			for _, tag := range shared {
+				merged = mergeTagInfo(merged, tag)
+			}
+			fetched.tagsMap[mediaID] = merged
+		}
+	}
+	return fetched, nil
+}
+
+// tagsBySource gathers the tags of each media or title links start from.
+func tagsBySource(links []idPair, tags map[int64]database.TagInfo) map[int64][]database.TagInfo {
+	slices.SortFunc(links, compareIDPairs)
+	bySource := make(map[int64][]database.TagInfo)
+	for start := 0; start < len(links); {
+		source := links[start].left
+		var own []database.TagInfo
+		for ; start < len(links) && links[start].left == source; start++ {
+			if tag, ok := tags[links[start].right]; ok {
+				own = mergeTagInfo(own, tag)
+			}
+		}
+		if len(own) > 0 {
+			bySource[source] = own
+		}
+	}
+	return bySource
+}
+
+// fetchLinkedTags reads the tags that links name, each once, by DBID. types
+// limits them to those tag types unless it is empty.
+func fetchLinkedTags(
+	ctx context.Context, db sqlQueryable, types []string, links ...[]idPair,
+) (map[int64]database.TagInfo, error) {
+	var ids []int64
+	for _, list := range links {
+		for _, link := range list {
+			ids = append(ids, link.right)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+
 	typeCondition := ""
+	args := make([]any, 0, len(types))
 	if len(types) > 0 {
 		typeCondition = " AND TagTypes.Type IN (" + prepareVariadic("?", ",", len(types)) + ")"
-	}
-	//nolint:gosec // Safe: prepareVariadic only generates SQL placeholders like "?, ?, ?"
-	tagsQuery := `
-		SELECT
-			0 as SourceKind,
-			MediaTags.MediaDBID as SourceDBID,
-			Tags.Tag,
-			Tags.DisplayName,
-			TagTypes.Type
-		FROM MediaTags
-		JOIN Tags ON Tags.DBID = MediaTags.TagDBID
-		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTags.MediaDBID IN (` + mediaPlaceholders + `)` + typeCondition + `
-
-		UNION ALL
-
-		SELECT
-			1 as SourceKind,
-			MediaTitleTags.MediaTitleDBID as SourceDBID,
-			Tags.Tag,
-			Tags.DisplayName,
-			TagTypes.Type
-		FROM MediaTitleTags
-		JOIN Tags ON Tags.DBID = MediaTitleTags.TagDBID
-		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
-		WHERE MediaTitleTags.MediaTitleDBID IN (` + titlePlaceholders + `)` + typeCondition
-
-	tagsArgs := make([]any, 0, len(tagIDs.mediaIDs)+len(tagIDs.titleIDs)+2*len(types))
-	for _, id := range tagIDs.mediaIDs {
-		tagsArgs = append(tagsArgs, id)
-	}
-	for _, t := range types {
-		tagsArgs = append(tagsArgs, t)
-	}
-	for _, id := range tagIDs.titleIDs {
-		tagsArgs = append(tagsArgs, id)
-	}
-	for _, t := range types {
-		tagsArgs = append(tagsArgs, t)
-	}
-
-	tagsStmt, err := db.PrepareContext(ctx, tagsQuery)
-	if err != nil {
-		return sourceTags{}, fmt.Errorf("failed to prepare tags query: %w", err)
-	}
-	defer func() {
-		if closeErr := tagsStmt.Close(); closeErr != nil {
-			log.Warn().Err(closeErr).Msg("failed to close tags statement")
+		for _, t := range types {
+			args = append(args, t)
 		}
-	}()
-
-	tagsRows, err := tagsStmt.QueryContext(ctx, tagsArgs...)
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT Tags.DBID, Tags.Tag, Tags.DisplayName, TagTypes.Type
+		FROM Tags
+		JOIN TagTypes ON Tags.TypeDBID = TagTypes.DBID
+		WHERE Tags.DBID IN (`+joinIDs(ids)+`)`+typeCondition, args...)
 	if err != nil {
-		return sourceTags{}, fmt.Errorf("failed to execute tags query: %w", err)
+		return nil, fmt.Errorf("failed to execute tags query: %w", err)
 	}
 	defer func() {
-		if closeErr := tagsRows.Close(); closeErr != nil {
+		if closeErr := rows.Close(); closeErr != nil {
 			log.Warn().Err(closeErr).Msg("failed to close tags rows")
 		}
 	}()
-
-	fetched := sourceTags{
-		tagsMap:      make(map[int64][]database.TagInfo),
-		mediaTagKeys: make(map[int64]map[tagKey]struct{}),
-	}
-	seen := make(map[int64]map[tagKey]int)
-	for tagsRows.Next() {
-		tagRow, scanErr := scanSourceTagRow(tagsRows)
-		if scanErr != nil {
-			return sourceTags{}, fmt.Errorf("failed to scan tags result: %w", scanErr)
+	tags := make(map[int64]database.TagInfo, len(ids))
+	for rows.Next() {
+		var id int64
+		var tag database.TagInfo
+		if scanErr := rows.Scan(&id, &tag.Tag, &tag.Label, &tag.Type); scanErr != nil {
+			return nil, fmt.Errorf("failed to scan tags result: %w", scanErr)
 		}
-
-		mediaIDsForTag := []int64{tagRow.sourceID}
-		if tagRow.sourceKind == 1 {
-			mediaIDsForTag = tagIDs.titleToMediaIDs[tagRow.sourceID]
-		} else {
-			keys := fetched.mediaTagKeys[tagRow.sourceID]
-			if keys == nil {
-				keys = make(map[tagKey]struct{})
-				fetched.mediaTagKeys[tagRow.sourceID] = keys
-			}
-			keys[tagKey{typ: tagRow.tagType, tag: dbtags.UnpadTagValue(tagRow.tag)}] = struct{}{}
-		}
-		for _, mediaID := range mediaIDsForTag {
-			appendTagInfo(fetched.tagsMap, seen, mediaID, tagRow.tag, tagRow.tagType, tagRow.label)
-		}
+		tag.Tag = dbtags.UnpadTagValue(tag.Tag)
+		tags[id] = tag
 	}
-	if err = tagsRows.Err(); err != nil {
-		return sourceTags{}, fmt.Errorf("tags rows iteration error: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tags rows iteration error: %w", err)
 	}
-	return fetched, nil
+	return tags, nil
 }
 
 // fetchTagsByRefs returns the merged file-level and title-level tags for each
@@ -460,24 +478,11 @@ func scanMediaTagRow(rows *sql.Rows) (tagScanValues, error) {
 	return *values, nil
 }
 
-func scanSourceTagRow(rows *sql.Rows) (tagScanValues, error) {
-	dest, values, err := tagScanDest(rows)
-	if err != nil {
-		return tagScanValues{}, err
-	}
-	if err := rows.Scan(dest...); err != nil {
-		return tagScanValues{}, fmt.Errorf("scan source tag row: %w", err)
-	}
-	return *values, nil
-}
-
 type tagScanValues struct {
-	tag        string
-	tagType    string
-	label      string
-	mediaID    int64
-	sourceID   int64
-	sourceKind int
+	tag     string
+	tagType string
+	label   string
+	mediaID int64
 }
 
 func tagScanDest(rows *sql.Rows) ([]any, *tagScanValues, error) {
@@ -493,10 +498,6 @@ func tagScanDest(rows *sql.Rows) ([]any, *tagScanValues, error) {
 		switch column {
 		case "MediaDBID":
 			dest[i] = &values.mediaID
-		case "SourceDBID":
-			dest[i] = &values.sourceID
-		case "SourceKind":
-			dest[i] = &values.sourceKind
 		case "Tag":
 			hasTag = true
 			dest[i] = &values.tag
@@ -518,41 +519,49 @@ func tagScanDest(rows *sql.Rows) ([]any, *tagScanValues, error) {
 
 func appendTagInfo(
 	tagsMap map[int64][]database.TagInfo,
-	seen map[int64]map[tagKey]int,
 	mediaID int64,
 	tag string,
 	tagType string,
 	label string,
 ) {
-	tagInfo := database.TagInfo{
+	tagsMap[mediaID] = mergeTagInfo(tagsMap[mediaID], database.TagInfo{
 		Tag:   dbtags.UnpadTagValue(tag),
 		Type:  tagType,
 		Label: label,
+	})
+}
+
+// mergeTagInfo adds tag to tags unless they already have its type and value,
+// whose missing label it then fills in. A media row has a dozen or so tags,
+// few enough that looking through them is cheaper than keeping a set.
+func mergeTagInfo(tags []database.TagInfo, tag database.TagInfo) []database.TagInfo {
+	at := tagInfoIndex(tags, tag)
+	if at < 0 {
+		return append(tags, tag)
 	}
-	key := tagKey{typ: tagInfo.Type, tag: tagInfo.Tag}
-	mediaSeen, ok := seen[mediaID]
-	if !ok {
-		mediaSeen = make(map[tagKey]int)
-		seen[mediaID] = mediaSeen
+	if tags[at].Label == "" {
+		tags[at].Label = tag.Label
 	}
-	if index, dup := mediaSeen[key]; dup {
-		if tagsMap[mediaID][index].Label == "" && label != "" {
-			tagsMap[mediaID][index].Label = label
+	return tags
+}
+
+func tagInfoIndex(tags []database.TagInfo, tag database.TagInfo) int {
+	for i := range tags {
+		if tags[i].Tag == tag.Tag && tags[i].Type == tag.Type {
+			return i
 		}
-		return
 	}
-	mediaSeen[key] = len(tagsMap[mediaID])
-	tagsMap[mediaID] = append(tagsMap[mediaID], tagInfo)
+	return -1
 }
 
 // sortTagInfos orders tags by type then tag, the order every tag list in an
 // API response uses.
 func sortTagInfos(tags []database.TagInfo) {
-	sort.Slice(tags, func(i, j int) bool {
-		if tags[i].Type != tags[j].Type {
-			return tags[i].Type < tags[j].Type
+	slices.SortFunc(tags, func(a, b database.TagInfo) int {
+		if order := strings.Compare(a.Type, b.Type); order != 0 {
+			return order
 		}
-		return tags[i].Tag < tags[j].Tag
+		return strings.Compare(a.Tag, b.Tag)
 	})
 }
 
@@ -655,7 +664,7 @@ func attachTagsAndDisambiguation(
 
 func attachZapScriptTagsFromFetchedTags(
 	results []database.SearchResultWithCursor,
-	mediaTagKeys map[int64]map[tagKey]struct{},
+	mediaTags map[int64][]database.TagInfo,
 ) {
 	for i := range results {
 		result := &results[i]
@@ -668,12 +677,12 @@ func attachZapScriptTagsFromFetchedTags(
 		for tagType := range strings.SplitSeq(result.DisambiguationTypes, ",") {
 			disambiguatingTypes[tagType] = struct{}{}
 		}
-		mediaKeys := mediaTagKeys[result.MediaID]
+		ownTags := mediaTags[result.MediaID]
 		for _, tag := range result.Tags {
 			if _, ok := disambiguatingTypes[tag.Type]; !ok {
 				continue
 			}
-			if _, ok := mediaKeys[tagKey{typ: tag.Type, tag: tag.Tag}]; !ok {
+			if tagInfoIndex(ownTags, tag) < 0 {
 				continue
 			}
 			result.ZapScriptTags = append(result.ZapScriptTags, tag)

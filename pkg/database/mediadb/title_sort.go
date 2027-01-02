@@ -21,6 +21,7 @@ package mediadb
 
 import (
 	"cmp"
+	"encoding/binary"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -92,6 +93,43 @@ func compareBrowseTitles(left, right string) int {
 	}
 }
 
+// appendBrowseTitleOrderKey appends a key for title whose byte order is the
+// order compareBrowseTitles defines. Sorting a whole listing on keys parses
+// each title once instead of once per comparison.
+func appendBrowseTitleOrderKey(key []byte, title string) []byte {
+	key = append(key, byte(browseTitleBucketRank(title))) //nolint:gosec // One of a few small ranks.
+	for at := 0; ; {
+		token, ok := nextBrowseTitleToken(title, at)
+		if !ok {
+			break
+		}
+		at = token.next
+		// Kinds start at 1, above the 0 that ends a token or the title.
+		key = append(key, byte(token.kind)+1)
+		if token.kind == browseTitleTokenNumber {
+			significant := strings.TrimLeft(token.value, "0")
+			if significant == "" {
+				significant = "0"
+			}
+			key = binary.BigEndian.AppendUint32(key, uint32(len(significant))) //nolint:gosec // a title's length
+			key = append(key, significant...)
+			key = binary.BigEndian.AppendUint32(key, uint32(len(token.value))) //nolint:gosec // a title's length
+			continue
+		}
+		for i, r := range token.value {
+			if r < utf8.RuneSelf {
+				// Most titles are ASCII, where a letter has one bit to set.
+				key = append(key, token.value[i]|0x20)
+				continue
+			}
+			key = utf8.AppendRune(key, unicode.ToLower(r))
+		}
+		key = append(key, 0)
+	}
+	key = append(key, 0)
+	return append(key, title...)
+}
+
 // browseTitleBucketRank mirrors browseBucketKeyExpr's ASCII buckets and their
 // browse order: symbols, numbers, then A-Z. Non-ASCII initials stay in '#'.
 func browseTitleBucketRank(title string) int {
@@ -126,6 +164,10 @@ func nextBrowseTitleToken(title string, at int) (browseTitleToken, bool) {
 			start := at
 			at += size
 			for at < len(title) {
+				if isASCIILetter(title[at]) {
+					at++
+					continue
+				}
 				r, size = utf8.DecodeRuneInString(title[at:])
 				if (r >= '0' && r <= '9') || (!unicode.IsLetter(r) && !unicode.IsNumber(r)) {
 					break
@@ -138,6 +180,10 @@ func nextBrowseTitleToken(title string, at int) (browseTitleToken, bool) {
 		}
 	}
 	return browseTitleToken{}, false
+}
+
+func isASCIILetter(b byte) bool {
+	return b|0x20 >= 'a' && b|0x20 <= 'z'
 }
 
 // CompareBrowseDirectoryNames orders names the way media.browse orders

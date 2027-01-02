@@ -138,36 +138,18 @@ func (db *MediaDB) searchTitleGroupsWithRowLimit(
 		titleDBIDs[i] = keys[i].titleDBID
 	}
 	rowsStarted := time.Now()
-	perQuery := max(sqliteMaxParams-titleDBIDQueryParamCount(0, filters), 1)
-	var rows []database.SearchResultWithCursor
-	for start := 0; start < len(titleDBIDs); start += perQuery {
-		chunk, chunkErr := sqlSearchMediaByTitleDBIDsSorted(
-			ctx, tx, titleDBIDs[start:min(start+perQuery, len(titleDBIDs))],
-			filters.PathPrefix, filters.Tags, nil, nil, nil, "", rowLimit)
-		if chunkErr != nil {
-			return nil, chunkErr
-		}
-		if len(chunk) >= rowLimit {
-			return nil, fmt.Errorf("grouped search page holds more than %d media rows", rowLimit-1)
-		}
-		rows = append(rows, chunk...)
+	rows, err := sqlTitleGroupRows(ctx, tx, titleDBIDs, filters, rowLimit)
+	if err != nil {
+		return nil, err
 	}
 
-	byTitle := make(map[int64][]database.SearchResultWithCursor, len(keys))
-	for i := range rows {
-		byTitle[rows[i].MediaTitleID] = append(byTitle[rows[i].MediaTitleID], rows[i])
-	}
-	groups := make([]database.SearchTitleGroup, 0, len(keys))
+	groups := titleGroups(titleDBIDs, rows)
+	sortValues := make(map[int64]string, len(keys))
 	for _, key := range keys {
-		titleRows := byTitle[key.titleDBID]
-		if len(titleRows) == 0 {
-			continue
-		}
-		groups = append(groups, database.SearchTitleGroup{
-			SortValue: key.sortValue,
-			TitleDBID: key.titleDBID,
-			Rows:      titleRows,
-		})
+		sortValues[key.titleDBID] = key.sortValue
+	}
+	for i := range groups {
+		groups[i].SortValue = sortValues[groups[i].TitleDBID]
 	}
 
 	log.Debug().
@@ -179,6 +161,48 @@ func (db *MediaDB) searchTitleGroupsWithRowLimit(
 		Msg("grouped media search step timing")
 
 	return groups, nil
+}
+
+// sqlTitleGroupRows reads the present media rows of titleDBIDs that pass the
+// path and tag filters, in as many statements as the parameter limit needs.
+func sqlTitleGroupRows(
+	ctx context.Context,
+	db sqlQueryable,
+	titleDBIDs []int64,
+	filters *database.SearchFilters,
+	rowLimit int,
+) ([]database.SearchResultWithCursor, error) {
+	perQuery := max(sqliteMaxParams-titleDBIDQueryParamCount(0, filters), 1)
+	var rows []database.SearchResultWithCursor
+	for start := 0; start < len(titleDBIDs); start += perQuery {
+		chunk, err := sqlSearchMediaByTitleDBIDsSorted(
+			ctx, db, titleDBIDs[start:min(start+perQuery, len(titleDBIDs))],
+			filters.PathPrefix, filters.Tags, nil, nil, nil, "", rowLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(chunk) >= rowLimit {
+			return nil, fmt.Errorf("title group page holds more than %d media rows", rowLimit-1)
+		}
+		rows = append(rows, chunk...)
+	}
+	return rows, nil
+}
+
+// titleGroups groups rows under their titles, in the order of titleDBIDs. A
+// title without rows is left out.
+func titleGroups(titleDBIDs []int64, rows []database.SearchResultWithCursor) []database.SearchTitleGroup {
+	byTitle := make(map[int64][]database.SearchResultWithCursor, len(titleDBIDs))
+	for i := range rows {
+		byTitle[rows[i].MediaTitleID] = append(byTitle[rows[i].MediaTitleID], rows[i])
+	}
+	groups := make([]database.SearchTitleGroup, 0, len(titleDBIDs))
+	for _, id := range titleDBIDs {
+		if titleRows := byTitle[id]; len(titleRows) > 0 {
+			groups = append(groups, database.SearchTitleGroup{TitleDBID: id, Rows: titleRows})
+		}
+	}
+	return groups
 }
 
 // titleGroupScopes splits a grouped search into title-level statements the

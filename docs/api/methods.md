@@ -1530,6 +1530,8 @@ A directory holding media for more than one system also stays plain, because its
 
 Tags filter direct media files in the current path. Directories remain visible for navigation with tag-unfiltered `fileCount` values, while `totalFiles`, file pagination, and cursors reflect only matching files. Tagged directory entries remain plain directories rather than being promoted to logical single-game aliases.
 
+Set `recursive: true` to list every matching game at or below `path` as one flat list instead of one folder level. With `rootView: "contents"` and exactly one system, and no `path`, it covers the whole system. The result has only `media` entries, one per title and system, ordered by title; `totalFiles` counts titles and `totalDirs` is `0`. When several files of a title match `tags`, the entry is the one a launch of the title would prefer among them, and its `versionCount` still counts every version in the library. See [Recursive listings](#recursive-listings).
+
 Visibility is separate from ordinary tag filtering: hidden media is excluded from files, directory/root counts, and letter indexes before pagination. Hidden-only directories/routes disappear. A hidden folder is left out of its parent's listing and its media are subtracted from every count above it, but the folder still lists normally when its own `path`, or a path inside it, is browsed. Set `includeHidden: true` to show hidden entries with their `user:hidden` tag; a hidden folder's `directory` entry carries the tag in `tags`, and the entries inside it do not. Required user tag filters, such as `user:favorite`, `user:liked` or `user:hidden`, also include hidden entries. Changing visibility mode or editing media preferences invalidates existing browse cursors. A request with a cursor must restart without one when Core reports `library visibility changed`. A request with no cursor is retried once inside Core automatically and only returns an error if preferences change again during that retry.
 
 Set `live: true` to list a filesystem `path` straight from disk instead of from the media index. This reaches folders the index does not cover, such as MiSTer menu folders of `.mgl` files (`/media/fat/_Chronological`) or Arcade Organizer folders. The path must sit under the same allowed roots as an indexed browse, and with symlinks resolved it must stay under them. Folders are listed first, then files that a launcher accepts; dot files, broken symlinks and symlinks that resolve outside the roots are left out. Each file's `zapScript` launches its own path, so writing it to a tag keeps the entry the user picked. A file whose path, or whose symlink target, is an indexed media file gets that media's `mediaId`, `systemId` and cover fields. Other files carry the system of the launcher that accepts them, or no system for a generic launcher. Live browse ignores visibility settings, and `fileCount`, `relativePath` on the result, and single-game folder collapsing are not provided. It cannot be combined with `systems`, `tags` or `rootView`. `letter` and `sort` work as for indexed browse. Cursors from a live browse are only valid for a live browse with the same `path`, `letter` and `sort`. One directory read is capped at 10,000 entries.
@@ -1548,8 +1550,9 @@ All parameters are optional. When called with no parameters, returns root entrie
 | fuzzySystem | boolean | No     | Enable fuzzy matching for system IDs in the `systems` array (e.g., `"snes"` matches `"SNES"`). |
 | includeHidden | boolean | No | Include hidden media and its contribution to directory/root counts. Defaults to `false`. Repeat with cursor requests. |
 | rootView   | string | No       | Pathless system-root presentation: `routes` (default) returns separate populated routes; `contents` returns one-level immediate contents and requires exactly one system. Ignored when `path` is non-empty. Repeat with cursor requests. |
+| recursive  | boolean | No      | List every matching game at or below `path`, one entry per title, instead of one folder level. Needs a `path` or `rootView: "contents"`. Defaults to `false`. Repeat with cursor requests. See [Recursive listings](#recursive-listings). |
 | maxResults | number | No       | Maximum results per page. Default is 100, maximum is 1000.                                                 |
-| cursor     | string | No       | Opaque pagination cursor from a previous response's `nextCursor`. Omit for first page. Cursors are valid only with the same path, systems, tags, letter, and sort parameters. |
+| cursor     | string | No       | Opaque pagination cursor from a previous response's `nextCursor`. Omit for first page. Cursors are valid only with the same path, systems, tags, letter, sort, and recursive parameters. |
 | tags       | string[] | No     | Filter direct media files by tags. Syntax and AND/NOT/OR operators match `media.search`. Directories remain unfiltered. |
 | letter     | string | No       | Filter results to entries starting with this letter.                                                       |
 | sort       | string | No       | Sort order. One of: `name-asc` (default), `name-desc`, `filename-asc`, `filename-desc`. Name sorting is prefix-aware for detected ranked/date collection folders. The `filename` variants sort by full file path. |
@@ -1584,7 +1587,7 @@ All parameters are optional. When called with no parameters, returns root entrie
 | tags         | object[] | No       | Tags attached to the media. Each object has `tag` (string) and `type` (string). Present on `media` entries and logical single-game container `directory` entries. |
 | disambiguatingTags | object[] | No | Subset of `tags` whose values differ across same-named siblings of this title, plus any tag that makes the file a distinct game (a ROM hack, homebrew or public-domain work) even when it has no sibling, ordered by display importance. Same object shape as `tags`. Omitted when there is nothing to disambiguate. |
 | versionCount | number   | No       | On `media` entries: how many versions of the entry's game the library holds, the entry included, counted as [media.versions](#mediaversions) lists them and respecting `includeHidden`. A client can offer a versions action when it is greater than 1. Omitted for directories, for a system not indexed or scraped since Core gained version counts (the next index or scrape of the system adds it), and when Core could not work it out in time. |
-| multiDisc    | boolean  | No       | `true` on a `directory` entry that stands for several disc images of one game. Its launch fields point at the disc last played from it, or the first disc; browse its `path` to list the others. Omitted otherwise. |
+| multiDisc    | boolean  | No       | `true` on a `directory` entry that stands for several disc images of one game. Its launch fields point at the disc last played from it, or the first disc; browse its `path` to list the others. Also `true` on a `media` entry of a `recursive` listing whose file is one disc of a multi-disc folder, its direct parent. Omitted otherwise. |
 | hasCover     | boolean  | Yes      | Whether image properties are available. For directories this includes path-keyed folder artwork and, when collapsed, media/title artwork. Clients can skip image requests when false. |
 | coverColor   | string   | No       | Average colour of the cover thumbnail as `#rrggbb`, for a placeholder while the image loads. Present on `media` entries and logical single-game container `directory` entries once Core has built a thumbnail for the media through `media.image` with a `maxSize`. Omitted on a container `directory` entry that has folder artwork of its own, because the colour describes the launch target's cover. |
 
@@ -1609,6 +1612,16 @@ Both return an invalid parameter error when:
 - combined with each other, `cursor`, `letter` or `live`
 - used on a listing with no position: no `path` and no `rootView: "contents"`
 - `offset` is negative or `anchorPath` is empty
+
+##### Recursive listings
+
+Paging, `offset`, `anchorPath`, `letter`, `tags`, `systems` and `includeHidden` work as they do for a folder. Three things differ:
+
+- `anchorPath` finds a title by the path of any of its indexed files, including one the entry does not show. A folder path is not found.
+- A page reached by `cursor` continues after the last title of the page before it, also when the library changed in between.
+- Hidden folders at any depth are left out, along with hidden media, unless `includeHidden` is `true`.
+
+The request is refused as an invalid parameter when `recursive` is combined with `live` or a `filename` sort, when it has neither a `path` nor `rootView: "contents"`, or when `cursor` comes from a listing that was not recursive. Core versions without `recursive` ignore it and return the ordinary folder level, so a client can tell them apart by any `directory` entries in the result.
 
 #### System route example
 
@@ -1799,6 +1812,8 @@ All parameters are optional.
 | systems     | string[] | No       | Case-sensitive system IDs to scope the index to, same as `media.browse`.                          |
 | fuzzySystem | boolean  | No       | Enable fuzzy matching for system IDs in `systems`.                                                |
 | includeHidden | boolean | No | Match the visibility mode of `media.browse`. Defaults to `false`. |
+| rootView    | string   | No       | `contents` indexes the merged contents of exactly one system when `path` is omitted, same as `media.browse`. |
+| recursive   | boolean  | No       | Index the flat listing `media.browse` returns with `recursive: true`. Needs a `path` or `rootView: "contents"`. Buckets count titles, and `entryType` is always `media`. Defaults to `false`. |
 | tags        | string[] | No       | Filter indexed media by tags, using the same syntax and operators as `media.browse`.               |
 | sort        | string   | No       | Sort order, must match the `media.browse` sort the rail is for. One of `name-asc` (default), `name-desc`, `filename-asc`, `filename-desc`. |
 

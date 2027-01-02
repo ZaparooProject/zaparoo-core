@@ -67,7 +67,9 @@ const (
 // legacy file-only cursor). DirName is the dirs-phase keyset; SortValue/SortMode/
 // LastID are the files-phase keyset. TotalFiles/TotalDirs carry the first-page
 // counts forward so cursor pages do not rerun the count queries. Path and
-// Letter scope a live browse cursor to the request it came from.
+// Letter scope a live browse cursor to the request it came from. Recursive
+// marks a cursor of a recursive listing, whose LastID is the title before
+// Offset.
 type browseCursorData struct {
 	IncludeHidden       *bool                `json:"includeHidden,omitempty"`
 	PreferencesRevision string               `json:"preferencesRevision,omitempty"`
@@ -82,6 +84,8 @@ type browseCursorData struct {
 	LastID              int64                `json:"lastId"`
 	TotalFiles          int                  `json:"totalFiles,omitempty"`
 	TotalDirs           int                  `json:"totalDirs,omitempty"`
+	Offset              int                  `json:"offset,omitempty"`
+	Recursive           bool                 `json:"recursive,omitempty"`
 }
 
 // browseCursorSource is one resolved route of a merged system root, carried
@@ -225,6 +229,8 @@ func decodeBrowseCursor(cursor string) (*database.BrowseCursor, error) {
 		RootView:   data.RootView,
 		TotalFiles: data.TotalFiles,
 		TotalDirs:  data.TotalDirs,
+		Offset:     data.Offset,
+		Recursive:  data.Recursive,
 	}
 	if len(data.Sources) > maxBrowseCursorSources {
 		// Cursors are unsigned client input. Each source becomes another
@@ -302,6 +308,9 @@ func browseMedia(env requests.RequestEnv) (any, error) {
 	if err := validateBrowsePosition(&params); err != nil {
 		return nil, err
 	}
+	if err := validateRecursiveBrowse(&params); err != nil {
+		return nil, err
+	}
 
 	narrowedSystems, narrowErr := kioskNarrowSystems(&env, params.Systems)
 	if narrowErr != nil {
@@ -373,6 +382,15 @@ func browseMediaRequest(
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
+	}
+
+	if cursor != nil && cursor.Recursive != params.Recursive {
+		return nil, models.ClientErrf(
+			models.ErrorCategoryInvalidParams, "cursor does not match recursive %t", params.Recursive,
+		)
+	}
+	if params.Recursive {
+		return browseRecursive(env, params, cursor, systems, tagFilters, revision, maxResults)
 	}
 
 	pos := newBrowsePosition(params, cursor, revision, sort, systems, tagFilters, maxResults)

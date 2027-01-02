@@ -113,6 +113,9 @@ func browseMediaIndex(env requests.RequestEnv) (any, error) {
 			return nil, models.ClientErrf(models.ErrorCategoryInvalidParams, "invalid params: %w", err)
 		}
 	}
+	if err := validateRecursiveBrowse(&params); err != nil {
+		return nil, err
+	}
 
 	tagFilters, err := parseBrowseTagFilters(params.Tags)
 	if err != nil {
@@ -151,6 +154,10 @@ func browseMediaIndexRequest(
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
+	}
+
+	if params.Recursive {
+		return browseRecursiveIndex(env, params, systems, tagFilters, revision)
 	}
 
 	// No path normally means route listing, where a letter rail is not

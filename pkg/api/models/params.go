@@ -80,6 +80,9 @@ type BrowseParams struct {
 	// Live lists Path straight from disk instead of from the media index,
 	// for folders the index does not cover.
 	Live bool `json:"live,omitempty"`
+	// Recursive lists every matching game at or below Path, or in the whole
+	// system without one, as one flat list with an entry per title.
+	Recursive bool `json:"recursive,omitempty"`
 }
 
 type SystemsParams struct {

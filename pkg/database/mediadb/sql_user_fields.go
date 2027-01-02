@@ -69,10 +69,13 @@ func (db *MediaDB) SyncMediaUserFields(
 	if !result.Changed {
 		return result, nil
 	}
-	db.browseListings.Clear()
 	if result.NameChanged {
 		db.invalidateTitleOrder()
+		// It ranks titles by name. Cleared first, so that no listing read after
+		// the next line can use the old ranks.
+		db.browseTitleRows.clear()
 	}
+	db.browseListings.Clear()
 	if result.TagsChanged {
 		db.addScrapeTagSystems([]string{result.SystemID})
 	}

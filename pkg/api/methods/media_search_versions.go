@@ -160,23 +160,24 @@ func defaultTitleVersions(
 	if err != nil {
 		return nil, nil, err
 	}
+	targets, err := groupLinkTargets(env.Context, env.Database.MediaDB, groups)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range groups {
-		versions, foldErr := foldVersions(env.Context, env.Database.MediaDB, groups[i].Rows)
+		versions, foldErr := foldTitleVersions(env, groups[i].Rows, targets)
 		if foldErr != nil {
 			return nil, nil, foldErr
 		}
-		chosen := versions[0]
-		if len(versions) > 1 {
-			chosen = titles.SelectDefaultVersion(versions, env.Config, systemLaunchers(env, chosen.SystemID))
-		}
-		if len(versions) > database.SlugSearchLimit {
+		chosen := preferredVersion(env, versions)
+		count := len(versions)
+		if count > database.SlugSearchLimit {
 			chosen, err = launchedTitleVersion(env, &chosen, versions)
 			if err != nil {
 				return nil, nil, err
 			}
 		}
 		results = append(results, chosen)
-		count := len(versions)
 		if groupCount, ok := linked[groups[i].TitleDBID]; ok {
 			// The group read applies the same filters but not the search's
 			// words, and folds every alias into its target. The rows the
@@ -187,6 +188,52 @@ func defaultTitleVersions(
 		counts = append(counts, count)
 	}
 	return results, counts, nil
+}
+
+// groupLinkTargets reads the alias targets of every group's rows at once.
+func groupLinkTargets(
+	ctx context.Context, mediaDB database.MediaDBI, groups []database.SearchTitleGroup,
+) (map[int64]int64, error) {
+	var ids []int64
+	for i := range groups {
+		if len(groups[i].Rows) < 2 {
+			continue
+		}
+		for j := range groups[i].Rows {
+			ids = append(ids, groups[i].Rows[j].MediaID)
+		}
+	}
+	if len(ids) == 0 {
+		return map[int64]int64{}, nil
+	}
+	targets, err := mediaDB.GetMediaLinkTargets(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("look up media link targets: %w", err)
+	}
+	return targets, nil
+}
+
+// foldTitleVersions is foldVersions for one title of a page whose link targets
+// were read by groupLinkTargets.
+func foldTitleVersions(
+	env *requests.RequestEnv, rows []database.SearchResultWithCursor, targets map[int64]int64,
+) ([]database.SearchResultWithCursor, error) {
+	versions, err := foldContainerVersions(env.Context, env.Database.MediaDB, rows)
+	if err != nil {
+		return nil, err
+	}
+	return foldAliasesOf(versions, targets), nil
+}
+
+// preferredVersion picks one of a title's versions, of which there is at least
+// one, by a title launch's rules.
+func preferredVersion(
+	env *requests.RequestEnv, versions []database.SearchResultWithCursor,
+) database.SearchResultWithCursor {
+	if len(versions) == 1 {
+		return versions[0]
+	}
+	return titles.SelectDefaultVersion(versions, env.Config, systemLaunchers(env, versions[0].SystemID))
 }
 
 // resolveTitle is the resolver a title launch uses, replaceable in tests.

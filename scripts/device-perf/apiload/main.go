@@ -87,7 +87,7 @@ func main() {
 	flag.StringVar(&o.socket, "unix", "", "connect through Core's Unix socket instead of TCP (needs -key)")
 	flag.StringVar(&o.out, "out", "", "write the JSON report here")
 	flag.StringVar(&o.scenarios, "scenarios", allScenarios,
-		"comma-separated scenarios; add writes to toggle a favourite")
+		"comma-separated scenarios; writes and filtered-browse can be added, and toggle a favourite")
 	flag.StringVar(&o.stress, "stress", "1,2,4,8", "client counts for the stress ramp")
 	flag.StringVar(&o.delivery, "delivery", "", "media.image delivery: empty (inline) or localPath")
 	flag.DurationVar(&o.timeout, "timeout", 35*time.Second, "per-call timeout, the frontend's")
@@ -220,6 +220,8 @@ func runScenario(ctx context.Context, c *client, e *env, o *options, name string
 				return err
 			}
 		}
+	case "filtered-browse":
+		return filteredBrowse(ctx, c, e)
 	case "writes":
 		return writes(ctx, c, e, o.duration)
 	default:
