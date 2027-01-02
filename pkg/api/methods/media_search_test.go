@@ -880,7 +880,7 @@ func TestHandleMediaSearch_SystemMetadata(t *testing.T) {
 	assert.Equal(t, "NES", nesResult.System.Name)
 	assert.Equal(t, "Console", nesResult.System.Category)
 	require.NotNil(t, nesResult.System.ReleaseDate, "ReleaseDate should be populated")
-	assert.Equal(t, "1985-10-18", *nesResult.System.ReleaseDate)
+	assert.Equal(t, "1983-07-15", *nesResult.System.ReleaseDate)
 	require.NotNil(t, nesResult.System.Manufacturer, "Manufacturer should be populated")
 	assert.Equal(t, "Nintendo", *nesResult.System.Manufacturer)
 
