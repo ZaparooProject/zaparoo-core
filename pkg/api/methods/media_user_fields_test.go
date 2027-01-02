@@ -728,6 +728,8 @@ func TestHandleMediaMetaUpdate_ResetOnAliasOfMissingTargetStoresNoJob(t *testing
 func TestResumeMediaScrape_MissingFileDoesNotBlockTheQueue(t *testing.T) {
 	dir := filepath.ToSlash(t.TempDir())
 	e, gotOptions := newResetScrapeEnv(t, dir+"/Metroid (USA).nes")
+	coordinator, err := database.GetMediaDBWriteCoordinator(e.env.Database.MediaDB)
+	require.NoError(t, err)
 	gone := &database.ScrapeScope{SystemID: "NES", MediaID: e.ids[0] + 100, Path: dir + "/Gone (USA).nes"}
 	here := &database.ScrapeScope{SystemID: "NES", MediaID: e.ids[0], Path: e.paths[0]}
 	job := func(scope *database.ScrapeScope, runID string) database.ScrapeJob {
@@ -763,7 +765,17 @@ func TestResumeMediaScrape_MissingFileDoesNotBlockTheQueue(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				job, err := readStoredScrapeJob(e.env.Database.MediaDB)
-				return err == nil && !job.resumable && !IsScrapingRunning()
+				if err != nil || job.resumable || IsScrapingRunning() {
+					return false
+				}
+				// A run clears its status just before it gives back the write
+				// lease, and the next case needs the lease.
+				lease, err := coordinator.AcquireMediaWrite(database.MediaWriteOperationScraping)
+				if err != nil {
+					return false
+				}
+				lease.Release()
+				return true
 			}, 15*time.Second, 10*time.Millisecond)
 			assert.Empty(t, gotOptions)
 		})
