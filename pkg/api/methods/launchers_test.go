@@ -541,6 +541,37 @@ func TestHandleLaunchers_DefaultFlag(t *testing.T) {
 	assert.False(t, byID["other-video"].Default, "non-matching launcher should not be default")
 }
 
+// TestHandleLaunchers_PreferredLauncherWithoutASystem covers a custom launcher
+// that names no system: a launch takes it for any of them, so a launcher named
+// after it in the preference is not the one that is used.
+func TestHandleLaunchers_PreferredLauncherWithoutASystem(t *testing.T) {
+	t.Parallel()
+
+	pl := mocks.NewMockPlatform()
+	pl.On("Launchers", mock.Anything).Return([]platforms.Launcher{
+		{ID: "RASNES", SystemID: "SNES", Groups: []string{"RetroAchievements"}},
+		{ID: "MyEmu"},
+	})
+	pl.On("RootDirs", mock.Anything).Return([]string{}).Maybe()
+	pl.On("Settings").Return(platforms.Settings{}).Maybe()
+	pl.On("ID").Return("test").Maybe()
+	cache := &corehelpers.LauncherCache{}
+	env := newLaunchersTestEnv(t, cache)
+	env.Platform = pl
+	env.Config.SetLauncherPreference([]string{"MyEmu", "RetroAchievements"})
+	cache.Initialize(pl, env.Config)
+
+	result, err := HandleLaunchers(env)
+	require.NoError(t, err)
+	resp, ok := result.(models.LaunchersResponse)
+	require.True(t, ok)
+	preferred := make(map[string]bool, len(resp.Launchers))
+	for _, l := range resp.Launchers {
+		preferred[l.ID] = l.Preferred
+	}
+	assert.Equal(t, map[string]bool{"MyEmu": true, "RASNES": false}, preferred)
+}
+
 func TestHandleLaunchers_NamePreferredAndWhyUnavailable(t *testing.T) {
 	t.Parallel()
 

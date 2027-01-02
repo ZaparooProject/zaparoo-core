@@ -1297,6 +1297,9 @@ func PreviewLauncher(
 	systemID, path string,
 	mediaDBID int64,
 ) (platforms.Launcher, bool) {
+	if romm.IsRomPath(path) {
+		return platforms.Launcher{}, false
+	}
 	env := platforms.CmdEnv{
 		Cfg:        cfg,
 		Database:   db,
@@ -1308,16 +1311,14 @@ func PreviewLauncher(
 		target := launchTarget{path: path, systemID: systemID, mediaID: mediaDBID}
 		chooseMediaLauncher(pl, &env, &target, 0)
 	}
+	// As in a launch, the choice is made for the indexed path and the launcher
+	// is then found for the file it starts, such as the game inside a ZIP.
+	if normalizer, ok := pl.(platforms.LaunchPathNormalizer); ok {
+		path = normalizer.NormalizeLaunchPath(path)
+	}
 	if launcherID := env.Cmd.AdvArgs.Get(zapscript.KeyLauncher); launcherID != "" {
 		launcher, err := namedLauncher(pl, &env, launcherID, path)
 		return launcher, err == nil
-	}
-	if romm.IsRomPath(path) {
-		return platforms.Launcher{}, false
-	}
-	// With no launcher named, the platform finds one for the path itself.
-	if normalizer, ok := pl.(platforms.LaunchPathNormalizer); ok {
-		path = normalizer.NormalizeLaunchPath(path)
 	}
 	launcher, err := helpers.FindLauncher(cfg, pl, path)
 	return launcher, err == nil

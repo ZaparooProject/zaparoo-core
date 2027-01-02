@@ -133,6 +133,17 @@ func arcadeRuns(
 		if err != nil {
 			return models.LauncherRuns{}, false
 		}
+		if resolved != path {
+			// The copy is what Main loads, and it can name another core.
+			mra, err = mgls.ReadMRA(resolved)
+			if err != nil {
+				return models.LauncherRuns{}, false
+			}
+			rbf = strings.TrimSpace(mra.Rbf)
+			if rbf == "" {
+				return models.LauncherRuns{}, false
+			}
+		}
 		corePath, ok := mainFindArcadeRBF(filepath.Join(mainArcadeRoot(resolved), "cores"), rbf)
 		if !ok {
 			return models.LauncherRuns{}, false

@@ -110,14 +110,18 @@ func preferredLaunchers(cfg *config.Instance, launchers []platforms.Launcher) ma
 		return nil
 	}
 	bySystem := make(map[string][]platforms.Launcher)
+	// A custom launcher without a system can be preferred for any of them.
+	var anySystem []platforms.Launcher
 	for i := range launchers {
 		if systemID := launchers[i].SystemID; systemID != "" {
 			bySystem[systemID] = append(bySystem[systemID], launchers[i])
+		} else {
+			anySystem = append(anySystem, launchers[i])
 		}
 	}
 	preferred := make(map[string]struct{}, len(bySystem))
 	for systemID, candidates := range bySystem {
-		if id, ok := zapscript.PreferredLauncher(cfg, candidates, systemID); ok {
+		if id, ok := zapscript.PreferredLauncher(cfg, append(candidates, anySystem...), systemID); ok {
 			preferred[id] = struct{}{}
 		}
 	}

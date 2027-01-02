@@ -2929,7 +2929,8 @@ Property keys are canonical type tags such as `property:description`, `property:
   "method": "media.meta",
   "params": {
     "system": "SNES",
-    "path": "/roms/snes/Super Mario World.sfc"
+    "path": "/roms/snes/Super Mario World.sfc",
+    "includeLauncher": true
   }
 }
 ```
@@ -2960,6 +2961,14 @@ Property keys are canonical type tags such as `property:description`, `property:
       "launcher": {
         "id": "RetroArch",
         "name": "RetroArch (SNES9x)",
+        "runs": {
+          "name": "snes9x",
+          "file": "snes9x_libretro.so"
+        }
+      },
+      "defaultLauncher": {
+        "id": "EmuDeckSNES",
+        "name": "EmuDeck",
         "runs": {
           "name": "snes9x",
           "file": "snes9x_libretro.so"
@@ -7393,7 +7402,7 @@ The unfiltered response can be large on platforms with many launchers (250+ on M
 | detected            | boolean  | No       | Whether the platform looked for this launcher and found it installed. Omitted when the platform does not check its launchers, which is every platform that reports nothing here; an omitted value means unknown, not missing. Distinct from `available`, which is about the launcher's runtime dependencies. |
 | custom              | boolean  | No       | True for a custom launcher defined in the config file or the launchers folder. Omitted otherwise. See [launchers.custom](#launcherscustom). |
 | default             | boolean  | No       | Whether this launcher is the configured default for its system (`systemDefaults.launcher`, matched by launcher ID or by any of `groups`). Omitted (implicitly `false`) otherwise.                                    |
-| preferred           | boolean  | No       | Whether this launcher is the one the global launcher preference (`launcherPreference`) picks for its system, and so what its media starts with when the system has no default of its own. Omitted otherwise. When no launcher of a system has it, the launcher is found from each media's path. |
+| preferred           | boolean  | No       | Whether this launcher is the one the global launcher preference (`launcherPreference`) picks for its system, and so what its media starts with when the system has no default of its own. Omitted otherwise. A custom launcher without a system is marked when the preference picks it for any system. When no launcher of a system has it, and no launcher without a system does, the launcher is found from each media's path. |
 | backend             | string   | No       | What kind of thing this launcher runs. Currently only `mister_core` is emitted. Omitted when the platform has nothing to say about this launcher. Clients must ignore backend values they don't recognize. |
 | misterCore          | [MisterCoreInfo](#mistercoreinfo-object) | No | Present when `backend` is `mister_core` and the core is installed. Absent when the core isn't installed; `available` and `availabilityReason` say why. |
 | runs                | [LauncherRuns](#launcherruns-object) | No | The core or emulator this launcher runs, in the same form on every platform. Omitted when Core does not know, such as when EmulationStation picks the emulator, when it depends on the game, such as a MiSTer arcade launcher, and when `available` is `false`. |

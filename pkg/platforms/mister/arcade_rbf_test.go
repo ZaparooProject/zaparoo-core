@@ -193,3 +193,24 @@ func TestArcadeRunsReadsTheCoreFromTheMRA(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 }
+
+// TestArcadeRunsReadsTheCopyMainLoads covers an MRA whose own root lacks its
+// core: the copy on another root is loaded, and it can name another core.
+func TestArcadeRunsReadsTheCopyMainLoads(t *testing.T) {
+	t.Parallel()
+
+	usb, sd := t.TempDir(), t.TempDir()
+	for root, rbf := range map[string]string{usb: "old", sd: "new"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "_Arcade"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "_Arcade", "game.mra"),
+			[]byte("<misterromdescription><rbf>"+rbf+"</rbf></misterromdescription>"), 0o600))
+	}
+	touch(t, filepath.Join(sd, "_Arcade", "cores", "old_20260101.rbf"))
+	touch(t, filepath.Join(sd, "_Arcade", "cores", "new_20260301.rbf"))
+
+	pl := mocks.NewMockPlatform()
+	pl.On("RootDirs", mock.Anything).Return([]string{usb, sd})
+	got, ok := arcadeRuns(pl)(nil, &platforms.Launcher{ID: "Arcade"}, filepath.Join(usb, "_Arcade", "game.mra"))
+	require.True(t, ok)
+	assert.Equal(t, models.LauncherRuns{Name: "new", File: "new_20260301.rbf"}, got)
+}

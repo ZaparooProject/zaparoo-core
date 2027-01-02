@@ -20,12 +20,14 @@
 package zapscript
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ZaparooProject/go-zapscript"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/config"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/database"
+	pathhelpers "github.com/ZaparooProject/zaparoo-core/v2/pkg/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/platforms"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/helpers"
 	"github.com/ZaparooProject/zaparoo-core/v2/pkg/testing/mocks"
@@ -96,9 +98,40 @@ func TestPreviewLauncherMatchesLaunch(t *testing.T) {
 func TestPreviewLauncherLeavesRemoteGamesUnknown(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Instance{}
+	// Neither a default nor the preference settles it: the file it installs
+	// can have an override of its own.
+	cfg.SetSystemDefaults([]config.SystemsDefault{{System: "SNES", Launcher: "Stock"}})
 	pl := mocks.NewMockPlatform()
-	pl.On("Launchers", cfg).Return([]platforms.Launcher{}).Maybe()
+	pl.On("Launchers", cfg).Return([]platforms.Launcher{{ID: "Stock", SystemID: "SNES"}}).Maybe()
 
 	_, ok := PreviewLauncher(t.Context(), pl, cfg, nil, "SNES", "romm://1/Game", 0)
 	assert.False(t, ok)
+}
+
+// TestPreviewLauncherFindsTheFileInsideAZIP covers a scan-only default, whose
+// real launcher depends on the kind of file: the game, not the ZIP around it.
+func TestPreviewLauncherFindsTheFileInsideAZIP(t *testing.T) {
+	// Cannot use t.Parallel() - modifies shared GlobalLauncherCache
+	launch := func(*config.Instance, string, *platforms.LaunchOptions) (*os.Process, error) {
+		return nil, nil //nolint:nilnil // test stub
+	}
+	cfg := &config.Instance{}
+	cfg.SetSystemDefaults([]config.SystemsDefault{{System: "NES", Launcher: "MoreNES"}})
+	pl := &archivePlatform{MockPlatform: mocks.NewMockPlatform()}
+	pl.On("Settings").Return(platforms.Settings{}).Maybe()
+	pl.On("RootDirs", cfg).Return([]string{}).Maybe()
+	pl.On("Launchers", cfg).Return([]platforms.Launcher{
+		{ID: "MoreNES", SystemID: "NES", Extensions: []string{".zip", ".nes"}, ScanOnly: true},
+		{ID: "Archives", SystemID: "NES", Extensions: []string{".zip"}, Launch: launch},
+		{ID: "Games", SystemID: "NES", Extensions: []string{".nes"}, Launch: launch},
+	})
+	original := pathhelpers.GlobalLauncherCache
+	cache := &pathhelpers.LauncherCache{}
+	cache.Initialize(pl, cfg)
+	pathhelpers.GlobalLauncherCache = cache
+	defer func() { pathhelpers.GlobalLauncherCache = original }()
+
+	preview, ok := PreviewLauncher(t.Context(), pl, cfg, nil, "NES", "/games/NES/Mario.zip", 0)
+	require.True(t, ok)
+	assert.Equal(t, "Games", preview.ID)
 }
